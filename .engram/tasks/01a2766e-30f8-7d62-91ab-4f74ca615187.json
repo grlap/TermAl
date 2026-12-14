@@ -1,0 +1,28 @@
+{
+  "id": "01a2766e-30f8-7d62-91ab-4f74ca615187",
+  "external_ref": null,
+  "title": "Document session_engram_observations table, reader floors, and lazy migration in sqlite-session-storage.md",
+  "outcome": "docs/features/sqlite-session-storage.md accurately reflects the session_engram_observations table, current MAIN reader floors, and lazy legacy-row conversion.",
+  "acceptance": [
+    "docs/features/sqlite-session-storage.md documents the session_engram_observations table in the canonical schema inventory, records the current ordinary and import-reconciliation-activated MAIN reader floors (...-session-observations-1 and ...-session-observations-1-import-reconciliation-1), notes the one-way floor upgrade, and documents lazy conversion of legacy inline observation history on the next session write."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "docs",
+    "persistence",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

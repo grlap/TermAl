@@ -1,0 +1,30 @@
+{
+  "id": "01a27681-6d95-70d0-811f-df9417fa257c",
+  "external_ref": null,
+  "title": "P0 CRITICAL: termal-file-watch calls fs::canonicalize on all 268 historical session workdirs (240 missing) every 2 s",
+  "outcome": "termal-file-watch avoids calling fs::canonicalize on hundreds of unchanged historical and deleted session workdirs every 2 seconds",
+  "acceptance": [
+    "Steady-state 2 s reconcile_workspace_file_watch_roots passes do not re-canonicalize unchanged historical or missing session workdirs; scope collection and fs::canonicalize run only when relevant project, session, or live-watch-root inputs change (or bounded to active/live scopes) without dropping watch coverage for active roots or newly created paths.",
+    "Focused regression tests verify via TEST_WORKSPACE_WATCH_CANONICALIZE_CALLS that repeated reconciliation ticks over unchanged historical and missing session workdirs perform zero redundant canonicalize calls while still updating watched roots when projects, sessions, or live watch roots change."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "Critical",
+    "greg-reported",
+    "io-reads",
+    "performance"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

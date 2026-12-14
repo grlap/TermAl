@@ -2,11 +2,32 @@
   "id": "01a2699b-5214-70c2-b23a-96b06a42da4c",
   "external_ref": null,
   "title": "Remote FULL passed but causal native completion reports provider observation missing",
-  "outcome": "Remote FULL passed but causal native completion reports provider observation missing",
+  "outcome": "Diagnose and fix the confirmed boundary where a properly registered typed remote FULL launcher run loses its original provider observation (`provider_observation_missing`), preserving fail-closed custody and exact source/execution identity correlation without fabricating or backfilling historical credit.",
   "acceptance": [
-    "Remote FULL passed but causal native completion reports provider observation missing is done"
+    "Identify and document the exact boundary where a properly registered typed remote FULL run loses its original provider observation (distinguishing launcher outcome, original provider observation, and native host credit) and map overlap with w-fc7c6f8daab0 and w-106397216592.",
+    "Deterministic focused regression tests reproduce the confirmed boundary and prove valid typed remote FULL recognition, exact execution/registration association, durable provider observation, and native completion correlation on exact source and execution identity, while missing, mismatched, or unproven observations remain explicitly uncredited and refused fail-closed.",
+    "The maintained full gate passes on the exact input with zero regressions across existing recognition, causal completion, and admission tests."
   ],
-  "acceptance_bindings": [],
+  "acceptance_bindings": [
+    {
+      "criterion": 1,
+      "requirement": {
+        "check_kind": "test"
+      }
+    },
+    {
+      "criterion": 2,
+      "requirement": {
+        "check_kind": "test"
+      }
+    },
+    {
+      "criterion": 3,
+      "requirement": {
+        "check_kind": "test"
+      }
+    }
+  ],
   "evaluation_mode": null,
   "kind": "bug",
   "priority": 1,

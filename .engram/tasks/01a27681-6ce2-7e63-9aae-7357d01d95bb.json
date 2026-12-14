@@ -1,0 +1,30 @@
+{
+  "id": "01a27681-6ce2-7e63-9aae-7357d01d95bb",
+  "external_ref": null,
+  "title": "P0 CRITICAL: termal-engram-verification-records re-polls 242 unsettled/missing runs every 2 s with zero backoff (72,167 calls in 10 min)",
+  "outcome": "termal-engram-verification-records backs off or retires permanently ineligible/missing-directory bound registrations instead of re-probing and re-reading them from disk every 2 seconds with zero backoff",
+  "acceptance": [
+    "Bound registrations returning NotEligible, Waiting, or NoRecord (including deleted historical run directories) back off across engram_verification_records_tick_from passes—or settle/retire when permanently ineligible or missing—instead of clearing cursor.backoff and re-reading disk on every 2 s tick.",
+    "Focused regression tests verify that repeated ticks over historical missing-directory and NotEligible/Waiting bound registrations perform bounded O(1) filesystem probes and StateInner lock acquisitions per tick while newly registered or updated runs still process promptly without changing verification settlement semantics."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "Critical",
+    "greg-reported",
+    "io-reads",
+    "performance"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

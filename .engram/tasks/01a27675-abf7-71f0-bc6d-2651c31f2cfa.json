@@ -1,0 +1,29 @@
+{
+  "id": "01a27675-abf7-71f0-bc6d-2651c31f2cfa",
+  "external_ref": null,
+  "title": "Keep structural test-run index updates from rebuilding history under the state lock",
+  "outcome": "Bound the work holding StateInner when a single test run is inserted, removed, or changes its canonical position. Preserve ordering, duplicate handling, and project compaction membership.",
+  "acceptance": [
+    "Deterministic operation counts demonstrate that a single insert, removal, or reorder under the state lock does not rebuild indexes over unrelated historical runs.",
+    "Focused coverage preserves canonical order, duplicate run identity handling, and correct per-project terminal membership through those updates."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "performance",
+    "state-lock",
+    "test-run-index"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,31 @@
+{
+  "id": "01a27681-6d3b-7de2-872f-77998a089a1b",
+  "external_ref": null,
+  "title": "P0 CRITICAL: PersistFence readbacks scan full engramWorkNamingHistory (11.34 MB) and engramSourceSightings (1.42 MB) collections from SQLite",
+  "outcome": "SQLite PersistFence durability readbacks for EngramWorkAuthority, EngramSourceSightingHistory, EngramSourceObservation, and EngramNamedRootRelease use bounded keyed lookups instead of full-collection state_metadata_units scans",
+  "acceptance": [
+    "PersistFenceTarget readbacks for EngramWorkAuthority, EngramSourceSightingHistory, EngramSourceObservation, and EngramNamedRootRelease read only the targeted keyed state_metadata_units rows needed to verify the expected target (preserving store schema and root-inventory validation semantics) instead of scanning entire engramWorkNamingHistory or engramSourceSightings collections.",
+    "Focused regression tests verify via SQLite metadata-unit row-read and VM-step counters that fence readback work stays bounded to the verified target keys as unrelated historical engramWorkNamingHistory and engramSourceSightings rows grow, while preserving exact durability match and mismatch semantics."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "Critical",
+    "greg-reported",
+    "host-persistence",
+    "io-reads",
+    "performance"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

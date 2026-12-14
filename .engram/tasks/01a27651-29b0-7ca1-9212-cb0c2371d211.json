@@ -1,0 +1,28 @@
+{
+  "id": "01a27651-29b0-7ca1-9212-cb0c2371d211",
+  "external_ref": null,
+  "title": "Extract TestRunEntries and delta projection-input selection out of src/test_run/index.rs",
+  "outcome": "src/test_run/index.rs is split cleanly along natural module boundaries (TestRunEntries and delta input selection) with unchanged runtime behavior",
+  "acceptance": [
+    "TestRunEntries (including its delta application, terminal-by-project index, and dirty-key log) and the delta-vs-full projection-input selection helper are extracted out of src/test_run/index.rs into focused submodule(s) under src/test_run/, bringing src/test_run/index.rs below the ~3,000-line guideline without changing runtime behavior.",
+    "Existing test_run focused unit tests pass and cargo check --bin termal compiles with zero warnings and explicit production imports."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "refactor",
+    "test-runs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

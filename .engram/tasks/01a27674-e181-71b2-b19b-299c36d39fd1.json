@@ -1,0 +1,29 @@
+{
+  "id": "01a27674-e181-71b2-b19b-299c36d39fd1",
+  "external_ref": null,
+  "title": "Give safe recovery guidance when an older TermAl binary refuses a newer SQLite store",
+  "outcome": "Preserve the schema refusal and direct operators to a compatible TermAl build when a database version is unsupported. Preserve the store and its sidecar files.",
+  "acceptance": [
+    "Unsupported-version refusal still occurs before database writes and advises starting a compatible TermAl build without suggesting that the operator move or delete the database.",
+    "Tests demonstrate the refusal and preservation of an incompatible SQLite store."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "diagnostics",
+    "persistence",
+    "sqlite"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

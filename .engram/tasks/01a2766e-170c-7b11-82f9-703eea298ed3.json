@@ -1,0 +1,29 @@
+{
+  "id": "01a2766e-170c-7b11-82f9-703eea298ed3",
+  "external_ref": null,
+  "title": "Test background persist worker post-COMMIT observation uncertainty recovery through worker hook",
+  "outcome": "Background persist worker post-COMMIT observation recovery wiring at src/state/app_boot.rs is covered directly by a deterministic test without calling mark_persisted_observations_uncertain manually.",
+  "acceptance": [
+    "A deterministic regression test exercises the real background persist worker error path (app_boot.rs Err branch) after a post-COMMIT integrity verification fault, removes the committed observation key in memory, runs the subsequent retry tick, and proves the removed key stays absent after reload without rewriting unchanged observation rows."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "engram-host",
+    "persistence",
+    "review-low",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

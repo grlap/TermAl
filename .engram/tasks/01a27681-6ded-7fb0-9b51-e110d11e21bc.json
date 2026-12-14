@@ -1,0 +1,31 @@
+{
+  "id": "01a27681-6ded-7fb0-9b51-e110d11e21bc",
+  "external_ref": null,
+  "title": "P0 CRITICAL: termal-test-runs clones 21,215 delegations every 2 s for reclamation and hits 0/77 fast-commits on unrelated churn",
+  "outcome": "termal-test-runs stops cloning 21,215 delegations every 2 s for root reclamation and hits fast-commit on unchanged scans despite unrelated delegation/observation churn",
+  "acceptance": [
+    "Steady-state schedule_engram_root_reclamation ticks do not clone the full historical inner.sessions and inner.delegations tables under StateInner every 2 s when no reclamation work is due or reader/reclamation inputs are unchanged.",
+    "Unchanged termal-test-runs scans hit the fast-commit path instead of rebuilding full TestRunProjectionCut on unrelated delegations or non-index-affecting observation churn (coordinated with active w-fe9a29f19d1b so scope is not duplicated).",
+    "Focused regression tests verify reclamation capture visit counts and termal-test-runs fast-commit hit behavior stay bounded as historical delegation, session, and run counts grow, preserving exact reclamation planning and test-run projection semantics."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "Critical",
+    "greg-reported",
+    "performance",
+    "test-runs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
