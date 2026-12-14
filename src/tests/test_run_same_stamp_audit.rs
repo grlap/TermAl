@@ -14,6 +14,11 @@ impl Drop for SameStampAuditGuard {
         TEST_RUN_READ_DIR_FAILURE_PATH.with(|slot| *slot.borrow_mut() = None);
         TEST_RUN_DIR_STATS.with(|c| c.set(0));
         TEST_RUN_DIR_ENUMERATIONS.with(|c| c.set(0));
+        TEST_RUN_FILE_STATS.with(|c| c.set(0));
+        TEST_RUN_SCANNED_EVALUATIONS.with(|c| c.set(0));
+        TEST_RUN_REVALIDATION_VISITS.with(|c| c.set(0));
+        TEST_RUN_TERMINAL_REVALIDATION_BATCH_OVERRIDE.with(|slot| slot.set(None));
+        TEST_RUN_UNKNOWN_PROBE_BUDGET_OVERRIDE.with(|slot| slot.set(None));
     }
 }
 
@@ -24,6 +29,11 @@ fn new_same_stamp_guard() -> SameStampAuditGuard {
     TEST_RUN_READ_DIR_FAILURE_PATH.with(|slot| *slot.borrow_mut() = None);
     TEST_RUN_DIR_STATS.with(|c| c.set(0));
     TEST_RUN_DIR_ENUMERATIONS.with(|c| c.set(0));
+    TEST_RUN_FILE_STATS.with(|c| c.set(0));
+    TEST_RUN_SCANNED_EVALUATIONS.with(|c| c.set(0));
+    TEST_RUN_REVALIDATION_VISITS.with(|c| c.set(0));
+    TEST_RUN_TERMINAL_REVALIDATION_BATCH_OVERRIDE.with(|slot| slot.set(None));
+    TEST_RUN_UNKNOWN_PROBE_BUDGET_OVERRIDE.with(|slot| slot.set(None));
     guard
 }
 
@@ -740,5 +750,650 @@ fn same_stamp_audit_transient_worktrees_failure_bounds_probes_enumerations_and_r
     assert!(
         recovered.runs.contains(&recovered_run),
         "clearing transient failure must retry .git/worktrees and discover wt-recovered run"
+    );
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct SiblingAdditionCounts {
+    reg_hint_dir_stats: usize,
+    reg_hint_dir_enums: usize,
+    reg_hint_file_stats: usize,
+    reg_hint_evaluations: usize,
+    reg_hint_revalidations: usize,
+    idle_hint_dir_stats: usize,
+    idle_hint_dir_enums: usize,
+    idle_hint_file_stats: usize,
+    idle_hint_evaluations: usize,
+    idle_hint_revalidations: usize,
+    same_stamp_dir_stats: usize,
+    same_stamp_dir_enums: usize,
+    same_stamp_file_stats: usize,
+    same_stamp_evaluations: usize,
+    same_stamp_revalidations: usize,
+}
+
+fn measure_sibling_addition_counts(unchanged_sibling_count: usize) -> SiblingAdditionCounts {
+    let _guard = new_same_stamp_guard();
+    // Pin the rotating terminal revalidation budget to 1 so the due same-stamp
+    // sweep proves fixed-budget rotation alongside 1-new-run discovery.
+    TEST_RUN_TERMINAL_REVALIDATION_BATCH_OVERRIDE.with(|slot| slot.set(Some(1)));
+
+    let fixture = RunFixture::new(&format!("sibling-add-{unchanged_sibling_count}"));
+    let owner = running_owner(
+        &fixture,
+        &format!("sibling-add-owner-{unchanged_sibling_count}"),
+    );
+    let runs_dir = fixture.runs_dir();
+    fs::create_dir_all(&runs_dir).unwrap();
+    let canonical_runs_dir = normalize_user_facing_path(&fs::canonicalize(&runs_dir).unwrap());
+
+    // Seed `unchanged_sibling_count` clean terminal uncompacted siblings PLUS
+    // `unchanged_sibling_count` settled confirmed-Unknown siblings in `runs_dir`.
+    // Settled Unknown siblings do not take `fast_terminal_reuse`, so routing a
+    // discovery hint back into full parent reconciliation would increase
+    // evaluations and file stats with `unchanged_sibling_count`.
+    for idx in 0..unchanged_sibling_count {
+        let run_id = format!("test-sibling-term-{idx}");
+        let mut req = full_request(&fixture.root, &format!("2026-12-14T08:0{idx}:00.000Z"));
+        req["runId"] = json!(run_id);
+        let mut res = passed_results();
+        res["runId"] = json!(run_id);
+        res["ended"] = json!(format!("2026-12-14T08:0{idx}:30.000Z"));
+        write_run(&runs_dir, &run_id, req, Some(res));
+
+        let unk_id = format!("test-sibling-unk-{idx}");
+        let mut unk_req = full_request(&fixture.root, &format!("2026-12-14T07:0{idx}:00.000Z"));
+        unk_req["runId"] = json!(unk_id);
+        let unk_res = json!({
+            "runId": unk_id,
+            "state": "running",
+            "started": format!("2026-12-14T07:0{idx}:00.000Z"),
+            "updatedAt": format!("2026-12-14T07:0{idx}:00.000Z"),
+            "pid": 999_999_900u32 + idx as u32,
+            "stages": [],
+        });
+        write_run(&runs_dir, &unk_id, unk_req, Some(unk_res));
+    }
+
+    let t0 = std::time::Instant::now();
+    fixture
+        .state
+        .refresh_test_runs_from_with_clock("initial", &|| t0);
+    let t_settled = t0;
+    for idx in 0..unchanged_sibling_count {
+        assert_eq!(
+            fixture.summary(&format!("test-sibling-term-{idx}")).state,
+            TestRunState::Passed
+        );
+        assert_eq!(
+            fixture.summary(&format!("test-sibling-unk-{idx}")).state,
+            TestRunState::Unknown
+        );
+    }
+    // Pin unknown probe budget to 0 during the sibling-addition ticks so only
+    // newly added runs (plus the pinned 1-run terminal revalidation on the due
+    // sweep) can enter evaluation.
+    TEST_RUN_UNKNOWN_PROBE_BUDGET_OVERRIDE.with(|slot| slot.set(Some(0)));
+
+    // 1. Production launcher registration hint (`register_test_run` ->
+    //    `note_registered_review_dir` -> `dirty_probe_dirs`) on an active 2 s tick.
+    let reg_new_id = "test-sibling-new-registered";
+    let mut reg_req = full_request(&fixture.root, "2026-12-14T08:59:00.000Z");
+    reg_req["runId"] = json!(reg_new_id);
+    reg_req["owner"] = json!(owner);
+    let mut reg_res = passed_results();
+    reg_res["runId"] = json!(reg_new_id);
+    reg_res["ended"] = json!("2026-12-14T08:59:30.000Z");
+    let reg_new_dir = write_run(&runs_dir, reg_new_id, reg_req, Some(reg_res));
+    fixture
+        .state
+        .register_test_run(&owner, registration_request(reg_new_id, &reg_new_dir))
+        .unwrap();
+
+    TEST_RUN_DIR_STATS.with(|c| c.set(0));
+    TEST_RUN_DIR_ENUMERATIONS.with(|c| c.set(0));
+    TEST_RUN_FILE_STATS.with(|c| c.set(0));
+    TEST_RUN_SCANNED_EVALUATIONS.with(|c| c.set(0));
+    TEST_RUN_REVALIDATION_VISITS.with(|c| c.set(0));
+
+    fixture
+        .state
+        .refresh_test_runs_from_with_clock("active", &|| t_settled + Duration::from_secs(2));
+
+    let reg_hint_dir_stats = TEST_RUN_DIR_STATS.with(|c| c.get());
+    let reg_hint_dir_enums = TEST_RUN_DIR_ENUMERATIONS.with(|c| c.get());
+    let reg_hint_file_stats = TEST_RUN_FILE_STATS.with(|c| c.get());
+    let reg_hint_evaluations = TEST_RUN_SCANNED_EVALUATIONS.with(|c| c.get());
+    let reg_hint_revalidations = TEST_RUN_REVALIDATION_VISITS.with(|c| c.get());
+
+    assert_eq!(
+        fixture.summary(reg_new_id).state,
+        TestRunState::Passed,
+        "registered run must be discovered immediately via hinted active tick"
+    );
+
+    // 2. Idle directory-change probe hint (`test_run_tracked_dirs_changed()` ->
+    //    `dirty_probe_dirs` -> `refresh_test_runs_from_with_clock("directory-change")`).
+    let idle_new_id = "test-sibling-new-idle-hint";
+    let mut idle_req = full_request(&fixture.root, "2026-12-14T09:00:00.000Z");
+    idle_req["runId"] = json!(idle_new_id);
+    let mut idle_res = passed_results();
+    idle_res["runId"] = json!(idle_new_id);
+    idle_res["ended"] = json!("2026-12-14T09:00:30.000Z");
+    let mtime_new_dir = write_run(&runs_dir, idle_new_id, idle_req, Some(idle_res));
+    {
+        let stale_stamp = Some(std::time::UNIX_EPOCH + Duration::from_secs(1));
+        let mut inner = fixture.state.inner.lock().unwrap();
+        let cache = &mut inner.test_runs.dir_cache;
+        let cached = cache
+            .review_dirs
+            .get_mut(&canonical_runs_dir)
+            .expect("main review-runs cached after initial scan");
+        cached.stamp = stale_stamp;
+        inner
+            .test_runs
+            .tracked_dirs
+            .set_stamp_for_test(|dir| dir == &canonical_runs_dir, stale_stamp);
+    }
+    assert!(
+        fixture.state.test_run_tracked_dirs_changed(),
+        "idle directory-change probe must detect changed review-runs stamp and enqueue hint"
+    );
+
+    TEST_RUN_DIR_STATS.with(|c| c.set(0));
+    TEST_RUN_DIR_ENUMERATIONS.with(|c| c.set(0));
+    TEST_RUN_FILE_STATS.with(|c| c.set(0));
+    TEST_RUN_SCANNED_EVALUATIONS.with(|c| c.set(0));
+    TEST_RUN_REVALIDATION_VISITS.with(|c| c.set(0));
+
+    fixture
+        .state
+        .refresh_test_runs_from_with_clock("directory-change", &|| {
+            t_settled + Duration::from_secs(4)
+        });
+
+    let idle_hint_dir_stats = TEST_RUN_DIR_STATS.with(|c| c.get());
+    let idle_hint_dir_enums = TEST_RUN_DIR_ENUMERATIONS.with(|c| c.get());
+    let idle_hint_file_stats = TEST_RUN_FILE_STATS.with(|c| c.get());
+    let idle_hint_evaluations = TEST_RUN_SCANNED_EVALUATIONS.with(|c| c.get());
+    let idle_hint_revalidations = TEST_RUN_REVALIDATION_VISITS.with(|c| c.get());
+
+    assert_eq!(
+        fixture.summary(idle_new_id).state,
+        TestRunState::Passed,
+        "new run must be discovered immediately on idle directory-change hinted tick"
+    );
+
+    // 3. Add ONE new run with matching cached parent stamp (same-second write),
+    //    then advance to a due periodic audit sweep.
+    let same_stamp_new_id = "test-sibling-new-same-stamp";
+    let mut ss_req = full_request(&fixture.root, "2026-12-14T09:01:00.000Z");
+    ss_req["runId"] = json!(same_stamp_new_id);
+    let mut ss_res = passed_results();
+    ss_res["runId"] = json!(same_stamp_new_id);
+    ss_res["ended"] = json!("2026-12-14T09:01:30.000Z");
+    write_run(&runs_dir, same_stamp_new_id, ss_req, Some(ss_res));
+    {
+        let current_stamp = test_run_dir_stamp(&canonical_runs_dir);
+        let mut inner = fixture.state.inner.lock().unwrap();
+        let cache = &mut inner.test_runs.dir_cache;
+        let cached = cache
+            .review_dirs
+            .get_mut(&canonical_runs_dir)
+            .expect("main review-runs cached");
+        cached.stamp = current_stamp;
+        cached.settled_when_enumerated = true;
+        inner
+            .test_runs
+            .tracked_dirs
+            .set_stamp_for_test(|dir| dir == &canonical_runs_dir, current_stamp);
+    }
+
+    TEST_RUN_DIR_STATS.with(|c| c.set(0));
+    TEST_RUN_DIR_ENUMERATIONS.with(|c| c.set(0));
+    TEST_RUN_FILE_STATS.with(|c| c.set(0));
+    TEST_RUN_SCANNED_EVALUATIONS.with(|c| c.set(0));
+    TEST_RUN_REVALIDATION_VISITS.with(|c| c.set(0));
+
+    let same_stamp_at = t_settled + TEST_RUN_COMPACTED_AUDIT_INTERVAL + Duration::from_secs(4);
+    fixture
+        .state
+        .refresh_test_runs_from_with_clock("active", &|| same_stamp_at);
+
+    let same_stamp_dir_stats = TEST_RUN_DIR_STATS.with(|c| c.get());
+    let same_stamp_dir_enums = TEST_RUN_DIR_ENUMERATIONS.with(|c| c.get());
+    let same_stamp_file_stats = TEST_RUN_FILE_STATS.with(|c| c.get());
+    let same_stamp_evaluations = TEST_RUN_SCANNED_EVALUATIONS.with(|c| c.get());
+    let same_stamp_revalidations = TEST_RUN_REVALIDATION_VISITS.with(|c| c.get());
+
+    assert_eq!(
+        fixture.summary(same_stamp_new_id).state,
+        TestRunState::Passed,
+        "same-stamp new run must be discovered on the due audit sweep"
+    );
+
+    // 4. Removing a run directory from the cached `runs_dir` must still remove it
+    //    immediately on the next tick without breaking removal detection.
+    fs::remove_dir_all(&mtime_new_dir).unwrap();
+    {
+        let mut inner = fixture.state.inner.lock().unwrap();
+        let cache = &mut inner.test_runs.dir_cache;
+        if let Some(cached) = cache.review_dirs.get_mut(&canonical_runs_dir) {
+            cached.stamp = Some(std::time::UNIX_EPOCH + Duration::from_secs(2));
+        }
+    }
+    fixture
+        .state
+        .refresh_test_runs_from_with_clock("active", &|| same_stamp_at + Duration::from_secs(2));
+    assert!(
+        fixture.state.test_run_entry(idle_new_id).is_none(),
+        "removed sibling run directory must be pruned immediately"
+    );
+
+    SiblingAdditionCounts {
+        reg_hint_dir_stats,
+        reg_hint_dir_enums,
+        reg_hint_file_stats,
+        reg_hint_evaluations,
+        reg_hint_revalidations,
+        idle_hint_dir_stats,
+        idle_hint_dir_enums,
+        idle_hint_file_stats,
+        idle_hint_evaluations,
+        idle_hint_revalidations,
+        same_stamp_dir_stats,
+        same_stamp_dir_enums,
+        same_stamp_file_stats,
+        same_stamp_evaluations,
+        same_stamp_revalidations,
+    }
+}
+
+#[test]
+fn adding_one_new_run_does_not_reprobe_unchanged_terminal_siblings() {
+    let one = measure_sibling_addition_counts(1);
+    let two = measure_sibling_addition_counts(2);
+    assert_eq!(
+        one, two,
+        "adding one new run (registered hint, idle directory-change hint, and same-stamp audit) must keep probes, evaluations, and revalidations invariant as unchanged terminal siblings grow (1 vs 2)"
+    );
+    assert_eq!(
+        one.reg_hint_evaluations, 1,
+        "registered-hint addition must evaluate only the single newly added run"
+    );
+    assert_eq!(
+        one.reg_hint_revalidations, 0,
+        "registered-hint active tick must not revalidate unchanged terminal siblings"
+    );
+    assert_eq!(
+        one.idle_hint_evaluations, 1,
+        "idle directory-change hinted addition must evaluate only the single newly added run"
+    );
+    assert_eq!(
+        one.idle_hint_revalidations, 0,
+        "idle directory-change hinted tick must not revalidate unchanged terminal siblings"
+    );
+    assert_eq!(
+        one.same_stamp_revalidations, 1,
+        "due audit sweep must revalidate only the pinned 1-run rotating budget"
+    );
+    assert_eq!(
+        one.same_stamp_evaluations, 2,
+        "due audit sweep must evaluate only the 1 new run plus the 1 rotated revalidation run"
+    );
+}
+
+fn measure_compacted_sibling_addition_file_stats(compacted_sibling_count: usize) -> usize {
+    let _guard = new_same_stamp_guard();
+    let fixture = RunFixture::new(&format!("compacted-sibling-add-{compacted_sibling_count}"));
+    let owner = running_owner(
+        &fixture,
+        &format!("compacted-sib-owner-{compacted_sibling_count}"),
+    );
+    let runs_dir = fixture.runs_dir();
+    fs::create_dir_all(&runs_dir).unwrap();
+    let canonical_runs_dir = normalize_user_facing_path(&fs::canonicalize(&runs_dir).unwrap());
+
+    // Seed `compacted_sibling_count` (1 vs 2) durable compacted runs in `runs_dir`.
+    for idx in 0..compacted_sibling_count {
+        let run_id = format!("test-compacted-sib-{idx:02}");
+        let mut req = full_request(&fixture.root, &format!("2026-12-14T07:{idx:02}:00.000Z"));
+        req["runId"] = json!(run_id);
+        let mut res = passed_results();
+        res["runId"] = json!(run_id);
+        res["ended"] = json!(format!("2026-12-14T07:{idx:02}:30.000Z"));
+        let run_dir = write_run(&runs_dir, &run_id, req, Some(res));
+        let disk = TestRunDisk::read(&run_dir, None).expect("compacted sibling fixture");
+        let mut inner = fixture.state.inner.lock().unwrap();
+        let scanned = TestRunScanned {
+            disk: Arc::new(disk),
+            state: TestRunState::Passed,
+            unknown_reason: None,
+            project_id: Some(fixture.project_id.clone()),
+        };
+        let summary = test_run_minimal_summary(test_run_summary(&inner, &scanned));
+        inner.test_run_compacted.insert(
+            run_id.clone(),
+            TestRunCompacted {
+                compacted: true,
+                request_identity: scanned.disk.request_identity.clone(),
+                summary,
+                registration: None,
+                observations: Vec::new(),
+                request_stamp: scanned.disk.request_stamp,
+                results_stamp: scanned.disk.results_stamp,
+                reason: "Compacted sibling test fixture.".to_owned(),
+                artifact_conflict: false,
+                artifact_unavailable: false,
+            },
+        );
+        inner.test_runs.compactions_durable.insert(run_id);
+    }
+
+    let t0 = std::time::Instant::now();
+    fixture
+        .state
+        .refresh_test_runs_from_with_clock("initial", &|| t0);
+    let compacted_count = fixture
+        .state
+        .inner
+        .lock()
+        .unwrap()
+        .test_run_compacted
+        .values()
+        .filter(|row| row.compacted)
+        .count();
+    assert_eq!(compacted_count, compacted_sibling_count);
+
+    // Add ONE new run to the same `runs_dir` and trigger an active 2 s rescan.
+    let added_id = "test-compacted-sib-new";
+    let mut new_req = full_request(&fixture.root, "2026-12-14T10:00:00.000Z");
+    new_req["runId"] = json!(added_id);
+    new_req["owner"] = json!(owner);
+    let mut new_res = passed_results();
+    new_res["runId"] = json!(added_id);
+    new_res["ended"] = json!("2026-12-14T10:00:30.000Z");
+    write_run(&runs_dir, added_id, new_req, Some(new_res));
+    {
+        let mut inner = fixture.state.inner.lock().unwrap();
+        let cache = &mut inner.test_runs.dir_cache;
+        if let Some(cached) = cache.review_dirs.get_mut(&canonical_runs_dir) {
+            cached.stamp = Some(std::time::UNIX_EPOCH + Duration::from_secs(3));
+        }
+    }
+
+    TEST_RUN_FILE_STATS.with(|c| c.set(0));
+    fixture
+        .state
+        .refresh_test_runs_from_with_clock("active", &|| t0 + Duration::from_secs(2));
+    let stats = TEST_RUN_FILE_STATS.with(|c| c.get());
+    assert_eq!(fixture.summary(added_id).state, TestRunState::Passed);
+
+    // Deleting one compacted sibling must still immediately mark it unavailable.
+    let deleted_id = "test-compacted-sib-00";
+    fs::remove_dir_all(runs_dir.join(deleted_id)).unwrap();
+    {
+        let mut inner = fixture.state.inner.lock().unwrap();
+        let cache = &mut inner.test_runs.dir_cache;
+        if let Some(cached) = cache.review_dirs.get_mut(&canonical_runs_dir) {
+            cached.stamp = Some(std::time::UNIX_EPOCH + Duration::from_secs(4));
+        }
+    }
+    fixture
+        .state
+        .refresh_test_runs_from_with_clock("active", &|| t0 + Duration::from_secs(4));
+    assert!(
+        fixture
+            .state
+            .inner
+            .lock()
+            .unwrap()
+            .test_run_compacted
+            .get(deleted_id)
+            .expect("compacted row retained")
+            .artifact_unavailable,
+        "deleting a compacted sibling run directory must immediately mark it unavailable"
+    );
+
+    stats
+}
+
+#[test]
+fn adding_one_new_run_does_not_reprobe_unchanged_compacted_siblings() {
+    let one = measure_compacted_sibling_addition_file_stats(1);
+    let two = measure_compacted_sibling_addition_file_stats(2);
+    assert_eq!(
+        one, two,
+        "adding one new run must not stat unchanged compacted siblings in the same directory (1 vs 2)"
+    );
+    assert_eq!(
+        one, 3,
+        "only the newly added run's own files should be stat'd (0 unchanged compacted sibling probes)"
+    );
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct ReappearanceRecoveryCounts {
+    file_stats: usize,
+    evaluations: usize,
+    revalidations: usize,
+}
+
+fn measure_rejected_reappearance_recovery(
+    unchanged_sibling_count: usize,
+) -> ReappearanceRecoveryCounts {
+    let _guard = new_same_stamp_guard();
+    let fixture = RunFixture::new(&format!("rejected-reappear-{unchanged_sibling_count}"));
+    let runs_dir = fixture.runs_dir();
+    fs::create_dir_all(&runs_dir).unwrap();
+    let canonical_runs_dir = normalize_user_facing_path(&fs::canonicalize(&runs_dir).unwrap());
+
+    // Seed target run first (lexically earliest so a 1-slot revalidation batch
+    // selects it deterministically) plus `unchanged_sibling_count` (1 vs 2)
+    // unchanged clean-terminal siblings in the same directory.
+    let target_id = "test-00-reappear-target";
+    let mut target_req = full_request(&fixture.root, "2026-12-14T08:00:00.000Z");
+    target_req["runId"] = json!(target_id);
+    let mut target_res = passed_results();
+    target_res["runId"] = json!(target_id);
+    target_res["ended"] = json!("2026-12-14T08:00:30.000Z");
+    let target_dir = write_run(
+        &runs_dir,
+        target_id,
+        target_req.clone(),
+        Some(target_res.clone()),
+    );
+
+    for idx in 0..unchanged_sibling_count {
+        let sib_id = format!("test-01-unchanged-sib-{idx}");
+        let mut req = full_request(
+            &fixture.root,
+            &format!("2026-12-14T08:0{}:00.000Z", idx + 1),
+        );
+        req["runId"] = json!(sib_id);
+        let mut res = passed_results();
+        res["runId"] = json!(sib_id);
+        res["ended"] = json!(format!("2026-12-14T08:0{}:30.000Z", idx + 1));
+        write_run(&runs_dir, &sib_id, req, Some(res));
+    }
+
+    let t0 = std::time::Instant::now();
+    fixture
+        .state
+        .refresh_test_runs_from_with_clock("initial", &|| t0);
+    assert_eq!(fixture.summary(target_id).state, TestRunState::Passed);
+
+    // Simulate the race where `target_dir` vanishes after the parent listing
+    // stage (so `runs_dir`'s cached stamp still matches and the parent is NOT
+    // re-enumerated), then its scheduled terminal revalidation rejects and
+    // evicts it.
+    TEST_RUN_TERMINAL_REVALIDATION_BATCH_OVERRIDE.with(|slot| slot.set(Some(1)));
+    fs::remove_dir_all(&target_dir).unwrap();
+    {
+        let current_stamp = test_run_dir_stamp(&canonical_runs_dir);
+        let mut inner = fixture.state.inner.lock().unwrap();
+        let cache = &mut inner.test_runs.dir_cache;
+        let cached = cache
+            .review_dirs
+            .get_mut(&canonical_runs_dir)
+            .expect("main review-runs cached");
+        cached.stamp = current_stamp;
+        cached.settled_when_enumerated = true;
+        inner
+            .test_runs
+            .tracked_dirs
+            .set_stamp_for_test(|dir| dir == &canonical_runs_dir, current_stamp);
+    }
+
+    let t_evict = t0 + TEST_RUN_IDLE_RESCAN_INTERVAL + Duration::from_secs(2);
+    fixture
+        .state
+        .refresh_test_runs_from_with_clock("active", &|| t_evict);
+    assert!(
+        fixture.state.test_run_entry(target_id).is_none(),
+        "vanished run must be evicted during scheduled revalidation"
+    );
+
+    // Restore `target_dir` at the exact same path before the next active 2 s
+    // tick. Because eviction removed `target_dir` from the parent's cached
+    // listing and marked the parent unsettled, the next active tick must
+    // rediscover ONLY `target_dir` without re-probing unchanged siblings.
+    write_run(&runs_dir, target_id, target_req, Some(target_res));
+    TEST_RUN_FILE_STATS.with(|c| c.set(0));
+    TEST_RUN_SCANNED_EVALUATIONS.with(|c| c.set(0));
+    TEST_RUN_REVALIDATION_VISITS.with(|c| c.set(0));
+
+    fixture
+        .state
+        .refresh_test_runs_from_with_clock("active", &|| t_evict + Duration::from_secs(2));
+
+    let counts = ReappearanceRecoveryCounts {
+        file_stats: TEST_RUN_FILE_STATS.with(|c| c.get()),
+        evaluations: TEST_RUN_SCANNED_EVALUATIONS.with(|c| c.get()),
+        revalidations: TEST_RUN_REVALIDATION_VISITS.with(|c| c.get()),
+    };
+    assert_eq!(
+        fixture.summary(target_id).state,
+        TestRunState::Passed,
+        "reappearing run directory must be rediscovered immediately on the next active tick"
+    );
+    counts
+}
+
+#[test]
+fn rejected_cached_run_is_rediscovered_on_reappearance_without_reprobing_siblings() {
+    let one = measure_rejected_reappearance_recovery(1);
+    let two = measure_rejected_reappearance_recovery(2);
+    assert_eq!(
+        one, two,
+        "rediscovering a reappearing run must stay invariant as unchanged siblings grow (1 vs 2)"
+    );
+    assert_eq!(
+        one.evaluations, 1,
+        "only the reappearing run should be evaluated"
+    );
+    assert_eq!(
+        one.revalidations, 0,
+        "ordinary active tick must not revalidate unchanged siblings"
+    );
+    assert_eq!(
+        one.file_stats, 3,
+        "only the reappearing run's own files should be stat'd"
+    );
+}
+
+fn measure_repaired_unsupported_registered_hint(
+    unchanged_sibling_count: usize,
+) -> ReappearanceRecoveryCounts {
+    let _guard = new_same_stamp_guard();
+    let fixture = RunFixture::new(&format!("repaired-reg-hint-{unchanged_sibling_count}"));
+    let owner = running_owner(
+        &fixture,
+        &format!("repaired-reg-owner-{unchanged_sibling_count}"),
+    );
+    let runs_dir = fixture.runs_dir();
+    fs::create_dir_all(&runs_dir).unwrap();
+
+    // Seed `unchanged_sibling_count` (1 vs 2) clean-terminal siblings plus one
+    // run parked in `Unsupported` (over-limit `owner` field) whose directory
+    // remains in the parent's cached listing.
+    for idx in 0..unchanged_sibling_count {
+        let sib_id = format!("test-rep-sib-{idx}");
+        let mut req = full_request(&fixture.root, &format!("2026-12-14T08:0{idx}:00.000Z"));
+        req["runId"] = json!(sib_id);
+        let mut res = passed_results();
+        res["runId"] = json!(sib_id);
+        res["ended"] = json!(format!("2026-12-14T08:0{idx}:30.000Z"));
+        write_run(&runs_dir, &sib_id, req, Some(res));
+    }
+
+    let unsup_id = "test-repaired-registered-in-place";
+    let mut bad_req = full_request(&fixture.root, "2026-12-14T09:00:00.000Z");
+    bad_req["runId"] = json!(unsup_id);
+    bad_req["owner"] = json!("x".repeat(TEST_RUN_TEXT_MAX_BYTES + 16));
+    let mut unsup_res = passed_results();
+    unsup_res["runId"] = json!(unsup_id);
+    unsup_res["ended"] = json!("2026-12-14T09:00:30.000Z");
+    let unsup_dir = write_run(&runs_dir, unsup_id, bad_req, Some(unsup_res));
+
+    let t0 = std::time::Instant::now();
+    fixture
+        .state
+        .refresh_test_runs_from_with_clock("initial", &|| t0);
+    assert!(
+        fixture.state.test_run_entry(unsup_id).is_none(),
+        "over-limit owner request must be parked as Unsupported initially"
+    );
+
+    // Repair `request.json` in place while keeping `unsup_dir` in the parent's
+    // cached listing, then register the valid run via `register_test_run`.
+    let mut fixed_req = full_request(&fixture.root, "2026-12-14T09:00:00.000Z");
+    fixed_req["runId"] = json!(unsup_id);
+    fixed_req["owner"] = json!(owner);
+    fs::write(unsup_dir.join("request.json"), fixed_req.to_string()).unwrap();
+    fixture
+        .state
+        .register_test_run(&owner, registration_request(unsup_id, &unsup_dir))
+        .unwrap();
+
+    TEST_RUN_FILE_STATS.with(|c| c.set(0));
+    TEST_RUN_SCANNED_EVALUATIONS.with(|c| c.set(0));
+    TEST_RUN_REVALIDATION_VISITS.with(|c| c.set(0));
+
+    // Ordinary active 2 s tick (well before any 10 s / 60 s periodic sweep)
+    // must immediately index the repaired registered run via its exact run-dir
+    // hint without re-probing unchanged siblings.
+    fixture
+        .state
+        .refresh_test_runs_from_with_clock("active", &|| t0 + Duration::from_secs(2));
+
+    let counts = ReappearanceRecoveryCounts {
+        file_stats: TEST_RUN_FILE_STATS.with(|c| c.get()),
+        evaluations: TEST_RUN_SCANNED_EVALUATIONS.with(|c| c.get()),
+        revalidations: TEST_RUN_REVALIDATION_VISITS.with(|c| c.get()),
+    };
+    assert_eq!(
+        fixture.summary(unsup_id).state,
+        TestRunState::Passed,
+        "repaired Unsupported run registered in place must be indexed on the very next active tick"
+    );
+    counts
+}
+
+#[test]
+fn repaired_unsupported_run_registered_in_place_is_indexed_on_next_hinted_tick() {
+    let one = measure_repaired_unsupported_registered_hint(1);
+    let two = measure_repaired_unsupported_registered_hint(2);
+    assert_eq!(
+        one, two,
+        "indexing a repaired registered run must stay invariant as unchanged siblings grow (1 vs 2)"
+    );
+    assert_eq!(
+        one.evaluations, 1,
+        "only the repaired registered run should be evaluated"
+    );
+    assert_eq!(
+        one.revalidations, 0,
+        "ordinary active tick must not revalidate unchanged siblings"
     );
 }

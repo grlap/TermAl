@@ -71,7 +71,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
-use std::path::Path as FsPath;
+use std::path::{Path as FsPath, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use uuid::Uuid;
@@ -1458,12 +1458,14 @@ impl AppState {
                 inner
                     .test_run_registrations
                     .insert(request.run_id.clone(), registration.clone());
-                if let Some(review_dir) = run_directory.parent() {
-                    inner.test_runs.tracked_dirs.note_registered_review_dir(
-                        normalize_user_facing_path(review_dir)
-                            .components()
-                            .collect(),
-                    );
+                let normalized_run_dir: PathBuf = normalize_user_facing_path(&run_directory)
+                    .components()
+                    .collect();
+                if let Some(review_dir) = normalized_run_dir.parent() {
+                    inner
+                        .test_runs
+                        .tracked_dirs
+                        .note_registered_run_dir(review_dir.to_path_buf(), normalized_run_dir);
                 }
                 registration
             };
@@ -1624,12 +1626,14 @@ impl AppState {
                 ));
             }
             inner.test_runs.registered.insert(request.run_id.clone());
-            if let Some(review_dir) = run_directory.parent() {
-                inner.test_runs.tracked_dirs.note_registered_review_dir(
-                    normalize_user_facing_path(review_dir)
-                        .components()
-                        .collect(),
-                );
+            let normalized_run_dir: PathBuf = normalize_user_facing_path(&run_directory)
+                .components()
+                .collect();
+            if let Some(review_dir) = normalized_run_dir.parent() {
+                inner
+                    .test_runs
+                    .tracked_dirs
+                    .note_registered_run_dir(review_dir.to_path_buf(), normalized_run_dir);
             }
             inner
                 .test_runs

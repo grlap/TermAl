@@ -724,7 +724,6 @@ impl TestRunCommitCutStamps {
 pub(crate) struct CompactedDirTarget {
     pub(crate) run_id: String,
     pub(crate) run_dir: String,
-    pub(crate) parent_dir_key: Option<String>,
     pub(crate) request_stamp: TestRunFileStamp,
     pub(crate) results_stamp: TestRunFileStamp,
     pub(crate) artifact_unavailable: bool,
@@ -906,7 +905,6 @@ impl TestRunCompactedTargetsCache {
                 CompactedDirTarget {
                     run_id: row.summary.run_id.clone(),
                     run_dir: row.summary.run_dir.clone(),
-                    parent_dir_key,
                     request_stamp: row.request_stamp,
                     results_stamp: row.results_stamp,
                     artifact_unavailable: row.artifact_unavailable,

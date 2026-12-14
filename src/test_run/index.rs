@@ -445,10 +445,11 @@ pub(crate) struct TestRunTrackedRepoUpdate {
 /// - `cold_order` + `cold_cursor`: round-robin slice for bounded O(1) idle
 ///   probing in `test_run_tracked_dirs_changed`.
 /// - `dirty_probe_dirs`: cold directories noticed as changed by an idle probe
-///   plus `review-runs` directories noted at test-run registration
-///   (`note_registered_review_dir`) or re-queued after a transient `read_dir`
-///   failure. The next rescan always visits them and clears their cached
-///   directory settlement so equal-mtime registrations are still enumerated.
+///   plus `review-runs` parent and exact run directories noted at test-run
+///   registration (`note_registered_run_dir`) or re-queued after a transient
+///   `read_dir` failure. The next rescan always visits them and clears cached
+///   parent settlement so equal-mtime or already-listed registrations are
+///   still discovered without re-probing unchanged siblings.
 /// - `registered_retry_remaining`: bounded per-directory retry budget for
 ///   registered `review-runs` directories whose listing failed transiently so
 ///   idle ticks retry discovery even with unchanged directory mtime without
@@ -464,6 +465,7 @@ pub(crate) struct TestRunTrackedDirs {
     pub(crate) cold_order: Vec<(PathBuf, PathBuf)>,
     pub(crate) cold_cursor: usize,
     pub(crate) dirty_probe_dirs: HashSet<PathBuf>,
+    pub(crate) registered_dirty_run_dirs: HashSet<PathBuf>,
     pub(crate) registered_retry_remaining: BTreeMap<PathBuf, u8>,
     pub(crate) inconclusive_admission_retries: HashMap<PathBuf, u8>,
 }
@@ -579,8 +581,11 @@ impl TestRunTrackedDirs {
         batch
     }
 
-    pub(crate) fn note_registered_review_dir(&mut self, review_dir: PathBuf) {
+    pub(crate) fn note_registered_run_dir(&mut self, review_dir: PathBuf, run_dir: PathBuf) {
         self.dirty_probe_dirs.insert(review_dir.clone());
+        if run_dir.file_name().is_some_and(test_run_has_dir_prefix) {
+            self.registered_dirty_run_dirs.insert(run_dir);
+        }
         self.registered_retry_remaining
             .insert(review_dir, TEST_RUN_REGISTERED_DIR_RETRY_LIMIT);
     }
@@ -634,6 +639,10 @@ impl TestRunTrackedDirs {
 
     pub(crate) fn take_dirty_probe_dirs(&mut self) -> Vec<PathBuf> {
         self.dirty_probe_dirs.drain().collect()
+    }
+
+    pub(crate) fn take_registered_dirty_run_dirs(&mut self) -> Vec<PathBuf> {
+        self.registered_dirty_run_dirs.drain().collect()
     }
 
     pub(crate) fn next_idle_probe_batch(
@@ -1358,6 +1367,7 @@ impl AppState {
             unknown_probe_entries,
             mut inconclusive_retries,
             dirty_probe_dirs,
+            registered_dirty_run_dirs,
             session_workdirs,
             last_full_dir_scan,
             last_compacted_audit,
@@ -1392,7 +1402,7 @@ impl AppState {
                 std::mem::take(&mut inner.test_runs.tracked_dirs.inconclusive_admission_retries);
             // Seed bounded retry tracking once on the initial boot scan for any
             // registrations restored from persistence; steady-state ticks stay
-            // event-driven via `note_registered_review_dir` with zero lock-held
+            // event-driven via `note_registered_run_dir` with zero lock-held
             // iteration over retained registrations.
             if !inner.test_runs.scanned_once && !inner.test_run_registrations.is_empty() {
                 #[cfg(test)]
@@ -1416,6 +1426,10 @@ impl AppState {
                 }
             }
             let dirty_probe_dirs = inner.test_runs.tracked_dirs.take_dirty_probe_dirs();
+            let registered_dirty_run_dirs = inner
+                .test_runs
+                .tracked_dirs
+                .take_registered_dirty_run_dirs();
             let mut hot_session_cache =
                 std::mem::take(&mut inner.test_runs.hot_session_workdirs_cache);
             hot_session_cache.refresh_if_needed(&inner, wall_clock());
@@ -1436,6 +1450,7 @@ impl AppState {
                 unknown_probe_entries,
                 inconclusive_retries,
                 dirty_probe_dirs,
+                registered_dirty_run_dirs,
                 session_workdirs,
                 last_full_dir_scan,
                 last_compacted_audit,
@@ -1474,7 +1489,6 @@ impl AppState {
             }
         };
         let mut dirty_pending_run_dirs = Vec::<PathBuf>::new();
-        let mut dirty_reconcile_review_dirs = HashSet::<PathBuf>::new();
         // Always compute the hot review-dir set (even on forced scans) so
         // `TestRunTrackedDirs::hot_dirs` preserves active/recent/session
         // worktrees immediately after forced/initial scans as well.
@@ -1508,6 +1522,14 @@ impl AppState {
                     hot.insert(parent.to_path_buf());
                 }
             }
+            for run_dir in &registered_dirty_run_dirs {
+                // Evict only the newly registered run path from its parent's
+                // cached listing so a repaired previously-listed run (e.g.
+                // formerly `Unsupported`) is emitted as a membership delta on
+                // the next parent enumeration without bypassing `read_dir` or
+                // re-probing unchanged siblings.
+                TestRunDirCache::evict_cached_run_entry_in(&mut dir_cache.review_dirs, run_dir);
+            }
             for dir in &dirty_probe_dirs {
                 if dir.file_name().is_some_and(test_run_has_dir_prefix) {
                     dirty_pending_run_dirs.push(dir.clone());
@@ -1519,7 +1541,6 @@ impl AppState {
                         hot.insert(parent.to_path_buf());
                     }
                 } else {
-                    dirty_reconcile_review_dirs.insert(dir.clone());
                     dir_cache.mark_review_dir_unsettled(dir);
                     if let Some(cached) = dir_cache.review_dirs.get_mut(dir) {
                         cached.compacted_only_at_gen = None;
@@ -1667,7 +1688,7 @@ impl AppState {
             && incremental.projects_key == projects;
         let mut scan_delta_changed = !incremental_mode;
 
-        let mut reconcile_review_dirs = dirty_reconcile_review_dirs;
+        let mut reconcile_review_dirs = HashSet::<PathBuf>::new();
         let mut pending_promoted = HashSet::<PathBuf>::new();
         let mut recoverable_unknown_remove = Vec::<PathBuf>::new();
         let mut prior_scanned_by_dir = HashMap::<PathBuf, TestRunScanned>::new();
@@ -1741,7 +1762,8 @@ impl AppState {
         let mut pending_tracked_updates = BTreeMap::<PathBuf, Option<std::time::SystemTime>>::new();
         let mut recoverable_unknown_add = Vec::<(PathBuf, Option<std::time::SystemTime>)>::new();
         let mut audited_compacted_ids = HashSet::new();
-        let mut changed_review_dir_keys = HashSet::new();
+        let mut changed_run_dir_keys = HashSet::new();
+        let mut removed_review_dir_keys = HashSet::new();
         let mut compacted_unavailable_updates = HashMap::<String, bool>::new();
         let mut compacted_conflict_updates = HashMap::<String, bool>::new();
         let mut compacted_conflict_candidates = Vec::<(
@@ -1887,9 +1909,13 @@ impl AppState {
             active_review_dirs.extend(dir_scan.active_review_dirs.iter().cloned());
             visited_review_dirs_all.extend(dir_scan.visited_review_dirs.iter().cloned());
             failed_review_dirs_all.extend(dir_scan.failed_review_dirs.iter().cloned());
-            for changed_dir in &dir_scan.changed_review_dirs {
-                changed_review_dir_keys
-                    .insert(test_run_path_key(&test_run_display_path(changed_dir)));
+            for changed_run_dir in &dir_scan.changed_run_dirs {
+                changed_run_dir_keys
+                    .insert(test_run_path_key(&test_run_display_path(changed_run_dir)));
+            }
+            for removed_dir in &dir_scan.removed_review_dirs {
+                removed_review_dir_keys
+                    .insert(test_run_path_key(&test_run_display_path(removed_dir)));
             }
 
             let mut promoted_to_evaluate = Vec::<PathBuf>::new();
@@ -2125,6 +2151,10 @@ impl AppState {
                             TestRunDirAdmission::Rejected => {
                                 inconclusive_retries.remove(run_dir);
                                 recoverable_unknown_remove.push(run_dir.clone());
+                                TestRunDirCache::evict_cached_run_entry_in(
+                                    &mut dir_cache.review_dirs,
+                                    run_dir,
+                                );
                                 incremental.remove_unsupported_dir(run_dir);
                                 let (winner_changed, promoted) = incremental.remove_dir(run_dir);
                                 previous.remove(run_dir);
@@ -2280,11 +2310,8 @@ impl AppState {
                             }
                         }
                     }
-                    let in_changed_dir = compacted
-                        .parent_dir_key
-                        .as_ref()
-                        .is_some_and(|parent| changed_review_dir_keys.contains(parent));
-                    if !forced_full_scan && !in_changed_dir {
+                    let in_changed_run = changed_run_dir_keys.contains(&run_dir_key);
+                    if !forced_full_scan && !in_changed_run {
                         continue;
                     }
                     audited_compacted_ids.insert(compacted.run_id.clone());
@@ -2332,13 +2359,9 @@ impl AppState {
                 if let Some(parent) = run_dir.parent() {
                     non_compacted_parent_dirs.insert(parent.to_path_buf());
                 }
-                let parent_changed = run_dir
-                    .parent()
-                    .is_some_and(|parent| dir_scan.changed_review_dirs.contains(parent));
                 let in_revalidation_batch = revalidation_batch.contains(&run_dir);
                 let promoted_for_revalidation = promoted_dirs.contains(&run_dir);
                 let fast_terminal_reuse = dir_scan.active_partial_scan
-                    && !parent_changed
                     && !in_revalidation_batch
                     && !promoted_for_revalidation
                     && earlier
@@ -2361,6 +2384,10 @@ impl AppState {
                             TestRunDirAdmission::Rejected => {
                                 inconclusive_retries.remove(&run_dir);
                                 recoverable_unknown_remove.push(run_dir.clone());
+                                TestRunDirCache::evict_cached_run_entry_in(
+                                    &mut dir_cache.review_dirs,
+                                    &run_dir,
+                                );
                                 if in_revalidation_batch
                                     || promoted_for_revalidation
                                     || incremental.unsupported_dirs.contains_key(&run_dir)
@@ -2560,7 +2587,13 @@ impl AppState {
                                 {
                                     // A vanished run directory discovered under an
                                     // unchanged parent mtime invalidates its parent's
-                                    // settled listing so the next scan prunes it.
+                                    // settled listing and evicts only that child entry
+                                    // so reappearance is rediscovered without re-probing
+                                    // unchanged siblings.
+                                    TestRunDirCache::evict_cached_run_entry_in(
+                                        &mut dir_cache.review_dirs,
+                                        &run_dir,
+                                    );
                                     if let Some(parent) = run_dir.parent() {
                                         TestRunDirCache::mark_review_dir_unsettled_in(
                                             &mut dir_cache.review_dirs,
@@ -2811,17 +2844,22 @@ impl AppState {
         }
         // Audit compacted runs:
         // - Forced/direct/initial scans audit all installed compacted runs immediately.
-        // - Steady-state ticks audit (a) compacted runs whose parent `review-runs`
-        //   directory changed via the O(1) `by_parent` index, plus (b) at most
-        //   `TEST_RUN_COMPACTED_AUDIT_BATCH` (64) runs round-robin when the 60s
-        //   periodic audit is due.
+        // - Steady-state ticks audit (a) compacted runs whose own directory was
+        //   added/removed or whose parent `review-runs` directory disappeared,
+        //   plus (b) at most `TEST_RUN_COMPACTED_AUDIT_BATCH` (64) runs
+        //   round-robin when the 60s periodic audit is due.
         let mut compacted_audit_keys = Vec::<String>::new();
         if forced_full_scan {
             compacted_audit_keys.extend(compacted_cache.audit_order.iter().cloned());
         } else {
-            for parent_key in &changed_review_dir_keys {
+            for parent_key in &removed_review_dir_keys {
                 if let Some(children) = compacted_cache.by_parent.get(parent_key) {
                     compacted_audit_keys.extend(children.iter().cloned());
+                }
+            }
+            for run_key in &changed_run_dir_keys {
+                if compacted_cache.targets.contains_key(run_key) {
+                    compacted_audit_keys.push(run_key.clone());
                 }
             }
             if audit_compacted_due {

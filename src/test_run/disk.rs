@@ -333,6 +333,20 @@ impl TestRunDirCache {
         }
     }
 
+    /// Evicts a single rejected or vanished run directory from its parent's
+    /// cached listing so that if the path reappears before the next parent
+    /// enumeration it is reported as newly added without re-probing siblings.
+    pub(crate) fn evict_cached_run_entry_in(
+        review_dirs: &mut HashMap<PathBuf, TestRunCachedDirEntries>,
+        run_dir: &FsPath,
+    ) {
+        if let Some(parent) = run_dir.parent()
+            && let Some(cached) = review_dirs.get_mut(parent)
+        {
+            cached.entries.retain(|entry| entry.as_path() != run_dir);
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn mark_review_dir_settled_for_test(&mut self, review_dir: &FsPath) {
         if let Some(cached) = self.review_dirs.get_mut(review_dir) {
@@ -543,7 +557,11 @@ pub(crate) struct TestRunDirectoryScan {
     /// (verified via `DirEntry::file_type().is_dir()` on this tick); cached
     /// listing paths are excluded so callers still verify symlink admission.
     pub(crate) freshly_enumerated_runs: HashSet<PathBuf>,
-    pub(crate) changed_review_dirs: HashSet<PathBuf>,
+    /// Exact run directories added or removed relative to the previously cached
+    /// listing of a re-enumerated `review-runs` directory (or all entries on
+    /// first enumeration). Unchanged siblings remain governed by the rotating
+    /// revalidation/audit budgets instead of being re-probed en masse.
+    pub(crate) changed_run_dirs: HashSet<PathBuf>,
     pub(crate) re_enumerated_review_dirs: HashMap<PathBuf, Vec<PathBuf>>,
     pub(crate) visited_review_dirs: HashSet<PathBuf>,
     pub(crate) failed_review_dirs: HashSet<PathBuf>,
@@ -560,6 +578,30 @@ pub(crate) struct TestRunDirectoryScan {
     /// Subset of `tracked` that should always be probed in `test_run_tracked_dirs_changed`
     /// (the `.git/worktrees` dir, main `review-runs`, and hot worktree `review-runs`).
     pub(crate) hot_tracked: Vec<(PathBuf, Option<std::time::SystemTime>)>,
+}
+
+fn test_run_diff_dir_entries(
+    prev_entries: Option<&[PathBuf]>,
+    dir_runs: &[PathBuf],
+) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    match prev_entries {
+        None => (dir_runs.to_vec(), Vec::new()),
+        Some(old) => {
+            let old_set: HashSet<&PathBuf> = old.iter().collect();
+            let new_set: HashSet<&PathBuf> = dir_runs.iter().collect();
+            let added = dir_runs
+                .iter()
+                .filter(|run_dir| !old_set.contains(run_dir))
+                .cloned()
+                .collect();
+            let removed = old
+                .iter()
+                .filter(|run_dir| !new_set.contains(run_dir))
+                .cloned()
+                .collect();
+            (added, removed)
+        }
+    }
 }
 
 fn test_run_dir_stamp_settled(
@@ -732,7 +774,7 @@ pub(crate) fn test_runs_directories_cached_incremental(
     let mut tracked = vec![(worktrees.clone(), worktrees_stamp)];
     let mut hot_tracked = vec![(worktrees.clone(), worktrees_stamp)];
 
-    let mut changed_review_dirs = HashSet::new();
+    let mut changed_run_dirs = HashSet::new();
     let mut re_enumerated_review_dirs = HashMap::new();
     let (worktrees_stamp_matches, worktrees_settled) = match cache.worktrees.get(&worktrees) {
         Some(cached) => (
@@ -851,9 +893,7 @@ pub(crate) fn test_runs_directories_cached_incremental(
                 for old_dir in &previous.entries {
                     removed_review_dirs.push(old_dir.clone());
                     cache.recent_review_dirs.remove(old_dir);
-                    if cache.review_dirs.remove(old_dir).is_some() {
-                        changed_review_dirs.insert(old_dir.clone());
-                    }
+                    cache.review_dirs.remove(old_dir);
                 }
             }
             cache
@@ -889,9 +929,7 @@ pub(crate) fn test_runs_directories_cached_incremental(
                                 removed_review_dirs.push(old_dir.clone());
                                 removed_for_index.push(old_dir.clone());
                                 cache.recent_review_dirs.remove(old_dir);
-                                if cache.review_dirs.remove(old_dir).is_some() {
-                                    changed_review_dirs.insert(old_dir.clone());
-                                }
+                                cache.review_dirs.remove(old_dir);
                             }
                         }
                         if let Some(settled_cold) = settled_cold {
@@ -1130,7 +1168,6 @@ pub(crate) fn test_runs_directories_cached_incremental(
                 settled_cold.remove(review_dir);
             }
             if cache.review_dirs.remove(review_dir).is_some() {
-                changed_review_dirs.insert(review_dir.clone());
                 removed_review_dirs.push(review_dir.clone());
             }
             continue;
@@ -1176,20 +1213,31 @@ pub(crate) fn test_runs_directories_cached_incremental(
         let settled_now = test_run_dir_stamp_settled(stamp, now);
         match test_run_read_dir_complete(review_dir, true) {
             Some(dir_runs) => {
-                let entries_changed = cache
-                    .review_dirs
-                    .get(review_dir)
-                    .is_none_or(|old| old.entries != dir_runs);
+                let prev_entries = cache.review_dirs.get(review_dir).map(|old| &old.entries);
+                let entries_changed = prev_entries.is_none_or(|old| *old != dir_runs);
                 let dir_changed = !stamp_matches || entries_changed;
-                if dir_changed {
-                    changed_review_dirs.insert(review_dir.clone());
-                }
-                if !skip_unchanged_dirs || dir_changed || is_reconcile {
+                if !skip_unchanged_dirs || is_reconcile {
                     runs.extend(dir_runs.iter().cloned());
                     freshly_enumerated_runs.extend(dir_runs.iter().cloned());
                     if skip_unchanged_dirs {
                         re_enumerated_review_dirs.insert(review_dir.clone(), dir_runs.clone());
                     }
+                    if dir_changed {
+                        let (added, removed) =
+                            test_run_diff_dir_entries(prev_entries.map(Vec::as_slice), &dir_runs);
+                        changed_run_dirs.extend(added);
+                        changed_run_dirs.extend(removed);
+                    }
+                } else if dir_changed {
+                    re_enumerated_review_dirs.insert(review_dir.clone(), dir_runs.clone());
+                    let (added, removed) =
+                        test_run_diff_dir_entries(prev_entries.map(Vec::as_slice), &dir_runs);
+                    for run_dir in added {
+                        runs.push(run_dir.clone());
+                        freshly_enumerated_runs.insert(run_dir.clone());
+                        changed_run_dirs.insert(run_dir);
+                    }
+                    changed_run_dirs.extend(removed);
                 }
                 cache.review_dirs.insert(
                     review_dir.clone(),
@@ -1240,7 +1288,7 @@ pub(crate) fn test_runs_directories_cached_incremental(
     TestRunDirectoryScan {
         runs,
         freshly_enumerated_runs,
-        changed_review_dirs,
+        changed_run_dirs,
         re_enumerated_review_dirs,
         visited_review_dirs,
         failed_review_dirs,
