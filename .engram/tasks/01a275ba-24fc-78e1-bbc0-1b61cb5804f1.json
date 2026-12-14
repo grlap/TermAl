@@ -1,0 +1,28 @@
+{
+  "id": "01a275ba-24fc-78e1-bbc0-1b61cb5804f1",
+  "external_ref": null,
+  "title": "Retry ErrorKind::Interrupted within shared deadlock guard in federation_runtime host_ended_the_connection test helper",
+  "outcome": "Restore ErrorKind::Interrupted retry handling inside host_ended_the_connection's shared-guard absolute-deadline loop in src/tests/federation_runtime.rs.",
+  "acceptance": [
+    "In src/tests/federation_runtime.rs host_ended_the_connection, ErrorKind::Interrupted retries within the existing shared TEST_PHASE_DEADLOCK_GUARD absolute deadline rather than returning false immediately.",
+    "federation_shutdown_closes_an_authenticated_incomplete_body and the ordinary landing gate pass without introducing any shorter per-test timeout or sleep."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "federation",
+    "tests"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,27 @@
+{
+  "id": "01a275dc-82f0-7a82-aee6-f5f2892b941e",
+  "external_ref": null,
+  "title": "Update docs/features/test-runs.md Noticing runs quickly to match bounded rotating discovery/audit guarantees",
+  "outcome": "docs/features/test-runs.md accurately describes the bounded rotating discovery and audit guarantees instead of the older 10 s full-history rescan prose",
+  "acceptance": [
+    "docs/features/test-runs.md (including \"Noticing runs quickly\") accurately documents the actual bounded rotating discovery, same-stamp audit, and terminal revalidation guarantees introduced by bounded steady-state scanning, without claiming a periodic 10 s full-history rescan or constant detection delay across arbitrary history sizes.",
+    "docs/features/test-runs.md preserves the distinction between immediate/2 s targeted discovery for active, registered, and changed-mtime directories versus fixed-budget rotating discovery/revalidation for cold worktrees, standalone runs, and unchanged-mtime terminal runs."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "docs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

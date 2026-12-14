@@ -5,7 +5,7 @@
   "outcome": "Bound the cost of settled unadmitted-report history in long-lived sessions while preserving pending immutable requests, idempotent accounting and useful settled diagnostics.",
   "acceptance": [
     "Only settled report/job data is compacted under a documented retention policy; pending or uncertain immutable requests and keys remain replayable, and tests cover both.",
-    "Durability readback avoids repeated parsing/scanning of unrelated session history or has a measured bounded cost; the exact-row-before-send guarantee remains intact.",
+    "Durability readback fetches the session by its primary key and transfers only the requested observation field into Rust. Unrelated session history adds no Rust decoding work, proven with deterministic byte or operation counts. Dispatch still requires proof that the exact expected observation is in the committed session data.",
     "The maintained full gate passes on the exact input."
   ],
   "acceptance_bindings": [
