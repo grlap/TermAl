@@ -1,0 +1,30 @@
+{
+  "id": "01a2739d-53ff-7831-948e-e89851459017",
+  "external_ref": null,
+  "title": "Use a scripted durability clock in the controlled federation onboarding writer fixture",
+  "outcome": "Remove the wall-clock deadline race from controlled federation onboarding commit-cut tests with the existing scripted durability clock. Keep the real persistence/readback and first-commit coherence assertion, and leave production deadlines and launcher TEMP behavior unchanged.",
+  "acceptance": [
+    "Controlled onboarding commit-cut tests receive and acknowledge their fences using the existing scripted test clock unless the caller has already supplied a scripted clock. No real-time sleeps, new timing assertions, deadline inflation, or production behavior changes.",
+    "The existing focused onboarding commit-cut cases and unchanged persistence readback assertions pass using the real SQLite commit. Keep the original failed FULL as evidence and verify the corrected package through the ordinary exact FULL process."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "federation",
+    "full-gate",
+    "persist",
+    "test-fixture"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

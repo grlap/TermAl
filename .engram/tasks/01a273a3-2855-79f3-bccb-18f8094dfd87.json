@@ -1,0 +1,25 @@
+{
+  "id": "01a273a3-2855-79f3-bccb-18f8094dfd87",
+  "external_ref": null,
+  "title": "Add coverage for warm-cache deferred-index unchanged-ledger write-cut fallback",
+  "outcome": "Add a deterministic operation-count test covering the warm-cache, deferred-index, unchanged-ledger fallback arm in `validate_sqlite_checkpoint_write_cut_with_writes`.",
+  "acceptance": [
+    "After a clean cold+warm delta write that leaves cached checkpoint_index deferred (None) with a retained ledger operation, writing a visible-mirror session row with an unchanged ledger passes with ledger_parses == 1, index_builds == 1, row_probes == 0, and cached checkpoint_index.is_some().",
+    "Focused checkpoint::review tests and ordinary landing gate pass without weakening existing deferred-retirement assertions."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

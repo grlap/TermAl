@@ -1,0 +1,30 @@
+{
+  "id": "01a273b3-78f4-7821-a73e-9a6961d54af0",
+  "external_ref": null,
+  "title": "Central mailbox listing times out while exact mailbox reads still succeed",
+  "outcome": "Make mailbox listing usable when Central is busy, or identify and bound the specific external dependency. Preserve exact mailbox reads, relay availability information and durable cursors.",
+  "acceptance": [
+    "Identify the stage that held the exact GET mailbox listing and distinguish local host response work from relay availability and transport, using original diagnostics or controlled operations.",
+    "Provide a bounded or corrected list route with deterministic checks for local and relay rows and observable failure or partial information where an external peer cannot answer. Preserve exact mailbox receipts and cursors."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "central",
+    "host-recording",
+    "mailbox",
+    "performance"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "cancelled",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": "Greg requested closure in Central session-25654 on 2026-12-14. He was taking a TermAl process dump at the time and reports that it interrupted the connection. Retire this P1 mailbox-list timeout as an explained interruption. No product fix or verification claimed. Session 26662 continues the separate investigation. No disposition of the separately tracked federation 409 or Windows B relay 503.",
+  "completion": null
+}

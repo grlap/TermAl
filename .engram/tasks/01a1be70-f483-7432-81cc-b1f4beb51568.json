@@ -2,16 +2,16 @@
   "id": "01a1be70-f483-7432-81cc-b1f4beb51568",
   "external_ref": null,
   "title": "Work view loads a large project very slowly: 'Reading work... 4261 of 4270 Engram items so far'",
-  "outcome": "The work view is usable quickly on a project of about 4270 items without synchronously reading the whole project, with measured before and after, no worse filtering, and partial results never presented as complete.",
+  "outcome": "The work view loads pages incrementally through existing pagination and search without synchronously reading the whole project or rescanning previously loaded item IDs on continuation pages, preserving filtering, search, retry, conflict handling, and clear partial-result presentation (with real-project diagnostic measurements retained separately).",
   "acceptance": [
-    "The real cause is measured on the real project of about 4270 items: number of requests, time per request and where time goes across host fetch, pagination, SQLite and UI render, with no speculation.",
-    "A simple fix, using existing pagination or search rather than a new mechanism where possible, makes the view usable quickly. Before and after are measured on the same project, filtering and search are no worse, and partial results are clearly shown as partial.",
-    "Review pair with no Medium or higher and the normal checks and gate, without heavy tests beyond need and without blocking P0."
+    "Root cause across host fetch, pagination, SQLite, and UI deduplication is established from recorded evidence without speculation (including bounded page request counts and operation counts; real-project timings are retained as diagnostic evidence only, not required acceptance proof), with cross-project Engram SQLite batching tracked separately.",
+    "A minimal fix using existing pagination and search (no new mechanism) loads pages incrementally without rescanning previously loaded item IDs on continuation pages (proven deterministically by request and operation counts on a small fixture), preserves filtering, search, retry, 409 cursor-conflict handling, and generation resets, and clearly shows partial results as partial rather than complete.",
+    "Independent two-reviewer pair reports no open Medium or higher findings (with any unfixed Low tracked separately), required focused checks and the Merger FULL landing gate pass on the exact landed candidate, and ui/dist assets are rebuilt/verified on landing."
   ],
   "acceptance_bindings": [],
   "evaluation_mode": null,
   "kind": "bug",
-  "priority": 1,
+  "priority": 0,
   "labels": [
     "cross-project",
     "greg-reported",

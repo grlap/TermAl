@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Published and installed the TermAl dev/test profile at 5367e118 after exact ordinary FULL PASS (six stages including Vitest). The exact landed owner focused check passed 7/7 and settled. Independent acceptance passed all three criteria. Bundled SQLite mapped to MSVC -O2 with 19 unchanged definitions; dev/test debug info is off; TermAl uses 1024 codegen units at opt-level 0. The initial cleanup-related FULL failure remains recorded separately.",
+    "completed_at": "2026-12-14T07:55:37.762395Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }
