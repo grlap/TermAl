@@ -1,0 +1,28 @@
+{
+  "id": "01a27230-73a4-7731-9476-63b6be2bca0c",
+  "external_ref": null,
+  "title": "Gate Windows-only test helper run_terminal_shell_command_with_timeout to avoid Unix dead_code warning",
+  "outcome": "Gate run_terminal_shell_command_with_timeout in src/terminal/mod.rs so non-Windows test builds emit no dead_code warning, and align the Windows clean-exit test comment in src/tests/terminal.rs.",
+  "acceptance": [
+    "run_terminal_shell_command_with_timeout compiles with zero dead_code warning on non-Windows test targets (e.g., #[cfg(all(test, windows))] or #[cfg_attr(not(windows), allow(dead_code))])",
+    "Comment above run_terminal_shell_command_cleans_up_background_children_after_shell_exit matches the helper it calls"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "review-follow-up",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

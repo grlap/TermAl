@@ -1,0 +1,29 @@
+{
+  "id": "01a27246-6b08-7973-b744-02ed3e0c427b",
+  "external_ref": null,
+  "title": "Use Workflow and Workflows for the existing Orchestrator in the TermAl interface",
+  "outcome": "Make reusable agent flows easy to recognise as Workflow, with Workflows for the collection. Keep the future Coordination view of release status distinct. Limit this change to display language, accessible names, examples and user-facing documentation.",
+  "acceptance": [
+    "The control panel, pane tabs, settings, library, editor, user-facing messages and accessible names consistently use Workflow for a single process and Workflows for the collection. Documentation explains how existing users find the same feature.",
+    "A saved template and an existing instance still open with their original identities. Existing workspace layouts, remote access, pause, resume, stop and pending transitions retain their behavior. No new API paths, backing files, schema migration or identifier rewrites are required.",
+    "Review the changed labels in context and exercise the existing template and instance behavior. Keep email actions, new audit storage, coordination dispatch and changes to execution semantics out of this patch."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 2,
+  "labels": [
+    "terminology",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

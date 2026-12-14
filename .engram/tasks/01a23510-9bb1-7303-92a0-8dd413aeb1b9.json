@@ -22,12 +22,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Bounded termal-test-runs steady-state 2 s directory enumeration, file-stat work, and StateInner lock work across historical worktrees and compacted runs, closed the Criterion 2 cold-worktree registration discovery gap with bounded retries and parent backoff (efc307aa832f5d8b33cb55f816ce840f129ae9f6), and added deterministic regression coverage for passive cold-worktree artifact-directory deletions and compacted-artifact audit batch advancement/wrap-around (landed on origin/master at 426cc222f89b95f2d49a2e6db86e4a81bd241585, tree 73317462862cf695608f32e36d8c4cf1638cc24c; exact FULL test-138bd144-123c-4ccf-9f47-c2787b49df7d PASS at ba905716bc7b4d99861526b73312d6bb; target/release/termal.exe installed 64,068,608 B per d32aa4142e16423b8d9de59cb80db22a; independent 3/3 acceptance PASS 08a369fbc5aa49c4b381b48a0cc75ab3).",
+    "completed_at": "2026-12-14T01:31:58.961848200Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

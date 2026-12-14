@@ -1,0 +1,28 @@
+{
+  "id": "01a27230-7320-7a71-ad6a-1d46213146ab",
+  "external_ref": null,
+  "title": "Preserve native Unix executable path bytes in terminal timeout test fixture",
+  "outcome": "Preserve native OS path bytes when passing the test executable to the Unix shell in terminal_timeout_process_tree_command (src/tests/terminal.rs) instead of using to_string_lossy().",
+  "acceptance": [
+    "Unix terminal_timeout_process_tree_command passes the test executable path as native OS bytes without to_string_lossy conversion",
+    "Focused Unix terminal process-tree timeout test passes on the exact candidate"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "review-follow-up",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

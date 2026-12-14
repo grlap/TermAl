@@ -1,0 +1,24 @@
+{
+  "id": "01a2722b-8d14-7983-9378-20d346eac50c",
+  "external_ref": null,
+  "title": "Keep a served Response Board source from replaying when splitting a single-tab pane",
+  "outcome": "Splitting a pane can recreate its session view and redo a completed board jump. Preserve the newer reading position in the surviving pane while still delivering new requests and supporting separate panes.",
+  "acceptance": [
+    "With a delivered board source and subsequent manual navigation, splitting a single-tab pane before the pending request expires causes no duplicate around request or recenter in the surviving pane. A fresh request still works, and separate panes can each receive it once. Exercise the workspace remount with controlled delivery."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
