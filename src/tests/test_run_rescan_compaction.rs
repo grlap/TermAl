@@ -3019,3 +3019,439 @@ fn registered_run_in_cold_linked_worktree_is_indexed_immediately_on_active_and_i
         "restored persisted registration must be indexed on the next ordinary idle tick after transient fault clears"
     );
 }
+
+#[test]
+fn passive_cold_worktree_deletion_and_compacted_audit_advance_in_bounded_batches() {
+    struct ResetOverrides;
+    impl Drop for ResetOverrides {
+        fn drop(&mut self) {
+            TEST_RUN_DIR_SETTLE_WINDOW_OVERRIDE.with(|slot| slot.set(None));
+            TEST_RUN_HOT_REVIEW_DIR_WINDOW_OVERRIDE.with(|slot| slot.set(None));
+        }
+    }
+    let _reset = ResetOverrides;
+    TEST_RUN_DIR_SETTLE_WINDOW_OVERRIDE.with(|slot| slot.set(Some(Duration::ZERO)));
+    TEST_RUN_HOT_REVIEW_DIR_WINDOW_OVERRIDE.with(|slot| slot.set(Some(Duration::ZERO)));
+
+    let insert_compacted_run = |fixture: &RunFixture, review_dir: &FsPath, run_id: &str| {
+        let mut results = passed_results();
+        results["runId"] = json!(run_id);
+        let run_dir = write_run(
+            review_dir,
+            run_id,
+            full_request(&fixture.root, "2026-10-25T00:00:00Z"),
+            Some(results),
+        );
+        let disk = TestRunDisk::read(&run_dir, None).expect("compacted fixture run");
+        let mut inner = fixture.state.inner.lock().unwrap();
+        let scanned = TestRunScanned {
+            disk: Arc::new(disk),
+            state: TestRunState::Passed,
+            unknown_reason: None,
+            project_id: Some(fixture.project_id.clone()),
+        };
+        let summary = test_run_minimal_summary(test_run_summary(&inner, &scanned));
+        inner.test_run_compacted.insert(
+            run_id.to_owned(),
+            TestRunCompacted {
+                compacted: true,
+                request_identity: scanned.disk.request_identity.clone(),
+                summary,
+                registration: None,
+                observations: Vec::new(),
+                request_stamp: scanned.disk.request_stamp,
+                results_stamp: scanned.disk.results_stamp,
+                reason: "Compacted batch test fixture.".to_owned(),
+                artifact_conflict: false,
+                artifact_unavailable: false,
+            },
+        );
+        inner
+            .test_runs
+            .compactions_durable
+            .insert(run_id.to_owned());
+        run_dir
+    };
+
+    // Part A: Passive background sweep of cold linked worktrees detects
+    // artifact-directory deletions (both whole `review-runs` removal and
+    // individual compacted + indexed run directory removal) in bounded
+    // round-robin batches while another run stays active — without any
+    // `directory-change` / `wait-forced` full scan and with the 60 s compacted
+    // audit not due.
+    let del_fixture = RunFixture::new("passive-cold-deletion-batches");
+    let git_worktrees = del_fixture.root.join(".git").join("worktrees");
+    fs::create_dir_all(&git_worktrees).unwrap();
+    let cold_count = TEST_RUN_COLD_DIR_SWEEP_BATCH + 2;
+    for idx in 0..cold_count {
+        fs::create_dir_all(
+            git_worktrees
+                .join(format!("wt-{idx:02}"))
+                .join("review-runs"),
+        )
+        .unwrap();
+    }
+    let wt32_review_dir = git_worktrees
+        .join(format!("wt-{:02}", TEST_RUN_COLD_DIR_SWEEP_BATCH))
+        .join("review-runs");
+    let wt33_review_dir = git_worktrees
+        .join(format!("wt-{:02}", TEST_RUN_COLD_DIR_SWEEP_BATCH + 1))
+        .join("review-runs");
+    let wt32_compacted_id = "test-cold-del-wt32-compacted";
+    let wt33_compacted_id = "test-cold-del-wt33-compacted";
+    let wt33_terminal_id = "test-cold-del-wt33-terminal";
+    let _wt32_compacted_dir =
+        insert_compacted_run(&del_fixture, &wt32_review_dir, wt32_compacted_id);
+    let wt33_compacted_dir =
+        insert_compacted_run(&del_fixture, &wt33_review_dir, wt33_compacted_id);
+    let mut wt33_term_results = passed_results();
+    wt33_term_results["runId"] = json!(wt33_terminal_id);
+    let wt33_terminal_dir = write_run(
+        &wt33_review_dir,
+        wt33_terminal_id,
+        full_request(&del_fixture.root, &test_run_timestamp()),
+        Some(wt33_term_results),
+    );
+    // Keep one live running test in a separate active worktree so subsequent
+    // background ticks run on the passive `"active"` path.
+    let active_review_dir = git_worktrees.join("wt-active").join("review-runs");
+    fs::create_dir_all(&active_review_dir).unwrap();
+    let live_run_id = "test-cold-del-live-active";
+    let mut live_results = json!({
+        "runId": live_run_id,
+        "status": "running",
+        "currentStage": "tests",
+        "pid": std::process::id(),
+        "stages": []
+    });
+    live_results["updatedAt"] = json!(test_run_timestamp());
+    let _live_dir = write_run(
+        &active_review_dir,
+        live_run_id,
+        full_request(&del_fixture.root, &test_run_timestamp()),
+        Some(live_results),
+    );
+
+    let t0 = std::time::Instant::now();
+    assert!(
+        del_fixture
+            .state
+            .refresh_test_runs_from_with_clock("initial", &|| t0),
+        "live active run must keep scanner active"
+    );
+    assert_eq!(
+        del_fixture.summary(wt33_terminal_id).state,
+        TestRunState::Passed
+    );
+    assert!(
+        !del_fixture.state.inner.lock().unwrap().test_run_compacted[wt32_compacted_id]
+            .artifact_unavailable
+    );
+    assert!(
+        !del_fixture.state.inner.lock().unwrap().test_run_compacted[wt33_compacted_id]
+            .artifact_unavailable
+    );
+
+    // Delete the entire `review-runs` directory in cold worktree #32 and both
+    // run directories inside cold worktree #33 (both in cold batch 2).
+    let canonical_wt33_review_dir =
+        normalize_user_facing_path(&fs::canonicalize(&wt33_review_dir).unwrap());
+    fs::remove_dir_all(&wt32_review_dir).unwrap();
+    fs::remove_dir_all(&wt33_compacted_dir).unwrap();
+    fs::remove_dir_all(&wt33_terminal_dir).unwrap();
+    // Avoid coarse filesystem timestamp aliasing on wt-33/review-runs without
+    // sleeping: if disk mtime matches the cached stamp from initial setup,
+    // backdate the cached stamp to model a normal directory mutation.
+    {
+        let disk_stamp = test_run_dir_stamp(&canonical_wt33_review_dir);
+        let mut inner = del_fixture.state.inner.lock().unwrap();
+        if let Some(cached) = inner
+            .test_runs
+            .dir_cache
+            .review_dirs
+            .get_mut(&canonical_wt33_review_dir)
+        {
+            if cached.stamp == disk_stamp {
+                cached.stamp =
+                    disk_stamp.and_then(|stamp| stamp.checked_sub(Duration::from_secs(2)));
+            }
+        }
+    }
+
+    // Ordinary active tick (t0 + 2 s): no periodic sweep due, 0 dir reads.
+    TEST_RUN_DIR_ENUMERATIONS.with(|c| c.set(0));
+    TEST_RUN_DIR_STATS.with(|c| c.set(0));
+    let t_active = t0 + Duration::from_secs(2);
+    assert!(
+        del_fixture
+            .state
+            .refresh_test_runs_from_with_clock("active", &|| t_active)
+    );
+    assert_eq!(TEST_RUN_DIR_ENUMERATIONS.with(|c| c.get()), 0);
+    assert!(TEST_RUN_DIR_STATS.with(|c| c.get()) <= 6);
+    assert!(
+        !del_fixture.state.inner.lock().unwrap().test_run_compacted[wt32_compacted_id]
+            .artifact_unavailable
+    );
+    assert!(
+        !del_fixture.state.inner.lock().unwrap().test_run_compacted[wt33_compacted_id]
+            .artifact_unavailable
+    );
+    assert_eq!(
+        del_fixture.summary(wt33_terminal_id).state,
+        TestRunState::Passed
+    );
+
+    // Passive periodic sweep #1 (t0 + 10 s, audit_compacted_due == false):
+    // sweeps only cold batch 1 (`wt-00`..`wt-31`), leaving batch 2 untouched.
+    TEST_RUN_DIR_STATS.with(|c| c.set(0));
+    let t_sweep_1 = t0 + TEST_RUN_IDLE_RESCAN_INTERVAL;
+    assert!(
+        del_fixture
+            .state
+            .refresh_test_runs_from_with_clock("active", &|| t_sweep_1)
+    );
+    let sweep_1_dir_stats = TEST_RUN_DIR_STATS.with(|c| c.get());
+    assert!(
+        (TEST_RUN_COLD_DIR_SWEEP_BATCH..=TEST_RUN_COLD_DIR_SWEEP_BATCH + 6)
+            .contains(&sweep_1_dir_stats),
+        "passive sweep #1 must probe one bounded cold batch, got {sweep_1_dir_stats}"
+    );
+    assert!(
+        !del_fixture.state.inner.lock().unwrap().test_run_compacted[wt32_compacted_id]
+            .artifact_unavailable,
+        "wt-32 is in batch 2 and must not be scanned during batch 1"
+    );
+    assert!(
+        !del_fixture.state.inner.lock().unwrap().test_run_compacted[wt33_compacted_id]
+            .artifact_unavailable,
+        "wt-33 is in batch 2 and must not be scanned during batch 1"
+    );
+    assert_eq!(
+        del_fixture.summary(wt33_terminal_id).state,
+        TestRunState::Passed,
+        "wt-33 indexed run must remain cached until batch 2 visits wt-33"
+    );
+
+    // Passive periodic sweep #2 (t0 + 20 s, still audit_compacted_due == false):
+    // advances the cold sweep cursor to batch 2 (`wt-32`, `wt-33`) and detects
+    // all three cold-worktree artifact-directory deletions passively.
+    TEST_RUN_DIR_STATS.with(|c| c.set(0));
+    let t_sweep_2 = t0 + TEST_RUN_IDLE_RESCAN_INTERVAL * 2;
+    assert!(
+        del_fixture
+            .state
+            .refresh_test_runs_from_with_clock("active", &|| t_sweep_2)
+    );
+    let sweep_2_dir_stats = TEST_RUN_DIR_STATS.with(|c| c.get());
+    assert!(
+        (TEST_RUN_COLD_DIR_SWEEP_BATCH..=TEST_RUN_COLD_DIR_SWEEP_BATCH + 6)
+            .contains(&sweep_2_dir_stats),
+        "passive sweep #2 must probe one bounded cold batch, got {sweep_2_dir_stats}"
+    );
+    assert!(
+        del_fixture.state.inner.lock().unwrap().test_run_compacted[wt32_compacted_id]
+            .artifact_unavailable,
+        "passive cold batch #2 must detect whole cold review-runs deletion"
+    );
+    assert!(
+        del_fixture.state.inner.lock().unwrap().test_run_compacted[wt33_compacted_id]
+            .artifact_unavailable,
+        "passive cold batch #2 must detect compacted run directory deletion"
+    );
+    assert!(
+        del_fixture.state.test_run_entry(wt33_terminal_id).is_none(),
+        "passive cold batch #2 must drop deleted non-compacted run directory from live index"
+    );
+
+    // Part B: Periodic compacted-artifact integrity audit advances across
+    // bounded round-robin batches (`TEST_RUN_COMPACTED_AUDIT_BATCH = 64`)
+    // across consecutive ticks without a full scan or parent directory change.
+    let audit_fixture = RunFixture::new("compacted-audit-round-robin-batches");
+    let total_compacted = TEST_RUN_COMPACTED_AUDIT_BATCH + 2;
+    let main_runs_dir = audit_fixture.runs_dir();
+    let mut run_dirs_by_id = HashMap::new();
+    for idx in 0..total_compacted {
+        let run_id = format!("test-audit-batch-{idx:03}");
+        let run_dir = insert_compacted_run(&audit_fixture, &main_runs_dir, &run_id);
+        run_dirs_by_id.insert(run_id, run_dir);
+    }
+
+    let audit_t0 = std::time::Instant::now();
+    assert!(
+        !audit_fixture
+            .state
+            .refresh_test_runs_from_with_clock("initial", &|| audit_t0)
+    );
+    let (batch1_id, batch2_tamper_id, batch2_loss_id, batch3_tamper_id) = {
+        let inner = audit_fixture.state.inner.lock().unwrap();
+        let cache = &inner.test_runs.compacted_targets_cache;
+        assert_eq!(cache.audit_order.len(), total_compacted);
+        assert_eq!(
+            cache.audit_cursor, 0,
+            "initial forced scan must leave periodic audit_cursor at 0"
+        );
+        let id_at = |idx: usize| cache.targets[&cache.audit_order[idx]].run_id.clone();
+        (
+            id_at(0),
+            id_at(TEST_RUN_COMPACTED_AUDIT_BATCH),
+            id_at(TEST_RUN_COMPACTED_AUDIT_BATCH + 1),
+            id_at(TEST_RUN_COMPACTED_AUDIT_BATCH - 1),
+        )
+    };
+
+    let tamper_results_in_place = |run_id: &str, marker: &str| {
+        let run_dir = &run_dirs_by_id[run_id];
+        let mut tampered = passed_results();
+        tampered["runId"] = json!(run_id);
+        tampered["error"] = json!(marker);
+        fs::write(run_dir.join("results.json"), tampered.to_string()).unwrap();
+    };
+    // Mutate batch 1 [0] and batch 2 [64, 65] in-place without changing the
+    // parent `review-runs` directory entries or stamp.
+    tamper_results_in_place(&batch1_id, "tampered-in-batch-1");
+    tamper_results_in_place(&batch2_tamper_id, "tampered-in-batch-2");
+    fs::remove_file(run_dirs_by_id[&batch2_loss_id].join("results.json")).unwrap();
+    let canonical_main_runs_dir =
+        normalize_user_facing_path(&fs::canonicalize(&main_runs_dir).unwrap());
+    assert_eq!(
+        audit_fixture
+            .state
+            .inner
+            .lock()
+            .unwrap()
+            .test_runs
+            .dir_cache
+            .review_dirs
+            .get(&canonical_main_runs_dir)
+            .and_then(|cached| cached.stamp),
+        test_run_dir_stamp(&canonical_main_runs_dir),
+        "in-place artifact mutations must leave parent review-runs dir stamp unchanged"
+    );
+
+    // Audit tick #1 (t0 + 60 s): audits `[0..64)`, catches batch1_id, leaves
+    // batch2 entries untouched, and persists `audit_cursor == 64` across the
+    // metadata update.
+    TEST_RUN_FILE_STATS.with(|c| c.set(0));
+    let audit_t1 = audit_t0 + TEST_RUN_COMPACTED_AUDIT_INTERVAL;
+    assert!(
+        !audit_fixture
+            .state
+            .refresh_test_runs_from_with_clock("idle-backstop", &|| audit_t1)
+    );
+    let tick1_file_stats = TEST_RUN_FILE_STATS.with(|c| c.get());
+    assert!(
+        (TEST_RUN_COMPACTED_AUDIT_BATCH * 2..=TEST_RUN_COMPACTED_AUDIT_BATCH * 2 + 4)
+            .contains(&tick1_file_stats),
+        "audit tick #1 must stat one bounded 64-run batch, got {tick1_file_stats}"
+    );
+    {
+        let inner = audit_fixture.state.inner.lock().unwrap();
+        assert!(
+            inner.test_run_compacted[&batch1_id].artifact_conflict,
+            "audit tick #1 must detect in-place tamper in batch 1"
+        );
+        assert!(
+            !inner.test_run_compacted[&batch2_tamper_id].artifact_conflict,
+            "audit tick #1 must not audit batch 2 entry beyond the 64-run cap"
+        );
+        assert!(
+            !inner.test_run_compacted[&batch2_loss_id].artifact_unavailable,
+            "audit tick #1 must not audit batch 2 missing-file entry beyond the 64-run cap"
+        );
+        assert_eq!(
+            inner.test_runs.compacted_targets_cache.audit_cursor, TEST_RUN_COMPACTED_AUDIT_BATCH,
+            "audit_cursor must advance to 64 and persist across conflict metadata updates"
+        );
+    }
+
+    // Ordinary non-audit tick (t0 + 62 s): 0 file stats, cursor stays at 64.
+    TEST_RUN_FILE_STATS.with(|c| c.set(0));
+    assert!(
+        !audit_fixture
+            .state
+            .refresh_test_runs_from_with_clock("idle-backstop", &|| {
+                audit_t1 + Duration::from_secs(2)
+            })
+    );
+    assert_eq!(TEST_RUN_FILE_STATS.with(|c| c.get()), 0);
+    assert_eq!(
+        audit_fixture
+            .state
+            .inner
+            .lock()
+            .unwrap()
+            .test_runs
+            .compacted_targets_cache
+            .audit_cursor,
+        TEST_RUN_COMPACTED_AUDIT_BATCH
+    );
+
+    // Tamper index 63 after tick #1: tick #2 covers `[64, 65, 0..62)` and
+    // stops right before 63, so index 63 must wait for tick #3.
+    tamper_results_in_place(&batch3_tamper_id, "tampered-for-tick-3");
+
+    // Audit tick #2 (t0 + 120 s): advances from cursor 64 through `[64, 65, 0..62)`,
+    // catches both batch 2 mutations, leaves index 63 untouched, and sets cursor = 62.
+    TEST_RUN_FILE_STATS.with(|c| c.set(0));
+    let audit_t2 = audit_t0 + TEST_RUN_COMPACTED_AUDIT_INTERVAL * 2;
+    assert!(
+        !audit_fixture
+            .state
+            .refresh_test_runs_from_with_clock("idle-backstop", &|| audit_t2)
+    );
+    let tick2_file_stats = TEST_RUN_FILE_STATS.with(|c| c.get());
+    assert!(
+        (TEST_RUN_COMPACTED_AUDIT_BATCH * 2..=TEST_RUN_COMPACTED_AUDIT_BATCH * 2 + 4)
+            .contains(&tick2_file_stats),
+        "audit tick #2 must stat one bounded 64-run batch, got {tick2_file_stats}"
+    );
+    {
+        let inner = audit_fixture.state.inner.lock().unwrap();
+        assert!(
+            inner.test_run_compacted[&batch2_tamper_id].artifact_conflict,
+            "audit tick #2 must detect in-place tamper in batch 2"
+        );
+        assert!(
+            inner.test_run_compacted[&batch2_loss_id].artifact_unavailable,
+            "audit tick #2 must detect missing results.json in batch 2"
+        );
+        assert!(
+            !inner.test_run_compacted[&batch3_tamper_id].artifact_conflict,
+            "audit tick #2 must stop after 64 entries before reaching index 63"
+        );
+        assert_eq!(
+            inner.test_runs.compacted_targets_cache.audit_cursor,
+            (TEST_RUN_COMPACTED_AUDIT_BATCH * 2) % total_compacted,
+            "audit_cursor must wrap cleanly to 62 after tick #2"
+        );
+    }
+
+    // Audit tick #3 (t0 + 180 s): continues from cursor 62, reaches index 63,
+    // catches the wrapped batch tamper, and advances cursor to 60.
+    TEST_RUN_FILE_STATS.with(|c| c.set(0));
+    let audit_t3 = audit_t0 + TEST_RUN_COMPACTED_AUDIT_INTERVAL * 3;
+    assert!(
+        !audit_fixture
+            .state
+            .refresh_test_runs_from_with_clock("idle-backstop", &|| audit_t3)
+    );
+    let tick3_file_stats = TEST_RUN_FILE_STATS.with(|c| c.get());
+    assert!(
+        (TEST_RUN_COMPACTED_AUDIT_BATCH * 2..=TEST_RUN_COMPACTED_AUDIT_BATCH * 2 + 4)
+            .contains(&tick3_file_stats),
+        "audit tick #3 must stat one bounded 64-run batch, got {tick3_file_stats}"
+    );
+    {
+        let inner = audit_fixture.state.inner.lock().unwrap();
+        assert!(
+            inner.test_run_compacted[&batch3_tamper_id].artifact_conflict,
+            "audit tick #3 must detect wrapped tamper at index 63"
+        );
+        assert_eq!(
+            inner.test_runs.compacted_targets_cache.audit_cursor,
+            (TEST_RUN_COMPACTED_AUDIT_BATCH * 3) % total_compacted,
+            "audit_cursor must advance to 60 after tick #3"
+        );
+    }
+}
