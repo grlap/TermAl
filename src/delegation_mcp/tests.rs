@@ -56,7 +56,7 @@ mod mailbox_names;
 
 mod compact_tools;
 
-const TEST_MCP_HTTP_ACCEPT_DEADLINE: Duration = Duration::from_secs(10);
+const TEST_MCP_HTTP_ACCEPT_DEADLINE: Duration = crate::TEST_PHASE_DEADLOCK_GUARD;
 
 #[test]
 fn mailbox_ack_schema_has_no_top_level_combinators() {
@@ -318,7 +318,18 @@ fn write_test_mcp_http_response(stream: &mut std::net::TcpStream, status: u16, b
 fn accept_test_mcp_http_stream(
     listener: &std::net::TcpListener,
     listener_address: std::net::SocketAddr,
-    timeout: Duration,
+) -> Result<std::net::TcpStream> {
+    accept_test_mcp_http_stream_with_watchdog(listener, listener_address, |cancel_watchdog_rx| {
+        cancel_watchdog_rx
+            .recv_timeout(TEST_MCP_HTTP_ACCEPT_DEADLINE)
+            .is_err()
+    })
+}
+
+fn accept_test_mcp_http_stream_with_watchdog(
+    listener: &std::net::TcpListener,
+    listener_address: std::net::SocketAddr,
+    wait_for_cancel_or_expiry: impl FnOnce(mpsc::Receiver<()>) -> bool + Send + 'static,
 ) -> Result<std::net::TcpStream> {
     // `TcpListener` has no portable accept timeout. Block normally and use one
     // deadline watchdog connection solely to unblock a broken fixture
@@ -326,7 +337,7 @@ fn accept_test_mcp_http_stream(
     // client connects. No polling or scheduler-sensitive sleeps.
     let (cancel_watchdog_tx, cancel_watchdog_rx) = mpsc::channel();
     let watchdog = thread::spawn(move || {
-        if cancel_watchdog_rx.recv_timeout(timeout).is_err() {
+        if wait_for_cancel_or_expiry(cancel_watchdog_rx) {
             let _ = std::net::TcpStream::connect(listener_address);
         }
     });
@@ -338,7 +349,7 @@ fn accept_test_mcp_http_stream(
     let (stream, _) =
         accepted.context("test request should connect before the fixture deadline")?;
     stream
-        .set_read_timeout(Some(Duration::from_secs(2)))
+        .set_read_timeout(Some(crate::TEST_PHASE_DEADLOCK_GUARD))
         .context("test request should have a bounded read deadline")?;
     Ok(stream)
 }
@@ -366,12 +377,8 @@ pub(crate) fn spawn_test_mcp_http_server(
     let thread_requests = requests.clone();
     let server = thread::spawn(move || {
         for _ in 0..expected_requests {
-            let mut stream = accept_test_mcp_http_stream(
-                &listener,
-                listener_address,
-                TEST_MCP_HTTP_ACCEPT_DEADLINE,
-            )
-            .expect("test request should connect");
+            let mut stream = accept_test_mcp_http_stream(&listener, listener_address)
+                .expect("test request should connect");
             let request = read_test_mcp_http_request(&mut stream);
             thread_requests
                 .lock()
@@ -399,9 +406,8 @@ fn spawn_test_mcp_http_server_with_raw_response(
         .local_addr()
         .expect("test server address should be readable");
     let server = thread::spawn(move || {
-        let mut stream =
-            accept_test_mcp_http_stream(&listener, listener_address, TEST_MCP_HTTP_ACCEPT_DEADLINE)
-                .expect("test request should connect");
+        let mut stream = accept_test_mcp_http_stream(&listener, listener_address)
+            .expect("test request should connect");
         let _request = read_test_mcp_http_request(&mut stream);
         write_test_mcp_http_response(&mut stream, status, &body);
     });
@@ -422,11 +428,7 @@ fn spawn_test_mcp_http_server_without_response() -> (
     let (request_tx, request_rx) = mpsc::channel();
     let (release_tx, release_rx) = mpsc::channel();
     let server = thread::spawn(move || -> Result<TestMcpHttpRequest> {
-        let mut stream = accept_test_mcp_http_stream(
-            &listener,
-            listener_address,
-            TEST_MCP_HTTP_ACCEPT_DEADLINE,
-        )?;
+        let mut stream = accept_test_mcp_http_stream(&listener, listener_address)?;
         let request = try_read_test_mcp_http_request(&mut stream)?;
         request_tx
             .send(request.clone())
@@ -445,12 +447,25 @@ fn test_mcp_http_accept_watchdog_bounds_a_missing_request() {
     let listener_address = listener
         .local_addr()
         .expect("test server address should be readable");
+    let (expire_watchdog_tx, expire_watchdog_rx) = mpsc::channel();
     let server = thread::spawn(move || -> Result<()> {
-        let mut stream =
-            accept_test_mcp_http_stream(&listener, listener_address, Duration::from_millis(50))?;
+        let mut stream = accept_test_mcp_http_stream_with_watchdog(
+            &listener,
+            listener_address,
+            move |_cancel_watchdog_rx| {
+                expire_watchdog_rx
+                    .recv_timeout(crate::TEST_PHASE_DEADLOCK_GUARD)
+                    .expect("explicit watchdog expiry signal should arrive");
+                true
+            },
+        )?;
         try_read_test_mcp_http_request(&mut stream)?;
         Ok(())
     });
+
+    expire_watchdog_tx
+        .send(())
+        .expect("watchdog expiry signal should send");
 
     let result = server
         .join()

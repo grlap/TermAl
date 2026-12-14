@@ -240,6 +240,10 @@ fn prompt_during_codex_thread_setup_does_not_start_a_second_thread() {
         "the newest prompt should be the one the in-flight setup runs"
     );
 
+    // Release the test's own sender handle so only spawned setup waiter(s) hold
+    // clones of `input_tx`. Once the waiter exits, `input_rx` disconnects.
+    drop(input_tx);
+
     // Answer the setup. The waiter must bind the thread and hand back the prompt
     // that was PARKED on it, not the one that opened it.
     answer_pending_codex_thread_setups(&pending_requests, "thread-only-one");
@@ -272,19 +276,20 @@ fn prompt_during_codex_thread_setup_does_not_start_a_second_thread() {
         _ => panic!("expected StartTurnAfterSetup after thread setup completed"),
     }
 
-    // Exactly one turn. A setup that delivered the parked prompt AND the one that
-    // opened it would still satisfy the assertion above while running two turns.
-    //
-    // `try_recv` would be a false pass here: the second handoff comes from the same
-    // async waiter and could land a moment later, so an immediate "nothing there"
-    // proves nothing. Wait for one, and require the wait to TIME OUT.
-    assert!(
-        matches!(
-            input_rx.recv_timeout(Duration::from_millis(500)),
-            Err(mpsc::RecvTimeoutError::Timeout)
+    // Exactly one turn. Because the test dropped its own `input_tx` above,
+    // waiting under the shared deadlock guard observes channel disconnect once
+    // the setup waiter thread finishes, proving no second handoff was queued
+    // without a wall-clock sleep or timeout expectation.
+    match input_rx.recv_timeout(crate::TEST_PHASE_DEADLOCK_GUARD) {
+        Err(mpsc::RecvTimeoutError::Disconnected) => {}
+        Ok(_) => panic!(
+            "the setup must hand back exactly one turn, not the parked prompt and the opener"
         ),
-        "the setup must hand back exactly one turn, not the parked prompt and the opener"
-    );
+        Err(mpsc::RecvTimeoutError::Timeout) => panic!(
+            "thread setup waiter did not finish and release input_tx within {:?}",
+            crate::TEST_PHASE_DEADLOCK_GUARD
+        ),
+    }
 }
 
 // Pins the invariant the whole parking rule rests on: a stop/detach removes the
