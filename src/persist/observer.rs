@@ -4,6 +4,7 @@
 // transcript payloads enter this observer. Session-local write rejections have
 // one bounded diagnostic (session id and concrete error), never a history store.
 
+use super::wal_observation;
 use crate::output::encoding::Json;
 use crate::persist::PersistTickTimings;
 use crate::persist::{
@@ -14,6 +15,7 @@ use crate::state::{AppState, PersistDelta, StateInner, StateMutex};
 use axum::extract::State;
 use serde::Serialize;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 #[cfg(test)]
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
@@ -38,25 +40,42 @@ enum PersistObservedMetric {
 pub(crate) struct PersistObservedCommit {
     sqlite_call_us: PersistObservedMetric,
     transaction_cleanup_us: PersistObservedMetric,
-    // SQLite's implicit autocheckpoint is inside COMMIT. Observing it via a
-    // replacement WAL hook would take ownership of checkpoint policy. Keep
-    // these explicitly unavailable rather than pretending they cost zero.
+    // The non-checkpoint remainder still includes WAL writes and sync. SQLite
+    // does not expose their timing or busy-handler calls here.
+    sqlite_call_excluding_checkpoint_us: PersistObservedMetric,
     wal_write_us: PersistObservedMetric,
     fsync_us: PersistObservedMetric,
     checkpoint_us: PersistObservedMetric,
     wal_frames: PersistObservedMetric,
+    checkpoint_attempts: PersistObservedMetric,
+    checkpoint_result_code: PersistObservedMetric,
+    checkpoint_log_frames: PersistObservedMetric,
     checkpointed_frames: PersistObservedMetric,
 }
 
 /// Same COMMIT statement and Transaction drop as rusqlite's commit(), with
 /// separate boundaries so a failed COMMIT's rollback is charged to cleanup.
-/// No checkpoint query, callback, policy or error conversion is introduced.
+/// On the observed writer, also time the existing automatic PASSIVE checkpoint.
 pub(crate) fn persist_commit_transaction_observed(
     tx: rusqlite::Transaction<'_>,
 ) -> rusqlite::Result<()> {
+    let observing = PERSIST_OBSERVATION.with(|slot| slot.borrow().is_some());
+    let wal = observing.then(|| wal_observation::attached(&tx)).flatten();
+    if let Some(wal) = wal {
+        // Ignore earlier callbacks, including commits made before this tick.
+        wal.take();
+    }
     let started = std::time::Instant::now();
     let result = tx.execute_batch("COMMIT");
-    let committed = std::time::Instant::now();
+    let sqlite_elapsed = started.elapsed();
+    let wal = wal.map(wal_observation::WalObserver::take);
+    persist_observe_attempt(
+        PersistOperation::Commit,
+        match &result {
+            Ok(()) => PersistAttempt::Succeeded,
+            Err(error) => PersistAttempt::failed_sqlite(Some(error)),
+        },
+    );
     persist_observe_phase("commit_cleanup");
     let cleanup_started = std::time::Instant::now();
     drop(tx);
@@ -64,14 +83,125 @@ pub(crate) fn persist_commit_transaction_observed(
     persist_observe(|observer| {
         observer.update(|tick| {
             tick.commit.sqlite_call_us = PersistObservedMetric::Measured {
-                value: persist_observed_us(committed.duration_since(started)),
+                value: persist_observed_us(sqlite_elapsed),
             };
+            if let Some(wal) = wal.filter(|observation| observation.callbacks != 0) {
+                tick.commit.sqlite_call_excluding_checkpoint_us = PersistObservedMetric::Measured {
+                    value: persist_observed_us(
+                        sqlite_elapsed.saturating_sub(Duration::from_micros(wal.checkpoint_us)),
+                    ),
+                };
+                if wal.checkpoint_attempts != 0 {
+                    tick.commit.checkpoint_us = PersistObservedMetric::Measured {
+                        value: wal.checkpoint_us,
+                    };
+                }
+                tick.commit.wal_frames = PersistObservedMetric::Measured {
+                    value: wal.wal_frames,
+                };
+                tick.commit.checkpoint_attempts = PersistObservedMetric::Measured {
+                    value: wal.checkpoint_attempts,
+                };
+                for (metric, value) in [
+                    (
+                        &mut tick.commit.checkpoint_result_code,
+                        wal.checkpoint_result,
+                    ),
+                    (
+                        &mut tick.commit.checkpoint_log_frames,
+                        wal.checkpoint_log_frames,
+                    ),
+                    (
+                        &mut tick.commit.checkpointed_frames,
+                        wal.checkpointed_frames,
+                    ),
+                ] {
+                    if let Some(value) = value {
+                        *metric = PersistObservedMetric::Measured { value };
+                    }
+                }
+            }
             tick.commit.transaction_cleanup_us = PersistObservedMetric::Measured {
                 value: persist_observed_us(cleaned.duration_since(cleanup_started)),
             };
         })
     });
     result
+}
+
+#[derive(Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PersistObservedAttempts {
+    open: PersistObservedOperationCounts,
+    begin: PersistObservedOperationCounts,
+    commit: PersistObservedOperationCounts,
+    acknowledge: PersistObservedOperationCounts,
+}
+
+#[derive(Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PersistObservedOperationCounts {
+    attempts: u64,
+    succeeded: u64,
+    pending: u64,
+    superseded: u64,
+    deadline: u64,
+    failed_without_sqlite_code: u64,
+    sqlite_errors: BTreeMap<i32, u64>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum PersistOperation {
+    Open,
+    Begin,
+    Commit,
+    Acknowledge,
+}
+
+pub(super) enum PersistAttempt {
+    Succeeded,
+    Pending,
+    Superseded,
+    Deadline,
+    Failed(Option<i32>),
+}
+
+impl PersistAttempt {
+    pub(super) fn from_error(error: &anyhow::Error) -> Self {
+        Self::failed_sqlite(error.downcast_ref())
+    }
+
+    pub(super) fn failed_sqlite(error: Option<&rusqlite::Error>) -> Self {
+        Self::Failed(
+            error
+                .and_then(rusqlite::Error::sqlite_error)
+                .map(|failure| failure.extended_code),
+        )
+    }
+}
+
+pub(super) fn persist_observe_attempt(operation: PersistOperation, attempt: PersistAttempt) {
+    persist_observe(|observer| {
+        observer.update(|tick| {
+            let counts = match operation {
+                PersistOperation::Open => &mut tick.attempts.open,
+                PersistOperation::Begin => &mut tick.attempts.begin,
+                PersistOperation::Commit => &mut tick.attempts.commit,
+                PersistOperation::Acknowledge => &mut tick.attempts.acknowledge,
+            };
+            counts.attempts += 1;
+            match attempt {
+                PersistAttempt::Succeeded => counts.succeeded += 1,
+                PersistAttempt::Pending => counts.pending += 1,
+                PersistAttempt::Superseded => counts.superseded += 1,
+                PersistAttempt::Deadline => counts.deadline += 1,
+                PersistAttempt::Failed(None) => counts.failed_without_sqlite_code += 1,
+                PersistAttempt::Failed(Some(code)) => {
+                    *counts.sqlite_errors.entry(code).or_default() += 1;
+                }
+            }
+        });
+    });
 }
 
 #[derive(Clone, Default, Serialize)]
@@ -214,6 +344,7 @@ pub(crate) struct PersistObservedTick {
     pub(crate) counts: PersistObservedCounts,
     pub(crate) phases: PersistObservedPhases,
     pub(crate) commit: PersistObservedCommit,
+    attempts: PersistObservedAttempts,
 }
 
 pub(crate) struct PersistObservedActive {

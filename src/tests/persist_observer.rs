@@ -148,6 +148,14 @@ fn commit_call_and_cleanup_are_observed_without_claiming_internal_io_timings() {
         let snapshot =
             serde_json::to_value(observer.snapshot_at(std::time::Instant::now())).unwrap();
         let commit = &snapshot["recent"][0]["commit"];
+        let attempts = &snapshot["recent"][0]["attempts"]["commit"];
+        assert_eq!(attempts["attempts"], 1);
+        if fail_commit {
+            let code = rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY.to_string();
+            assert_eq!(attempts["sqliteErrors"][code.as_str()], 1);
+        } else {
+            assert_eq!(attempts["succeeded"], 1);
+        }
         for field in ["sqliteCallUs", "transactionCleanupUs"] {
             assert_eq!(commit[field]["status"], "measured");
             assert!(commit[field]["value"].is_u64());
@@ -162,6 +170,150 @@ fn commit_call_and_cleanup_are_observed_without_claiming_internal_io_timings() {
             assert_eq!(commit[field], json!({"status":"unavailable"}));
         }
     }
+}
+
+#[test]
+fn observed_autocheckpoint_matches_sqlite_default_with_and_without_a_reader() {
+    let root = crate::test_support::temp_root::TestTempRoot::create("persist-wal-observer");
+    let paths = [
+        root.path().join("default.sqlite"),
+        root.path().join("observed.sqlite"),
+    ];
+    let open = |path: &std::path::Path| {
+        let connection = rusqlite::Connection::open(path).unwrap();
+        connection
+            .execute_batch(
+                "PRAGMA journal_mode = WAL;
+                 PRAGMA synchronous = NORMAL;
+                 PRAGMA busy_timeout = 5000;
+                 CREATE TABLE state(value INTEGER NOT NULL);
+                 INSERT INTO state VALUES(0);
+                 PRAGMA wal_checkpoint(TRUNCATE);
+                 PRAGMA wal_autocheckpoint = 2;",
+            )
+            .unwrap();
+        connection
+    };
+    let mut default = open(&paths[0]);
+    let mut observed = open(&paths[1]);
+    crate::persist::install_test_wal_observation(&observed);
+
+    let readers = paths.map(|path| {
+        let reader = rusqlite::Connection::open(path).unwrap();
+        reader.execute_batch("BEGIN").unwrap();
+        let value: i64 = reader
+            .query_row("SELECT value FROM state", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(value, 0);
+        reader
+    });
+    let observer = Arc::new(PersistObserver::default());
+    let write = |connection: &mut rusqlite::Connection, value, observe| {
+        let tx = connection.transaction().unwrap();
+        tx.execute("UPDATE state SET value = ?1", [value]).unwrap();
+        if observe {
+            let scope = observer.begin_at(std::time::Instant::now());
+            persist_commit_transaction_observed(tx).unwrap();
+            scope.finish(true, &PersistTickTimings::default());
+        } else {
+            tx.commit().unwrap();
+        }
+    };
+
+    let mut readers = Some(readers);
+    for value in 1..=4 {
+        if value == 4 {
+            drop(readers.take());
+        }
+        write(&mut default, value, false);
+        write(&mut observed, value, true);
+
+        for connection in [&default, &observed] {
+            let busy_timeout: i64 = connection
+                .pragma_query_value(None, "busy_timeout", |row| row.get(0))
+                .unwrap();
+            assert_eq!(busy_timeout, 5000, "the original busy handler is preserved");
+            let persisted: i64 = connection
+                .query_row("SELECT value FROM state", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(persisted, value);
+        }
+        assert_eq!(
+            std::fs::read(root.path().join("default.sqlite")).unwrap(),
+            std::fs::read(root.path().join("observed.sqlite")).unwrap(),
+            "both checkpoints update the main database at the same commits",
+        );
+        let wal_len = |name| std::fs::metadata(root.path().join(name)).unwrap().len();
+        assert_eq!(
+            wal_len("default.sqlite-wal"),
+            wal_len("observed.sqlite-wal")
+        );
+
+        let snapshot =
+            serde_json::to_value(observer.snapshot_at(std::time::Instant::now())).unwrap();
+        let commit = &snapshot["recent"].as_array().unwrap().last().unwrap()["commit"];
+        assert_eq!(commit["checkpointAttempts"]["value"], u64::from(value >= 2));
+        assert_eq!(
+            commit["sqliteCallExcludingCheckpointUs"]["status"],
+            "measured"
+        );
+        if value == 1 {
+            assert_eq!(commit["checkpointUs"]["status"], "unavailable");
+            assert_eq!(commit["checkpointResultCode"]["status"], "unavailable");
+        } else {
+            assert_eq!(commit["checkpointUs"]["status"], "measured");
+            assert_eq!(
+                commit["checkpointResultCode"]["value"],
+                rusqlite::ffi::SQLITE_OK
+            );
+            let log = commit["checkpointLogFrames"]["value"].as_u64().unwrap();
+            let backfilled = commit["checkpointedFrames"]["value"].as_u64().unwrap();
+            assert_eq!(commit["walFrames"]["value"], log);
+            if value < 4 {
+                assert!(
+                    backfilled < log,
+                    "the reader prevents a complete checkpoint"
+                );
+            } else {
+                assert_eq!(
+                    backfilled, log,
+                    "the next checkpoint completes after release"
+                );
+            }
+        }
+    }
+
+    let scope = observer.begin_at(std::time::Instant::now());
+    persist_commit_transaction_observed(observed.transaction().unwrap()).unwrap();
+    scope.finish(true, &PersistTickTimings::default());
+    let snapshot = serde_json::to_value(observer.snapshot_at(std::time::Instant::now())).unwrap();
+    let empty_tick = snapshot["recent"].as_array().unwrap().last().unwrap();
+    assert_eq!(empty_tick["commit"]["walFrames"]["status"], "unavailable");
+    assert_eq!(
+        empty_tick["commit"]["checkpointAttempts"]["status"],
+        "unavailable"
+    );
+    assert_eq!(empty_tick["attempts"]["commit"]["attempts"], 1);
+    assert_eq!(empty_tick["attempts"]["commit"]["succeeded"], 1);
+
+    observed.close().unwrap();
+    let mut disabled = rusqlite::Connection::open(root.path().join("observed.sqlite")).unwrap();
+    disabled
+        .pragma_update(None, "wal_autocheckpoint", 0)
+        .unwrap();
+    crate::persist::install_test_wal_observation(&disabled);
+    write(&mut disabled, 5, true);
+    let snapshot = serde_json::to_value(observer.snapshot_at(std::time::Instant::now())).unwrap();
+    let disabled_tick = snapshot["recent"].as_array().unwrap().last().unwrap();
+    for field in ["walFrames", "checkpointAttempts", "checkpointUs"] {
+        assert_eq!(disabled_tick["commit"][field]["status"], "unavailable");
+    }
+    disabled.close().unwrap();
+    let reopened = rusqlite::Connection::open(root.path().join("observed.sqlite")).unwrap();
+    let persisted: i64 = reopened
+        .query_row("SELECT value FROM state", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(persisted, 5);
 }
 
 #[test]
@@ -385,6 +537,13 @@ fn real_sql_write_reports_bytes_without_leaking_content_or_changing_ack() {
         "the production delta writer uses the observed COMMIT boundary"
     );
     assert_eq!(commit["transactionCleanupUs"]["status"], "measured");
+    assert_eq!(commit["walFrames"]["status"], "measured");
+    let sample_json = serde_json::to_value(sample).unwrap();
+    for operation in ["open", "begin", "commit", "acknowledge"] {
+        let attempts = &sample_json["attempts"][operation];
+        assert_eq!(attempts["attempts"], 1, "{operation}");
+        assert_eq!(attempts["succeeded"], 1, "{operation}");
+    }
     for secret in [
         "PRIVATE-PREVIEW",
         "PRIVATE-TRANSCRIPT",
@@ -401,25 +560,37 @@ fn failed_sql_write_still_records_observations_and_preserves_the_error() {
     let root = TestTempRoot::create("persist-observer-failure");
     let blocker = root.path().join("file-not-directory");
     fs::write(&blocker, "block").unwrap();
+    let invalid_database = root.path().join("invalid.sqlite");
+    fs::write(&invalid_database, [b'x'; 512]).unwrap();
     let state = test_app_state();
-    let observer = Arc::new(PersistObserver::default());
-    let scope = observer.begin_at(std::time::Instant::now());
     let delta = collect_persist_delta_from_shared_state(&state.inner, 0);
-    let mut cache = SqlitePersistConnectionCache::new();
-    let mut timings = PersistTickTimings::default();
-    let result = persist_delta_via_cache_timed(
-        &mut cache,
-        &blocker.join("state.sqlite"),
-        &delta,
-        &mut timings,
-    );
-    assert!(result.is_err());
-    assert!(cache.connection.is_none());
-    scope.finish(result.is_ok(), &timings);
-    let snapshot = observer.snapshot_at(std::time::Instant::now());
-    assert_eq!(snapshot.failed_ticks, 1);
-    assert!(!snapshot.recent[0].success);
-    assert!(snapshot.recent[0].counts.payload_measured);
+    for (path, expected_opens) in [(blocker.join("state.sqlite"), 0), (invalid_database, 1)] {
+        let observer = Arc::new(PersistObserver::default());
+        let scope = observer.begin_at(std::time::Instant::now());
+        let mut cache = SqlitePersistConnectionCache::new();
+        let mut timings = PersistTickTimings::default();
+        let error =
+            persist_delta_via_cache_timed(&mut cache, &path, &delta, &mut timings).unwrap_err();
+        if expected_opens == 1 {
+            let failure = error
+                .downcast_ref::<rusqlite::Error>()
+                .and_then(rusqlite::Error::sqlite_error)
+                .unwrap();
+            assert_eq!(failure.extended_code, rusqlite::ffi::SQLITE_NOTADB);
+        }
+        assert!(cache.connection.is_none());
+        scope.finish(false, &timings);
+        let snapshot = observer.snapshot_at(std::time::Instant::now());
+        assert_eq!(snapshot.failed_ticks, 1);
+        let sample = &snapshot.recent[0];
+        assert!(!sample.success);
+        assert!(sample.counts.payload_measured);
+        let sample_json = serde_json::to_value(sample).unwrap();
+        let open = &sample_json["attempts"]["open"];
+        assert_eq!(open["attempts"], expected_opens);
+        assert_eq!(open["succeeded"], expected_opens);
+        assert_eq!(open["sqliteErrors"], json!({}));
+    }
 }
 
 #[test]

@@ -32,9 +32,9 @@ use crate::mailbox_relay::{
 use crate::persist::sqlite_sidecar_path;
 use crate::persist::{
     configure_sqlite_state_connection, create_local_state_directory,
-    finish_sqlite_state_file_setup, lock_sqlite_state_writer,
-    open_sqlite_state_connection_unconfigured, reject_existing_sqlite_state_path_redirection,
-    sqlite_state_write_lock, test_request_custody_floor_fault, verify_persist_commit_integrity,
+    finish_sqlite_state_file_setup, lock_sqlite_state_writer, open_sqlite_connection_unconfigured,
+    reject_existing_sqlite_state_path_redirection, sqlite_state_write_lock,
+    test_request_custody_floor_fault, verify_persist_commit_integrity,
 };
 use crate::remote_prompt::{remote_prompt_storage_schema_sql, validate_remote_prompt_journals};
 #[cfg(test)]
@@ -1065,7 +1065,7 @@ pub(crate) fn bootstrap_coordination_database(
         create_local_state_directory(parent)?;
     }
     reject_existing_sqlite_state_path_redirection(coordination_path)?;
-    let connection = open_sqlite_state_connection_unconfigured(coordination_path)?;
+    let connection = open_sqlite_connection_unconfigured(coordination_path)?;
     ensure_sqlite_coordination_schema_for_path(&connection, coordination_path)?;
     {
         let write_lock = sqlite_state_write_lock(coordination_path);
@@ -1118,7 +1118,7 @@ mod sqlite_coordination_tests {
         let root = TestTempRoot::create("termal-coordination-foreign-keys");
         let path = root.path().join("coordination.sqlite");
         for _ in 0..2 {
-            let connection = open_sqlite_state_connection_unconfigured(&path).unwrap();
+            let connection = open_sqlite_connection_unconfigured(&path).unwrap();
             connection
                 .execute_batch("PRAGMA foreign_keys = OFF;")
                 .unwrap();
@@ -1485,7 +1485,7 @@ mod sqlite_coordination_tests {
             std::env::var_os(READY_ENV),
             std::env::var_os(GO_ENV),
         ) {
-            let connection = open_sqlite_state_connection_unconfigured(FsPath::new(&database))
+            let connection = open_sqlite_connection_unconfigured(FsPath::new(&database))
                 .expect("child SQLite connection should open");
             report_child_step("connection opened");
             fs::write(&ready, b"ready").expect("child readiness marker should write");

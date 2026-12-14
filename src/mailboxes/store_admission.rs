@@ -18,7 +18,7 @@ use crate::mailboxes::{
     MailboxStoreErrorKind, mailbox_store_error,
 };
 #[cfg(test)]
-use crate::persist::{SqliteStateWriterAdmission, open_sqlite_state_connection};
+use crate::persist::{SqliteStateWriterAdmission, open_sqlite_coordination_connection};
 use crate::persist::{
     SqliteStateWriterGuard, lock_sqlite_state_writer, lock_sqlite_state_writer_for,
     sqlite_state_write_lock,
@@ -45,7 +45,7 @@ impl MailboxStore {
         path: &FsPath,
         write_admission_timeout: Duration,
     ) -> Result<Self> {
-        let connection = open_sqlite_state_connection(path)?;
+        let connection = open_sqlite_coordination_connection(path)?;
         ensure_sqlite_coordination_schema_for_path(&connection, path)?;
         Self::from_validated_connection(path, connection, write_admission_timeout)
     }

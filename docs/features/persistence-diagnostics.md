@@ -45,11 +45,29 @@ Each metric is either `{"status":"measured","value":N}` or
 `{"status":"unavailable"}`. A measured duration may legitimately be zero
 microseconds; an unattempted call is unavailable.
 
-`walWriteUs`, `fsyncUs`, `checkpointUs`, `walFrames` and `checkpointedFrames`
-are explicitly unavailable: this observer does not replace SQLite's WAL hook,
-change automatic checkpoint policy, issue diagnostic checkpoint calls or
-instrument the VFS. A long COMMIT alone cannot attribute time to those
-internals. Neither the metrics nor either history is persisted.
+On writable state-store connections, the observer uses the connection's
+existing automatic checkpoint threshold and the same passive checkpoint
+policy. `walFrames` reports the total WAL size in frames after COMMIT, summed
+across callbacks if more than one database reports a WAL. `checkpointAttempts`
+counts the checkpoint calls triggered by that COMMIT. `checkpointUs` times
+those calls, and `sqliteCallExcludingCheckpointUs` reports the rest of the
+SQLite call.
+After a checkpoint attempt, `checkpointResultCode`, `checkpointLogFrames`
+and `checkpointedFrames` describe the latest call. The checkpointed frame
+count is cumulative for the current WAL cycle. A successful checkpoint with
+fewer checkpointed frames than log frames can leave work outstanding.
+
+`walWriteUs` and `fsyncUs` remain unavailable. Both operations can contribute
+to the COMMIT remainder or to the checkpoint. A COMMIT with no WAL callback
+leaves the checkpoint measurements unavailable.
+
+The `attempts` object counts SQLite connection opens, the writer's delta
+transaction begins and commits, and fence acknowledgement attempts. Connection
+open counts cover the SQLite open call itself. Schema initialization runs
+during the open phase. Acknowledgement counts cover pending content checks and
+settled outcomes, including deadline expiry during a check. SQLite errors
+appear under their extended result codes when available. Histories and these
+metrics live in process memory.
 
 Counts describe changed/removed/deferred sessions and delegations, serialized
 retained messages, and UTF-8 bytes of the already-built metadata, session

@@ -5,6 +5,7 @@ persist/mod.rs. This is a new boundary, not a moved implementation. It does not 
 delegation admission, provider delivery, SQL schema, or HTTP response policy.
 */
 
+use super::observer::{PersistAttempt, PersistOperation, persist_observe_attempt};
 use crate::acceptance::AcceptanceRetiredCheckReceipt;
 use crate::declared_run::DeclaredRunReservation;
 use crate::engram::host_adapter::EngramBudgetClock;
@@ -1045,6 +1046,42 @@ impl PersistFence {
             }
         }
     }
+
+    fn finish_acknowledgement(
+        &self,
+        result: PersistFenceResult,
+        readback_error: Option<&anyhow::Error>,
+    ) {
+        self.finish(result);
+        self.observe_acknowledgement(readback_error);
+    }
+
+    fn mark_acknowledgement_unmatched(&self) {
+        self.completion.progress().phase = PersistFencePhase::WrittenUnmatched;
+        self.observe_acknowledgement(None);
+    }
+
+    fn observe_acknowledgement(&self, readback_error: Option<&anyhow::Error>) {
+        let attempt = match self
+            .completion
+            .result
+            .lock()
+            .expect("persist fence mutex poisoned")
+            .as_ref()
+        {
+            Some(Ok(())) => PersistAttempt::Succeeded,
+            Some(Err(PersistFenceError::Deadline)) => PersistAttempt::Deadline,
+            Some(Err(PersistFenceError::Superseded)) => PersistAttempt::Superseded,
+            Some(Err(PersistFenceError::WriteFailed(_))) => {
+                readback_error.map_or(PersistAttempt::Failed(None), PersistAttempt::from_error)
+            }
+            Some(Err(PersistFenceError::Shutdown | PersistFenceError::WorkerStopped)) => {
+                PersistAttempt::Failed(None)
+            }
+            None => PersistAttempt::Pending,
+        };
+        persist_observe_attempt(PersistOperation::Acknowledge, attempt);
+    }
 }
 
 impl Drop for PersistFence {
@@ -1303,23 +1340,29 @@ impl PersistFenceBatch {
                 Ok(false)
             };
             match proof {
-                Ok(true) => fence.finish(Ok(())),
+                Ok(true) => fence.finish_acknowledgement(Ok(()), None),
                 // The delta was collected after this fence was accepted, so a
                 // later owner in it means no future write can match.
                 Ok(false) => match fence.target.is_superseded_by(delta, connection) {
-                    Ok(true) => fence.finish(Err(PersistFenceError::Superseded)),
+                    Ok(true) => {
+                        fence.finish_acknowledgement(Err(PersistFenceError::Superseded), None)
+                    }
                     Ok(false) => {
-                        fence.completion.progress().phase = PersistFencePhase::WrittenUnmatched;
+                        fence.mark_acknowledgement_unmatched();
                         return true;
                     }
-                    Err(error) => {
-                        fence.finish(Err(PersistFenceError::WriteFailed(format!("{error:#}"))))
-                    }
+                    Err(error) => fence.finish_acknowledgement(
+                        Err(PersistFenceError::WriteFailed(format!("{error:#}"))),
+                        Some(&error),
+                    ),
                 },
                 Err(error) => {
                     // The write itself committed; a read-back error fails this
                     // fence, not the worker's successful mutation watermark.
-                    fence.finish(Err(PersistFenceError::WriteFailed(format!("{error:#}"))));
+                    fence.finish_acknowledgement(
+                        Err(PersistFenceError::WriteFailed(format!("{error:#}"))),
+                        Some(&error),
+                    );
                 }
             }
             false
@@ -1409,4 +1452,70 @@ pub(crate) fn engram_observation_persisted_content(record: &PersistedSessionReco
         "closingJobs": record.engram_unadmitted_closing_jobs,
         "reports": record.engram_unadmitted_reports,
     })
+}
+
+#[cfg(test)]
+mod observer_tests {
+    use super::{EngramBudgetClock, PersistFence, PersistFenceError, PersistFenceTarget};
+    use crate::persist::PersistTickTimings;
+    use crate::persist::observer::PersistObserver;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    #[test]
+    fn persist_observer_counts_deadline_from_settled_fence() {
+        let observer = Arc::new(PersistObserver::default());
+        let clock = EngramBudgetClock::scripted();
+        let budget = Duration::from_secs(1);
+        let (fence, waiter) = PersistFence::new_with_clock(
+            PersistFenceTarget::TestRunCardsEpoch("epoch".into()),
+            clock.now() + budget,
+            clock.clone(),
+        );
+        let scope = observer.begin_at(clock.now());
+        assert_eq!(fence.completion.poll_at(clock.now()), None);
+
+        // The deadline passes during proof, before the writer can acknowledge.
+        clock.advance(budget);
+        fence.finish_acknowledgement(Ok(()), None);
+        assert_eq!(waiter.wait(), Err(PersistFenceError::Deadline));
+        scope.finish(true, &PersistTickTimings::default());
+
+        let snapshot = serde_json::to_value(observer.snapshot_at(clock.now())).unwrap();
+        let attempts = &snapshot["recent"][0]["attempts"]["acknowledge"];
+        assert_eq!(attempts["attempts"], 1);
+        assert_eq!(attempts["succeeded"], 0);
+        assert_eq!(attempts["deadline"], 1);
+    }
+
+    #[test]
+    fn persist_observer_classifies_unmatched_checks_at_completion() {
+        let clock = EngramBudgetClock::scripted();
+        let budget = Duration::from_secs(1);
+        let observer = Arc::new(PersistObserver::default());
+        for (waiter_settles, expected_deadline, expected_pending) in [(false, 0, 1), (true, 1, 0)] {
+            let (fence, waiter) = PersistFence::new_with_clock(
+                PersistFenceTarget::TestRunCardsEpoch("epoch".into()),
+                clock.now() + budget,
+                clock.clone(),
+            );
+            let scope = observer.begin_at(clock.now());
+            assert_eq!(fence.completion.poll_at(clock.now()), None);
+            if waiter_settles {
+                clock.advance(budget);
+                assert_eq!(waiter.wait(), Err(PersistFenceError::Deadline));
+            }
+            fence.mark_acknowledgement_unmatched();
+            let result = waiter_settles.then_some(Err(PersistFenceError::Deadline));
+            assert_eq!(fence.completion.poll_at(clock.now()), result);
+            scope.finish(true, &PersistTickTimings::default());
+
+            let snapshot = serde_json::to_value(observer.snapshot_at(clock.now())).unwrap();
+            let recent = snapshot["recent"].as_array().unwrap().last().unwrap();
+            let attempts = &recent["attempts"]["acknowledge"];
+            assert_eq!(attempts["attempts"], 1);
+            assert_eq!(attempts["pending"], expected_pending);
+            assert_eq!(attempts["deadline"], expected_deadline);
+        }
+    }
 }

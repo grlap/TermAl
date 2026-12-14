@@ -35,6 +35,9 @@ mod import_reconciliation;
 mod observer;
 mod persisted_state;
 mod tick_timings;
+mod wal_observation;
+#[cfg(test)]
+pub(crate) use wal_observation::install as install_test_wal_observation;
 
 pub(crate) use federation::{
     bind_loaded_federation, ensure_federation_host_identity, prepare_federation_boot,
@@ -384,12 +387,36 @@ pub(crate) fn wait_for_sqlite_state_writer_issued_tickets(
 pub(crate) fn open_sqlite_state_connection_unconfigured(
     path: &FsPath,
 ) -> Result<rusqlite::Connection> {
+    let connection = open_and_harden_sqlite_connection(path, true)?;
+    wal_observation::install(&connection);
+    Ok(connection)
+}
+
+// The secondary coordination store shares file hardening and busy policy,
+// but it does not participate in the state writer's WAL observations.
+pub(crate) fn open_sqlite_connection_unconfigured(path: &FsPath) -> Result<rusqlite::Connection> {
+    open_and_harden_sqlite_connection(path, false)
+}
+
+fn open_and_harden_sqlite_connection(
+    path: &FsPath,
+    observe_state_open: bool,
+) -> Result<rusqlite::Connection> {
     if let Some(parent) = path.parent() {
         harden_local_state_directory_permissions(parent)?;
     }
     reject_existing_sqlite_state_file_symlinks(path)?;
-    let connection = rusqlite::Connection::open(path)
-        .with_context(|| format!("failed to open `{}`", path.display()))?;
+    let opened = rusqlite::Connection::open(path);
+    if observe_state_open {
+        observer::persist_observe_attempt(
+            observer::PersistOperation::Open,
+            match &opened {
+                Ok(_) => observer::PersistAttempt::Succeeded,
+                Err(error) => observer::PersistAttempt::failed_sqlite(Some(error)),
+            },
+        );
+    }
+    let connection = opened.with_context(|| format!("failed to open `{}`", path.display()))?;
     connection
         .busy_timeout(SQLITE_BUSY_TIMEOUT)
         .with_context(|| format!("failed to set SQLite busy timeout for `{}`", path.display()))?;
@@ -438,7 +465,17 @@ fn configure_sqlite_state_cache(connection: &rusqlite::Connection) -> Result<()>
 }
 
 pub(crate) fn open_sqlite_state_connection(path: &FsPath) -> Result<rusqlite::Connection> {
-    let connection = open_sqlite_state_connection_unconfigured(path)?;
+    configure_open_sqlite_connection(path, open_sqlite_state_connection_unconfigured(path)?)
+}
+
+pub(crate) fn open_sqlite_coordination_connection(path: &FsPath) -> Result<rusqlite::Connection> {
+    configure_open_sqlite_connection(path, open_sqlite_connection_unconfigured(path)?)
+}
+
+fn configure_open_sqlite_connection(
+    path: &FsPath,
+    connection: rusqlite::Connection,
+) -> Result<rusqlite::Connection> {
     let setup = {
         let write_lock = sqlite_state_write_lock(path);
         let _write_guard = lock_sqlite_state_writer(&write_lock);
@@ -2383,8 +2420,15 @@ fn persist_delta_via_cache_inner(
     timings.ticket_wait = ticket_started.elapsed();
     persist_observe_phase("statements");
     let statements_started = std::time::Instant::now();
-    let written = connection
-        .transaction()
+    let transaction = connection.transaction();
+    observer::persist_observe_attempt(
+        observer::PersistOperation::Begin,
+        match &transaction {
+            Ok(_) => observer::PersistAttempt::Succeeded,
+            Err(error) => observer::PersistAttempt::failed_sqlite(Some(error)),
+        },
+    );
+    let written = transaction
         .with_context(|| {
             format!(
                 "failed to start SQLite transaction for `{}`",

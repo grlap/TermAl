@@ -12,7 +12,7 @@ idempotency, persistence, history retention, and snapshot consistency.
 use crate::coordination::persist::ensure_sqlite_coordination_schema_for_path;
 use crate::persist::{
     SQLITE_BUSY_TIMEOUT, SqliteStateWriterAdmission, SqliteStateWriterGuard,
-    lock_sqlite_state_writer_for, open_sqlite_state_connection, sqlite_state_write_lock,
+    lock_sqlite_state_writer_for, open_sqlite_coordination_connection, sqlite_state_write_lock,
 };
 use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
@@ -222,7 +222,7 @@ impl CoordinationBoardStore {
         path: &FsPath,
         write_admission_timeout: Duration,
     ) -> Result<Self> {
-        let connection = open_sqlite_state_connection(path)?;
+        let connection = open_sqlite_coordination_connection(path)?;
         ensure_sqlite_coordination_schema_for_path(&connection, path)?;
         connection
             .execute_batch("PRAGMA foreign_keys = ON;")
