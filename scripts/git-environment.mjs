@@ -1,10 +1,15 @@
 import { devNull } from "node:os";
 
-export function isolatedGitEnvironment(source = process.env) {
+export function withoutGitOverrides(source = process.env) {
   const env = { ...source };
   for (const key of Object.keys(env)) {
     if (key.toUpperCase().startsWith("GIT_")) delete env[key];
   }
+  return env;
+}
+
+export function isolatedGitEnvironment(source = process.env) {
+  const env = withoutGitOverrides(source);
   env.GIT_CONFIG_NOSYSTEM = "1";
   env.GIT_CONFIG_GLOBAL = process.platform === "win32" ? "NUL" : devNull;
   env.GIT_ALLOW_PROTOCOL = "file";

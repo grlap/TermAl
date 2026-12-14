@@ -11,6 +11,7 @@ import {
   writeFileSync, renameSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, relative } from "node:path";
+import { devNull } from "node:os";
 import test, { after, describe } from "node:test";
 import { fileURLToPath } from "node:url";
 import { isolatedGitEnvironment } from "./git-environment.mjs";
@@ -182,6 +183,48 @@ test("a clean commit records its commit, stays clean and is eligible when stages
     assert.deepEqual(result.input.after, { commit: head, clean: true, paths: [] });
     assert.equal(sourceIdsEqual(result.sourceIdBefore, result.sourceIdAfter), true);
     assert.match(await summarize(runDir), new RegExp(`^input: commit ${head} clean; eligible$`, "mu"));
+  });
+});
+
+test("registration, admission and completion keep the source owner's Git scope separate from the stage", async (t) => {
+  await hosted(t, async ({ root, env, admin }) => {
+    const sourceLog = join(admin, "source-env.jsonl");
+    const stageLog = join(admin, "stage-env.json");
+    const configHome = join(admin, "user-config");
+    const temporaryDirectory = join(admin, "caller-temp");
+    mkdirSync(configHome);
+    mkdirSync(temporaryDirectory);
+    const callerEnv = {
+      ...env,
+      SOURCE_FIXTURE_ENV_LOG: sourceLog,
+      XDG_CONFIG_HOME: configHome,
+      TMPDIR: temporaryDirectory,
+      GIT_DIR: join(admin, "other-git-directory"),
+      gIt_INDEX_FILE: join(admin, "other-index"),
+      GIT_CONFIG_SYSTEM: join(admin, "other-system-config"),
+    };
+    const stageSource = `require('node:fs').writeFileSync(${JSON.stringify(stageLog)}, JSON.stringify({
+      gitKeys: Object.keys(process.env).filter((key) => key.toUpperCase().startsWith('GIT_')).sort(),
+      noSystem: process.env.GIT_CONFIG_NOSYSTEM,
+      globalConfig: process.env.GIT_CONFIG_GLOBAL,
+      temporaryDirectory: process.env.TMPDIR,
+    }));`;
+    const runDir = await createRun({ root, stages: [stage("observe-stage", stageSource)], input: "commit" }, callerEnv);
+    const expectedSourceEnv = { gitKeys: [], configHome, temporaryDirectory };
+    const sourceEnvironments = () => readFileSync(sourceLog, "utf8").trimEnd().split("\n").map((line) => JSON.parse(line));
+    const atRegistration = sourceEnvironments();
+    const result = await executeRun(runDir, callerEnv);
+
+    assert.equal(result.state, "passed", result.error);
+    assert.deepEqual(atRegistration, [expectedSourceEnv]);
+    assert.deepEqual(sourceEnvironments(), [expectedSourceEnv, expectedSourceEnv, expectedSourceEnv]);
+    const stageEnv = json(stageLog);
+    assert.deepEqual(stageEnv.gitKeys, ["GIT_ALLOW_PROTOCOL", "GIT_ATTR_NOSYSTEM", "GIT_CONFIG_GLOBAL",
+      "GIT_CONFIG_NOSYSTEM", "GIT_OPTIONAL_LOCKS", "GIT_TERMINAL_PROMPT"]);
+    assert.equal(stageEnv.noSystem, "1");
+    assert.equal(stageEnv.globalConfig, process.platform === "win32" ? "NUL" : devNull);
+    assert.ok(isAbsolute(stageEnv.temporaryDirectory));
+    assert.notEqual(stageEnv.temporaryDirectory, temporaryDirectory);
   });
 });
 

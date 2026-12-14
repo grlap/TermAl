@@ -59,6 +59,14 @@ const [command, rootOption, requestedRoot, jsonOption, ...extra] = process.argv.
 if (command === resolve("source") && rootOption === "--root" && requestedRoot
     && jsonOption === "--json" && extra.length === 0) {
   if (process.env.SOURCE_FIXTURE_PROGRAM_LOG) appendFileSync(process.env.SOURCE_FIXTURE_PROGRAM_LOG, JSON.stringify(process.execPath) + "\n");
+  if (process.env.SOURCE_FIXTURE_ENV_LOG) {
+    const env = {
+      gitKeys: Object.keys(process.env).filter((key) => key.toUpperCase().startsWith("GIT_")).sort(),
+      configHome: process.env.XDG_CONFIG_HOME,
+      temporaryDirectory: process.env.TMPDIR,
+    };
+    appendFileSync(process.env.SOURCE_FIXTURE_ENV_LOG, JSON.stringify(env) + "\n");
+  }
   const observation = observeFixture(realpathSync.native(requestedRoot));
   writeFileSync(1, JSON.stringify(observation));
   process.exit(observation.refusal ? 1 : 0);

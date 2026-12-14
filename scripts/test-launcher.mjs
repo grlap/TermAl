@@ -22,7 +22,7 @@ import fs, {
 import nodePath, { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";
-import { isolatedGitEnvironment } from "./git-environment.mjs";
+import { isolatedGitEnvironment, withoutGitOverrides } from "./git-environment.mjs";
 import { captureCommitInputStatus, compareSourceIds, sourceBinaryPath, sourceIdsEqual, sourceIdDifference,
   sourceOwnerPinValid, sourceIdLimitations, encodeRunRecord, encodeTerminalRunResult,
   refuseRunSource } from "./test-launcher-input.mjs";
@@ -722,7 +722,7 @@ export async function createRun({
     if (error.sourceOwnerUnconfigured) throw new Error(`${error.message}; ${sourceOwnerRemedy}`, { cause: error });
     throw refusedBeforeRegistration(error);
   }
-  const sourceEnv = { ...env, ENGRAM_SOURCE_BINARY: sourceBinary };
+  const sourceEnv = sourceObservationEnvironment(env, sourceBinary);
   const captureInput = () => commitInputStatus(normalizedRoot, sourceEnv, { pin: sourceOwner });
   let commitInput;
   let inputFailure;
@@ -955,6 +955,19 @@ export const PANIC_JOURNAL_ENV = "TERMAL_TEST_PANIC_JOURNAL";
 export const PANIC_JOURNAL_FILE = "rust-panics.jsonl";
 const PANIC_JOURNAL_SUMMARY_RECORDS = 3;
 const PANIC_JOURNAL_BACKTRACE_LINES = 12;
+
+function sourceObservationEnvironment(env, sourceBinary) {
+  // Match the host's source invocation so the producer uses the same Git
+  // configuration at every boundary.
+  const sourceEnv = scrubCancellationEnvironment(withoutGitOverrides(env));
+  // Keep source helpers out of the caller's compile cache. Stages get a
+  // separate cache from the launcher's temporary storage setup.
+  for (const key of Object.keys(sourceEnv)) {
+    if (key.toUpperCase() === "NODE_COMPILE_CACHE") delete sourceEnv[key];
+  }
+  sourceEnv.ENGRAM_SOURCE_BINARY = sourceBinary;
+  return sourceEnv;
+}
 
 // The environment of a run's commands. Panics print backtraces unless the
 // caller chose otherwise, and the test binary journals its panics for this
@@ -1525,6 +1538,7 @@ export async function executeRun(runDir, env = process.env, {
     }
     return result;
   }
+  const sourceEnv = sourceObservationEnvironment(env, request.sourceBinary);
   const childEnv = runEnvironment(env, runDir);
   signal ??= cancellationController?.signal;
   let cancellation;
@@ -1892,7 +1906,7 @@ export async function executeRun(runDir, env = process.env, {
     childEnv.ENGRAM_SOURCE_BINARY = request.sourceBinary;
     let before;
     try {
-      before = await observeSource(request.root, childEnv, { pin: request.sourceOwner });
+      before = await observeSource(request.root, sourceEnv, { pin: request.sourceOwner });
       result.sourceIdBefore = before.sourceId;
     } finally {
       // The periodic poll cannot fence readiness on its own. Consume a
@@ -2022,7 +2036,7 @@ export async function executeRun(runDir, env = process.env, {
     cancellation?.close();
     let status, sourceRefusal;
     try {
-      status = await captureCommitInputStatus(request.root, childEnv, { pin: request.sourceOwner });
+      status = await captureCommitInputStatus(request.root, sourceEnv, { pin: request.sourceOwner });
     } catch (error) {
       sourceRefusal = boundedInputReason(`post-run source_id unavailable: ${error.message}`);
       if (result.input?.kind === "commit") result.input.unavailableReason = sourceRefusal;

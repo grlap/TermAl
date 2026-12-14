@@ -180,10 +180,12 @@ succeeds the block records `not_yet_measured`.
 - When Git cannot describe the checkout, the identity fields are `null`,
   `clean` is `null` (never true) and `unknownReason` names why, for example
   `git_unavailable`.
-- Because system Git config is not read, a Windows checkout that relies on
-  Git for Windows' system `core.autocrlf` can show racily-clean files as
-  modified, so `clean` is `false` for it. That fails safe: such a run never
-  claims a clean start it did not prove.
+
+The launcher uses the same source observation environment at registration,
+before execution, and after execution. It clears inherited `GIT_*` overrides
+as the host does, so the producer uses the ordinary system, user and repository
+Git configuration at each boundary. Test stages keep their isolated Git and
+temporary storage settings.
 
 A run that needs Cargo records the toolchain from its own probes in the run
 root: `cargoVersion` and `rustcVersion` (each `--version` output),
