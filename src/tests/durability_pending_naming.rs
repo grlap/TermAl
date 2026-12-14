@@ -81,7 +81,7 @@ fn withholding_reguard(classified: bool, replace_binding: bool) {
     .unwrap();
     let worker_state = state.clone();
     let worker_target = target.clone();
-    let worker = std::thread::spawn(move || {
+    let worker = NamingAuthorityWorker::spawn(&state.persist_tx, move || {
         let deadline = worker_state.engram_budget_clock().now() + Duration::from_secs(2);
         worker_state.apply_engram_root_withholding_until(
             &worker_target,
@@ -202,7 +202,7 @@ fn durability_pending_orphaned_classified_reconcile_keeps_origin_categories() {
             state.persist_tx = tx;
             let fence = EngramRootReadFence::capture(&state.inner.lock().unwrap());
             let worker_state = state.clone();
-            let worker = std::thread::spawn(move || {
+            let worker = NamingAuthorityWorker::spawn(&state.persist_tx, move || {
                 worker_state
                     .reconcile_engram_named_root_with_route_classified_until(
                         &target.connection.session_id,
@@ -373,7 +373,7 @@ async fn orphaned_naming_fence(publication: bool, clear: bool, failure: Option<P
     let orphaned_in_worker = orphaned.clone();
     let reads_at_orphaning = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let reads_at_orphaning_in_worker = reads_at_orphaning.clone();
-    let worker = std::thread::spawn(move || {
+    let worker = NamingAuthorityWorker::spawn(&state.persist_tx, move || {
         let state = claimed.state.clone();
         let transport = claimed.transport.clone();
         // A real reporter can disappear while held-claims is off lock. Keep
@@ -605,7 +605,7 @@ async fn durability_pending_naming_first_guard_has_no_invented_generation_after_
     claimed.state.persist_tx = tx;
     let state = claimed.state.clone();
     let tree = worktree.clone();
-    let worker = std::thread::spawn(move || {
+    let worker = NamingAuthorityWorker::spawn(&state.persist_tx, move || {
         let result = pending_naming_request(&claimed, Some(&tree));
         (claimed, result)
     });
@@ -703,7 +703,7 @@ async fn naming_late_intent_commit(advance_clock: bool) {
     let session = claimed.session_id.clone();
     let transport = claimed.transport.clone();
     let worker_tree = worktree.clone();
-    let worker = std::thread::spawn(move || {
+    let worker = NamingAuthorityWorker::spawn(&state.persist_tx, move || {
         let result = pending_naming_request(&claimed, Some(&worker_tree));
         (claimed, result)
     });
@@ -789,10 +789,11 @@ async fn naming_late_intent_commit(advance_clock: bool) {
         Some(&intent)
     );
 
+    let (retry_tx, retry_rx) = mpsc::channel();
     let state = if !advance_clock {
         let mut restarted = test_app_state();
         restarted.persistence_path = state.persistence_path.clone();
-        restarted.persist_tx = state.persist_tx.clone();
+        restarted.persist_tx = retry_tx;
         restarted.inner = Arc::new(StateMutex::new(disk));
         restarted.select_test_engram_budget_clock(EngramBudgetClock::scripted());
         install_control_only_transport(&restarted, transport.clone());
@@ -813,26 +814,24 @@ async fn naming_late_intent_commit(advance_clock: bool) {
         claimed.state = restarted;
         claimed.state.clone()
     } else {
-        state
+        claimed.state.persist_tx = retry_tx;
+        claimed.state.clone()
     };
 
     // The same request is explicitly resent. Step only real fences from the
     // production route, including recovery fences, until its result arrives.
-    let wake_tx = state.persist_tx.clone();
-    let worker = std::thread::spawn(move || {
-        struct NotifyDone(mpsc::Sender<PersistRequest>);
-        impl Drop for NotifyDone {
-            fn drop(&mut self) {
-                let _ = self.0.send(PersistRequest::Shutdown);
-            }
-        }
-        let _notify = NotifyDone(wake_tx);
+    let worker = NamingAuthorityWorker::spawn(&state.persist_tx, move || {
         let result = pending_naming_request(&claimed, Some(&worktree));
         (claimed, result)
     });
     loop {
-        match phase_sync::receive(&rx, "naming retry fixture") {
-            PersistRequest::Shutdown => break,
+        match phase_sync::receive(&retry_rx, "naming retry fixture") {
+            PersistRequest::Shutdown
+                if worker.exited.load(std::sync::atomic::Ordering::Acquire) =>
+            {
+                break;
+            }
+            PersistRequest::Shutdown => {}
             request => {
                 let is_fence = matches!(request, PersistRequest::Fence(_));
                 batch.accept(request);
@@ -898,7 +897,7 @@ async fn durability_pending_review_clear_publication_keeps_original_generation()
     let (tx, rx) = mpsc::channel();
     claimed.state.persist_tx = tx;
     let state = claimed.state.clone();
-    let worker = std::thread::spawn(move || {
+    let worker = NamingAuthorityWorker::spawn(&state.persist_tx, move || {
         let result = pending_naming_request(&claimed, None);
         (claimed, result)
     });

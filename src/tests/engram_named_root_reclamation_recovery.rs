@@ -427,7 +427,7 @@ fn named_root_reclamation_failed_candidate_commit_reserves_capacity_then_restart
     state.persist_tx = tx;
     let worker = state.clone();
     let worker_entry = entry.clone();
-    let task = std::thread::spawn(move || {
+    let task = NamingAuthorityWorker::spawn(&state.persist_tx, move || {
         worker.recover_one_engram_root_until(
             &worker_entry,
             &EngramRootReclamationRoute::Unfocused,
@@ -1262,7 +1262,7 @@ fn named_root_reclamation_transition_controls_compacted_owner_recovers_candidate
         let worker = worker_state.clone();
         let store = entry.store.clone();
         let worker_owner = owner.clone();
-        let task = std::thread::spawn(move || {
+        let task = NamingAuthorityWorker::spawn(&worker_state.persist_tx, move || {
             worker.publish_engram_authority_image_until(
                 &store,
                 &worker_owner,

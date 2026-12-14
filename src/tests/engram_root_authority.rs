@@ -329,7 +329,7 @@ fn assert_source_root_authority_read_durability_failure(mode: EngramAuthorityPha
     let worker = state.clone();
     let session = claimed.session_id.clone();
     let worker_binding = binding.clone();
-    let task = std::thread::spawn(move || {
+    let task = NamingAuthorityWorker::spawn(&state.persist_tx, move || {
         current_authority_read(
             &worker,
             &session,
@@ -696,7 +696,7 @@ fn assert_fixture_setup_ack_deadline(mode: &'static str) {
     state.persist_tx = tx;
     let worker = state.clone();
     let success = mode == "setup-success";
-    let task = std::thread::spawn(move || {
+    let task = NamingAuthorityWorker::spawn(&state.persist_tx, move || {
         let mut target = target;
         if mode != "standalone-expiry" {
             target.test_root_setup_deadline =
@@ -992,7 +992,7 @@ fn authority_review_restart_recovers(prepared_only: bool) {
     let worker_store = store.clone();
     let worker_binding = binding.clone();
     let session = claimed.session_id.clone();
-    let task = std::thread::spawn(move || {
+    let task = NamingAuthorityWorker::spawn(&state.persist_tx, move || {
         // This fixture drives a committed crash image, not expiry. Its
         // existing phase guard funds one operation across all three phases,
         // on the state's own clock.
@@ -1506,7 +1506,7 @@ fn source_root_authority_review_admitted_retirement_waits_for_connected_ack() {
     state.persist_tx = tx;
     let worker = state.clone();
     let session = claimed.session_id.clone();
-    let task = std::thread::spawn(move || {
+    let task = NamingAuthorityWorker::spawn(&state.persist_tx, move || {
         current_authority_read(
             &worker,
             &session,
@@ -2786,7 +2786,7 @@ fn source_root_authority_review_one_total_deadline_covers_prepare_read_and_publi
         let worker = state.clone();
         let worker_store = store.clone();
         let worker_binding = binding.clone();
-        let task = std::thread::spawn(move || {
+        let task = NamingAuthorityWorker::spawn(&state.persist_tx, move || {
             let owner =
                 worker.prepare_engram_authority_until(&worker_store, &worker_binding, deadline)?;
             let proof =
@@ -2895,7 +2895,7 @@ fn source_root_authority_review_prepared_ack_deadline_explains_no_candidate_fenc
     let worker = state.clone();
     let worker_store = store.clone();
     let worker_binding = binding.clone();
-    let task = std::thread::spawn(move || {
+    let task = NamingAuthorityWorker::spawn(&state.persist_tx, move || {
         let deadline = worker.engram_budget_clock().now() + total;
         let owner = worker
             .prepare_engram_authority_until(&worker_store, &worker_binding, deadline)

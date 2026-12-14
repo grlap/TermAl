@@ -33,7 +33,9 @@ async fn own_release_final_deadline_reloads_current_state(canonical: bool) {
     let state = claimed.state.clone();
     let session = claimed.session_id.clone();
     let request = own_release_request(&root, "finished original lane");
-    let worker = std::thread::spawn(move || state.release_own_engram_named_root(&session, request));
+    let worker = NamingAuthorityWorker::spawn(&claimed.state.persist_tx, move || {
+        state.release_own_engram_named_root(&session, request)
+    });
     let mut cache = SqlitePersistConnectionCache::new();
     let mut batch = PersistFenceBatch::default();
     // ACK every real authority image, but not the final exact release fence.
@@ -204,7 +206,9 @@ fn durability_pending_review_own_unpublished_canonical_is_not_current_state() {
     let state = claimed.state.clone();
     let session = claimed.session_id.clone();
     let request = own_release_request(&root, "finished unpublished lane");
-    let worker = std::thread::spawn(move || state.release_own_engram_named_root(&session, request));
+    let worker = NamingAuthorityWorker::spawn(&claimed.state.persist_tx, move || {
+        state.release_own_engram_named_root(&session, request)
+    });
     let mut cache = SqlitePersistConnectionCache::new();
     let mut batch = PersistFenceBatch::default();
     // The real Prepared ACK permits the canonical read, but publication's
@@ -267,7 +271,9 @@ fn durability_pending_review_own_unpublished_canonical_is_not_current_state() {
     let state = claimed.state.clone();
     let session = claimed.session_id.clone();
     let request = own_release_request(&root, "finished unpublished lane");
-    let retry = std::thread::spawn(move || state.release_own_engram_named_root(&session, request));
+    let retry = NamingAuthorityWorker::spawn(&claimed.state.persist_tx, move || {
+        state.release_own_engram_named_root(&session, request)
+    });
     receive_naming_authority_fence(&rx, &mut batch, &retry);
     assert!(
         matches!(&batch.pending[0].target, PersistFenceTarget::EngramWorkAuthority(image)
@@ -328,7 +334,7 @@ fn late_canonical_release(
     let request = release_request(&entry, "completed original lane");
     let task = {
         let state = state.clone();
-        std::thread::spawn(move || {
+        NamingAuthorityWorker::spawn(&claimed.state.persist_tx, move || {
             state.release_engram_named_root(Some("session-operator"), request)
         })
     };
@@ -729,7 +735,7 @@ fn late_retained_candidate(
     claimed.state.persist_tx = tx;
     let state = claimed.state.clone();
     let root = entry.clone();
-    let task = std::thread::spawn(move || {
+    let task = NamingAuthorityWorker::spawn(&claimed.state.persist_tx, move || {
         if explicit {
             state
                 .release_engram_named_root(
@@ -923,7 +929,7 @@ async fn durability_pending_review_prior_candidate_has_no_phantom_release_audit(
     claimed.state.persist_tx = tx;
     let state = claimed.state.clone();
     let request = release_request(&entry, "completed original lane");
-    let worker = std::thread::spawn(move || {
+    let worker = NamingAuthorityWorker::spawn(&claimed.state.persist_tx, move || {
         state.release_engram_named_root(Some("session-operator"), request)
     });
     let mut batch = PersistFenceBatch::default();
@@ -1060,18 +1066,10 @@ fn durability_pending_review_old_candidate_ack_cannot_ack_rearmed_read() {
         .filter(|request| request.request["operation"] == "named_root_read")
         .count();
     let (tx, rx) = mpsc::channel();
-    let wake_tx = tx.clone();
     claimed.state.persist_tx = tx;
     let state = claimed.state.clone();
     let root = entry.clone();
-    let worker = std::thread::spawn(move || {
-        struct NotifyDone(mpsc::Sender<PersistRequest>);
-        impl Drop for NotifyDone {
-            fn drop(&mut self) {
-                let _ = self.0.send(PersistRequest::Shutdown);
-            }
-        }
-        let _notify = NotifyDone(wake_tx);
+    let worker = NamingAuthorityWorker::spawn(&claimed.state.persist_tx, move || {
         state.release_engram_named_root(
             Some("session-operator"),
             release_request(&root, "completed original lane"),

@@ -1559,7 +1559,7 @@ fn source_root_waits_for_the_real_writer_before_transport_and_before_success() {
     let transport = claimed.transport.clone();
     let mut batch = PersistFenceBatch::default();
     let mut cache = SqlitePersistConnectionCache::new();
-    let task = std::thread::spawn(move || {
+    let task = NamingAuthorityWorker::spawn(&state.persist_tx, move || {
         let result = request_naming(&claimed, label, Some(&worktree), vec![naming_claim(label)]);
         (claimed, result)
     });
@@ -1653,30 +1653,75 @@ fn source_root_waits_for_the_real_writer_before_transport_and_before_success() {
     );
 }
 
+/// Worker thread paired with a swapped persistence channel for event-driven
+/// fence tests. On normal return or unwind, its Drop guard sets `exited`
+/// (Release) and enqueues exactly one `PersistRequest::Shutdown` wake on the
+/// channel; any later reader reusing that channel must either use a fresh
+/// channel or check `exited` (Acquire) before treating `Shutdown` as its own.
+struct NamingAuthorityWorker<T> {
+    handle: std::thread::JoinHandle<T>,
+    exited: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl<T> NamingAuthorityWorker<T> {
+    fn spawn<F>(persist_tx: &std::sync::mpsc::Sender<PersistRequest>, task: F) -> Self
+    where
+        T: Send + 'static,
+        F: FnOnce() -> T + Send + 'static,
+    {
+        let exited = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let wake_exited = exited.clone();
+        let wake_tx = persist_tx.clone();
+        let handle = std::thread::spawn(move || {
+            struct Wake {
+                exited: Arc<std::sync::atomic::AtomicBool>,
+                tx: std::sync::mpsc::Sender<PersistRequest>,
+            }
+            impl Drop for Wake {
+                fn drop(&mut self) {
+                    self.exited
+                        .store(true, std::sync::atomic::Ordering::Release);
+                    let _ = self.tx.send(PersistRequest::Shutdown);
+                }
+            }
+            let _wake = Wake {
+                exited: wake_exited,
+                tx: wake_tx,
+            };
+            task()
+        });
+        Self { handle, exited }
+    }
+
+    fn is_finished(&self) -> bool {
+        self.handle.is_finished()
+    }
+
+    fn join(self) -> std::thread::Result<T> {
+        self.handle.join()
+    }
+}
+
 fn receive_naming_authority_fence<T>(
     rx: &std::sync::mpsc::Receiver<PersistRequest>,
     batch: &mut PersistFenceBatch,
-    task: &std::thread::JoinHandle<T>,
+    task: &NamingAuthorityWorker<T>,
 ) {
     loop {
-        match rx.recv_timeout(Duration::from_millis(20)) {
-            Ok(request) => {
+        match crate::tests::phase_sync::receive(rx, "naming authority persistence fence") {
+            PersistRequest::Shutdown => {
+                if task.exited.load(std::sync::atomic::Ordering::Acquire) {
+                    panic!("naming returned without requesting its authority fence");
+                }
+                // Ignore a Shutdown wake left in a reused channel by an earlier finished worker.
+            }
+            request => {
                 let fence = matches!(request, PersistRequest::Fence(_));
                 batch.accept(request);
                 if fence {
                     return;
                 }
             }
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                // Filesystem capture runs before this fence. Its speed is not
-                // the assertion: the naming operation's production budget
-                // bounds it, and completion without a fence is a failure.
-                assert!(
-                    !task.is_finished(),
-                    "naming returned without requesting its authority fence"
-                );
-            }
-            Err(error) => panic!("writer channel ended before its authority fence: {error}"),
         }
     }
 }
@@ -1688,7 +1733,7 @@ fn receive_prepared_naming_intent<T>(
     rx: &std::sync::mpsc::Receiver<PersistRequest>,
     batch: &mut PersistFenceBatch,
     cache: &mut SqlitePersistConnectionCache,
-    task: &std::thread::JoinHandle<T>,
+    task: &NamingAuthorityWorker<T>,
 ) {
     loop {
         receive_naming_authority_fence(rx, batch, task);
@@ -1728,7 +1773,7 @@ fn source_root_writer_failure_keeps_the_intent_and_sends_no_binding() {
     claimed.state.persist_tx = tx;
     let state = claimed.state.clone();
     let transport = claimed.transport.clone();
-    let task = std::thread::spawn(move || {
+    let task = NamingAuthorityWorker::spawn(&state.persist_tx, move || {
         let result = request_naming(&claimed, label, Some(&worktree), vec![naming_claim(label)]);
         (claimed, result)
     });

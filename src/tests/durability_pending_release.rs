@@ -18,7 +18,7 @@ async fn durability_pending_release_retains_its_audit_and_reserved_slot_on_uncha
     let worker = {
         let state = state.clone();
         let request = request.clone();
-        std::thread::spawn(move || {
+        NamingAuthorityWorker::spawn(&claimed.state.persist_tx, move || {
             state.release_engram_named_root(Some("session-operator"), request)
         })
     };
@@ -103,7 +103,7 @@ async fn durability_pending_release_retains_its_audit_and_reserved_slot_on_uncha
 
     let worker = {
         let state = state.clone();
-        std::thread::spawn(move || {
+        NamingAuthorityWorker::spawn(&claimed.state.persist_tx, move || {
             state.release_engram_named_root(Some("session-operator"), request)
         })
     };
