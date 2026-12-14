@@ -2530,7 +2530,7 @@ fn failed_optional_claim_reads_explain_only_existing_receipt_candidates() {
                 .lock()
                 .unwrap()
                 .test_run_registrations
-                .update_unindexed_fields(&fixture.run_id, |run| run.verification_record = None);
+                .update(&fixture.run_id, |run| run.verification_record = None);
         }
         fixture
             .turn
@@ -3056,7 +3056,7 @@ fn assert_companion_root_reminder_keeps_placement_with_a_historical_receipt_case
             .lock()
             .unwrap()
             .test_run_registrations
-            .update_unindexed_fields(&fixture.run_id, |run| {
+            .update(&fixture.run_id, |run| {
                 if case == "mirror-only" {
                     run.verification_record = None;
                 } else {
@@ -3220,7 +3220,7 @@ fn a_test_in_another_root_keeps_placement_with_the_bound_items_historical_receip
                 .lock()
                 .unwrap()
                 .test_run_registrations
-                .update_unindexed_fields(&fixture.run_id, |run| run.verification_record = None);
+                .update(&fixture.run_id, |run| run.verification_record = None);
         }
         let other = test_control_work_binding("separate-companion-notice", 1);
         let other_root = fixture.turn.root.join(".worktrees").join("companion");
@@ -4758,14 +4758,12 @@ fn only_the_current_registrations_settled_receipt_is_presented() {
     else {
         panic!("the fixture's run settled");
     };
-    inner
-        .test_run_registrations
-        .update_unindexed_fields(&fixture.run_id, |row| {
-            row.verification_record = Some(TestRunVerificationAck::Received {
-                receipt: other.clone(),
-                body_digest,
-            })
-        });
+    inner.test_run_registrations.update(&fixture.run_id, |row| {
+        row.verification_record = Some(TestRunVerificationAck::Received {
+            receipt: other.clone(),
+            body_digest,
+        })
+    });
     let received = inner.test_run_registrations[&fixture.run_id].clone();
     AppState::present_settled_receipt_locked(
         &mut inner,

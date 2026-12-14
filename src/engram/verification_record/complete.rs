@@ -21,14 +21,31 @@ use crate::engram::verification_record::progress::{
 };
 use crate::engram::verification_record::receipt::engram_verification_record_receipt_check;
 use crate::engram::verification_record::settle::engram_verification_record_unassociable_locked;
+use crate::engram::verification_record::tick::count_verification_disk_probe;
 use crate::engram::verification_record::view::test_run_registration_live_or_retained;
 use crate::persist::open_sqlite_history_snapshot_with_busy_timeout;
 use crate::persist::{PersistFence, PersistFenceTarget};
 use crate::state::{AppState, PersistRequest};
 use crate::test_run::TestRunRegistration;
-use std::fs;
 use std::path::{Path as FsPath, PathBuf};
 use std::time::Duration;
+use std::{fs, io};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MirrorRunDirPresence {
+    Directory,
+    Absent,
+    TransientError,
+}
+
+pub(crate) fn classify_mirror_run_dir(metadata: io::Result<bool>) -> MirrorRunDirPresence {
+    match metadata {
+        Ok(true) => MirrorRunDirPresence::Directory,
+        Ok(false) => MirrorRunDirPresence::Absent,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => MirrorRunDirPresence::Absent,
+        Err(_) => MirrorRunDirPresence::TransientError,
+    }
+}
 
 /// The most settled runs one producer pass writes the summary's state-file
 /// copy for again (`repair_settled_verification_mirrors`).
@@ -239,7 +256,8 @@ impl AppState {
     /// stopping. A run is dropped once its copy holds, once it is no longer
     /// settled, or once its run directory is gone (no summary can read a copy
     /// there; a restart seeds it again from the registration). A state path
-    /// that is not a regular file is left alone, never read.
+    /// that is not a regular file is left alone, never read, and backed off on
+    /// `cursor` before retrying.
     pub(super) fn repair_settled_verification_mirrors(
         &self,
         cursor: &mut EngramVerificationRecordCursor,
@@ -249,13 +267,23 @@ impl AppState {
         let clock = self.engram_budget_clock();
         let pending: Vec<(String, Option<(PathBuf, EngramVerificationRecordProgress)>)> = {
             let inner = self.inner.lock().expect("state mutex poisoned");
-            let after = cursor.last_mirror_repair.clone().unwrap_or_default();
             let ids = &inner.test_run_unmirrored_settlements;
+            if ids.is_empty() {
+                cursor.clear_mirror_repair_backoffs();
+                return;
+            }
+            cursor.retain_mirror_repairs(ids);
+            let now = clock.now();
+            if now >= deadline {
+                return;
+            }
+            let after = cursor.last_mirror_repair.clone().unwrap_or_default();
             ids.range::<String, _>((
                 std::ops::Bound::Excluded(&after),
                 std::ops::Bound::Unbounded,
             ))
             .chain(ids.range::<String, _>(..=&after))
+            .filter(|run_id| !cursor.mirror_repair_waits(run_id, now))
             .take(ENGRAM_VERIFICATION_MIRROR_REPAIRS_PER_TICK)
             .map(|run_id| {
                 let settled = test_run_registration_live_or_retained(&inner, run_id).and_then(
@@ -288,21 +316,29 @@ impl AppState {
             }
             cursor.last_mirror_repair = Some(run_id.clone());
             let done = settled.is_none_or(|(run_dir, progress)| {
-                let state_file = run_dir.join(ENGRAM_VERIFICATION_RECORD_STATE_FILE);
-                if !run_dir.is_dir() {
-                    return true;
+                count_verification_disk_probe();
+                match classify_mirror_run_dir(
+                    fs::metadata(&run_dir).map(|metadata| metadata.is_dir()),
+                ) {
+                    MirrorRunDirPresence::Absent => return true,
+                    MirrorRunDirPresence::TransientError => return false,
+                    MirrorRunDirPresence::Directory => {}
                 }
+                let state_file = run_dir.join(ENGRAM_VERIFICATION_RECORD_STATE_FILE);
                 if fs::symlink_metadata(&state_file).is_ok_and(|meta| !meta.file_type().is_file()) {
                     return false;
                 }
                 engram_verification_record_put_progress(&run_dir, &progress).is_ok()
             });
             if done {
+                cursor.clear_mirror_repair_backoff(&run_id);
                 self.inner
                     .lock()
                     .expect("state mutex poisoned")
                     .test_run_unmirrored_settlements
                     .remove(&run_id);
+            } else {
+                cursor.back_off_mirror_repair(&run_id, clock.now());
             }
         }
     }

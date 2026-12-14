@@ -29,6 +29,7 @@ use crate::engram::verification_record::receipt::{
     engram_verification_record_producer_refusal, engram_verification_record_receipt_check,
 };
 use crate::engram::verification_record::settle::engram_verification_record_row_matches;
+use crate::engram::verification_record::tick::count_verification_disk_probe;
 use crate::state::AppState;
 use crate::test_run::TestRunState;
 use crate::test_run::{TEST_RUN_JSON_MAX_BYTES, TestRunJson, test_run_read_json};
@@ -280,6 +281,7 @@ pub(super) fn engram_verification_record_prepare_noting(
         }) => Some((receipt.clone(), body_digest.clone())),
         Some(TestRunVerificationAck::BindingRetry { .. }) | None => None,
     };
+    count_verification_disk_probe();
     // The run's own request and terminal results, as the record is built
     // from; `Err` is what the look comes to without them.
     let inputs = || -> std::result::Result<(Value, Value), Prepared> {

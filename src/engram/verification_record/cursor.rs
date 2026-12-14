@@ -5,7 +5,7 @@
 use crate::engram::verification_record::progress::TestRunVerificationAck;
 use crate::engram::verification_record::unclassified::EngramLocalRefusalPresentation;
 use crate::test_run::TestRunRegistration;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::time::Duration;
 
 /// The first wait before a run left pending, or with its receipt unsettled,
@@ -32,6 +32,15 @@ pub(crate) struct EngramVerificationRecordCursor {
     /// The settled run whose state-file copy the last repair looked at; the
     /// next repair goes on after it (`repair_settled_verification_mirrors`).
     pub(crate) last_mirror_repair: Option<String>,
+    /// Per-run exponential backoff for mirror repairs that failed to write
+    /// (for example, a non-file blocking the state path or transient I/O error).
+    pub(crate) mirror_repair_backoff: HashMap<String, EngramVerificationMirrorBackoff>,
+}
+
+#[derive(Debug)]
+pub(crate) struct EngramVerificationMirrorBackoff {
+    pub(crate) next: std::time::Instant,
+    pub(crate) wait: Duration,
 }
 
 #[derive(Debug)]
@@ -76,15 +85,58 @@ impl EngramVerificationRecordCursor {
         );
     }
 
-    pub(crate) fn retain(&mut self, selected: &[TestRunRegistration]) {
-        let runs: HashSet<&str> = selected
-            .iter()
-            .map(|registration| registration.run_id.as_str())
-            .collect();
-        self.backoff
-            .retain(|run_id, _| runs.contains(run_id.as_str()));
+    pub(crate) fn is_finished_local_refusal(&self, registration: &TestRunRegistration) -> bool {
         self.local_refusals
-            .retain(|run_id, _| runs.contains(run_id.as_str()));
+            .get(&registration.run_id)
+            .is_some_and(|presentation| {
+                presentation.registration == *registration && presentation.finished()
+            })
+    }
+
+    pub(crate) fn clear_pending(&mut self) {
+        self.backoff.clear();
+        self.local_refusals.clear();
+    }
+
+    pub(crate) fn retain_ids(&mut self, runs: &HashSet<String>) {
+        self.backoff.retain(|run_id, _| runs.contains(run_id));
+        self.local_refusals
+            .retain(|run_id, _| runs.contains(run_id));
+    }
+
+    pub(super) fn clear_mirror_repair_backoffs(&mut self) {
+        self.mirror_repair_backoff.clear();
+    }
+
+    pub(super) fn retain_mirror_repairs(&mut self, pending: &BTreeSet<String>) {
+        self.mirror_repair_backoff
+            .retain(|run_id, _| pending.contains(run_id));
+    }
+
+    pub(super) fn mirror_repair_waits(&self, run_id: &str, now: std::time::Instant) -> bool {
+        self.mirror_repair_backoff
+            .get(run_id)
+            .is_some_and(|backoff| now < backoff.next)
+    }
+
+    pub(super) fn back_off_mirror_repair(&mut self, run_id: &str, now: std::time::Instant) {
+        let wait = self
+            .mirror_repair_backoff
+            .get(run_id)
+            .map_or(ENGRAM_VERIFICATION_RECORD_BACKOFF_START, |backoff| {
+                (backoff.wait * 2).min(ENGRAM_VERIFICATION_RECORD_BACKOFF_MAX)
+            });
+        self.mirror_repair_backoff.insert(
+            run_id.to_owned(),
+            EngramVerificationMirrorBackoff {
+                next: now + wait,
+                wait,
+            },
+        );
+    }
+
+    pub(super) fn clear_mirror_repair_backoff(&mut self, run_id: &str) {
+        self.mirror_repair_backoff.remove(run_id);
     }
 
     pub(crate) fn order(

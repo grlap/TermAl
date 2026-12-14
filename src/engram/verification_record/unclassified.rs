@@ -14,6 +14,7 @@ use crate::engram::verification_record::progress::{
     EngramVerificationRecordPending, EngramVerificationRecordPrepared,
     EngramVerificationRecordProgress, TestRunVerificationAck,
 };
+use crate::engram::verification_record::tick::count_verification_disk_probe;
 use crate::state::AppState;
 use crate::test_run::TestRunRegistration;
 use std::path::Path as FsPath;
@@ -134,7 +135,7 @@ impl AppState {
             }
             inner
                 .test_run_registrations
-                .update_unindexed_fields(&registration.run_id, |row| {
+                .update(&registration.run_id, |row| {
                     row.verification_record = Some(TestRunVerificationAck::LocalUnclassified {
                         detail: detail.clone(),
                     });
@@ -142,7 +143,7 @@ impl AppState {
             if let Err(error) = self.persist_internal_locked(&inner) {
                 inner
                     .test_run_registrations
-                    .update_unindexed_fields(&registration.run_id, |row| {
+                    .update(&registration.run_id, |row| {
                         row.verification_record = None;
                     });
                 eprintln!(
@@ -194,6 +195,7 @@ impl AppState {
             }
         }
         let run_dir = FsPath::new(&registration.run_directory);
+        count_verification_disk_probe();
         // Worktree cleanup removes its Git-admin run directory. An absent
         // destination ends mirror work; other filesystem errors stay retryable.
         let absent = match fs::metadata(run_dir) {

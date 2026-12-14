@@ -118,7 +118,7 @@ impl AppState {
             }
             inner
                 .test_run_registrations
-                .update_unindexed_fields(&registration.run_id, |row| {
+                .update(&registration.run_id, |row| {
                     row.verification_record = replay.verification_record.clone();
                 });
             self.persist_internal_locked(&inner).is_ok()
@@ -183,7 +183,7 @@ impl AppState {
             }
             let restored = inner
                 .test_run_registrations
-                .update_unindexed_fields(&registration.run_id, |row| {
+                .update(&registration.run_id, |row| {
                     row.verification_record = registration.verification_record.clone();
                     row.clone()
                 })
@@ -213,7 +213,7 @@ impl AppState {
             {
                 inner
                     .test_run_registrations
-                    .update_unindexed_fields(&registration.run_id, |row| {
+                    .update(&registration.run_id, |row| {
                         row.verification_record = replay.verification_record.clone();
                     });
                 if let Err(error) = self.persist_internal_locked(&inner) {

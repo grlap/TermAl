@@ -8,6 +8,7 @@
 // predicates, persistence, publication or compaction policy. New file, not split
 // from another.
 use crate::engram::host_adapter::EngramAuthorityStoreKey;
+use crate::engram::verification_record::engram_verification_record_tick_eligible;
 use crate::persist::{PersistMetadataStamp, PersistTracked};
 use crate::test_run::causal_completion::{TestRunCausalKey, test_run_causal_key};
 use crate::test_run::compaction::TestRunCompacted;
@@ -163,8 +164,10 @@ impl<V, I: RowIndex<V>> IndexedRows<V, I> {
     /// the observation has ended. For
     /// compacted proofs: summary run id, and each nested observation's
     /// execution id and association store and binding ids. For
-    /// registrations: run id, original causal request key and whether
-    /// native terminal retention is still pending. For compacted proofs,
+    /// registrations: run id, original causal request key, whether
+    /// native terminal retention is still pending, and whether verification
+    /// record ticking still applies (binding fields and non-terminal
+    /// verification_record ack). For compacted proofs,
     /// also the causal key from the retained registration. Only result-filling
     /// paths use it (lifecycle read, verification record, checkpoint,
     /// confirmed cursor). Test
@@ -575,6 +578,7 @@ pub(crate) struct TestRunRegistrationIndex {
     causal: BTreeMap<TestRunCausalKey, BTreeSet<String>>,
     run: BTreeMap<String, BTreeSet<String>>,
     pending_native_run: BTreeSet<String>,
+    pending_verification_run: BTreeSet<String>,
 }
 
 fn needs_native_terminal_retention(row: &TestRunRegistration) -> bool {
@@ -593,6 +597,9 @@ impl RowIndex<TestRunRegistration> for TestRunRegistrationIndex {
         if needs_native_terminal_retention(row) {
             self.pending_native_run.insert(key.to_owned());
         }
+        if engram_verification_record_tick_eligible(row) {
+            self.pending_verification_run.insert(key.to_owned());
+        }
     }
     fn remove(&mut self, key: &str, row: &TestRunRegistration) {
         if let Some(causal) = test_run_causal_key(row) {
@@ -601,6 +608,9 @@ impl RowIndex<TestRunRegistration> for TestRunRegistrationIndex {
         remove_member(&mut self.run, &row.run_id, key);
         if needs_native_terminal_retention(row) {
             self.pending_native_run.remove(key);
+        }
+        if engram_verification_record_tick_eligible(row) {
+            self.pending_verification_run.remove(key);
         }
     }
 }
@@ -616,6 +626,14 @@ impl TestRunRegistrationIndex {
     // Retention finds the registration by the artifact run's actual map key.
     pub(crate) fn pending_native_runs(&self) -> impl Iterator<Item = &String> {
         self.pending_native_run.iter()
+    }
+
+    pub(crate) fn has_pending_verification_runs(&self) -> bool {
+        !self.pending_verification_run.is_empty()
+    }
+
+    pub(crate) fn pending_verification_runs(&self) -> impl Iterator<Item = &String> {
+        self.pending_verification_run.iter()
     }
 }
 

@@ -15,7 +15,62 @@ use crate::engram::verification_record::progress::{
 use crate::engram::verification_record::unclassified::unclassified_verification_detail;
 use crate::state::AppState;
 use crate::test_run::TestRunRegistration;
+use std::collections::HashSet;
 use std::time::Duration;
+
+#[cfg(test)]
+thread_local! {
+    static TEST_VERIFICATION_REGISTRATION_VISITS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+    static TEST_VERIFICATION_REGISTRATION_CLONES: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+    static TEST_VERIFICATION_DISK_PROBES: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
+pub(super) fn count_verification_registration_visit() {
+    #[cfg(test)]
+    TEST_VERIFICATION_REGISTRATION_VISITS.with(|count| count.set(count.get() + 1));
+}
+
+pub(super) fn count_verification_registration_clone() {
+    #[cfg(test)]
+    TEST_VERIFICATION_REGISTRATION_CLONES.with(|count| count.set(count.get() + 1));
+}
+
+pub(super) fn count_verification_disk_probe() {
+    #[cfg(test)]
+    TEST_VERIFICATION_DISK_PROBES.with(|count| count.set(count.get() + 1));
+}
+
+#[cfg(test)]
+pub(crate) fn reset_engram_verification_tick_counters() {
+    TEST_VERIFICATION_REGISTRATION_VISITS.with(|count| count.set(0));
+    TEST_VERIFICATION_REGISTRATION_CLONES.with(|count| count.set(0));
+    TEST_VERIFICATION_DISK_PROBES.with(|count| count.set(0));
+}
+
+#[cfg(test)]
+pub(crate) fn engram_verification_tick_counters() -> (usize, usize, usize) {
+    let visits = TEST_VERIFICATION_REGISTRATION_VISITS.with(std::cell::Cell::get);
+    let clones = TEST_VERIFICATION_REGISTRATION_CLONES.with(std::cell::Cell::get);
+    let probes = TEST_VERIFICATION_DISK_PROBES.with(std::cell::Cell::get);
+    (visits, clones, probes)
+}
+
+/// Whether a registration can still need producer tick work (sending, settling,
+/// binding retry, or in-process local-refusal presentation).
+pub(crate) fn engram_verification_record_tick_eligible(registration: &TestRunRegistration) -> bool {
+    engram_verification_record_registration_bound(registration)
+        && !matches!(
+            registration.verification_record,
+            Some(
+                TestRunVerificationAck::Settled { .. }
+                    | TestRunVerificationAck::Unassociated { .. }
+                    | TestRunVerificationAck::Rejected { .. }
+            )
+        )
+}
 
 /// Stored as the final receipt reason. This run has no launcher mirror to repair.
 pub(crate) const ENGRAM_VERIFICATION_RUN_DIRECTORY_MISSING: &str =
@@ -43,9 +98,10 @@ impl AppState {
     /// connection and sent off the lock; a held receipt is settled with no
     /// send. `budget` is a cutoff for starting work, not a bound on the
     /// pass. Once it is spent, or `stopping` (the host's shutdown) says so,
-    /// the pass starts no look at a further run and, after the runs, no
-    /// repair of a further state-file copy, though it still reads the
-    /// repair's candidates from state. No Engram call is started with
+    /// the pass starts no look at a further run and, after the runs, starts no
+    /// repair of a further state-file copy (returning early before reading
+    /// repair candidates once the deadline has passed or the unmirrored set is
+    /// empty). No Engram call is started with
     /// nothing left of `budget`; one that is started asks for no more than
     /// what is left as its timeout, and the adapter raises that to at least
     /// its minimum operation window (`engram_operation_timeout`), so the
@@ -81,42 +137,63 @@ impl AppState {
         cursor: &mut EngramVerificationRecordCursor,
     ) -> usize {
         let clock = self.engram_budget_clock();
-        let deadline = clock.now() + budget;
+        let now = clock.now();
+        let deadline = now + budget;
         // Producer outcomes are finished. Local refusals also retain bounded
         // presentation repair work until this process has completed it.
-        let registrations: Vec<TestRunRegistration> = {
+        // Only indexed bound/non-final registrations are visited under the
+        // lock, so historical Settled/Unassociated/Rejected/unbound rows add
+        // zero per-tick visits.
+        let (registrations, active_ids): (Vec<TestRunRegistration>, Option<HashSet<String>>) = {
             let inner = self.inner.lock().expect("state mutex poisoned");
-            inner
+            if !inner
                 .test_run_registrations
-                .values()
-                .filter(|registration| {
-                    inner.test_runs.registered.contains(&registration.run_id)
-                        && engram_verification_record_registration_bound(registration)
-                        && !matches!(
-                            registration.verification_record,
-                            Some(
-                                TestRunVerificationAck::Settled { .. }
-                                    | TestRunVerificationAck::Unassociated { .. }
-                                    | TestRunVerificationAck::Rejected { .. }
-                            )
-                        )
-                })
-                .cloned()
-                .collect()
+                .index()
+                .has_pending_verification_runs()
+            {
+                (Vec::new(), None)
+            } else {
+                let mut selected = Vec::new();
+                let mut active = HashSet::new();
+                let deadline_reached = now >= deadline;
+                for key in inner
+                    .test_run_registrations
+                    .index()
+                    .pending_verification_runs()
+                {
+                    count_verification_registration_visit();
+                    let Some(registration) = inner.test_run_registrations.get(key) else {
+                        continue;
+                    };
+                    if !inner.test_runs.registered.contains(&registration.run_id)
+                        || !engram_verification_record_tick_eligible(registration)
+                    {
+                        continue;
+                    }
+                    active.insert(registration.run_id.clone());
+                    if deadline_reached || cursor.is_finished_local_refusal(registration) {
+                        continue;
+                    }
+                    // A run in its backoff is neither cloned, read nor routed.
+                    if cursor.waits(registration, now) {
+                        continue;
+                    }
+                    count_verification_registration_clone();
+                    selected.push(registration.clone());
+                }
+                (selected, Some(active))
+            }
         };
-        cursor.retain(&registrations);
+        match active_ids {
+            Some(active) => cursor.retain_ids(&active),
+            None => cursor.clear_pending(),
+        }
         let mut looked = 0;
         for registration in cursor.order(registrations) {
             if stopping() || clock.now() >= deadline {
                 break;
             }
-            if cursor
-                .local_refusals
-                .get(&registration.run_id)
-                .is_some_and(|presentation| {
-                    presentation.registration == registration && presentation.finished()
-                })
-            {
+            if cursor.is_finished_local_refusal(&registration) {
                 continue;
             }
             // A run in its backoff is neither read nor routed.

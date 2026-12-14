@@ -113,7 +113,9 @@ pub(crate) use self::send::engram_verification_rejected_by_producer;
 pub(crate) use self::settle::{
     engram_verification_record_row_matches, engram_verification_record_unassociable_locked,
 };
-pub(crate) use self::tick::ENGRAM_VERIFICATION_RUN_DIRECTORY_MISSING;
+pub(crate) use self::tick::{
+    ENGRAM_VERIFICATION_RUN_DIRECTORY_MISSING, engram_verification_record_tick_eligible,
+};
 pub(crate) use self::view::{
     TestRunVerificationRecordView, test_run_verification_read,
     test_run_verification_record_for_detail, verification_binding_retry_detail,
@@ -121,7 +123,12 @@ pub(crate) use self::view::{
 
 // The test tree reaches the children's items through the crate root.
 #[cfg(test)]
-pub(crate) use self::tick::ENGRAM_VERIFICATION_RECORD_TICK_BUDGET;
+pub(crate) use self::complete::{MirrorRunDirPresence, classify_mirror_run_dir};
+#[cfg(test)]
+pub(crate) use self::tick::{
+    ENGRAM_VERIFICATION_RECORD_TICK_BUDGET, engram_verification_tick_counters,
+    reset_engram_verification_tick_counters,
+};
 #[cfg(test)]
 pub(crate) use self::{
     body::*, build::*, classify::*, cursor::*, files::*, prepare::*, progress::*, receipt::*,

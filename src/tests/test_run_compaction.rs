@@ -893,14 +893,12 @@ fn a_run_whose_record_is_received_but_not_settled_is_not_compacted() {
         else {
             panic!("the fixture settled the record");
         };
-        inner
-            .test_run_registrations
-            .update_unindexed_fields(&id, |row| {
-                row.verification_record = Some(TestRunVerificationAck::Received {
-                    receipt,
-                    body_digest,
-                });
+        inner.test_run_registrations.update(&id, |row| {
+            row.verification_record = Some(TestRunVerificationAck::Received {
+                receipt,
+                body_digest,
             });
+        });
         settled
     };
     let compacted = |fixture: &RunFixture| {

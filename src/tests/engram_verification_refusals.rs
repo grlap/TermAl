@@ -574,7 +574,7 @@ fn a_verification_registration_fence_requires_the_committed_marker_and_digest() 
         .lock()
         .unwrap()
         .test_run_registrations
-        .update_unindexed_fields(run_id, |row| row.verification_record = Some(replay));
+        .update(run_id, |row| row.verification_record = Some(replay));
     let delta = collect_persist_delta_from_shared_state(&fixture.state.inner, 0);
     assert_eq!(
         delta.metadata.test_run_registrations.get(run_id),

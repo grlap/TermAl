@@ -240,7 +240,7 @@ impl AppState {
         }
         inner
             .test_run_registrations
-            .update_unindexed_fields(&registration.run_id, |row| {
+            .update(&registration.run_id, |row| {
                 row.verification_record = Some(ack)
             });
         if let Some(mut notice) = notice {
