@@ -2080,7 +2080,7 @@ fn workspace_watcher_events_do_not_fence_a_launching_or_carried_gate_while_sourc
         .join("termal-test-state-0000")
         .join("termal.sqlite-journal");
     let mut pending = WorkspacePendingChanges::default();
-    pending.watch_roots = vec![watched_root.clone()];
+    pending.watch_roots.insert(watched_root.clone());
     pending.ingest(
         Ok(
             NotifyEvent::new(NotifyEventKind::Create(notify::event::CreateKind::File))

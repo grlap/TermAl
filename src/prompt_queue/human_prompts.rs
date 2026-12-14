@@ -1308,6 +1308,10 @@ impl AppState {
         snapshot.restart_recovery = record.restart_recovery.take();
         let body_sequence = record.body_sequence.clone();
         let pause_epoch = record.auto_dispatch_pause_epoch;
+        let previous_root = record
+            .engram
+            .observed_source_root()
+            .map(|source| source.root.clone());
         record.restore_queue_promotion(snapshot, started.queued.clone(), prompt_id);
         // The earlier Active state was already published. Never recycle its
         // generation or the transcript sequence consumed by its message.
@@ -1320,6 +1324,19 @@ impl AppState {
         record.session.status = SessionStatus::Error;
         record.session.preview =
             "Persistence acknowledgement missed its deadline. Resume the queued prompt.".to_owned();
+        // The watcher may have installed the provisional turn's root while
+        // we waited for persistence outside the state lock.
+        let restored_root = inner.sessions[index]
+            .engram
+            .observed_source_root()
+            .map(|source| &source.root);
+        if previous_root.as_ref() != restored_root {
+            if let Some(root) = restored_root {
+                inner.note_workspace_watch_root(std::path::Path::new(root));
+            } else {
+                inner.invalidate_workspace_watch_roots();
+            }
+        }
         // The writer may already have committed the earlier composer history.
         // Mark the rollback as a new history write past that watermark.
         if let Some(stamp) = inner.stamp_session_at_index(index) {

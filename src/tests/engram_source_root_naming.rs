@@ -5194,7 +5194,24 @@ fn a_watcher_event_in_a_named_root_beside_the_workdir_counts_only_during_its_ord
         );
     });
     request_naming(&claimed, label, Some(&worktree), vec![naming_claim(label)]).unwrap();
+    let mut changes = WorkspacePendingChanges::default();
+    changes.live_watch_roots = Some(Arc::clone(
+        &claimed
+            .state
+            .inner
+            .lock()
+            .unwrap()
+            .workspace_watch_live_roots,
+    ));
+    let pending = Mutex::new(changes);
+    let mut snapshot = WorkspaceWatchSnapshot::default();
+    let now = std::time::Instant::now();
+    let watched = normalize_user_facing_path(&canonical);
+    assert!(snapshot.refresh(&claimed.state, &pending, now));
+    assert!(!snapshot.roots.contains(&watched));
     claimed.begin("Observe edits in the named root.");
+    assert!(snapshot.refresh(&claimed.state, &pending, now));
+    assert!(snapshot.roots.contains(&watched));
     let in_root = engram_source_root_display(&canonical.join("README.md").to_string_lossy());
     let elsewhere = engram_source_root_display(
         &fs::canonicalize(&claimed.root)
@@ -5232,6 +5249,8 @@ fn a_watcher_event_in_a_named_root_beside_the_workdir_counts_only_during_its_ord
     );
 
     assert_ordinary_observation_has_no_native_credit(&claimed, &claimed.finish());
+    assert!(snapshot.refresh(&claimed.state, &pending, now));
+    assert!(!snapshot.roots.contains(&watched));
     claimed.record_mut(|record| record.active_turn_file_changes.clear());
     claimed
         .state

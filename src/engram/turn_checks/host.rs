@@ -225,6 +225,11 @@ impl EngramHost<'_> {
     /// The turn of the session at `index` started. Called under the state
     /// lock, by the dispatch that holds it.
     pub(crate) fn turn_started(inner: &mut StateInner, index: usize) {
+        // A follow-up can reuse a workdir recreated since the last turn.
+        let record = &inner.sessions[index];
+        if record.is_local_session() {
+            inner.note_workspace_watch_root(std::path::Path::new(&record.session.workdir));
+        }
         let generation = inner.sessions[index].active_turn_generation;
         apply_engram_named_root_selection_locked(inner, index, generation, false);
         engram_note_turn_started(inner, index);

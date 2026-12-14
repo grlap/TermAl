@@ -153,6 +153,13 @@ impl StateInner {
             .insert(normalized);
     }
 
+    pub(crate) fn invalidate_workspace_watch_roots(&self) {
+        self.workspace_watch_live_roots
+            .lock()
+            .expect("workspace live watch roots mutex poisoned")
+            .invalidate();
+    }
+
     /// Appends a new [`SessionRecord`] to `self.sessions`. Callers
     /// outside this file go through [`AppState::create_session`] in
     /// `session/crud.rs`, which resolves defaults, pre-refreshes the
@@ -364,9 +371,6 @@ impl StateInner {
             record.session.claude_effort = Some(self.preferences.default_claude_effort);
         }
 
-        if record.is_local_session() {
-            self.note_workspace_watch_root(FsPath::new(&record.session.workdir));
-        }
         self.push_session(record.clone());
         record
     }
@@ -624,6 +628,7 @@ impl StateInner {
     /// SQLite after the move to delta persistence.
     pub(crate) fn record_removed_session(&mut self, session_id: String) {
         if !session_id.is_empty() {
+            self.invalidate_workspace_watch_roots();
             let retired_bindings = self
                 .engram_work_source_roots
                 .iter()
@@ -712,6 +717,9 @@ impl StateInner {
     /// picks it up on its next tick. Returns the index at which the
     /// record was inserted (end of the `sessions` vec).
     pub(crate) fn push_session(&mut self, mut record: SessionRecord) -> usize {
+        if record.is_local_session() {
+            self.note_workspace_watch_root(FsPath::new(&record.session.workdir));
+        }
         let stamp = self.next_mutation_stamp();
         record.mutation_stamp = stamp;
         if record.prompt_history_mutation_stamp == 0 && !record.session.prompt_history.is_empty() {

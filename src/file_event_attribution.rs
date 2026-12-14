@@ -431,7 +431,11 @@ impl AppState {
         // shares every session row, so an unconditional mutable pass would
         // copy every session under StateInner.
         diagnostic.visited_sessions += inner.sessions.len();
-        let candidate = |record: &SessionRecord| record.is_local_session() && !record.hidden;
+        let candidate = |record: &SessionRecord| {
+            #[cfg(test)]
+            crate::workspace_watch::TEST_WATCH_ATTRIBUTION_VISITS.with(|n| n.set(n.get() + 1));
+            record.is_local_session() && !record.hidden
+        };
         for (_, record) in inner.sessions.matching_mut(|record| {
             candidate(record)
                 && record.active_turn_start_message_count.is_none()

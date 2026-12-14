@@ -1816,7 +1816,7 @@ fn acceptance_continuation_promotion_invalidates_stale_former_holder_and_preserv
 
 #[test]
 fn unsent_human_promotion_retain_preserves_concurrent_unheld_marker() {
-    let (turn, _tree, _transport, entry, successor_binding, successor) =
+    let (turn, tree, _transport, entry, successor_binding, successor) =
         handoff_fixture("human-retain-preserves-unheld", false);
     turn.state
         .select_test_engram_budget_clock(EngramBudgetClock::scripted());
@@ -1897,6 +1897,7 @@ fn unsent_human_promotion_retain_preserves_concurrent_unheld_marker() {
         sync_pending_prompts(record);
         let unsent = crate::prompt_queue::UnsentHumanPromotion::capture(record, snapshot, &queued)
             .expect("capture unsent human promotion");
+        crate::engram::turn_checks::EngramHost::turn_started(&mut inner, former_idx);
         (
             StartedQueuedTurn {
                 dispatch: started.dispatch,
@@ -1906,6 +1907,18 @@ fn unsent_human_promotion_retain_preserves_concurrent_unheld_marker() {
             unsent,
         )
     };
+
+    // The watcher can install the named root while persistence is pending.
+    let mut changes = WorkspacePendingChanges::default();
+    changes.live_watch_roots = Some(Arc::clone(
+        &turn.state.inner.lock().unwrap().workspace_watch_live_roots,
+    ));
+    let pending = Mutex::new(changes);
+    let mut snapshot = WorkspaceWatchSnapshot::default();
+    let now = std::time::Instant::now();
+    let watched = normalize_user_facing_path(&fs::canonicalize(&tree).unwrap());
+    assert!(snapshot.refresh(&turn.state, &pending, now));
+    assert!(snapshot.roots.contains(&watched));
 
     // While the former holder is Active between human promotion and its
     // persistence confirmation, the successor publishes its confirmed hold via
@@ -1927,6 +1940,8 @@ fn unsent_human_promotion_retain_preserves_concurrent_unheld_marker() {
             .retain_unsent_human_promotion(&turn.session_id, &started_human, unsent, false),
         "unsent human promotion retain should apply"
     );
+    assert!(snapshot.refresh(&turn.state, &pending, now));
+    assert!(!snapshot.roots.contains(&watched));
     {
         let inner = turn.state.inner.lock().unwrap();
         let former_idx = inner.find_session_index(&turn.session_id).unwrap();

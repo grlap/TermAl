@@ -1080,6 +1080,7 @@ impl AppState {
             return Ok(None);
         };
         let id = inner.next_message_id();
+        inner.invalidate_workspace_watch_roots();
         let record = inner
             .session_mut_by_index(index)
             .expect("checked promotion");

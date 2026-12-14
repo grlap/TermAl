@@ -839,8 +839,11 @@ pub(crate) fn handoff_prepared_turn_dispatch(
     };
     drop(host_shutdown);
     if let Some(index) = index {
-        if is_named_root_continuation && sent.is_err() {
-            inner.sessions[index].discard_unsent_named_root_observation();
+        if is_named_root_continuation
+            && sent.is_err()
+            && inner.sessions[index].discard_unsent_named_root_observation()
+        {
+            inner.invalidate_workspace_watch_roots();
         }
         observe_provider_handoff(
             &mut inner.sessions[index],

@@ -161,7 +161,11 @@ impl AppState {
             let roots = inner
                 .sessions
                 .iter()
-                .filter(|record| record.is_local_session() && !record.hidden)
+                .filter(|record| {
+                    #[cfg(test)]
+                    super::TEST_WATCH_IGNORE_VISITS.with(|n| n.set(n.get() + 1));
+                    record.is_local_session() && !record.hidden
+                })
                 .flat_map(|record| {
                     std::iter::once(record.session.workdir.clone()).chain(
                         record

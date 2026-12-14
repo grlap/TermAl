@@ -4,7 +4,7 @@
 // only the touched scopes.
 //
 // Covers: watcher thread (`run_workspace_file_watcher`), watched-root
-// reconciliation (`reconcile_workspace_file_watch_roots`), scope collection
+// reconciliation (`WatchPlan`), scope collection
 // from projects + sessions (`collect_workspace_file_watch_scopes`),
 // root-path canonicalization, nested-root pruning, notify-event translation,
 // change-kind coalescing (delete+create → Modified), and ignored-path filtering
@@ -18,15 +18,14 @@
 // - observation: drains a coalesced watcher batch: classifies and filters
 //   its changes and hands what is left to turn attribution and to the
 //   bounded UI publication;
+// - registrations: owns the installed directories, detects lost watches
+//   and retries registration without scanning sessions;
 // - pending: the callback-owned dirty paths, one component trie shared by
 //   every scope, where overflow widens a notification, and the live watch
 //   roots;
 // - ignore: asks Git which of the supplied notification paths are ignored,
 //   batched per workdir, and filters a publication by the answer.
 //
-// The three children were files in src/, named workspace_watch_*.rs; this
-// file was src/workspace_watch.rs.
-
 use crate::api::file_metadata_mtime_ms;
 use crate::api::{WorkspaceFileChangeEvent, WorkspaceFileChangeKind};
 use crate::paths::normalize_user_facing_path;
@@ -36,17 +35,17 @@ use crate::turns::LOCAL_REMOTE_ID;
 use notify::{Config as NotifyConfig, RecommendedWatcher, RecursiveMode, Watcher};
 use notify::{Event as NotifyEvent, EventKind as NotifyEventKind};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path as FsPath, PathBuf};
-use std::sync::Mutex;
 #[cfg(not(test))]
-use std::sync::{Arc, mpsc};
-#[cfg(not(test))]
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 mod observation;
 mod pending;
+mod registrations;
 pub(crate) use pending::*;
 mod ignore;
 pub(crate) use ignore::*;
@@ -132,8 +131,7 @@ pub(crate) fn bound_workspace_publication(
     )
 }
 
-#[cfg(not(test))]
-const WORKSPACE_FILE_WATCH_ROOT_REFRESH_MS: Duration = Duration::from_secs(2);
+const WATCH_BACKSTOP: Duration = Duration::from_secs(60);
 #[cfg(not(test))]
 const WORKSPACE_FILE_WATCH_RECV_TIMEOUT_MS: Duration = Duration::from_millis(100);
 
@@ -150,11 +148,15 @@ pub(crate) fn run_workspace_file_watcher(state: AppState) {
         Arc::clone(&inner.workspace_watch_live_roots)
     };
     let mut pending = WorkspacePendingChanges::default();
-    pending.live_watch_roots = Some(live_watch_roots);
+    pending.live_watch_roots = Some(Arc::clone(&live_watch_roots));
     let pending = Arc::new(Mutex::new(pending));
     let callback_pending = Arc::clone(&pending);
     // Only a wake is queued. The bounded trie owns all pending path state.
     let (event_tx, event_rx) = mpsc::sync_channel::<()>(1);
+    live_watch_roots
+        .lock()
+        .expect("workspace live watch roots mutex poisoned")
+        .bind_wake(event_tx.clone());
     let mut watcher = match RecommendedWatcher::new(
         move |result: notify::Result<NotifyEvent>| {
             let now = std::time::Instant::now();
@@ -178,111 +180,182 @@ pub(crate) fn run_workspace_file_watcher(state: AppState) {
         }
     };
 
-    let mut watched_roots = BTreeSet::<PathBuf>::new();
-    let mut watch_scopes = Vec::<WorkspaceFileWatchScope>::new();
-    let mut next_root_refresh_at = std::time::Instant::now();
+    let mut snapshot = WorkspaceWatchSnapshot::default();
+    let mut retry_registration = None;
+    let mut next_report = std::time::Instant::now() + WATCH_BACKSTOP;
 
     loop {
         let now = std::time::Instant::now();
-        if now >= next_root_refresh_at {
-            reconcile_workspace_file_watch_roots(
-                &state,
-                &mut watcher,
-                &mut watched_roots,
-                &mut watch_scopes,
-                &pending,
+        if now >= next_report {
+            let counts = std::mem::take(
+                &mut pending
+                    .lock()
+                    .expect("workspace pending mutex poisoned")
+                    .counts,
             );
-            next_root_refresh_at = now + WORKSPACE_FILE_WATCH_ROOT_REFRESH_MS;
+            if counts.delivered != 0 {
+                eprintln!(
+                    "file watch> delivered={} dropped={} ignored_paths scratch={} git={} target={} other={}",
+                    counts.delivered,
+                    counts.dropped,
+                    counts.scratch,
+                    counts.git,
+                    counts.target,
+                    counts.other
+                );
+            }
+            next_report = now + WATCH_BACKSTOP;
         }
-
-        match event_rx.recv_timeout(WORKSPACE_FILE_WATCH_RECV_TIMEOUT_MS) {
-            Ok(()) => {}
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(mpsc::RecvTimeoutError::Disconnected) => break,
-        }
-
         let batch = {
             let mut pending = pending.lock().expect("workspace pending mutex poisoned");
-            let now = std::time::Instant::now();
             if pending.due(now) {
                 pending.take()
             } else {
-                Vec::new()
+                WorkspaceDirtyBatch::default()
             }
         };
-        state.process_workspace_dirty_batch(batch);
+        // Snapshot after take: an event accepted via a newly registered
+        // live root must never drain against a cut older than its ingress.
+        if snapshot.refresh_for_batch(&state, &pending, now, &batch)
+            || retry_registration.is_some_and(|due| now >= due)
+        {
+            // Retry failed backend registrations at the old cadence without
+            // re-reading sessions or resolving the logical roots again.
+            let missing = snapshot.plan.reconcile(|root, action| {
+                let result = match action {
+                    registrations::Registration::Install => {
+                        watcher.watch(root, RecursiveMode::Recursive)
+                    }
+                    registrations::Registration::Remove => watcher.unwatch(root),
+                };
+                if let Err(err) = result {
+                    eprintln!(
+                        "file watch> {action:?} failed for {}: {err}",
+                        root.display()
+                    );
+                    return false;
+                }
+                true
+            });
+            retry_registration = missing.then(|| std::time::Instant::now() + registrations::RETRY);
+        }
+        state.process_workspace_dirty_batch_with_roots(batch, &snapshot.roots);
+
+        match event_rx.recv_timeout(WORKSPACE_FILE_WATCH_RECV_TIMEOUT_MS) {
+            Ok(()) | Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+}
+
+// One consumer owns the last resolved cut. Registration wakes it immediately;
+// the backstop also recovers paths that reappear without a backend event.
+#[derive(Default)]
+pub(crate) struct WorkspaceWatchSnapshot {
+    pub(crate) roots: BTreeSet<PathBuf>,
+    plan: registrations::WatchPlan,
+    generation: u64,
+    backstop: Option<std::time::Instant>,
+}
+
+impl WorkspaceWatchSnapshot {
+    #[cfg(test)]
+    pub(crate) fn refresh(
+        &mut self,
+        state: &AppState,
+        pending: &Mutex<WorkspacePendingChanges>,
+        now: std::time::Instant,
+    ) -> bool {
+        self.refresh_for_batch(state, pending, now, &[])
+    }
+
+    pub(crate) fn refresh_for_batch(
+        &mut self,
+        state: &AppState,
+        pending: &Mutex<WorkspacePendingChanges>,
+        now: std::time::Instant,
+        batch: &[(PathBuf, WorkspaceDirtyFact)],
+    ) -> bool {
+        let changed = self.plan.changed(now, batch, &self.roots);
+        let (refresh, hints, lost_roots) = {
+            let mut pending = pending.lock().expect("workspace pending mutex poisoned");
+            let refresh = std::mem::take(&mut pending.refresh_requested)
+                || changed
+                || self.backstop.is_none_or(|deadline| now >= deadline)
+                || pending.live_watch_roots.as_ref().is_none_or(|live| {
+                    live.lock()
+                        .expect("workspace live watch roots mutex poisoned")
+                        .current_generation()
+                        != self.generation
+                });
+            (
+                refresh,
+                std::mem::take(&mut pending.resolution_hints),
+                std::mem::take(&mut pending.lost_roots),
+            )
+        };
+        if !refresh && !self.plan.resolution_changed(&hints) {
+            return false;
+        }
+        // Neither collect under pending/live locks nor retire a root added
+        // while the captured paths were canonicalized off the state lock.
+        let (roots, generation, requests) = reconcile_workspace_pending_watch_roots(state, pending);
+        self.plan.update(&roots, requests, lost_roots);
+        self.roots = roots;
+        self.generation = generation;
+        self.backstop = Some(now + WATCH_BACKSTOP);
+        true
+    }
+}
+
+// Keep only requests whose physical destination cannot be inferred
+// from the canonical root set. A folded hint may name several spellings.
+#[derive(Default)]
+pub(crate) struct WatchRequests {
+    unresolved: BTreeSet<PathBuf>,
+    redirects: Redirects,
+}
+
+type Redirects = BTreeMap<PathBuf, Vec<Arc<Redirect>>>;
+
+struct Redirect {
+    requested: String,
+    target: PathBuf,
+}
+
+impl Redirect {
+    fn changed(&self) -> bool {
+        canonical_workspace_file_watch_root(&self.requested).as_ref() != Some(&self.target)
     }
 }
 
 pub(crate) fn reconcile_workspace_pending_watch_roots(
     state: &AppState,
     pending: &Mutex<WorkspacePendingChanges>,
-) -> Vec<WorkspaceFileWatchScope> {
-    let (next_scopes, captured_generation) =
+) -> (BTreeSet<PathBuf>, u64, WatchRequests) {
+    let (scopes, captured_generation, requests) =
         collect_workspace_file_watch_scopes_with_generation(state);
-    let next_watch_roots: Vec<PathBuf> = next_scopes
+    let roots: BTreeSet<_> = scopes.into_iter().map(|scope| scope.root_path).collect();
+    let ingress = roots.clone();
+    let missing = requests
+        .unresolved
         .iter()
-        .map(|scope| scope.root_path.clone())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
+        .map(|path| pending::resolution_key(path).into_owned())
         .collect();
-    {
-        let mut pending = pending.lock().expect("workspace pending mutex poisoned");
-        pending.watch_roots = next_watch_roots;
-        if let Some(live) = &pending.live_watch_roots {
-            live.lock()
-                .expect("workspace live watch roots mutex poisoned")
-                .prune_through(captured_generation);
-        }
+    let redirected = requests.redirects.keys().cloned().collect();
+    let mut pending = pending.lock().expect("workspace pending mutex poisoned");
+    pending.watch_roots = ingress;
+    pending.unresolved = missing;
+    pending.redirected = redirected;
+    if let Some(live) = &pending.live_watch_roots {
+        live.lock()
+            .expect("workspace live watch roots mutex poisoned")
+            .prune_through(captured_generation);
     }
-    next_scopes
+    (roots, captured_generation, requests)
 }
 
-#[cfg(not(test))]
-fn reconcile_workspace_file_watch_roots(
-    state: &AppState,
-    watcher: &mut RecommendedWatcher,
-    watched_roots: &mut BTreeSet<PathBuf>,
-    watch_scopes: &mut Vec<WorkspaceFileWatchScope>,
-    pending: &Mutex<WorkspacePendingChanges>,
-) {
-    let next_scopes = reconcile_workspace_pending_watch_roots(state, pending);
-    let next_roots = prune_nested_workspace_file_watch_roots(
-        next_scopes
-            .iter()
-            .map(|scope| scope.root_path.clone())
-            .collect::<Vec<_>>(),
-    );
-    let next_root_set = next_roots.iter().cloned().collect::<BTreeSet<_>>();
-    for root in watched_roots
-        .difference(&next_root_set)
-        .cloned()
-        .collect::<Vec<_>>()
-    {
-        if let Err(err) = watcher.unwatch(&root) {
-            eprintln!("file watch> failed to unwatch {}: {err}", root.display());
-        }
-        watched_roots.remove(&root);
-    }
-
-    for root in next_roots {
-        if watched_roots.contains(&root) {
-            continue;
-        }
-
-        match watcher.watch(&root, RecursiveMode::Recursive) {
-            Ok(()) => {
-                watched_roots.insert(root);
-            }
-            Err(err) => {
-                eprintln!("file watch> failed to watch {}: {err}", root.display());
-            }
-        }
-    }
-
-    *watch_scopes = next_scopes;
-}
-
+#[cfg(test)]
 pub(crate) fn collect_workspace_file_watch_scopes(
     state: &AppState,
 ) -> Vec<WorkspaceFileWatchScope> {
@@ -291,7 +364,7 @@ pub(crate) fn collect_workspace_file_watch_scopes(
 
 fn collect_workspace_file_watch_scopes_with_generation(
     state: &AppState,
-) -> (Vec<WorkspaceFileWatchScope>, u64) {
+) -> (Vec<WorkspaceFileWatchScope>, u64, WatchRequests) {
     let (roots, captured_generation) = {
         let inner = state.inner.lock().expect("state mutex poisoned");
         let captured_generation = inner
@@ -311,6 +384,8 @@ fn collect_workspace_file_watch_scopes_with_generation(
                 roots.push((project.root_path.clone(), None));
             }
         }
+        #[cfg(test)]
+        TEST_WATCH_SCOPE_VISITS.with(|n| n.set(n.get() + inner.sessions.len()));
         for record in &inner.sessions {
             if !record.is_local_session() {
                 continue;
@@ -367,11 +442,32 @@ fn collect_workspace_file_watch_scopes_with_generation(
     scopes.dedup_by(|left, right| {
         left.root_path == right.root_path && left.session_id == right.session_id
     });
-    (scopes, captured_generation)
+    let mut requests = WatchRequests::default();
+    for (requested, resolved) in canonical_cache {
+        if resolved.as_deref() == Some(FsPath::new(&requested)) {
+            continue;
+        }
+        let path = normalize_user_facing_path(FsPath::new(&requested));
+        match resolved {
+            None => {
+                requests.unresolved.insert(path);
+            }
+            Some(target) if target != path => requests
+                .redirects
+                .entry(pending::resolution_key(&path).into_owned())
+                .or_default()
+                .push(Arc::new(Redirect { requested, target })),
+            Some(_) => {}
+        }
+    }
+    (scopes, captured_generation, requests)
 }
 
 #[cfg(test)]
 thread_local! {
+    pub(crate) static TEST_WATCH_SCOPE_VISITS: std::cell::Cell<usize> = const {std::cell::Cell::new(0)};
+    pub(crate) static TEST_WATCH_IGNORE_VISITS: std::cell::Cell<usize> = const {std::cell::Cell::new(0)};
+    pub(crate) static TEST_WATCH_ATTRIBUTION_VISITS: std::cell::Cell<usize> = const {std::cell::Cell::new(0)};
     pub(crate) static TEST_WORKSPACE_WATCH_CANONICALIZE_CALLS: std::cell::Cell<usize> =
         const { std::cell::Cell::new(0) };
 }
@@ -608,20 +704,17 @@ pub(crate) fn workspace_file_change_event_key(change: &WorkspaceFileChangeEvent)
     )
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum WorkspaceEventClass {
-    Observe,
-    Ignored,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum IgnoreRule {
+    Scratch,
+    Git,
+    Target,
+    Other,
 }
 
-fn is_root_scratch_component(path: &FsPath, root: &FsPath) -> bool {
-    let Ok(relative) = path.strip_prefix(root) else {
-        return false;
-    };
-    relative.components().next() == Some(std::path::Component::Normal(std::ffi::OsStr::new(".tmp")))
-}
+const WORKSPACE_SCRATCH_DIR: &str = ".tmp";
 
-fn hard_ignored_workspace_subtree_root(path: &FsPath, root: &FsPath) -> Option<PathBuf> {
+fn workspace_ignore_rule(path: &FsPath, root: &FsPath) -> Option<IgnoreRule> {
     const IGNORED_COMPONENTS: &[&str] = &[
         ".beads",
         ".collab",
@@ -636,78 +729,86 @@ fn hard_ignored_workspace_subtree_root(path: &FsPath, root: &FsPath) -> Option<P
         "node_modules",
         "target",
     ];
-
     let relative = path.strip_prefix(root).ok()?;
-    let mut prefix = root.to_path_buf();
-    for component in relative.components() {
-        prefix.push(component.as_os_str());
-        let value = component.as_os_str().to_string_lossy();
-        if IGNORED_COMPONENTS
+    for (depth, part) in relative.components().enumerate() {
+        let name = part.as_os_str();
+        if depth == 0 && name == WORKSPACE_SCRATCH_DIR {
+            return Some(IgnoreRule::Scratch);
+        }
+        let value = name.to_string_lossy();
+        if let Some(ignored) = IGNORED_COMPONENTS
             .iter()
-            .any(|ignored| value.eq_ignore_ascii_case(ignored))
+            .find(|v| value.eq_ignore_ascii_case(v))
         {
-            return Some(prefix);
+            return Some(match *ignored {
+                ".git" => IgnoreRule::Git,
+                "target" => IgnoreRule::Target,
+                _ => IgnoreRule::Other,
+            });
         }
     }
     None
 }
 
-fn is_hard_ignored_workspace_file_event_path(path: &FsPath, root: &FsPath) -> bool {
-    hard_ignored_workspace_subtree_root(path, root).is_some()
-}
-
 #[cfg(test)]
 pub(crate) fn is_ignored_workspace_file_event_path(path: &FsPath, root: &FsPath) -> bool {
-    // Match only the root-level exact lowercase `.tmp` scratch directory so
-    // nested `src/.tmp` paths and uppercase `.TMP` directories remain
-    // observable.
-    is_root_scratch_component(path, root) || is_hard_ignored_workspace_file_event_path(path, root)
+    workspace_ignore_rule(path, root).is_some()
 }
 
 #[cfg(test)]
 pub(crate) fn workspace_file_event_is_ignored(path: &FsPath, roots: &[PathBuf]) -> bool {
-    workspace_file_event_classification(path, roots, &[]) != WorkspaceEventClass::Observe
+    let roots = roots.iter().cloned().collect();
+    classify_workspace_path(&normalize_user_facing_path(path), &roots, None).is_err()
 }
 
-pub(crate) fn workspace_file_event_classification(
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_ROOT_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn contains_root(roots: &BTreeSet<PathBuf>, path: &FsPath) -> bool {
+    #[cfg(test)]
+    TEST_ROOT_LOOKUPS.with(|n| n.set(n.get() + 1));
+    roots.contains(path)
+}
+
+// Path ordering compares components, so the first root at or above this
+// lower bound is the only candidate we need to check for subtree coverage.
+fn covers_root(path: &FsPath, roots: &BTreeSet<PathBuf>) -> bool {
+    #[cfg(test)]
+    TEST_ROOT_LOOKUPS.with(|n| n.set(n.get() + 1));
+    roots
+        .range::<FsPath, _>((std::ops::Bound::Included(path), std::ops::Bound::Unbounded))
+        .next()
+        .is_some_and(|root| root.starts_with(path))
+}
+
+// A kept path may also cover a selected root. Compute this once at ingress,
+// before removal or rename can make that root disappear from the next cut.
+fn classify_workspace_path(
     path: &FsPath,
-    roots: &[PathBuf],
-    extra_roots: &[PathBuf],
-) -> WorkspaceEventClass {
-    let path = normalize_user_facing_path(path);
+    roots: &BTreeSet<PathBuf>,
+    live: Option<&WorkspaceWatchLiveRoots>,
+) -> Result<bool, IgnoreRule> {
+    if covers_root(path, roots) || live.is_some_and(|live| live.covered_by(path)) {
+        return Ok(true);
+    }
     if path
         .components()
-        .any(|component| component == std::path::Component::ParentDir)
+        .any(|part| part == std::path::Component::ParentDir)
     {
-        return WorkspaceEventClass::Observe;
+        return Ok(false);
     }
-    // A covering notification can include a separately watched repository
-    // below a parent's build or scratch directory. Keep that root's coverage
-    // intact.
-    if roots
-        .iter()
-        .chain(extra_roots.iter())
-        .any(|root| root.starts_with(&path))
-    {
-        return WorkspaceEventClass::Observe;
+    // Walk deepest first across both indexes. Unowned paths stay observable.
+    for ancestor in path.ancestors() {
+        if contains_root(roots, ancestor) || live.is_some_and(|live| live.contains(ancestor)) {
+            if let Some(reason) = workspace_ignore_rule(path, ancestor) {
+                return Err(reason);
+            }
+            break;
+        }
     }
-    // Paths outside all known roots remain observable. The drain rechecks
-    // against current state before notifying any consumer.
-    let Some(root) = roots
-        .iter()
-        .chain(extra_roots.iter())
-        .filter(|root| path.starts_with(root))
-        .max_by_key(|root| root.components().count())
-    else {
-        return WorkspaceEventClass::Observe;
-    };
-    if is_root_scratch_component(&path, root)
-        || is_hard_ignored_workspace_file_event_path(&path, root)
-    {
-        WorkspaceEventClass::Ignored
-    } else {
-        WorkspaceEventClass::Observe
-    }
+    Ok(false)
 }
 
 #[cfg(windows)]
@@ -786,5 +887,10 @@ pub(crate) fn ingest_workspace_notify_event(
     let mut pending = pending.lock().expect("workspace pending mutex poisoned");
     let log_error = result.is_err() && pending.error_log_due(now);
     pending.ingest(result, now);
-    (log_error, pending.oldest.is_some())
+    (
+        log_error,
+        pending.oldest.is_some()
+            || pending.refresh_requested
+            || !pending.resolution_hints.is_empty(),
+    )
 }

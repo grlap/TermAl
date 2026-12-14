@@ -505,6 +505,29 @@ fn watcher_ignored_tree_filter_keeps_tracked_and_nonignored_untracked_changes() 
     }
 }
 
+// Charge one exact path at the ordinary trie boundary, independently of
+// any extra state the watcher keeps for unconfirmed notifications.
+fn ordinary_single_path_budget(path: &FsPath) -> usize {
+    use std::mem::size_of;
+    type Fact = (WorkspaceFileChangeKind, bool, bool, Option<NotifyEventKind>);
+    type Node = (
+        BTreeMap<std::ffi::OsString, ()>,
+        Option<Fact>,
+        Option<Fact>,
+        bool,
+        usize,
+        usize,
+        usize,
+    );
+    let mut budget = size_of::<Node>() + size_of::<Fact>();
+    for part in path.components() {
+        let key = part.as_os_str().to_owned();
+        budget += size_of::<Node>() + key.capacity() * size_of::<u16>() + 128;
+        budget += key.len() * 2 + 1;
+    }
+    budget
+}
+
 #[test]
 fn watcher_ignored_tree_routes_active_nested_worktree_changes_to_its_own_turn() {
     let _scope = TestTempRootDirectoryScope::repository_local();
@@ -553,13 +576,18 @@ fn watcher_ignored_tree_routes_active_nested_worktree_changes_to_its_own_turn() 
     };
     let path = nested.join("real.rs");
     fs::write(&path, "real nested source\n").unwrap();
-    let publication = ignored_tree_delivery(&state, &[path.clone()]);
+    let mut pending = WorkspacePendingChanges::default();
+    pending.test_byte_budget = Some(ordinary_single_path_budget(&path));
+    pending.watch_roots.extend([root, nested]);
+    let event = NotifyEvent::new(NotifyEventKind::Create(notify::event::CreateKind::File))
+        .add_path(path.clone());
+    pending.ingest(Ok(event), std::time::Instant::now());
+    let publication = state.process_workspace_dirty_batch(pending.take());
     assert_eq!(
         publication.len(),
         1,
         "only the nested source change is published"
     );
-    assert_eq!(publication[0].path, path.to_string_lossy());
     assert!(
         publication[0].root_path.is_none(),
         "publication must also refresh tabs opened from sibling session roots"
@@ -579,9 +607,14 @@ fn watcher_ignored_tree_routes_active_nested_worktree_changes_to_its_own_turn() 
         ancestor.active_turn_file_changes.is_empty(),
         "parent ignore policy must suppress nested checkout attribution"
     );
-    assert!(
-        own.active_turn_file_changes
-            .contains_key(&path.to_string_lossy().into_owned())
+    let expected = path.to_string_lossy();
+    assert_eq!(
+        (
+            publication[0].path.as_str(),
+            own.active_turn_file_changes.contains_key(expected.as_ref())
+        ),
+        (expected.as_ref(), true),
+        "the ordinary byte budget must retain the exact path in publication and attribution"
     );
 }
 
@@ -2675,7 +2708,7 @@ fn workspace_watcher_ignores_unowned_tmp_at_ingress_while_keeping_nested_watched
     fs::write(&nested_own_tmp_file, "scratch\n").unwrap();
 
     let mut pending = WorkspacePendingChanges::default();
-    pending.watch_roots = watch_roots.clone();
+    pending.watch_roots = watch_roots.iter().cloned().collect();
     for ignored in [&unowned_tmp_file, &nested_own_tmp_file] {
         pending.ingest(
             Ok(
@@ -2768,7 +2801,7 @@ fn workspace_watcher_ignores_unowned_tmp_at_ingress_while_keeping_nested_watched
         Arc::clone(&inner.workspace_watch_live_roots)
     };
     let mut stale_snapshot_pending = WorkspacePendingChanges::default();
-    stale_snapshot_pending.watch_roots = vec![outer.clone()];
+    stale_snapshot_pending.watch_roots.insert(outer.clone());
     stale_snapshot_pending.live_watch_roots = Some(live_roots);
     stale_snapshot_pending.ingest(
         Ok(
@@ -3028,6 +3061,331 @@ fn watcher_metadata_directory_hint_omits_plain_dir_while_keeping_child_and_mixed
     fs::remove_dir(&link).unwrap();
     #[cfg(unix)]
     fs::remove_file(&link).unwrap();
+}
+
+#[test]
+fn workspace_watcher_indexes_paths_and_reuses_the_idle_scope_snapshot_through_publication() {
+    let _placement = TestTempRootDirectoryScope::repository_local();
+    let state = test_app_state();
+    let outer = normalize_user_facing_path(
+        &fs::canonicalize(state.test_temp_root.as_ref().unwrap().path()).unwrap(),
+    );
+    run_git_test_command_output(&outer, &["init"]);
+    let source = outer.join("src").join("main.rs");
+    fs::create_dir_all(source.parent().unwrap()).unwrap();
+    fs::write(&source, "fn main() {}").unwrap();
+    let live = {
+        let mut inner = state.inner.lock().unwrap();
+        inner.projects.clear();
+        inner.sessions.clear();
+        inner.create_session(
+            Agent::Codex,
+            None,
+            outer.to_string_lossy().into_owned(),
+            None,
+            None,
+        );
+        Arc::clone(&inner.workspace_watch_live_roots)
+    };
+    let mut changes = WorkspacePendingChanges::default();
+    changes.live_watch_roots = Some(Arc::clone(&live));
+    let pending = Mutex::new(changes);
+    let mut snapshot = WorkspaceWatchSnapshot::default();
+    let now = std::time::Instant::now();
+    let (wake, receiver) = mpsc::sync_channel(1);
+    live.lock().unwrap().bind_wake(wake);
+    let mut baseline = None;
+    for count in [1, 3] {
+        if count == 3 {
+            let mut inner = state.inner.lock().unwrap();
+            for name in ["a", "z"] {
+                let nested = outer.join(name);
+                fs::create_dir_all(&nested).unwrap();
+                inner.create_session(
+                    Agent::Codex,
+                    None,
+                    nested.to_string_lossy().into_owned(),
+                    None,
+                    None,
+                );
+            }
+            receiver.try_recv().expect("new sessions wake the watcher");
+        }
+        assert!(snapshot.refresh(&state, &pending, now));
+        assert_eq!(snapshot.roots.len(), count);
+        TEST_WATCH_SCOPE_VISITS.set(0);
+        TEST_WORKSPACE_WATCH_CANONICALIZE_CALLS.set(0);
+        TEST_WATCH_IGNORE_VISITS.set(0);
+        TEST_WATCH_ATTRIBUTION_VISITS.set(0);
+        let mut probes = Vec::new();
+        for (path, visible) in [(outer.join("target/lib"), false), (source.clone(), true)] {
+            let event = NotifyEvent::new(NotifyEventKind::Create(notify::event::CreateKind::File))
+                .add_path(path);
+            TEST_ROOT_LOOKUPS.set(0);
+            let (_, woke) = ingest_workspace_notify_event(&pending, Ok(event), now);
+            assert_eq!(woke, visible);
+            let ingress = TEST_ROOT_LOOKUPS.get();
+            let batch = pending.lock().unwrap().take();
+            assert!(!snapshot.refresh_for_batch(&state, &pending, now, &batch));
+            TEST_ROOT_LOOKUPS.set(0);
+            let publication =
+                state.process_workspace_dirty_batch_with_roots(batch, &snapshot.roots);
+            probes.push((ingress, TEST_ROOT_LOOKUPS.get()));
+            assert_eq!(TEST_WATCH_SCOPE_VISITS.get(), 0);
+            assert_eq!(TEST_WORKSPACE_WATCH_CANONICALIZE_CALLS.get(), 0);
+            if visible {
+                assert_eq!(publication.len(), 1);
+                assert_eq!(publication[0].path, source.to_string_lossy());
+                // Publication still checks current visibility, then active and grace owners.
+                assert_eq!(TEST_WATCH_IGNORE_VISITS.get(), count);
+                assert_eq!(TEST_WATCH_ATTRIBUTION_VISITS.get(), 2 * count);
+            } else {
+                assert!(publication.is_empty());
+                assert_eq!(TEST_ROOT_LOOKUPS.get(), 0);
+                assert_eq!(TEST_WATCH_IGNORE_VISITS.get(), 0);
+                assert_eq!(TEST_WATCH_ATTRIBUTION_VISITS.get(), 0);
+            }
+        }
+        // Adding sibling roots must not add probes for the same paths.
+        if let Some(previous) = &baseline {
+            assert_eq!(&probes, previous);
+        } else {
+            baseline = Some(probes);
+        }
+    }
+    let removed = state.inner.lock().unwrap().remove_session_at(1).unwrap();
+    receiver.try_recv().expect("removal wakes the watcher");
+    assert!(snapshot.refresh(&state, &pending, now));
+    assert!(
+        !snapshot
+            .roots
+            .contains(FsPath::new(&removed.session.workdir))
+    );
+    assert_eq!(snapshot.roots.len(), 2);
+    assert!(snapshot.refresh(&state, &pending, now + std::time::Duration::from_secs(61)));
+}
+
+#[test]
+fn workspace_watcher_checks_the_missing_child_before_widening_to_a_shared_ancestor() {
+    let _placement = TestTempRootDirectoryScope::repository_local();
+    let state = test_app_state();
+    let outer = normalize_user_facing_path(
+        &fs::canonicalize(state.test_temp_root.as_ref().unwrap().path()).unwrap(),
+    );
+    run_git_test_command_output(&outer, &["init"]);
+    let mut shared = outer.join(".tmp");
+    while shared.components().count() < WORKSPACE_PENDING_DEPTH {
+        shared.push("d");
+    }
+    let healthy = shared.join("healthy");
+    let returning = shared.join("returning");
+    fs::create_dir_all(&healthy).unwrap();
+    let mut changes = WorkspacePendingChanges::default();
+    {
+        let mut inner = state.inner.lock().unwrap();
+        for dir in [&outer, &healthy, &returning] {
+            inner.create_session(
+                Agent::Codex,
+                None,
+                dir.to_string_lossy().into_owned(),
+                None,
+                None,
+            );
+        }
+        changes.live_watch_roots = Some(Arc::clone(&inner.workspace_watch_live_roots));
+    }
+    let pending = Mutex::new(changes);
+    let mut snapshot = WorkspaceWatchSnapshot::default();
+    let now = std::time::Instant::now();
+    assert!(snapshot.refresh(&state, &pending, now));
+    assert!(snapshot.roots.contains(&healthy));
+    assert!(!snapshot.roots.contains(&returning));
+    let write = |dir: &FsPath| {
+        let path = dir.join("first.rs");
+        fs::write(&path, "fn first() {}").unwrap();
+        let event = NotifyEvent::new(NotifyEventKind::Modify(notify::event::ModifyKind::Data(
+            notify::event::DataChange::Any,
+        )))
+        .add_path(path);
+        assert!(ingest_workspace_notify_event(&pending, Ok(event), now).1);
+    };
+    let mut drain = || {
+        let batch = pending.lock().unwrap().take();
+        snapshot.refresh_for_batch(&state, &pending, now, &batch);
+        state.process_workspace_dirty_batch_with_roots(batch, &snapshot.roots)
+    };
+    fs::create_dir(&returning).unwrap();
+    write(&returning);
+    let parked = outer.join("parked");
+    fs::rename(&returning, &parked).unwrap();
+    TEST_WATCH_ATTRIBUTION_VISITS.set(0);
+    assert!(drain().is_empty());
+    assert_eq!(TEST_WATCH_ATTRIBUTION_VISITS.get(), 0);
+
+    // Both a healthy sibling and the first write after a real return
+    // independently justify the existing bounded subtree notification.
+    for dir in [&healthy, &returning] {
+        if dir == &returning {
+            fs::rename(&parked, &returning).unwrap();
+        }
+        write(dir);
+        let publication = drain();
+        assert_eq!(publication.len(), 1);
+        assert_eq!(publication[0].path, shared.to_string_lossy());
+        assert_eq!(publication[0].kind, WorkspaceFileChangeKind::Subtree);
+    }
+}
+
+#[test]
+fn workspace_watcher_rechecks_a_missing_nested_workdir_before_draining_its_first_writes() {
+    let _placement = TestTempRootDirectoryScope::repository_local();
+    let state = test_app_state();
+    let outer = normalize_user_facing_path(
+        &fs::canonicalize(state.test_temp_root.as_ref().unwrap().path()).unwrap(),
+    );
+    let nested = outer.join(".tmp").join("returning");
+    let shallow = outer.join(".tmp").join("shallow");
+    let deeper = shallow.join("deeper");
+    let mut changes = WorkspacePendingChanges::default();
+    {
+        let mut inner = state.inner.lock().unwrap();
+        for root in [&outer, &nested, &shallow, &deeper] {
+            inner.create_session(
+                Agent::Codex,
+                None,
+                root.to_string_lossy().into_owned(),
+                None,
+                None,
+            );
+        }
+        changes.live_watch_roots = Some(Arc::clone(&inner.workspace_watch_live_roots));
+    }
+    let pending = Mutex::new(changes);
+    let mut snapshot = WorkspaceWatchSnapshot::default();
+    let now = std::time::Instant::now();
+    assert!(snapshot.refresh(&state, &pending, now));
+    assert!(!snapshot.roots.contains(&nested));
+    // A notification can outlive its path. On folding platforms an
+    // unrelated case-sensitive sibling also nominates this missing root.
+    #[cfg(any(windows, target_os = "macos"))]
+    let hint = nested.with_file_name("Returning");
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let hint = nested.clone();
+    TEST_WATCH_SCOPE_VISITS.set(0);
+    TEST_WORKSPACE_WATCH_CANONICALIZE_CALLS.set(0);
+    for name in ["one", "two"] {
+        let event = NotifyEvent::new(NotifyEventKind::Create(notify::event::CreateKind::File))
+            .add_path(hint.join(name));
+        assert!(ingest_workspace_notify_event(&pending, Ok(event), now).1);
+        let batch = pending.lock().unwrap().take();
+        assert!(!snapshot.refresh_for_batch(&state, &pending, now, &batch));
+        assert!(
+            state
+                .process_workspace_dirty_batch_with_roots(batch, &snapshot.roots)
+                .is_empty()
+        );
+    }
+    assert_eq!(TEST_WATCH_SCOPE_VISITS.get(), 0);
+    assert_eq!(TEST_WORKSPACE_WATCH_CANONICALIZE_CALLS.get(), 0);
+
+    // Both missing ancestors nominate this data write. The deeper owner
+    // still admits it if the shallower session retires before drain.
+    fs::create_dir_all(&deeper).unwrap();
+    run_git_test_command_output(&deeper, &["init"]);
+    let first = deeper.join("first.rs");
+    fs::write(&first, "fn first() {}").unwrap();
+    let data = NotifyEvent::new(NotifyEventKind::Modify(notify::event::ModifyKind::Data(
+        notify::event::DataChange::Any,
+    )))
+    .add_path(first.clone());
+    assert!(ingest_workspace_notify_event(&pending, Ok(data), now).1);
+    state
+        .inner
+        .lock()
+        .unwrap()
+        .retain_sessions(|record| record.session.workdir != shallow.to_string_lossy());
+    let batch = pending.lock().unwrap().take();
+    assert!(snapshot.refresh_for_batch(&state, &pending, now, &batch));
+    assert!(!snapshot.roots.contains(&shallow));
+    assert!(snapshot.roots.contains(&deeper));
+    let publication = state.process_workspace_dirty_batch_with_roots(batch, &snapshot.roots);
+    assert_eq!(publication.len(), 1);
+    assert_eq!(publication[0].path, first.to_string_lossy());
+
+    // Retiring the outer session must not turn a buffered, ignored
+    // removal into a change outside every current root.
+    for path in [nested.join("gone").join("child"), nested.join("gone")] {
+        let removal = NotifyEvent::new(NotifyEventKind::Remove(notify::event::RemoveKind::Any))
+            .add_path(path);
+        assert!(ingest_workspace_notify_event(&pending, Ok(removal), now).1);
+    }
+    let batch = pending.lock().unwrap().take();
+    assert!(batch.iter().any(|(path, _)| path == &nested.join("gone")));
+    state
+        .inner
+        .lock()
+        .unwrap()
+        .retain_sessions(|record| record.session.workdir != outer.to_string_lossy());
+    assert!(snapshot.refresh_for_batch(&state, &pending, now, &batch));
+    assert!(!snapshot.roots.contains(&outer));
+    assert!(
+        state
+            .process_workspace_dirty_batch_with_roots(batch, &snapshot.roots)
+            .is_empty()
+    );
+    state.inner.lock().unwrap().create_session(
+        Agent::Codex,
+        None,
+        outer.to_string_lossy().into_owned(),
+        None,
+        None,
+    );
+    assert!(snapshot.refresh(&state, &pending, now));
+    // On a case-insensitive volume the backend reports the new spelling,
+    // even though the session retained its original workdir.
+    #[cfg(windows)]
+    let nested = {
+        let replacement = nested.with_file_name("Returning");
+        fs::create_dir_all(&replacement).unwrap();
+        if nested.is_dir() { replacement } else { nested }
+    };
+    fs::create_dir_all(&nested).unwrap();
+    run_git_test_command_output(&nested, &["init"]);
+    let source = nested.join("first.rs");
+    fs::write(&source, "fn first() {}").unwrap();
+    for path in [&nested, &source] {
+        let event = NotifyEvent::new(NotifyEventKind::Create(notify::event::CreateKind::Any))
+            .add_path(path.clone());
+        assert!(ingest_workspace_notify_event(&pending, Ok(event), now).1);
+    }
+    // A refresh can resolve the root before the batch is due. The first
+    // removal must not be replayed after the later removal and creation.
+    let recreated = nested.join("recreated.rs");
+    let notify_recreated = |kind| {
+        let event = NotifyEvent::new(kind).add_path(recreated.clone());
+        assert!(ingest_workspace_notify_event(&pending, Ok(event), now).1);
+    };
+    let remove = NotifyEventKind::Remove(notify::event::RemoveKind::File);
+    notify_recreated(remove);
+    assert!(snapshot.refresh(&state, &pending, now));
+    assert!(snapshot.roots.contains(&nested));
+    notify_recreated(remove);
+    fs::write(&recreated, "fn recreated() {}").unwrap();
+    notify_recreated(NotifyEventKind::Create(notify::event::CreateKind::File));
+    let batch = pending.lock().unwrap().take();
+    snapshot.refresh_for_batch(&state, &pending, now, &batch);
+    let publication = state.process_workspace_dirty_batch_with_roots(batch, &snapshot.roots);
+    assert!(
+        publication
+            .iter()
+            .any(|change| change.path == source.to_string_lossy())
+    );
+    let kinds = publication
+        .iter()
+        .filter(|change| change.path == recreated.to_string_lossy())
+        .map(|change| change.kind)
+        .collect::<Vec<_>>();
+    assert_eq!(kinds, [WorkspaceFileChangeKind::Modified]);
 }
 
 #[test]

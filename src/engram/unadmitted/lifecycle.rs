@@ -372,6 +372,13 @@ impl AppState {
         outcome: EngramObservedTurnOutcome,
         registered: &[RegisteredCheckNotice],
     ) {
+        if inner.sessions[index]
+            .engram
+            .observed_source_root()
+            .is_some()
+        {
+            inner.invalidate_workspace_watch_roots();
+        }
         let record = &mut inner.sessions[index];
         if record.discard_unsent_named_root_observation() {
             // A Stop or another terminal owner can win before the enqueue

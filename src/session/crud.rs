@@ -2190,6 +2190,7 @@ impl AppState {
         };
 
         let removed_project = inner.projects.remove(project_index);
+        inner.invalidate_workspace_watch_roots();
         // Collect affected indices first so the mutating pass can go
         // through `session_mut_by_index` (which bumps `mutation_stamp`).
         // Iterating `&mut inner.sessions` directly would clear the
