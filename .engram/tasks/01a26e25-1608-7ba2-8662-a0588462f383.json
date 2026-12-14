@@ -6,8 +6,8 @@
   "acceptance": [
     "validate_sqlite_checkpoint_write_cut (src/persist/sqlite_obligations.rs) validates sessions whose write_serialized_persisted_session_isolated savepoint committed in the current transaction from in-memory SerializedPersistedSession data at both call sites (persist_state_parts_via_connection and persist_delta_via_cache_inner in src/persist/mod.rs), issuing 0 SQLite SELECT value_json queries and 0 full PersistedSessionRecord serde_json::Value decodes for those committed rows.",
     "Every session rolled back into rejected_sessions (retaining its prior committed SQLite row) and every out-of-batch owner in metadata.changed_checkpoint_owners continues to be read from SQLite via SELECT value_json FROM sessions WHERE id=?1 and validated identically against the cut's checkpoint ledger index.",
-    "Consistency validation, error classification, rollback behavior, and SQLite schema are unchanged: valid mirrors pass, misowned mirrors fail terminally ('existing checkpoint mirror lacks its exact metadata protection'), malformed or noncanonical mirrors fail via reject_invalid_persisted_state_metadata_shape, and canonical owner-correct ledger disagreements return typed PersistCheckpointMirrorLedgerMismatch identically for in-memory committed rows and SQLite-read rows.",
-    "Deterministic operation/query-count tests (no wall-clock timing, load, or prose-wording assertions) verify: (a) committed changed sessions with and without engramCheckpointOperation perform 0 SQLite readback probes in validate_sqlite_checkpoint_write_cut, (b) rolled-back (rejected_sessions) and out-of-batch changed_checkpoint_owners still perform SQLite readbacks and enforce exact mirror/ledger refusal semantics, and (c) committed rows carrying misowned, noncanonical, malformed, or ledger-mismatched mirrors return the exact expected error class; required independent two-vendor review and landing gate pass on the exact candidate."
+    "Preserve the SQLite schema, the write cut’s existing owner scope, error classes and rollback rules. The only change to validation coverage is how a checkpoint mirror is selected across the two write paths. For a deeply nested row that Rust cannot decode in full, judge the non-null engramCheckpointOperation if it is visible to SQLite’s startup mirror query, instead of treating the whole-row decode failure as absence. A canonical owner-correct mirror not selected by the ledger must therefore return PersistCheckpointMirrorLedgerMismatch and roll back the cut, even where the former SQLite readback skipped it. A row outside SQLite’s JSON nesting limit contributes no mirror on either path. Apply the same rules to committed in-memory and SQLite-read mirrors. A matching mirror passes. Malformed mirrors are rejected via reject_invalid_persisted_state_metadata_shape. A decoded misowned or noncanonical mirror fails terminally with 'existing checkpoint mirror lacks its exact metadata protection'. A canonical owner-correct ledger disagreement always returns the typed mismatch. No other behavior changes are authorized.",
+    "Deterministic operation/query-count tests (no wall-clock timing, no load, no Markdown-prose assertions) verify: (a) committed changed sessions with and without engramCheckpointOperation perform 0 SQLite readback probes in validate_sqlite_checkpoint_write_cut, (b) rolled-back (rejected_sessions) and out-of-batch changed_checkpoint_owners still perform SQLite readbacks and enforce exact mirror/ledger refusal semantics, and (c) for committed rows, a ledger-mismatched mirror returns the typed PersistCheckpointMirrorLedgerMismatch, and a misowned, noncanonical or malformed mirror returns an ordinary untyped refusal equal to the one the SQLite-read route gives for the same row; required independent two-vendor review and landing gate pass on the exact candidate."
   ],
   "acceptance_bindings": [
     {
@@ -28,12 +28,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "validate_sqlite_checkpoint_write_cut now judges a session whose every write committed in the current transaction from the in-memory serialized row (no SELECT value_json, no whole-row decode), and still reads rolled-back and out-of-batch owners from SQLite; both routes select the checkpoint mirror the way SQLite's startup guard sees it, so a canonical owner-correct mirror the ledger does not select returns the typed PersistCheckpointMirrorLedgerMismatch on either route. Landed on origin/master at 9d7c0411ffe64db8d8fec6f5b58cfedafbf3f1c4 after two-vendor review and the FULL landing gate. Acceptance revisions 3 (criterion 3) and 4 (criterion 4) changed wording only, on Greg's recorded decisions (c2e2a0f2ba754dddb6f02a3efec4345d, 95b5b15eaae648b5a9bb45737b9fcf64); no source changed after landing. Post-landing focused registered check test-da703587-5f11-4eef-b659-ca54f9ab2d2b passed 310/0 on the landed source (record e66058189ea8436cb0772ea7d1b3748a); the independent acceptance evaluation on revision 4 passed all four criteria. Known and accepted: the canonical-form comparison at src/persist/sqlite_obligations.rs:295 is unreachable because the decoder already rejects non-canonical mirrors (d867fb3044f2405d9b57818c9fc5735d).",
+    "completed_at": "2026-12-14T07:26:41.420313500Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }

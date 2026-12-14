@@ -1,0 +1,31 @@
+{
+  "id": "01a27359-ea6f-7e40-86df-f0cf590ccae4",
+  "external_ref": null,
+  "title": "Eliminate the extra sessions scan for passive checkpoint history on normal TermAl startup",
+  "outcome": "Remove the separate whole-table JSON traversal used only to validate historical checkpoint mirrors on an ordinary current-schema open. Reuse session loading and already validated ledger data while preserving the saved data and existing startup decisions.",
+  "acceptance": [
+    "On a normal current-schema load, existing session retrieval supplies the necessary inputs. There is no additional full sessions pass for checkpoint mirrors and no per-session SQL query or full JSON reparse replacing that pass on the ordinary no-mirror route. Do not move a global scan into writes or recurring work.",
+    "Preserve startup success, refusal and quarantine semantics on consistent, missing, mismatched, misowned, malformed, absent or null mirrors and deep rows, including a SQLite-visible mirror in a row Rust cannot fully decode. Keep predecessor and upgrade paths correct. No history loss, new persistent format or schema changes.",
+    "Use deterministic query and decode counts on existing fixtures to demonstrate removal of the extra traversal, with compatibility cases for new and old data. Record focused checks, normal reviews and exact FULL evidence. Identify what still relies on historical data for a separate retirement decision, without blocking this optimization on migration."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "greg-directed",
+    "perf",
+    "persist",
+    "sqlite"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -19,12 +19,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Shipped exact named-root recovery from the original durable intent or verified receipt. Canonical proof and the existing acknowledged publisher gate reinstallation; mismatched, ended, superseded and unacknowledged recoveries withhold credit and never allocate a replacement generation. Landed WinB FULL 6/6 and Central install verified; 12 focused checks passed on landed generation 5860 and independent evaluation 80a9cf2ee71f4a418337d3eb08cecf8b passed all three criteria. The original live generation 5769 and Astra HOLD were preserved.",
+    "completed_at": "2026-12-14T07:05:48.635126200Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }

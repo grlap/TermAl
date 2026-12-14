@@ -1,0 +1,27 @@
+{
+  "id": "01a2735d-7b9b-7492-ba81-97683950dbb1",
+  "external_ref": null,
+  "title": "Update test fixture comments for retained TEMP evidence",
+  "outcome": "Align the Rust test-support and Rust wrapper comments with removal of automatic leftover reports. Describe .owner markers as retained forensic evidence where applicable and keep the marker behavior unless separately justified.",
+  "acceptance": [
+    "The cited comments describe actual TEMP cleanup and retained .owner behavior after w-cdb7ae8732ff lands."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "test-launcher",
+    "test-temp"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

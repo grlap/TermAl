@@ -16,12 +16,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Cause identified and repaired without weakening coverage: the 503 in the federation refusal test came from the central mailbox handler's five-second wall-clock deadline elapsing inside the test fixture under gate load. The landed change puts the three federation mailbox fixture channels (child, loopback, native link) on scripted I/O time, keeping the 409 status, refusal body, quota and dispatch assertions and the shared deadlock guard; no production deadline was lengthened. Landed on origin/master at 7d540d96fff0f3abc59372be57bfeee14d66eb57 (Merger record 4cfd9d8e3d3640b2b4d26f98a93b0892, eligible FULL test-b065dd2f-7111-4318-a377-623e5bfe8d19). Post-landing focused registered check test-7068f12a-da18-42bd-a815-e29f7e2c1fa2 on that commit passed 195/0 (record 325641c8d2064a6697e63f48f96bbff6); independent acceptance evaluation passed the criterion.",
+    "completed_at": "2026-12-14T07:14:22.054836Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }

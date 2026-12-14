@@ -1,0 +1,31 @@
+{
+  "id": "01a2735a-2411-7c80-ae4f-8bd2b8571c32",
+  "external_ref": null,
+  "title": "Skip legacy checkpoint validation work on clean TermAl session writes without mirrors",
+  "outcome": "On ordinary full and delta writes with no affected historical checkpoint data, avoid building the write-cut owner inventory, collecting IDs solely for this check, and preparing its SQLite readback or encoding mirrors. Preserve historical compatibility and transactional behavior on every other path.",
+  "acceptance": [
+    "Prove a no-op when the required ledger is present, no checkpoint owner changed, all submitted writes succeeded and none carries a SQLite-visible mirror. Both writer paths avoid the per-batch maps, owner traversal, statement preparation, digest work and probes on that path without adding another pass over the rows.",
+    "Retain exact validation and error classes for real mirrors, changed and retired owners, partial rollback, rejected and out-of-batch rows, repeated IDs with mixed outcomes and missing metadata. A visible historical mirror that disagrees with the ledger still rolls back, including the deep-row case. A failed write cannot advance acknowledgements.",
+    "Use existing small full and delta fixtures with operation counts that distinguish the fast path from merely issuing zero SELECTs. Include successful no-mirror writes and exceptions exercising the existing fallback. Keep applicable focused results, required reviews and ordinary exact FULL evidence."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "greg-directed",
+    "perf",
+    "persist",
+    "sqlite"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

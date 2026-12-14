@@ -1,0 +1,29 @@
+{
+  "id": "01a27365-a4e3-71c3-a691-c601546b30c1",
+  "external_ref": null,
+  "title": "Report private test TEMP cleanup blocked by an unreadable lease directory",
+  "outcome": "When the test TEMP retirement guard cannot read a run directory, report the affected path and OS error while retaining the directory and preserving the actual command verdict.",
+  "acceptance": [
+    "With a filesystem read error during lease inspection, the wrapper retains the owned test TEMP root and reports its path and OS error while preserving the child exit code.",
+    "Live leases and unreadable lease state still prevent retirement. The change uses the existing lease inspection and introduces no TEMP contents audit or additional scan."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "diagnostics",
+    "test-launcher",
+    "test-temp"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
