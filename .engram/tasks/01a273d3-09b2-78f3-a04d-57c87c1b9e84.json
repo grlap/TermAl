@@ -1,0 +1,30 @@
+{
+  "id": "01a273d3-09b2-78f3-a04d-57c87c1b9e84",
+  "external_ref": null,
+  "title": "WinB exact FULL refuses transient dirty source after successful preflight",
+  "outcome": "Identify the source of the transient pre-stage dirty observation on the authorized WinB FULL and restore reliable committed-input execution with existing identity checks intact.",
+  "acceptance": [
+    "Identify the changed path or observation mechanism using original launcher artifacts or controlled evidence. Distinguish tracked mutation, ignored build output and capture behavior, and keep original failure evidence.",
+    "Verify the approved recovery with exact committed-input evidence without bypassing input checks or changing candidate UI scope."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "full-gate",
+    "source-identity",
+    "test-launcher",
+    "winb"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
