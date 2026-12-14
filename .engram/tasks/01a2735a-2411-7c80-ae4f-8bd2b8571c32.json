@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Completed w-8bd2b8571c32 (P0 SQLite checkpoint write-cut fast path) on origin/master across b3d1ab0690b7 (initial fast path + Central FULL 971ff1e379d24d618d15bc6a54172382) and 6b9809472fe5 / tree 8e3c06330b69 (C1 entries-only unchanged-checkpointOperations follow-up + WinB FULL test-ecbf8e56 d1514e8593124268a3d943d1613f4c9f, pushed 2026-12-14T17:05:10.7121780Z, release binary installed 17:31:47.500Z without restart per 38fdda47675347cfad6ad86f29cbfd7b, fresh independent 3/3 PASS evaluation e2bf9a8e7bf84361ba03517759242a8d). Follow-up P3 test-coverage items filed separately as w-18f8094dfd87 and w-37af1b76e3e1.",
+    "completed_at": "2026-12-14T17:46:57.856537400Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

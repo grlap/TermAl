@@ -30,8 +30,9 @@
   ],
   "evaluation_mode": null,
   "kind": "chore",
-  "priority": 1,
+  "priority": 0,
   "labels": [
+    "Critical",
     "engram-host",
     "persistence",
     "review-low"

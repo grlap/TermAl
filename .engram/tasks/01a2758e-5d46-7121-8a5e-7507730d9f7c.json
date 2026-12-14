@@ -1,0 +1,52 @@
+{
+  "id": "01a2758e-5d46-7121-8a5e-7507730d9f7c",
+  "external_ref": null,
+  "title": "Skip unchanged Engram observation history when persisting a TermAl session",
+  "outcome": "Persisting a TermAl session whose Engram observation history did not change costs nothing for that history. Today the session mutation stamp selects the whole session, so a new message or a preview change copies and encodes the closing-job and report collections again into the session's JSON row. After this change the host tracks changes to those two collections at the mutation (including retry, settlement, removal and compaction), persists only changed and removed records in the same transaction as the session, and clears the dirty mark only up to the generation that was committed. Proof of durability before dispatch, retry after rollback, duplicate-turn suppression and no repeated delivery after restart are preserved. No startup rewrite, polling, whole-payload comparison, file hashing or WAL policy change.",
+  "acceptance": [
+    "On disposable fixtures with warm histories of two sizes, the current overhead is shown first; then a change to a message or preview only, with no observation or retention change, costs zero history body clones, zero history encodes, zero reads for rewriting and zero history writes to SQLite, counted as operations and bytes. After reload the same records are present.",
+    "Updating one observation record writes only that record's delta and its required metadata, and the exact committed record is proven before anything is released for dispatch. A removed record stays removed after restart.",
+    "Rollback keeps the pending delta; a newer mutation racing a commit stays dirty; legacy session rows, including one with empty history, migrate atomically on the next normal write of that session and are distinguished from migrated empty state; retries, protected references and distinct error texts are preserved; duplicate-turn suppression holds and no delivery is repeated across reload. All of it is shown with operation and byte counts on isolated data, with no elapsed-time assertion and no live database.",
+    "The independent review pair has no outstanding Medium-or-higher finding and the required landing gate passes on the exact committed tree."
+  ],
+  "acceptance_bindings": [
+    {
+      "criterion": 1,
+      "requirement": {
+        "check_kind": "test"
+      }
+    },
+    {
+      "criterion": 2,
+      "requirement": {
+        "check_kind": "test"
+      }
+    },
+    {
+      "criterion": 3,
+      "requirement": {
+        "check_kind": "test"
+      }
+    }
+  ],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "Critical",
+    "engram-host",
+    "greg-reported",
+    "host-persistence",
+    "performance"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
