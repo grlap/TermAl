@@ -1,0 +1,30 @@
+{
+  "id": "01a272b0-1e7a-7503-931a-14914e19bced",
+  "external_ref": null,
+  "title": "Recover a missing local named-root selection only from proven original bind custody",
+  "outcome": "Provide a TermAl recovery path that can reconcile a missing local selection for an already committed canonical Bound using the original proven bind and current authority, with no fallback to allocating a new generation.",
+  "acceptance": [
+    "With an original durable pending bind or retained genuine confirmation, and matching current canonical identity and authority, recover the identical local selection and persist the owner acknowledgement through the existing publisher.",
+    "Refuse missing or mismatched host evidence, successor or ended binding, and interrupted acknowledgement without allocating a generation or emitting false source credit.",
+    "Use deterministic fixtures for recovery and refusal; leave the held live claim untouched."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "engram-host",
+    "named-roots",
+    "recovery"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

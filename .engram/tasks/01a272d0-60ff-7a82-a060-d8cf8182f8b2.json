@@ -1,0 +1,30 @@
+{
+  "id": "01a272d0-60ff-7a82-a060-d8cf8182f8b2",
+  "external_ref": null,
+  "title": "Follow-up: tighten action_response_snapshot assertions and drop unused snapshot before OpenCode wait",
+  "outcome": "Tighten action_response_snapshot test assertions for prior-ambiguity Codex archive retry and idle-stop snapshot-before-delta ordering, and drop unused snapshot before OpenCode wait in update_session_settings",
+  "acceptance": [
+    "`codex_thread_actions_materialize_off_lock_and_match_snapshot_from_inner` covers the prior-ambiguity Codex archive retry path (`src/codex/thread_actions.rs:335`) with the off-lock projection audit and asserts no second `thread/archive` RPC is sent.",
+    "`local_action_responses_materialize_off_lock_and_match_snapshot_from_inner` verifies the idle-stop state snapshot precedes `DelegationWaitConsumed` by index position in `wait_work`.",
+    "`update_session_settings` drops its unused `ImmutableStateSnapshot` before blocking on `opencode_config_update` acknowledgement (`src/session/config.rs`)."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "follow-up",
+    "state-lock",
+    "tests"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

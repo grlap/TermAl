@@ -1,0 +1,31 @@
+{
+  "id": "01a272df-f929-7e31-8e2b-4383e2846bd9",
+  "external_ref": null,
+  "title": "Optimize TermAl dev and test dependencies including SQLite and reduce debug build memory",
+  "outcome": "Apply the Engram and TermAl build policy to local dev and test builds, including focused checks and Rust stages of FULL. Compile third-party packages with opt-level 3, disable debug information, and set the TermAl package codegen unit limit to 1024.",
+  "acceptance": [
+    "Dev and test profiles set opt-level 3 for third-party packages including libsqlite3-sys. Record the bundled SQLite optimization setting from Cargo/build output or the resolved build path, including the MSVC mapping where applicable.",
+    "Debug info is disabled for the application and dependencies in dev and test. The TermAl package uses codegen-units 1024 and opt-level 0. Its previous line-tables-only override no longer takes precedence. Keep debug assertions and overflow checking enabled and update the Cargo.toml comments.",
+    "Focused verification and the ordinary FULL gate cover the change with existing test selection and scheduling. Preserve release behavior, incremental settings and the existing SQLite compile definitions."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "build-performance",
+    "cross-project",
+    "full-gate",
+    "greg-directed"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
