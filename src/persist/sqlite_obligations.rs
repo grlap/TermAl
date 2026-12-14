@@ -41,6 +41,7 @@ use std::sync::Arc;
 
 #[cfg(test)]
 thread_local! {
+    pub(crate) static TEST_CHECKPOINT_MIRROR_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(super) static TEST_BEFORE_OBLIGATION_MIGRATION_BEGIN: std::cell::RefCell<Option<Box<dyn FnOnce()>>>
         = const { std::cell::RefCell::new(None) };
 }
@@ -57,26 +58,36 @@ pub(crate) fn validate_sqlite_checkpoint_mirrors(
            AND json_type(value_json, '$.engramCheckpointOperation') IS NOT NULL
            AND json_type(value_json, '$.engramCheckpointOperation') != 'null'",
     )?;
+    #[cfg(test)]
+    TEST_CHECKPOINT_MIRROR_SCANS.with(|count| count.set(count.get() + 1));
     let rows = statement.query_map([], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
     })?;
     for row in rows {
         let (session_id, encoded) = row?;
-        let raw: Value = serde_json::from_str(&encoded)
-            .map_err(reject_invalid_persisted_state_metadata_shape)?;
-        let operation: EngramCheckpointOperation = serde_json::from_value(raw.clone())
-            .map_err(reject_invalid_persisted_state_metadata_shape)?;
-        if operation.protection.local_session_id != session_id
-            || serde_json::to_value(&operation)? != raw
-            || !ledger
-                .checkpoint_operations
-                .iter()
-                .any(|protected| serde_json::to_value(protected).ok().as_ref() == Some(&raw))
-        {
-            return Err(reject_unsupported_state_schema(
-                "existing checkpoint mirror lacks its exact metadata protection",
-            ));
-        }
+        validate_sqlite_checkpoint_mirror(&session_id, &encoded, ledger)?;
+    }
+    Ok(())
+}
+
+pub(super) fn validate_sqlite_checkpoint_mirror(
+    session_id: &str,
+    encoded: &str,
+    ledger: &EngramSessionObligationLedger,
+) -> Result<()> {
+    let raw = decode_sqlite_checkpoint_mirror(encoded)?;
+    let operation: EngramCheckpointOperation = serde_json::from_value(raw.clone())
+        .map_err(reject_invalid_persisted_state_metadata_shape)?;
+    if operation.protection.local_session_id != session_id
+        || serde_json::to_value(&operation)? != raw
+        || !ledger
+            .checkpoint_operations
+            .iter()
+            .any(|protected| serde_json::to_value(protected).ok().as_ref() == Some(&raw))
+    {
+        return Err(reject_unsupported_state_schema(
+            "existing checkpoint mirror lacks its exact metadata protection",
+        ));
     }
     Ok(())
 }

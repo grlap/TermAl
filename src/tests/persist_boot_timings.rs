@@ -66,11 +66,21 @@ fn boot_measurements_preserve_restore_and_quarantine() {
         )
         .unwrap();
     for enabled in [false, true] {
+        TEST_BOOT_SESSION_QUERIES.with(|count| count.set(0));
+        TEST_BOOT_CHECKPOINT_CELLS.with(|count| count.set(0));
+        TEST_CHECKPOINT_MIRROR_SCANS.with(|count| count.set(0));
         let mut timings = BootStateLoadTimings::new(enabled);
         let (loaded, connection) = load_state_from_sqlite_with_timings(&path, true, &mut timings)
             .expect("a bad row does not prevent restoring healthy sessions");
         let loaded = loaded.unwrap();
         assert_boot_fixture_restored(&loaded, &ids);
+        assert_eq!(TEST_BOOT_SESSION_QUERIES.with(std::cell::Cell::get), 1);
+        assert_eq!(TEST_CHECKPOINT_MIRROR_SCANS.with(std::cell::Cell::get), 0);
+        assert_eq!(
+            TEST_BOOT_CHECKPOINT_CELLS.with(std::cell::Cell::get),
+            1,
+            "only the undecodable row needs SQLite to check its mirror"
+        );
         assert!(
             loaded
                 .quarantined_persisted_session_ids
@@ -105,6 +115,40 @@ fn boot_measurements_preserve_restore_and_quarantine() {
         } else {
             assert!(timings.measurements.is_empty());
         }
+    }
+}
+
+#[test]
+fn boot_refuses_embedded_history_before_session_restore() {
+    let root = TestTempRoot::create("boot-embedded-history");
+    let path = root.join("termal.sqlite");
+    let ids = boot_measurement_fixture(&path, 1);
+    for (mirror, expected_error) in [
+        ("null", "session.promptHistory"),
+        // If both checks fail, the invalid checkpoint still takes precedence.
+        ("{}", "current metadata shape"),
+    ] {
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute(
+                "UPDATE sessions SET value_json = json_set(value_json,
+                     '$.session.promptHistory', json('[]'),
+                     '$.engramCheckpointOperation', json(?1)) WHERE id = ?2",
+                rusqlite::params![mirror, ids[0]],
+            )
+            .unwrap();
+        TEST_BOOT_SESSION_QUERIES.with(|count| count.set(0));
+        let mut timings = BootStateLoadTimings::new(true);
+        let error = load_state_from_sqlite_with_timings(&path, true, &mut timings)
+            .err()
+            .expect("embedded prompt history must refuse the store");
+        assert!(format!("{error:#}").contains(expected_error), "{error:#}");
+        assert_eq!(TEST_BOOT_SESSION_QUERIES.with(std::cell::Cell::get), 0);
+        assert!(
+            !timings
+                .measurements
+                .contains_key(&BootStateLoadPhase::TranscriptTails)
+        );
     }
 }
 

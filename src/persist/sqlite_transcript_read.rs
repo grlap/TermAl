@@ -8,7 +8,9 @@ use crate::MessageSequence;
 use crate::cold_transcript::{
     DelegationLinkCut, persisted_session_transcript_starts_cold, start_persisted_session_cold,
 };
+use crate::engram::session_obligations::EngramSessionObligationLedger;
 use crate::messages::normalize_prompt_history;
+use crate::persist::validate_sqlite_checkpoint_mirror;
 use crate::persist::{BootStateLoadPhase, BootStateLoadTimings};
 use crate::persist::{
     PersistedSessionRecord, normalize_persisted_session_prompt_history,
@@ -17,6 +19,7 @@ use crate::persist::{
 use crate::wire::Message;
 use anyhow::{Context, Result, bail};
 use rusqlite::OptionalExtension;
+use rusqlite::types::ToSqlOutput;
 use std::collections::{BTreeSet, HashSet};
 use std::path::Path as FsPath;
 
@@ -38,6 +41,7 @@ pub(crate) fn load_session_records_from_sqlite_with_skipped(
         path,
         &mut BootStateLoadTimings::new(false),
         None,
+        None,
     )
 }
 
@@ -48,34 +52,64 @@ pub(super) struct ColdTranscriptBoot<'a> {
     pub(super) card_owner_sessions: &'a HashSet<String>,
 }
 
+// SQLite can see a mirror in a row serde rejects (including deep JSON),
+// or match a label that serde considers distinct. It also reads the first
+// duplicate even when serde kept a final null. Check the stored cell before
+// quarantine whenever the decoded keys cannot rule out a match.
+fn validate_boot_checkpoint_cell(
+    connection: &rusqlite::Connection,
+    row: &rusqlite::Row<'_>,
+    ledger: &EngramSessionObligationLedger,
+) -> Result<()> {
+    let mut extract = connection.prepare_cached(
+        "SELECT json_extract(?1, '$.engramCheckpointOperation')
+         WHERE CASE WHEN json_valid(?1) THEN json_type(?1, '$.engramCheckpointOperation') END != 'null'",
+    )?;
+    #[cfg(test)]
+    TEST_BOOT_CHECKPOINT_CELLS.with(|count| count.set(count.get() + 1));
+    let stored = ToSqlOutput::Borrowed(row.get_ref(1)?);
+    if let Some(encoded) = extract
+        .query_row([stored], |cell| cell.get::<_, String>(0))
+        .optional()?
+    {
+        validate_sqlite_checkpoint_mirror(&row.get::<_, String>(0)?, &encoded, ledger)?;
+    }
+    Ok(())
+}
+
 pub(super) fn load_session_records_from_sqlite_with_skipped_and_timings(
     connection: &rusqlite::Connection,
     path: &FsPath,
     timings: &mut BootStateLoadTimings,
     cold: Option<&ColdTranscriptBoot<'_>>,
+    ledger: Option<&EngramSessionObligationLedger>,
 ) -> Result<(Vec<PersistedSessionRecord>, BTreeSet<String>, usize)> {
     let mut statement = connection
         .prepare("SELECT id, value_json FROM sessions ORDER BY rowid")
         .with_context(|| format!("failed to prepare session load from `{}`", path.display()))?;
-    let rows = statement
-        .query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })
-        .with_context(|| {
-            format!(
-                "failed to query persisted sessions from `{}`",
-                path.display()
-            )
-        })?;
+    #[cfg(test)]
+    TEST_BOOT_SESSION_QUERIES.with(|count| count.set(count.get() + 1));
+    let mut rows = statement.query([]).with_context(|| {
+        format!(
+            "failed to query persisted sessions from `{}`",
+            path.display()
+        )
+    })?;
     let mut records = Vec::new();
     let mut quarantined_ids = BTreeSet::new();
     let mut skipped = 0;
     let mut missing_history_count = 0;
     let mut missing_history_sample = Vec::new();
-    for row in rows {
-        let (session_id, encoded) = match row {
+    while let Some(row) = rows.next()? {
+        let fields = row
+            .get::<_, String>(0)
+            .and_then(|id| row.get::<_, String>(1).map(|encoded| (id, encoded)));
+        let (session_id, encoded) = match fields {
             Ok(row) => row,
             Err(err) => {
+                if let Some(ledger) = ledger {
+                    validate_boot_checkpoint_cell(connection, row, ledger)?;
+                }
                 skipped += 1;
                 eprintln!(
                     "persist> skipping unreadable session row from `{}`: {err:#}",
@@ -84,33 +118,49 @@ pub(super) fn load_session_records_from_sqlite_with_skipped_and_timings(
                 continue;
             }
         };
+        let decoded = {
+            let _decode_timing = timings.scoped(BootStateLoadPhase::SessionDecode);
+            let decoded = serde_json::from_str::<PersistedSessionRecord>(&encoded);
+            if let Some(ledger) = ledger
+                && decoded.as_ref().map_or(
+                    true,
+                    PersistedSessionRecord::may_have_sqlite_checkpoint_mirror,
+                )
+            {
+                validate_boot_checkpoint_cell(connection, row, ledger)?;
+            }
+            decoded
+                .with_context(|| format!("failed to parse persisted session `{session_id}`"))
+                .and_then(|mut record| {
+                    record.loaded_from_sqlite = true;
+                    if record.session.id != session_id {
+                        bail!(
+                            "row id `{session_id}` does not match embedded id `{}`",
+                            record.session.id
+                        );
+                    }
+                    normalize_persisted_session_prompt_history(&mut record.session);
+                    validate_persisted_session_fields(
+                        &record.session,
+                        record.external_session_id.as_deref(),
+                    )
+                    .with_context(|| {
+                        format!("persisted session `{session_id}` failed validation")
+                    })?;
+                    validate_remote_proxy_identity(
+                        record.remote_id.as_deref(),
+                        record.remote_session_id.as_deref(),
+                    )
+                    .with_context(|| {
+                        format!(
+                            "persisted session `{session_id}` has invalid remote proxy identity"
+                        )
+                    })?;
+                    Ok(record)
+                })
+        };
         let loaded_record = (|| -> Result<(PersistedSessionRecord, bool)> {
-            let mut record = {
-                let _decode_timing = timings.scoped(BootStateLoadPhase::SessionDecode);
-                let mut record: PersistedSessionRecord = serde_json::from_str(&encoded)
-                    .with_context(|| format!("failed to parse persisted session `{session_id}`"))?;
-                record.loaded_from_sqlite = true;
-                if record.session.id != session_id {
-                    bail!(
-                        "row id `{session_id}` does not match embedded id `{}`",
-                        record.session.id
-                    );
-                }
-                normalize_persisted_session_prompt_history(&mut record.session);
-                validate_persisted_session_fields(
-                    &record.session,
-                    record.external_session_id.as_deref(),
-                )
-                .with_context(|| format!("persisted session `{session_id}` failed validation"))?;
-                validate_remote_proxy_identity(
-                    record.remote_id.as_deref(),
-                    record.remote_session_id.as_deref(),
-                )
-                .with_context(|| {
-                    format!("persisted session `{session_id}` has invalid remote proxy identity")
-                })?;
-                record
-            };
+            let mut record = decoded?;
             // A finished delegation child reads no transcript row here; its
             // tail, history and result output are read from SQLite on demand,
             // and that read refuses a missing position, a body that does not
@@ -341,6 +391,8 @@ pub(crate) fn load_persisted_session_tail(
 
 #[cfg(test)]
 thread_local! {
+    pub(crate) static TEST_BOOT_SESSION_QUERIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static TEST_BOOT_CHECKPOINT_CELLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Sessions whose transcript tail a boot loaded on this thread, in order.
     pub(crate) static BOOT_TAIL_LOADS: std::cell::RefCell<Vec<String>> =
         const { std::cell::RefCell::new(Vec::new()) };

@@ -356,6 +356,15 @@ pub(super) fn reject_invalid_persisted_state_metadata_shape(
 pub(super) fn validate_no_legacy_embedded_state(
     connection: &rusqlite::Connection,
 ) -> Result<Option<PersistedState>> {
+    let persisted = read_startup_metadata(connection)?;
+    if let Some(state) = &persisted {
+        validate_sqlite_checkpoint_mirrors(connection, &state.engram_session_obligations)?;
+    }
+    reject_embedded_prompt_history(connection)?;
+    Ok(persisted)
+}
+
+fn read_startup_metadata(connection: &rusqlite::Connection) -> Result<Option<PersistedState>> {
     let metadata = read_persisted_metadata_json(connection).map_err(|error| {
         reject_unsupported_state_schema(format!(
             "persisted state metadata units are invalid: {error:#}"
@@ -401,7 +410,6 @@ pub(super) fn validate_no_legacy_embedded_state(
             .known
             .store(generation, std::sync::atomic::Ordering::Release);
         persisted.metadata_capture.predecessor = generation;
-        validate_sqlite_checkpoint_mirrors(connection, &persisted.engram_session_obligations)?;
         Some(persisted)
     } else if let Some(table_name) = first_normalized_state_authority_table_with_rows(connection)? {
         return Err(reject_unsupported_state_schema(format!(
@@ -432,7 +440,10 @@ pub(super) fn validate_no_legacy_embedded_state(
     } else {
         None
     };
+    Ok(persisted)
+}
 
+fn reject_embedded_prompt_history(connection: &rusqlite::Connection) -> Result<()> {
     #[cfg(test)]
     LEGACY_EMBEDDED_SESSION_SCAN_COUNT.with(|count| count.set(count.get() + 1));
     let embedded_prompt_history_session = connection
@@ -456,7 +467,7 @@ pub(super) fn validate_no_legacy_embedded_state(
             "session `{session_id}` still contains embedded `session.promptHistory`"
         )));
     }
-    Ok(persisted)
+    Ok(())
 }
 
 pub(super) fn sqlite_state_schema_header(
@@ -591,7 +602,7 @@ fn initialize_current_sqlite_state_schema(connection: &rusqlite::Connection) -> 
 /// Performs the bounded schema setup required by write-only connections.
 ///
 /// Deep metadata deserialization and the legacy session-JSON authority scan
-/// belong exclusively to [`ensure_sqlite_state_schema_for_load`].
+/// belong exclusively to [`ensure_sqlite_state_schema_for_load_with`].
 pub(crate) fn ensure_sqlite_state_schema(connection: &rusqlite::Connection) -> Result<()> {
     ensure_sqlite_state_schema_with_initialization(connection).map(|_| ())
 }
@@ -630,14 +641,21 @@ fn finish_existing_sqlite_state_schema_setup(connection: &rusqlite::Connection) 
     Ok(())
 }
 
-/// Prepares the SQLite state database for a startup load and returns the
-/// already-deserialized metadata image.
-///
-/// Startup alone pays for the fail-closed legacy-authority checks. Returning
-/// the value parsed from the raw metadata string keeps the guard and loader on
-/// one `serde_json::from_str` path instead of re-reading and re-parsing it.
+#[cfg(test)]
 pub(crate) fn ensure_sqlite_state_schema_for_load(
     connection: &rusqlite::Connection,
+) -> Result<Option<PersistedState>> {
+    ensure_sqlite_state_schema_for_load_with(connection, |persisted| {
+        validate_sqlite_checkpoint_mirrors(connection, &persisted.engram_session_obligations)
+    })
+}
+
+/// Return the metadata image used for startup validation. On a current store
+/// the caller must check historical mirrors while loading the session rows,
+/// including ones it will discard. This read uses only required core columns.
+pub(super) fn ensure_sqlite_state_schema_for_load_with(
+    connection: &rusqlite::Connection,
+    load_current_sessions: impl FnOnce(&PersistedState) -> Result<()>,
 ) -> Result<Option<PersistedState>> {
     if sqlite_state_user_table_names(connection)?.is_empty()
         && initialize_current_sqlite_state_schema(connection)?
@@ -648,7 +666,29 @@ pub(crate) fn ensure_sqlite_state_schema_for_load(
 
     // Existing databases must pass every read-only compatibility and startup
     // authority check before a persistent PRAGMA or maintenance write can run.
-    let persisted = prepare_existing_sqlite_state_reader_floor(connection, true)?;
+    let (_, version) = sqlite_state_schema_header(connection)?;
+    let persisted = if matches!(
+        version.as_str(),
+        SQLITE_SCHEMA_VERSION | SQLITE_IMPORT_RECONCILIATION_SCHEMA_VERSION
+    ) {
+        validate_sqlite_state_schema_for_version(connection, &version)?;
+        let persisted = read_startup_metadata(connection)?;
+        let history = reject_embedded_prompt_history(connection);
+        if let Some(state) = &persisted {
+            if history.is_ok() {
+                load_current_sessions(state)?;
+            } else {
+                // Preserve mirror error priority on an already rejected store
+                // without rebuilding sessions, transcript tails or histories.
+                validate_sqlite_checkpoint_mirrors(connection, &state.engram_session_obligations)?;
+            }
+        }
+        history?;
+        persisted
+    } else {
+        // Upgrades validate the old and new images inside their own transactions.
+        prepare_existing_sqlite_state_reader_floor(connection, true)?
+    };
     finish_existing_sqlite_state_schema_setup(connection)?;
     Ok(persisted)
 }

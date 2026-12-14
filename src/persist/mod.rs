@@ -3,7 +3,7 @@ SQLite-backed session state persistence.
 
 Owns connection lifecycle, writer admission, path-aware schema setup,
 global state loading and persistence transaction orchestration. Startup uses
-`ensure_sqlite_state_schema_for_load` (including metadata authority checks),
+`ensure_sqlite_state_schema_for_load_with` (including metadata authority checks),
 while already boot-validated stores use bounded `ensure_sqlite_state_schema`
 on write-connection reopens. Also owns connection
 lifecycle (`open_sqlite_state_connection`, `SqlitePersistConnectionCache`),
@@ -102,6 +102,7 @@ use crate::delegations::{
     DelegationInventoryState, delegation_inventory_file_identity, delegation_inventory_fingerprint,
     delegation_inventory_hash_row, verify_delegation_inventory_source,
 };
+use crate::engram::session_obligations::EngramSessionObligationLedger;
 use crate::federation::image_identity::FederationImageFileIdentity;
 use crate::federation::registry::{FederationSettings, FederationState};
 use crate::state::{AppState, PersistDelta, SessionRecord, StateInner, StateMutexGuard};
@@ -427,6 +428,10 @@ pub(crate) fn configure_sqlite_state_connection(connection: &rusqlite::Connectio
     connection
         .execute_batch(SQLITE_STATE_PRAGMAS)
         .context("failed to configure SQLite state pragmas")?;
+    configure_sqlite_state_cache(connection)
+}
+
+fn configure_sqlite_state_cache(connection: &rusqlite::Connection) -> Result<()> {
     connection
         .pragma_update(None, "cache_size", SQLITE_STATE_CACHE_SIZE_KIB)
         .context("failed to configure SQLite state cache_size")
@@ -1267,18 +1272,30 @@ pub(crate) fn ensure_sqlite_state_schema_for_path_with_initialization(
     finish_sqlite_state_file_setup(path, setup)
 }
 
+#[cfg(test)]
 pub(crate) fn ensure_sqlite_state_schema_for_load_path(
     connection: &rusqlite::Connection,
     path: &FsPath,
 ) -> Result<Option<PersistedState>> {
+    ensure_sqlite_state_schema_for_load_path_with(connection, path, |persisted| {
+        validate_sqlite_checkpoint_mirrors(connection, &persisted.engram_session_obligations)
+    })
+}
+
+fn ensure_sqlite_state_schema_for_load_path_with(
+    connection: &rusqlite::Connection,
+    path: &FsPath,
+    load_current_sessions: impl FnOnce(&PersistedState) -> Result<()>,
+) -> Result<Option<PersistedState>> {
     let write_lock = sqlite_state_write_lock(path);
     let _write_guard = lock_sqlite_state_writer(&write_lock);
-    let setup = ensure_sqlite_state_schema_for_load(connection).with_context(|| {
-        format!(
-            "failed to validate or initialize state database `{}`",
-            path.display()
-        )
-    });
+    let setup = ensure_sqlite_state_schema_for_load_with(connection, load_current_sessions)
+        .with_context(|| {
+            format!(
+                "failed to validate or initialize state database `{}`",
+                path.display()
+            )
+        });
     finish_sqlite_state_file_setup(path, setup)
 }
 
@@ -1309,41 +1326,33 @@ pub(crate) fn load_state_from_sqlite_with_timings(
     let opened = open_sqlite_state_connection_unconfigured(path);
     timings.finish(BootStateLoadPhase::Open, started);
     let connection = opened?;
-    let started = timings.start();
-    let persisted = ensure_sqlite_state_schema_for_load_path(&connection, path);
-    timings.finish(BootStateLoadPhase::SchemaMetadata, started);
-    let persisted = persisted?;
-    // Delegation rows load after serving, so the links that let a finished
-    // child start cold come from a prepass that decodes no records. Without
-    // it every transcript loads as before.
-    let cold_links = match DelegationLinkCut::load(&connection) {
-        Ok(links) => Some(links),
-        Err(err) => {
-            eprintln!(
-                "persist> delegation link prepass failed for `{}`; loading every transcript tail: {err:#}",
-                path.display()
-            );
-            None
-        }
-    };
-    let card_owner_sessions = persisted
-        .as_ref()
-        .map(|persisted| sessions_with_live_test_run_cards(persisted.test_run_cards.values()))
-        .unwrap_or_default();
-    let cold = cold_links.as_ref().map(|links| ColdTranscriptBoot {
-        links,
-        card_owner_sessions: &card_owner_sessions,
+    let mut schema_started = timings.start();
+    let mut current_sessions = None;
+    let persisted = ensure_sqlite_state_schema_for_load_path_with(&connection, path, |state| {
+        // The ordered read and its tail/history lookups now precede WAL setup.
+        // Keep their normal connection-local cache budget without writing the store.
+        configure_sqlite_state_cache(&connection)?;
+        timings.finish(BootStateLoadPhase::SchemaMetadata, schema_started);
+        let loaded = load_boot_sessions(
+            &connection,
+            path,
+            timings,
+            Some(state),
+            Some(&state.engram_session_obligations),
+        );
+        schema_started = timings.start();
+        current_sessions = Some(loaded?);
+        Ok(())
     });
-    let started = timings.start();
-    let loaded_sessions = load_session_records_from_sqlite_with_skipped_and_timings(
-        &connection,
-        path,
-        timings,
-        cold.as_ref(),
-    );
-    timings.finish(BootStateLoadPhase::Sessions, started);
+    timings.finish(BootStateLoadPhase::SchemaMetadata, schema_started);
+    let persisted = persisted?;
     let (mut session_records, mut quarantined_session_ids, mut skipped_session_records) =
-        loaded_sessions?;
+        match current_sessions {
+            Some(loaded) => loaded,
+            // Fresh stores have no image. Upgrades already checked mirrors
+            // on the images inside the migration transactions.
+            None => load_boot_sessions(&connection, path, timings, persisted.as_ref(), None)?,
+        };
     let (delegation_records, quarantined_delegation_ids) = if defer_delegations {
         (Vec::new(), BTreeSet::new())
     } else {
@@ -1436,6 +1445,45 @@ pub(crate) fn load_state_from_sqlite_with_timings(
     timings.finish(BootStateLoadPhase::FederationBind, started);
     bound?;
     Ok((Some(inner), connection))
+}
+
+fn load_boot_sessions(
+    connection: &rusqlite::Connection,
+    path: &FsPath,
+    timings: &mut BootStateLoadTimings,
+    persisted: Option<&PersistedState>,
+    ledger: Option<&EngramSessionObligationLedger>,
+) -> Result<(Vec<PersistedSessionRecord>, BTreeSet<String>, usize)> {
+    // Delegation rows load after serving, so the links that let a finished
+    // child start cold come from a prepass that decodes no records. Without
+    // it every transcript loads as before.
+    let cold_links = match DelegationLinkCut::load(connection) {
+        Ok(links) => Some(links),
+        Err(err) => {
+            eprintln!(
+                "persist> delegation link prepass failed for `{}`; loading every transcript tail: {err:#}",
+                path.display()
+            );
+            None
+        }
+    };
+    let card_owner_sessions = persisted
+        .map(|persisted| sessions_with_live_test_run_cards(persisted.test_run_cards.values()))
+        .unwrap_or_default();
+    let cold = cold_links.as_ref().map(|links| ColdTranscriptBoot {
+        links,
+        card_owner_sessions: &card_owner_sessions,
+    });
+    let started = timings.start();
+    let loaded_sessions = load_session_records_from_sqlite_with_skipped_and_timings(
+        connection,
+        path,
+        timings,
+        cold.as_ref(),
+        ledger,
+    );
+    timings.finish(BootStateLoadPhase::Sessions, started);
+    loaded_sessions
 }
 
 mod sqlite_transcript_read;

@@ -91,6 +91,109 @@ fn historical_checkpoint_mirror_refuses_orphan_changed_original_and_wrong_sessio
 }
 
 #[test]
+fn historical_checkpoint_checks_sqlite_visible_mirrors_before_quarantine() {
+    let (_root, path, _inner, session, operation) = passive_state("checkpoint-cell");
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    let (_, original) = raw_session_rows(&connection).pop().unwrap();
+    let mut row: Value = serde_json::from_str(&original).unwrap();
+    let mirror = row
+        .as_object_mut()
+        .unwrap()
+        .remove("engramCheckpointOperation")
+        .unwrap();
+    let plain = row.to_string();
+    let fields = &plain[1..];
+    // Just beyond serde_json's default recursion limit, still valid to SQLite.
+    let deep = format!("{}0{}", "[".repeat(129), "]".repeat(129));
+    let too_deep = format!(
+        "{}0{}",
+        "[".repeat(SQLITE_JSON_NESTING),
+        "]".repeat(SQLITE_JSON_NESTING)
+    );
+    enum Outcome {
+        Loaded,
+        Quarantined,
+        Refused,
+    }
+    use Outcome::{Loaded, Quarantined, Refused};
+    for (prefix, outcome) in [
+        (String::new(), Loaded),
+        (r#""engramCheckpointOperation":null,"#.to_owned(), Loaded),
+        (
+            r#""engramCheckpointOperationSuffix":{},"#.to_owned(),
+            Loaded,
+        ),
+        (
+            format!(r#""engramCheckpointOperation\u0000suffix":{mirror},"#),
+            Loaded,
+        ),
+        (
+            format!(r#""deep":{deep},"engramCheckpointOperation":{mirror},"#),
+            Quarantined,
+        ),
+        (
+            format!(r#""deep":{too_deep},"engramCheckpointOperation":{{}},"#),
+            Quarantined,
+        ),
+        (
+            format!(r#""deep":{deep},"engramCheckpointOperation":{{}},"#),
+            Refused,
+        ),
+        (
+            r#""engramCheckpointOperation":{},"engramCheckpointOperation":null,"#.to_owned(),
+            Refused,
+        ),
+        // SQLite ends the label at the escaped NUL. Serde retains the suffix.
+        (
+            r#""engramCheckpointOperation\u0000suffix":{},"#.to_owned(),
+            Refused,
+        ),
+    ] {
+        let stored = format!("{{{prefix}{fields}");
+        connection
+            .execute(
+                "UPDATE sessions SET value_json=?1 WHERE id=?2",
+                rusqlite::params![stored, session],
+            )
+            .unwrap();
+        if matches!(outcome, Refused) {
+            // A current store without its optional host identity would seed
+            // it during maintenance. A bad mirror must fail before that.
+            connection.execute(
+                "DELETE FROM meta WHERE key IN ('federation_host_id', 'federation_host_generation')",
+                [],
+            ).unwrap();
+        }
+        let before = storage_image(&connection);
+        let loaded = load_state(&path);
+        if matches!(outcome, Refused) {
+            assert!(loaded.is_err());
+            assert!(read_federation_host_identity(&connection).is_err());
+        } else {
+            let loaded = loaded.unwrap().unwrap();
+            let quarantined = matches!(outcome, Quarantined);
+            assert_eq!(
+                loaded.quarantined_persisted_session_ids.contains(&session),
+                quarantined
+            );
+            assert_eq!(loaded.find_session_index(&session).is_none(), quarantined);
+            assert_historical_operation(&loaded, &operation);
+        }
+        assert_eq!(storage_image(&connection), before);
+    }
+    // SQL can read JSON text retained as a blob even though the session
+    // reader cannot take the column as a String.
+    connection
+        .execute(
+            "UPDATE sessions SET value_json = CAST(?1 AS BLOB) WHERE id=?2",
+            rusqlite::params![r#"{"engramCheckpointOperation":{}}"#, session],
+        )
+        .unwrap();
+    assert!(load_state(&path).is_err());
+    assert!(read_federation_host_identity(&connection).is_err());
+}
+
+#[test]
 fn adopted_historical_checkpoint_requires_exact_owner_generation_authority_and_original() {
     let root = TestTempRoot::create("checkpoint-adopted-data");
     let operation = passive_checkpoint(root.path(), "historical-session");

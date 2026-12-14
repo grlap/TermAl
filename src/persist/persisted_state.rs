@@ -533,8 +533,7 @@ impl PersistedState {
             .enumerate()
             .map(|(index, persisted)| {
                 if let Some(raw) = persisted
-                    .historical_control
-                    .get("engramCheckpointOperation")
+                    .checkpoint_mirror()
                     .filter(|value| !value.is_null())
                 {
                     let mirror: EngramCheckpointOperation = serde_json::from_value(raw.clone())?;
@@ -1147,6 +1146,24 @@ pub(crate) fn normalize_persisted_session_prompt_history(session: &mut Session) 
 }
 
 impl PersistedSessionRecord {
+    const CHECKPOINT_KEY: &str = "engramCheckpointOperation";
+
+    fn checkpoint_mirror(&self) -> Option<&Value> {
+        self.historical_control.get(Self::CHECKPOINT_KEY)
+    }
+
+    pub(super) fn may_have_sqlite_checkpoint_mirror(&self) -> bool {
+        use std::ops::Bound::{Included, Unbounded};
+
+        // SQLite can end an escaped label at NUL. In BTreeMap order the
+        // exact key and all its NUL extensions come before any other suffix.
+        self.historical_control
+            .range::<str, _>((Included(Self::CHECKPOINT_KEY), Unbounded))
+            .next()
+            .and_then(|(key, _)| key.strip_prefix(Self::CHECKPOINT_KEY))
+            .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with('\0'))
+    }
+
     pub(crate) fn mailbox_binding(&self) -> Option<&FederationMailboxBinding> {
         self.federation_mailbox_binding
             .as_ref()
