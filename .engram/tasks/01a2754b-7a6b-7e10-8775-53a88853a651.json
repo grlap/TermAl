@@ -1,0 +1,32 @@
+{
+  "id": "01a2754b-7a6b-7e10-8775-53a88853a651",
+  "external_ref": null,
+  "title": "termal-persist hits 5-12 s SQLite commit stalls on 15.15 GB DB / 410 MB WAL and tracks 61.4 MB of metadata units per tick",
+  "outcome": "Measure TermAl's existing automatic SQLite WAL checkpoint separately from the rest of the persistence COMMIT with unchanged threshold, passive behavior and durability. Use frame and operation counts to decide later WAL maintenance and account for metadata selection separately.",
+  "acceptance": [
+    "On the persistence writer's applicable state-store connections, record the existing automatic checkpoint boundary, observed WAL/log/checkpointed frame counts and actual result or busy indication separately from the rest of SQLite COMMIT. Preserve its current trigger threshold, passive mode, commit callback return/error policy, busy timeout and durability/startup validation.",
+    "Deterministic checks on a small isolated database apply the same commit sequence for the default and measured paths, including an explicitly held reader. They establish equal checkpoint trigger points, persisted data and resulting WAL state, correct observation of checkpoint progress/busy, and that closed/disabled cases preserve errors and never invent frame or time data.",
+    "Record actual units selected, encoded and compared separately from retained metadata inventory for small controlled deltas with k changed units; recommend a separate fix only if those counts establish excess work. Keep this off the WAL measurement change path.",
+    "Record the disposition of the later WAL maintenance proposal based on measurement before changing checkpoint timing, durability or size policy. Any implementation of the measurement meets the applicable focused evidence, independent review and exact landing gate requirements."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "greg-reported",
+    "host-persistence",
+    "io",
+    "performance"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

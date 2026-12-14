@@ -16,12 +16,12 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "superseded",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
-  "superseded_by": null,
-  "disposal_reason": null,
+  "superseded_by": "01a2754b-7a6b-7e10-8775-53a88853a651",
+  "disposal_reason": "Existing WAL size and truncation evidence is covered by the current P0 WAL maintenance design, including checkpoint ownership, journal size limit, safe truncation and controlled reader regression. Preserve older observation as provenance; see Architect ruling 5c0f0c6f2a16407b967e0fae29bce006.",
   "completion": null
 }

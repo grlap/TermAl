@@ -1,0 +1,31 @@
+{
+  "id": "01a2754b-7a10-7511-8faf-fe9a29f19d1b",
+  "external_ref": null,
+  "title": "termal-test-runs scans 5,515 runs/9,062 registrations every few seconds and runs full card/compaction passes under StateInner on single-run deltas",
+  "outcome": "termal-test-runs performs bounded incremental work proportional to active and changed runs instead of full-population scans, projections, and StateInner card/compaction passes on every tick or single-run delta",
+  "acceptance": [
+    "Unchanged active and idle-backstop ticks in termal-test-runs perform bounded incremental probes/reads proportional to active or dirty entries rather than re-projecting or scanning the full historical run and registration population.",
+    "Single-run changes in refresh_test_runs_at_from update only affected cards and compaction candidates instead of traversing the entire compactionPopulation and card set under StateInner.",
+    "Focused regression tests verify operation and visit counts remain bounded to changed or active entries as historical run and registration counts grow, without changing run discovery, card publication, or compaction semantics."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "greg-reported",
+    "io",
+    "performance",
+    "test-runs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

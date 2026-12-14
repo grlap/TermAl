@@ -1,0 +1,29 @@
+{
+  "id": "01a27537-5874-7463-bf63-9c2f793fecb8",
+  "external_ref": null,
+  "title": "Direct focused Node launcher reports its locator but finishes unassociated",
+  "outcome": "Determine why TermAl did not associate the direct focused Node launch with its own registered run, and correct the supported path while preserving custody and fail-closed verification guards.",
+  "acceptance": [
+    "Identify the actual recognition or attachment failure using the original command, retained request and result, and host observations. Keep the launcher PASS distinct from the host's unassociated status.",
+    "Demonstrate the confirmed fix with a deterministic behavior regression. A correctly attributed supported direct focused Node command associates exactly its own matching registration; missing, foreign or ambiguous observations stay outside credit with a recorded reason."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "check-recognition",
+    "host-recording",
+    "test-launcher"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

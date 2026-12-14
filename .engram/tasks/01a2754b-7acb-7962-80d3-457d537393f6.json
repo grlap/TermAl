@@ -1,0 +1,33 @@
+{
+  "id": "01a2754b-7acb-7962-80d3-457d537393f6",
+  "external_ref": null,
+  "title": "Attribute child stdout CPU, read I/O and page faults in TermAl dump (9)",
+  "outcome": "Attribute the remaining child stdout, read bytes and page-fault costs in dump (9) using existing records or scoped passive observation. Route proven defects once; the watcher and test-run index already have owners.",
+  "acceptance": [
+    "Record the actual running build and whether it includes the test-run index and watcher changes.",
+    "Identify the named child stdout reader threads' runtime, bytes read and per-line work or record the precise missing observation; distinguish a defect from expected work.",
+    "Establish the share of read bytes attributable to state-store pages through supported counters, or state which observation is unavailable, without synthetic load or opening the live database directly.",
+    "Attribute page faults to threads and allocation paths when evidence supports it; distinguish observed facts from hypotheses and record any missing observability.",
+    "Route each demonstrated defect to an existing task or Coordinator scope decision without implementing fixes on this attribution card."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "greg-reported",
+    "io",
+    "performance",
+    "workspace-watch"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

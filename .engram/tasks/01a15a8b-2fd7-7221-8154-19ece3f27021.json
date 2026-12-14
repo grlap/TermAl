@@ -30,7 +30,7 @@
   ],
   "evaluation_mode": null,
   "kind": "chore",
-  "priority": 2,
+  "priority": 1,
   "labels": [
     "engram-host",
     "persistence",

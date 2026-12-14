@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "daily-workflow",
+    "revision_id": "d5a4069e683042e3afbd4bbf56f5bb8d",
+    "previous": "84c7e29f3bb64b61a91c3bbaee8bac9e",
+    "body_sha256": "333fdd4d5e5295a5bd0590303769e4c86859ad7b3cd5a0b615ac69ccb0159870",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=medium",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-12-14T15:36:33.605670800Z"
+    }
+  },
+  "body": "Claim the task in Engram. Work to its agreed criteria and design. One owner is responsible for scope and outcome across projects. Reuse the existing implementation, make the smallest change that solves the demonstrated problem, and test the affected behaviour. The author obtains the required independent reviews and sends the integration owner one complete READY handoff. The integration owner follows AGENTS.md for validation, landing and installation. Complete the item on its evidence and arrange cleanup. Use standing authority without asking again. Ask Greg once through Engram::Asistant when the decision is his.\n\nGreg's direct session-creation instruction (Central session-26640, 2026-12-14): “problemem jest auto approve, musimy tworzyc sesje aby nie pytaly sie o permissions”. For new ordinary autonomous root sessions, explicitly set the supported per-session automatic approval mode at creation rather than inheriting host defaults, and read that setting back before dispatch. In TermAl Codex use `approvalPolicy: auto-approve` (the supported MCP tool-approval handler checks that value), not `never`; in Claude use `claudeApprovalMode: auto-approve` where supported for the assigned role. Keep the role's existing sandbox, read-only review restrictions, tool scope and host policy. Auto-approval is not task, write, landing or operator authority. Treat provider questions that are not tool approvals and genuine policy refusals according to the existing rules. This records the setup of new sessions; it does not change existing sessions or global preferences."
+}

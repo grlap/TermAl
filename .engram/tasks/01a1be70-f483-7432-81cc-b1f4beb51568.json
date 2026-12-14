@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Completed P0 w-b1f4beb51568: replaced O(N^2) nested continuation overlap scan in ui/src/panels/use-work-list.ts with a generation-scoped Set<string> committed only after page validation, added deterministic operation-count & synchronous act() tests in ui/src/panels/use-work-list.test.tsx (standalone P3 Low follow-up w-06360878baa3), passed independent Round 2 review pair + exact committed-input focused checks + Merger WinB FULL 6/6 + 3/3 (0e254a190b874bf0b14de72b7e474006), landed on origin/master as d9cb5c92136af9d841338bb8d996acd528b95509 with ui/dist rebuilt & live HTTP verified (ea888c9f4093403c9f71447c7e6002b1), and passed fresh independent acceptance evaluation 8d8322d6341a410aa2cc57fb6eb5503e (3/3 pass). Engram SQLite batching tracked and completed separately in github.com/grlap/Engram w-942fdccd7ee9.",
+    "completed_at": "2026-12-14T15:40:35.506339900Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

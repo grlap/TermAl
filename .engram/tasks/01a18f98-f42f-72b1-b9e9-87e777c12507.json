@@ -16,12 +16,12 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "superseded",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
-  "superseded_by": null,
-  "disposal_reason": null,
+  "superseded_by": "01a15a8b-2fd7-7221-8154-19ece3f27021",
+  "disposal_reason": "Duplicate settled closing-job retention scope. The lead item has typed acceptance, both Architect positions and field-level evidence. Preserve the original report as provenance.",
   "completion": null
 }

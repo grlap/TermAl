@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "daily-workflow",
+    "revision_id": "5f2f84953cb94295a9c4763a0192847f",
+    "previous": "d5a4069e683042e3afbd4bbf56f5bb8d",
+    "body_sha256": "31bafc810d7dcd9aeae355155167cad45795846107e68d7c5fe3da8049087c93",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=medium",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-12-14T15:37:44.834049900Z"
+    }
+  },
+  "body": "Claim the task in Engram. Work to its agreed criteria and design. One owner is responsible for scope and outcome across projects. Reuse the existing implementation, make the smallest change that solves the demonstrated problem, and test the affected behaviour. The author obtains the required independent reviews and sends the integration owner one complete READY handoff. The integration owner follows AGENTS.md for validation, landing and installation. Complete the item on its evidence and arrange cleanup. Use standing authority without asking again. Ask Greg once through Engram::Asistant when the decision is his.\n\nGreg corrected the Codex root-session creation setting in Central session-26640 after checking it and switching the session himself: use explicit per-session `approvalPolicy: never` for new autonomous Codex roots and verify the stored setting before dispatch. Keep the assigned sandbox, tool restrictions and review permissions; do not widen them or change existing sessions or global defaults. If a session still stops on an MCP request, recover that exact request and diagnose its type and runtime path; do not switch to `auto-approve` on that basis."
+}

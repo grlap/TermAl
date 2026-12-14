@@ -1,0 +1,29 @@
+{
+  "id": "01a2753a-ab1f-76b0-8b9d-37af1b76e3e1",
+  "external_ref": null,
+  "title": "Add coverage for warm-cache populated checkpoint_index reuse on entries-only ledger updates",
+  "outcome": "Add a deterministic operation-count regression test verifying that an entries-only ledger update with unchanged checkpointOperations reuses an already-populated warm checkpoint_index instead of dropping it and forcing a rebuild on the next visible-mirror write.",
+  "acceptance": [
+    "On a warm cache whose checkpoint_index is already populated from a coherent visible-mirror write, an entries-only ledger mutation with identical nonempty checkpointOperations followed by a visible-mirror write passes with index_builds == 0 and digest_checks == 1 (only the mirror digest, no retained-operation index rebuild).",
+    "Focused checkpoint::review tests and ordinary landing gate pass without weakening existing write-cut fast-path or fallback assertions."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "persist",
+    "sqlite",
+    "tests"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,30 @@
+{
+  "id": "01a2754b-7a9c-7592-868b-dea888093118",
+  "external_ref": null,
+  "title": "termal-engram-verification-records burns heavy kernel FS I/O every 2 s scanning 9,063 registrations and probing run directories",
+  "outcome": "termal-engram-verification-records does bounded incremental work on pending registrations and mirror repairs instead of full registration scans and repeated filesystem probes every 2 s",
+  "acceptance": [
+    "termal-engram-verification-records tracks pending/unsettled registrations and pending mirror repairs incrementally instead of scanning all historical test_run_registrations and probing settled run directories on disk every 2 s.",
+    "Focused regression tests verify that idle or all-settled ticks perform zero filesystem probes and visit only pending or newly dirty registrations even with a large settled registration history, while preserving verification settlement and mirror-repair behavior."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "engram-host",
+    "greg-reported",
+    "io",
+    "performance"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

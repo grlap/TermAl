@@ -1,0 +1,29 @@
+{
+  "id": "01a27570-2ebd-7980-ad77-b81cbdf1a05f",
+  "external_ref": null,
+  "title": "Bound verification registrations returning NotEligible/Waiting clear backoff and re-probe run files every 2 s indefinitely",
+  "outcome": "Bound verification registrations returning NotEligible or Waiting repeatedly with an unchanged ack no longer re-probe run directories on every 2 s tick indefinitely",
+  "acceptance": [
+    "Bound verification registrations whose prepare returns NotEligible or Waiting repeatedly with an unchanged verification_record ack (for example, a run directory removed before settlement) back off or settle locally instead of re-probing request.json and results.json on every 2 s tick indefinitely.",
+    "Deterministic visit/probe counter tests using a scripted clock verify bounded probe counts for a bound registration whose run directory was removed or whose inputs stay NotEligible/Waiting, without breaking live settlement when a running run reaches terminal results."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "engram-host",
+    "io",
+    "performance"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

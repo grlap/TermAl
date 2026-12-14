@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "daily-workflow",
+    "revision_id": "445cbc92e1d14d04bb5888afc25ad6c7",
+    "previous": "5f2f84953cb94295a9c4763a0192847f",
+    "body_sha256": "d577e02be8b438cd0ab315aac2b8d2eb2adb23f9b599b29afd13db58ef0063b2",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=medium",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-12-14T15:38:53.063939200Z"
+    }
+  },
+  "body": "Claim the task in Engram. Work to its agreed criteria and design. One owner is responsible for scope and outcome across projects. Reuse the existing implementation, make the smallest change that solves the demonstrated problem, and test the affected behaviour. The author obtains the required independent reviews and sends the integration owner one complete READY handoff. The integration owner follows AGENTS.md for validation, landing and installation. Complete the item on its evidence and arrange cleanup. Use standing authority without asking again. Ask Greg once through Engram::Asistant when the decision is his.\n\nGreg verified that the session which stopped for permission had On Demand selected and changed it to Never. For new autonomous Codex root sessions explicitly choose `approvalPolicy: never` or `approvalPolicy: auto-approve` at creation, with `never` as the default, and verify the stored selection before dispatch. Do not inherit On Demand (`on-request`) for autonomous roots. Retain the assigned sandbox, tool restrictions and read-only review permissions. If a permission prompt still appears, recover the exact request and check the effective policy and request type. This is a per-session creation rule, with no global or existing-session changes."
+}
