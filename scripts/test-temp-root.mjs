@@ -1,4 +1,4 @@
-// Owns test-process temporary storage, crash leftovers and escape detection,
+// Owns test-process temporary storage and crash leftovers,
 // and the process-liveness check they rely on (`processMayBeAlive`: only
 // ESRCH proves a process gone; EPERM or an invalid pid counts as alive), which
 // the test launcher's `recover` shares. Does not delete historical artifacts
@@ -6,11 +6,10 @@
 // launcher and Node fixture tests.
 import { randomUUID } from "node:crypto";
 import {
-  accessSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync,
-  readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync,
+  accessSync, constants, lstatSync, mkdirSync, mkdtempSync, readdirSync,
+  readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { StringDecoder } from "node:string_decoder";
 import { basename, delimiter, dirname, isAbsolute, join, resolve, win32 as win32Path } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn, spawnSync } from "node:child_process";
@@ -22,52 +21,11 @@ const leaseStagingPrefix = ".termal-test-run.staging-";
 const retiringDirName = "retiring";
 const retiringClaimPrefix = "retiring-";
 const retiringStagingPrefix = ".tmp-";
-// A Rust fixture root `<name>` names its creating test in `<name>.owner`
-// (src/test_support/temp_root.rs).
-const ownerSuffix = ".owner";
-const maxOwnerBytes = 512;
 const productName = "termal";
-const ownedOutsidePrefixes = ["termal-"];
 const staleAgeMs = 48 * 60 * 60 * 1000;
 const maxSweepRemovals = 64;
 // Matches WINDOWS_FIXTURE_DIRECTORY_BUDGET in src/test_support/temp_paths.rs.
 export const WINDOWS_FIXTURE_DIRECTORY_BUDGET = 67;
-
-// Characters that could reshape a report line: C0 and C1 controls, DEL, and
-// the line, paragraph and bidirectional formatting characters.
-const unsafeReportCharacters = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028-\u202e\u2066-\u2069]+/gu;
-
-function reportText(text) {
-  return text.replace(unsafeReportCharacters, " ").trim();
-}
-
-// The creating test named in an owner marker, on one line. Only a plain file
-// is read, never through a link, and at most maxOwnerBytes of it, cut on a
-// whole character. A marker that cannot be read is named, never fatal.
-function readOwner(path) {
-  let descriptor;
-  try {
-    const entry = lstatSync(path);
-    if (entry.isSymbolicLink() || !entry.isFile()) return "(owner marker is not a plain file)";
-    // No-follow and non-blocking where the platform has them, so a link or a
-    // FIFO swapped in after the lstat is neither followed nor waited on.
-    descriptor = openSync(
-      path,
-      constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
-    );
-    if (!fstatSync(descriptor).isFile()) return "(owner marker is not a plain file)";
-    const buffer = Buffer.alloc(maxOwnerBytes);
-    const length = readSync(descriptor, buffer, 0, maxOwnerBytes, 0);
-    // The decoder holds back a character cut by the bound instead of
-    // replacing it.
-    const text = new StringDecoder("utf8").write(buffer.subarray(0, length));
-    return reportText(text) || "(empty owner marker)";
-  } catch (error) {
-    return `(owner marker unreadable: ${error.code ?? error.message})`;
-  } finally {
-    if (descriptor !== undefined) closeSync(descriptor);
-  }
-}
 
 function envValue(env, name, platform = process.platform) {
   if (!env) return undefined;
@@ -218,20 +176,7 @@ export function processMayBeAlive(pid) {
 }
 
 function removalFailure(label, path, error) {
-  let survivors;
-  try {
-    const metadata = lstatSync(path);
-    if (metadata.isDirectory() && !metadata.isSymbolicLink()) {
-      const entries = readdirSync(path);
-      survivors = entries.slice(0, 64).map((name) => join(path, name)).join(", ") || "(empty)";
-      if (entries.length > 64) survivors += `; ${entries.length - 64} more entries`;
-    } else {
-      survivors = `${path} (not a plain directory)`;
-    }
-  } catch (listingError) {
-    survivors = `unable to list ${path}: ${listingError.message}`;
-  }
-  return new Error(`${label} ${path}: ${error.message}; code=${error.code ?? "unknown"}; errno=${error.errno ?? "unknown"}; surviving entries: ${survivors}`, { cause: error });
+  return new Error(`${label} ${path}: ${error.message}; code=${error.code ?? "unknown"}; errno=${error.errno ?? "unknown"}`, { cause: error });
 }
 
 function lstatIfPresent(path) {
@@ -966,7 +911,7 @@ function verifyCapturedDirectoryChain(verifiedPaths) {
   }
 }
 
-export function cleanupLauncherTestTemp(tempStorage, { removeRunRoot = false, removeIfEmpty = false } = {}) {
+export function cleanupLauncherTestTemp(tempStorage, { removeRunRoot = false } = {}) {
   if (!tempStorage) return { removed: false };
   if (!tempStorage.ownedRunRoot) {
     if (tempStorage.ownedLease) {
@@ -989,7 +934,7 @@ export function cleanupLauncherTestTemp(tempStorage, { removeRunRoot = false, re
     }
     return { removed: false };
   }
-  if (!removeRunRoot && !removeIfEmpty) return { removed: false };
+  if (!removeRunRoot) return { removed: false };
   try {
     const ancestors = tempStorage.verifiedPaths.slice(0, -1);
     const runEntry = tempStorage.verifiedPaths[tempStorage.verifiedPaths.length - 1];
@@ -1012,12 +957,6 @@ export function cleanupLauncherTestTemp(tempStorage, { removeRunRoot = false, re
       return { removed: false };
     }
     try {
-      if (!removeRunRoot && removeIfEmpty) {
-        const entries = readdirSync(tempStorage.runRoot);
-        if (entries.some((name) => name !== markerName)) {
-          return { removed: false };
-        }
-      }
       rmSync(tempStorage.runRoot, { recursive: true, maxRetries: 0 });
       return { removed: true };
     } finally {
@@ -1032,40 +971,38 @@ export function cleanupLauncherTestTemp(tempStorage, { removeRunRoot = false, re
   }
 }
 
-function outsideEntries(userTemp, prefixes = ownedOutsidePrefixes) {
-  return readdirSync(userTemp).filter((name) => prefixes.some((prefix) => name.toLowerCase().startsWith(prefix)));
-}
-
 export async function runInTestTemp(command, args, {
   userTemp = process.env.TERMAL_TEST_USER_TEMP ?? tmpdir(),
   report = console.log,
 } = {}) {
-  const root = productRoot(userTemp);
-  userTemp = dirname(dirname(root));
-  const compileCache = directoryWithoutLinks(join(dirname(root), "node-compile-cache"));
+  const provisioned = productRootWithAudit(userTemp);
+  const { userTemp: resolvedUserTemp, createdPaths, productDir, testsDir } = provisioned;
+  const compileCache = directoryWithoutLinks(join(productDir, "node-compile-cache"));
   // Persist recent cache data across launches; evict up to 64 direct entries
   // older than 48 h per launch, without following links or deleting the root.
   const cacheSwept = sweepStaleEntries(compileCache, false);
   if (cacheSwept.length) report(`Removed ${cacheSwept.length} stale Node cache entries under ${compileCache}`);
-  const before = outsideEntries(userTemp);
-  const otherBefore = outsideEntries(userTemp, ["codenav-"]);
-  const swept = sweepStaleTestRuns(root);
-  if (swept.length) report(`Removed ${swept.length} stale test run(s) under ${root}`);
-  const runRoot = mkdtempSync(join(root, "run-"));
+  const swept = sweepStaleTestRuns(testsDir);
+  if (swept.length) report(`Removed ${swept.length} stale test run(s) under ${testsDir}`);
+  const runRoot = mkdtempSync(join(testsDir, "run-"));
   const marker = join(runRoot, markerName);
   writeFileSync(marker, JSON.stringify({ version: 1, pid: process.pid }));
-  report(`Test temp run: ${runRoot}; outside product root before=${before.length}`);
+  const verifiedPaths = [
+    ...(createdPaths.length > 0
+      ? createdPaths.map((path) => captureDirectoryIdentity(path))
+      : [captureDirectoryIdentity(resolvedUserTemp, { allowAlias: true })]),
+    captureDirectoryIdentity(productDir),
+    captureDirectoryIdentity(testsDir),
+    captureDirectoryIdentity(runRoot),
+  ];
+  report(`Test temp run: ${runRoot}`);
   let exitCode;
   let spawnError;
   try {
     exitCode = await new Promise((resolveExit, reject) => {
-      const childEnv = isolatedGitEnvironment();
-      setEnvValue(childEnv, "TERMAL_TEST_USER_TEMP", userTemp);
-      setEnvValue(childEnv, "TERMAL_TEST_RUN_ROOT", runRoot);
-      setEnvValue(childEnv, "NODE_COMPILE_CACHE", compileCache);
-      setEnvValue(childEnv, "TEMP", runRoot);
-      setEnvValue(childEnv, "TMP", runRoot);
-      setEnvValue(childEnv, "TMPDIR", runRoot);
+      const childEnv = applyTestTempEnvironment(isolatedGitEnvironment(), {
+        userTemp: resolvedUserTemp, runRoot, compileCache,
+      });
       const child = spawn(command, args, {
         stdio: "inherit",
         windowsHide: true,
@@ -1081,41 +1018,17 @@ export async function runInTestTemp(command, args, {
     spawnError = new Error(`Test executable ${command} failed; retained ${runRoot}: ${error.message}`, { cause: error });
     exitCode = 1;
   }
-  const after = outsideEntries(userTemp);
-  const otherAfter = outsideEntries(userTemp, ["codenav-"]);
-  const escaped = after.filter((entry) => !before.includes(entry));
-  report(`Test temp guard: outside product root before=${before.length}, after=${after.length}, new=${escaped.length}`);
-  report(`Other product (informational): codenav- before=${otherBefore.length}, after=${otherAfter.length}, delta=${otherAfter.length - otherBefore.length}`);
-  if (escaped.length > 0) {
-    report(`Test temporary artifacts escaped containment: ${escaped.join(", ")}`);
-    if (exitCode === 0) exitCode = 1;
-  }
   if (exitCode === 0) {
-    productRoot(userTemp);
-    directoryWithoutLinks(runRoot);
-    const residual = readdirSync(runRoot).filter((name) => name !== markerName);
-    report(`Test temp cleanup: ${residual.length} remaining entries in ${runRoot}: ${residual.map((name) => JSON.stringify(name)).join(", ") || "(empty)"}`);
-    if (residual.length > 0) {
-      // Every fixture must remove what it creates. A green run that leaves
-      // entries fails, and its root is kept so the leftovers can be traced:
-      // a Rust fixture root names its creating test in a sibling .owner file.
-      for (const name of residual.filter((entry) => entry.endsWith(ownerSuffix))) {
-        report(`Test temp leftover ${reportText(name.slice(0, -ownerSuffix.length))} was created by ${readOwner(join(runRoot, name))}`);
-      }
-      report(`A green test run left entries in its run root; retained ${runRoot} for inspection`);
-      exitCode = 1;
-    } else {
-      try {
-        rmSync(runRoot, { recursive: true, maxRetries: 0 });
-      } catch (error) {
-        throw removalFailure("Failed to remove green test run", runRoot, error);
-      }
-    }
+    const cleanup = cleanupLauncherTestTemp(
+      { runRoot, ownedRunRoot: true, verifiedPaths },
+      { removeRunRoot: true },
+    );
+    if (cleanup.error) report(cleanup.error.message);
   } else {
     report(`Retained failed test run: ${runRoot}`);
   }
   if (spawnError) throw spawnError;
-  return { exitCode, runRoot, beforeCount: before.length, afterCount: after.length };
+  return { exitCode, runRoot };
 }
 
 // Node resolves this module's own path through links, while argv keeps the

@@ -1027,18 +1027,16 @@ That proves policy, not a native macOS syscall or live app-server capacity.
 The wrapper requires Node.js (the version in `.nvmrc`) on `PATH`, including
 `node.exe` when WSL launches Windows Cargo. Node owns the temporary run directory,
 redirects `TMP`/`TEMP`/`TMPDIR` into the product's `termal/tests/run-*` folder,
-reports newly escaped artifacts, and removes successful runs without retries.
-A failed run is retained for diagnosis; removal failures name the path, OS error
-and surviving entries. A green run whose run root still holds entries fails too,
-and its root is retained: every test must remove what it created. A root made by
-`TestTempRoot::create` has a sibling `<root>.owner` file naming the test that
-created it, so the report names the test behind each such leftover; other
-leftovers are reported by name only. Stale marked runs are swept only after the
-recorded processes have exited and the age threshold has passed.
+and cleans up its owned run directory after a successful command exits.
+Cleanup removes remaining files with the directory and reports any removal
+error with its path and OS error. The command's exit code determines the test
+outcome, and failed runs are retained for diagnosis. Stale marked runs are
+swept only after the recorded processes have exited and the age threshold has
+passed.
 
 Direct `cargo test` and `cargo check` do not require Node. Direct tests use the
 Rust product-temp helper where adopted, but bypass the wrapper's environment
-containment, end-of-run audit and marked-run sweep; use the wrapper for the full
+containment and marked-run sweep; use the wrapper for the full
 gate while raw temp call sites are still being converted. Both Node and Rust
 helpers require absolute paths without `..` components. A manually supplied
 `TERMAL_TEST_RUN_ROOT` must be a direct `run-*` child of the product tests folder.

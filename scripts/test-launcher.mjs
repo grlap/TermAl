@@ -1109,7 +1109,7 @@ export function diskSpacePreflight(request, runDir, env = process.env, {
   };
 }
 
-export async function runCommand(command, args, { cwd, env, log }) {
+export async function runCommand(command, args, { cwd, env, log, onStart }) {
   const fd = openSync(log, "wx");
   try {
     return await new Promise((done) => {
@@ -1120,6 +1120,7 @@ export async function runCommand(command, args, { cwd, env, log }) {
         windowsHide: true,
         stdio: ["ignore", fd, fd],
       });
+      if (onStart) child.once("spawn", onStart);
       child.on("error", (value) => { error = value.message; });
       child.on("close", (code, signal) => done({ code, signal, ...(error ? { error } : {}) }));
     });
@@ -1541,6 +1542,8 @@ export async function executeRun(runDir, env = process.env, {
   let cancellationCleanup;
   let unresolvedCleanup = false;
   let commandDecidedRun = false;
+  let commandMayHaveUsedTemp = false;
+  const markCommandStarted = () => { commandMayHaveUsedTemp = true; };
   const interrupted = () => signal?.aborted && !commandDecidedRun;
   const runStageCommand = async (entry, command, args, settings, { required, lastStage } = {}) => {
     let stopProgress;
@@ -1551,8 +1554,14 @@ export async function executeRun(runDir, env = process.env, {
     try {
       const outcome = await ownedCommand(command, args, {
         ...settings, signal: cancellation?.startCommand() ?? signal,
-        onOwner: (owner) => { entry.processOwner = owner; save(resultPath, result); },
+        onOwner: (owner) => {
+          // An admitted owner may use TEMP even if the start message is lost.
+          markCommandStarted();
+          entry.processOwner = owner;
+          save(resultPath, result);
+        },
         onStart: (pid) => {
+          markCommandStarted();
           entry.pid = pid;
           save(resultPath, result);
           stopProgress = watchCommandProgress({
@@ -1603,7 +1612,7 @@ export async function executeRun(runDir, env = process.env, {
     const field = entries === result.preflight ? "preflight" : "toolchainProbes";
     reserveCommandResult(result, entry, field, entries.length, runDir, request.sourceId,
       { owned: Boolean(cancellation) });
-    const settings = { cwd: request.root, env: childEnv, log };
+    const settings = { cwd: request.root, env: childEnv, log, onStart: markCommandStarted };
     const running = cancellation ? { ...entry, state: "running" } : entry;
     if (cancellation) entries.push(running);
     let outcome;
@@ -1950,7 +1959,7 @@ export async function executeRun(runDir, env = process.env, {
         ? applyTestTempEnvironment({ ...childEnv }, tempStorage, process.platform, { wslWindowsInterop: true })
         : childEnv;
       const settings = {
-        cwd: stage.cwd, env: stageEnv, log: entry.log,
+        cwd: stage.cwd, env: stageEnv, log: entry.log, onStart: markCommandStarted,
         ...(wslWindowsInteropStage ? { ownerEnv: childEnv } : {}),
         dartBatch: stage.name === "focused" && !request.full && /\.bat$/iu.test(stage.command) &&
           isSdkBatchTest(stage.command, stage.args),
@@ -2097,10 +2106,9 @@ export async function executeRun(runDir, env = process.env, {
   result.ended = new Date().toISOString();
   save(resultPath, result);
   if (tempStorage) {
-    const noStageStarted = (result.stages ?? []).every((stage) => stage.state === "unrun");
     const cleanup = cleanupLauncherTestTemp(tempStorage, {
-      removeRunRoot: result.state === "passed" && !result.cancelled && !result.interrupted,
-      removeIfEmpty: !result.cancelled && !result.interrupted && noStageStarted,
+      removeRunRoot: !result.cancelled && !result.interrupted && !unresolvedCleanup &&
+        (result.state === "passed" || !commandMayHaveUsedTemp),
     });
     if (cleanup.error) console.error(cleanup.error.message);
   }

@@ -116,19 +116,30 @@ test("npm setup failure is terminal before readiness with both UI stages unrun",
   });
 });
 
-test("missing npm records its setup phase even though no process log exists", async (t) => {
-  const { root, env, stages } = await fixture(t);
+test("missing npm records the setup failure and removes the unused TEMP root", async (t) => {
+  const { base, root, env, stages } = await fixture(t);
+  for (const name of Object.keys(env)) {
+    if (["TERMAL_TEST_USER_TEMP", "TERMAL_TEST_RUN_ROOT"].includes(name.toUpperCase())) delete env[name];
+  }
+  const userTemp = join(base, "private-temp");
+  env.TERMAL_TEST_USER_TEMP = userTemp;
   await withHostedRegistrationFixture(root, env, async (hosted) => {
     const runDir = await createRun({ root, full: true, stages }, hosted);
     let ready = false;
+    let unusedRunRoot;
     await executeRun(runDir, hosted, { diskSpace: capacity, onReady: () => { ready = true; },
-      uiSetup: { npmCli: () => { throw new Error("fixture npm unavailable"); } } });
+      uiSetup: { npmCli: (childEnv) => {
+        unusedRunRoot = childEnv.TERMAL_TEST_RUN_ROOT;
+        throw new Error("fixture npm unavailable");
+      } } });
     const saved = json(join(runDir, "results.json"));
     assert.equal(ready, false);
     assert.equal(saved.setupFailure.phase, "resolve-npm");
     assert.match(saved.error, /fixture npm unavailable/u);
     assert.equal(existsSync(saved.setupFailure.log), false);
     assert.ok(saved.stages.every(({ state }) => state === "unrun"));
+    assert.equal(dirname(unusedRunRoot), join(userTemp, "termal", "tests"));
+    assert.equal(existsSync(unusedRunRoot), false);
   });
 });
 
