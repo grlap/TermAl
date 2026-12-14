@@ -1,0 +1,29 @@
+{
+  "id": "01a27492-2d9f-7982-90bf-c3998c8375b5",
+  "external_ref": null,
+  "title": "Split src/test_run/index.rs and src/tests/test_run_rescan_compaction.rs into focused modules",
+  "outcome": "Reduce module length of src/test_run/index.rs and src/tests/test_run_rescan_compaction.rs (and convert pre-existing scale fixture + optional projection observation_persistence stamp consistency) without changing production behavior.",
+  "acceptance": [
+    "Reconciliation and tracked-directory helpers are extracted from src/test_run/index.rs into focused child module(s) with explicit imports so index.rs is back within repository module-size guidelines.",
+    "src/tests/test_run_rescan_compaction.rs is split into focused test submodules and the pre-existing multi-size measure_at_scale(60, 60) vs (300, 300) test is converted to a single minimal boundary fixture asserting exact operation counts.",
+    "Independent two-vendor review has no outstanding Medium-or-higher finding and the full gate passes on the exact committed tree."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "maintainability",
+    "test-runs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
