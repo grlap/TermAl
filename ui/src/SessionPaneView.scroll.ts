@@ -32,14 +32,24 @@ import {
   clamp,
 } from "./app-utils";
 import { cancelConversationMessageEntryReveals } from "./panels/conversation-message-reveal";
-import type { VirtualizedConversationMessageListHandle } from "./panels/virtualized-conversation-types";
+import type {
+  VirtualizedConversationMessageListHandle,
+  VirtualizedConversationMessageListHandleRef,
+} from "./panels/virtualized-conversation-types";
 import {
+  atReaderScrollLimit,
+  classifyMountedMessageAnchorClamp,
   findMountedMessageSlotById,
-  getMountedSlotViewportOffsetPx,
+  isAnchorImage,
+  isOwnedReaderArrival,
+  measureMountedAnchorRestore,
+  messageAnchorPointWasRemoved,
+  movedFromReaderPosition,
 } from "./panels/virtualized-conversation-measurement";
 import { useCommittedRef } from "./panels/use-committed-ref";
 import { useStableEvent } from "./panels/use-stable-event";
 import {
+  ANCHOR_TOLERANCE_PX,
   MESSAGE_STACK_BOTTOM_REPIN_REQUEST_EVENT,
   MESSAGE_STACK_BOTTOM_FOLLOW_SCROLL_MS,
   MESSAGE_STACK_KEYBOARD_OWNERSHIP_MS,
@@ -59,14 +69,20 @@ import {
   observeMessageStackPointerOwnershipRelease,
   nativeScrollPreservesFollowAuthority,
   peekMessageStackNativeScrollOwnership,
+  peekMessageStackVirtualizerPositionCorrection,
   readMessageStackNativeScrollOwnershipForEvent,
+  recordMessageStackPassiveClamp,
   isMessageStackSelectionExtensionKey,
+  measureMessageStackTouch,
   resolveMessageStackKeyboardScrollIntent,
   resolveMessageStackWheelRouting,
+  startMessageStackTouch,
   writeMessageStackScrollTopImmediately,
+  type MeasuredReaderMovement,
   type MessageStackBottomRepinRequestDetail,
   type MessageStackKeyboardScrollIntent,
   type MessageStackScrollWriteKind,
+  type MessageStackTouch,
 } from "./message-stack-scroll-sync";
 import { isViewportGrowthBottomClamp } from "./message-stack-viewport-clamp";
 import { resolvePaneScrollCommand } from "./pane-keyboard";
@@ -78,8 +94,12 @@ import {
 } from "./session-history-demand";
 import {
   captureDetachedPaneScrollPosition,
+  classifyPaneReaderLanding,
   createDetachedScrollRestoreController,
+  findQueuedSlot,
+  observeDetachedMessageSlots,
   preserveDetachedPaneScrollAnchor,
+  shortenedMessageLanding,
   type DetachedScrollRestoreController,
 } from "./session-pane-detached-restore";
 import { useSessionPaneBodyKeyboardOwnership } from "./session-pane-body-keyboard-ownership";
@@ -127,6 +147,7 @@ function resolveMessageStackInputTimestamp(
 type RecordedPaneScrollGeometry = {
   clientHeight: number;
   scrollHeight: number;
+  scrollTop: number;
 };
 
 type PaneConversationPage = {
@@ -156,6 +177,8 @@ function recordPaneScrollGeometry(
   recordedPaneScrollGeometry.set(position, {
     clientHeight: node.clientHeight,
     scrollHeight: node.scrollHeight,
+    // A pending follow can persist a destination before it lands.
+    scrollTop: node.scrollTop,
   });
   return position;
 }
@@ -280,8 +303,7 @@ export function useSessionPaneScrollState({
   visibleMessageContentSignature,
 }: UseSessionPaneScrollStateParams) {
   const messageStackRef = useRef<HTMLElement | null>(null);
-  const virtualizerHandleRef =
-    useRef<VirtualizedConversationMessageListHandle | null>(null);
+  const virtualizerHandleRef = useRef<VirtualizedConversationMessageListHandleRef>({ current: null }).current;
   const settledScrollToBottomCancelRef = useRef<(() => void) | null>(null);
   const settledScrollToBottomKindRef =
     useRef<MessageStackScrollWriteKind | null>(null);
@@ -365,11 +387,13 @@ export function useSessionPaneScrollState({
   }
   const detachedScrollRestoreController =
     detachedScrollRestoreControllerRef.current;
+  const clampedReaderRef = useRef<PaneScrollPosition["anchor"]>(undefined);
   const pendingReaderRestoreRef = useRef<{
     anchor: NonNullable<PaneScrollPosition["anchor"]>;
     key: string;
     handle: VirtualizedConversationMessageListHandle | null;
     accepted: boolean;
+    fallbackTop?: number;
     navigationGeneration?: number;
     unsubscribe?: () => void;
   } | null>(null);
@@ -380,7 +404,7 @@ export function useSessionPaneScrollState({
     controller: AbortController;
   } | null>(null);
   const messageStackNavigationGenerationRef = useRef(0);
-  const paneLastTouchClientYRef = useRef<number | null>(null);
+  const paneTouchRef = useRef<MessageStackTouch | null>(null);
   const messageStackWheelBurstGenerationRef = useRef(0);
   const messageStackWheelBurstRef = useRef<{
     direction: "down" | "up";
@@ -486,20 +510,46 @@ export function useSessionPaneScrollState({
   }
 
   function beginMessageStackManualNavigation() {
-    cancelDetachedMessageStackRestore();
-    // Boundary page adoption is asynchronous. Every newer navigation owns the
-    // viewport immediately, so clear the local dedupe latches and advance the
-    // token that guards both promise completion and its follow-up frame.
-    messageStackNavigationGenerationRef.current += 1;
     const node = messageStackRef.current;
+    const pending = pendingReaderRestoreRef.current;
+    const provisional = pending?.key === scrollStateKey && !pending.accepted && pending.fallbackTop !== undefined;
+    // A native track press can move the stack before React receives mousedown.
+    // Read the last landing while the request still distinguishes it from
+    // both the requested top and the new pointer destination.
+    const origin = node && provisional ? readerMovementOrigin(node) : undefined;
+    cancelDetachedMessageStackRestore();
+    invalidatePendingMessageStackNavigation();
     if (node) {
+      if (provisional) {
+        paneScrollPositions[scrollStateKey] = origin === undefined
+          ? captureRecordedDetachedPaneScrollPosition(node)
+          : recordPaneScrollGeometry(node, { shouldStick: false, top: origin });
+      }
       notifyMessageStackNavigationStart(node);
       clearMessageStackVirtualizerPositionCorrection(node);
     }
+    return messageStackNavigationGenerationRef.current;
+  }
+
+  function invalidatePendingMessageStackNavigation() {
+    // Invalidate the completion and its follow-up frame, even if the page
+    // has already arrived and its demand is no longer pending.
+    messageStackNavigationGenerationRef.current += 1;
     pendingStartHistoryDemandRef.current = null;
     pendingTailHistoryDemandRef.current?.controller.abort();
     pendingTailHistoryDemandRef.current = null;
-    return messageStackNavigationGenerationRef.current;
+  }
+
+  // A selection can start inside a message while Home or End is waiting
+  // for history. Supersede the jump on movement, keeping a click neutral.
+  function supersedeNavigationOnDrag(node: HTMLElement, measured = false) {
+    const owner = peekMessageStackNativeScrollOwnership(node)?.owner;
+    if ((owner === "pointer" || owner === "touch") &&
+        (measured || readerMovementOrigin(node, paneScrollPositions[scrollStateKey]?.top) !== undefined)) {
+      invalidatePendingMessageStackNavigation();
+      return true;
+    }
+    return false;
   }
 
   function recordMessageStackWheelBurst(
@@ -593,6 +643,9 @@ export function useSessionPaneScrollState({
 
   const savedScrollPosition = paneScrollPositions[scrollStateKey];
   const hasUnloadedNewerHistory = activeSession?.hasNewerHistory === true;
+  // List callbacks and numeric retries can outlive a history window. A
+  // window change must update their eligibility without replaying activation.
+  const hasNewerHistoryRef = useCommittedRef(hasUnloadedNewerHistory);
   const newResponseIndicatorKind =
     newResponseIndicatorByKey[scrollStateKey] ?? null;
   const newResponseIndicatorLabel = hasUnloadedNewerHistory
@@ -601,8 +654,8 @@ export function useSessionPaneScrollState({
       ? "New activity"
       : "New response";
 
-  function getTailFollowIntent() {
-    if (hasUnloadedNewerHistory) {
+  function getTailFollowIntent(hasNewerHistory = hasNewerHistoryRef.current) {
+    if (hasNewerHistory) {
       return false;
     }
     return (
@@ -644,7 +697,7 @@ export function useSessionPaneScrollState({
   const tailFollowIntent =
     liveTailPinnedByKey[scrollStateKey] ??
     savedScrollPosition?.shouldStick ??
-    getTailFollowIntent();
+    getTailFollowIntent(hasUnloadedNewerHistory);
   const liveTailPinned = !hasUnloadedNewerHistory && tailFollowIntent;
   // A delayed indicator-state transition must not override explicit
   // attachment. Geometry can briefly include estimated or stale virtual
@@ -686,18 +739,37 @@ export function useSessionPaneScrollState({
     });
   }
 
+  function resumeFollowingAtBottom(node: HTMLElement) {
+    keepPaneScrollPositionPinned(node);
+    setTailFollowIntent(true);
+    setNewResponseIndicator(scrollStateKey, false);
+  }
+
   function captureDetachedMessageStackPosition() {
-    if (getTailFollowIntent()) {
-      return;
-    }
     const node = messageStackRef.current;
     if (!node) {
+      return;
+    }
+    if (getTailFollowIntent()) {
+      capturePointerEscape(node);
       return;
     }
     // Tab selection is the last synchronous point where the shared stack still
     // contains the outgoing session's fully reconciled mounted range. Capture
     // here rather than in effect cleanup: by cleanup time React may already
     // have reused the node for the incoming tab, losing the outgoing anchor.
+    detachedScrollRestoreController.flushPendingCollapse();
+    if (settleMeasuredReader(node, true)) return;
+    const saved = paneScrollPositions[scrollStateKey];
+    // A touch gesture can reach the live tail and switch tabs before the
+    // browser delivers scroll, even after the previous restore has settled.
+    if (adoptMovedReader(node, saved?.top, { captureOnly: true })) return;
+    const landing = classifyPaneReaderLanding(node, saved, clampedReaderRef.current);
+    if (landing === "clamped" || landing === "unchanged") return;
+    if (landing === "removed") {
+      adoptReachablePosition(node, { removed: saved?.anchor, captureOnly: true });
+      return;
+    }
     paneScrollPositions[scrollStateKey] =
       captureRecordedDetachedPaneScrollPosition(node);
   }
@@ -767,6 +839,7 @@ export function useSessionPaneScrollState({
 
   function cancelDetachedMessageStackRestore(key = scrollStateKey) {
     detachedScrollRestoreController.cancel(key);
+    clampedReaderRef.current = undefined;
     const pending = pendingReaderRestoreRef.current;
     if (pending?.key === key) {
       pendingReaderRestoreRef.current = null;
@@ -947,7 +1020,11 @@ export function useSessionPaneScrollState({
     if (activePageChanged) {
       pendingConversationPageChangeRef.current = null;
     }
-    if (!previous || previous.key !== next.key || previous.node !== node) {
+    // A detached anchor can move even if changes in two slots cancel out.
+    const saved = paneScrollPositions[scrollStateKey];
+    const paneReader = !getTailFollowIntent() &&
+      (saved?.queuedAnchor || (!virtualizerHandleRef.current && saved?.anchor));
+    if (paneReader || !previous || previous.key !== next.key || previous.node !== node) {
       resizeMeasurementBaselineRef.current = next;
       return true;
     }
@@ -1149,7 +1226,7 @@ export function useSessionPaneScrollState({
       ) {
         return;
       }
-      if (!getTailFollowIntent()) {
+      if (!reconcileTailFollowBeforeRepin()) {
         clearSeenTailIndicator();
         return;
       }
@@ -1177,11 +1254,133 @@ export function useSessionPaneScrollState({
       scrollToLatestMessage("auto", true);
     };
 
+    const stopObservingLandings = detachedScrollRestoreController.observeReaderLandings(node, {
+      isDetached: () => currentScrollStateKeyRef.current === scrollStateKey && !getTailFollowIntent(),
+      navigationGeneration: () => messageStackNavigationGenerationRef.current,
+      onScrollCapture: () => {
+        supersedeNavigationOnDrag(node);
+        settleMeasuredReader(node, false);
+      },
+      onPointerRelease: () => {
+        if (currentScrollStateKeyRef.current !== scrollStateKey) return;
+        if (getTailFollowIntent()) {
+          capturePointerEscape(node);
+          return;
+        }
+        const owner = peekMessageStackNativeScrollOwnership(node)?.owner;
+        if (owner !== "pointer" && owner !== "touch") return;
+        // A restore write would cancel the history seek for this gesture.
+        if (adoptMeasuredLanding(node, "release")) return;
+        if (supersedeNavigationOnDrag(node)) {
+          adoptMovedReader(node, paneScrollPositions[scrollStateKey]?.top, { captureOnly: true });
+          if (!getTailFollowIntent()) recordPointerLanding(node, "moved");
+        } else {
+          recordPointerLanding(node, "stationary");
+        }
+      },
+      onBeforePointer: () => {
+        if (currentScrollStateKeyRef.current !== scrollStateKey) return;
+        if (getTailFollowIntent()) {
+          // Measure the new gesture from the press, even if a correction
+          // made before it still awaits its native scroll event.
+          clearMessageStackVirtualizerPositionCorrection(node);
+          keepPaneScrollPositionPinned(node);
+          return;
+        }
+        if (adoptMeasuredLanding(node, "press")) return;
+        if (!adoptMovedReader(node, paneScrollPositions[scrollStateKey]?.top)) recordPointerLanding(node, "stationary");
+      },
+      onMeasured: (landing) => {
+        if (landing.state === "moved" || landing.state === "arrival" ||
+            (landing.state === "prefix" && landing.movement)) {
+          supersedeNavigationOnDrag(node, true);
+        }
+        if (landing.state === "arrival") {
+          landing.accepted = followOwnedArrival(node, landing.deltaPx, "measured");
+          return;
+        }
+        if (landing.state === "prefix" && landing.movement) {
+          settleMeasuredReader(node, false, landing.movement);
+          return;
+        }
+        const pending = pendingReaderRestoreRef.current;
+        const waiting = pending?.key === scrollStateKey && !pending.accepted;
+        const saved = paneScrollPositions[scrollStateKey];
+        const previousTop = waiting ? pending.fallbackTop : saved?.top;
+        if (waiting && landing.state !== "moved" && landing.state !== "removed") {
+          // The history hook or list has placed the temporary rows. Retire
+          // only the absolute retry, keeping the missing message subscribed.
+          detachedScrollRestoreController.cancel(scrollStateKey);
+          pending.fallbackTop = node.scrollTop;
+        }
+        if (landing.state === "prefix") {
+          // Keep the actual landing even if input retires the correction
+          // before scroll. Only motion preceding the estimate is reader input.
+          const delta = previousTop === undefined ? 0 : landing.previousTop - previousTop;
+          if (delta > 0 || (delta < 0 && !atReaderScrollLimit(node))) {
+            supersedeNavigationOnDrag(node, true);
+            if (!followOwnedArrival(node, delta)) {
+              cancelDetachedMessageStackRestore();
+              paneScrollPositions[scrollStateKey] = captureRecordedDetachedPaneScrollPosition(node);
+            }
+          } else if (!waiting) {
+            paneScrollPositions[scrollStateKey] = recordPaneScrollGeometry(
+              node, preserveDetachedPaneScrollAnchor(saved, node.scrollTop),
+            );
+          }
+          return;
+        }
+        if (landing.state === "moved") {
+          // A layout correction can clamp a reader to the end. Only the
+          // reader's own arrival can resume follow.
+          if (landing.unmeasuredDeltaPx === undefined || !followOwnedArrival(node, landing.unmeasuredDeltaPx)) {
+            cancelDetachedMessageStackRestore();
+            paneScrollPositions[scrollStateKey] = recordPaneScrollGeometry(node, {
+              anchor: landing.anchor ?? undefined, shouldStick: false, top: node.scrollTop,
+            });
+          }
+          return;
+        }
+        const { anchor, state } = landing;
+        // A temporary history window can settle before the requested row
+        // arrives. Its own measured reader cannot replace the missing one.
+        if (waiting && pending.anchor.messageId !== anchor.messageId) return;
+        if (state === "removed") {
+          if (saved?.anchor?.messageId === anchor.messageId) {
+            adoptReachablePosition(node, { removed: saved.anchor });
+          }
+          return;
+        }
+        // The list can jump within one message and correct its layout before
+        // either scroll event arrives. Store the offset and landing together.
+        const point = pending?.key === scrollStateKey && pending.anchor.messageId === anchor.messageId &&
+          pending.anchor.viewportOffsetPx === anchor.viewportOffsetPx ? pending.anchor : anchor;
+        clampedReaderRef.current = state === "limited" ? point : undefined;
+        paneScrollPositions[scrollStateKey] = recordPaneScrollGeometry(node, {
+          anchor: point, shouldStick: false, top: node.scrollTop,
+        });
+      },
+      onCollapse: () => adoptReachablePosition(node),
+    });
+    // Image dimensions can settle before load/error, without a final resize.
+    // Virtualized slots republish their own layout on the same events.
+    const handleImageSettled = (event: Event) => {
+      const pending = pendingReaderRestoreRef.current;
+      if (!virtualizerHandleRef.current && pending?.key === scrollStateKey &&
+          isAnchorImage(event.target, pending.anchor)) {
+        retryDetachedReaderRestore(pending);
+      }
+    };
+    node.addEventListener("load", handleImageSettled, true);
+    node.addEventListener("error", handleImageSettled, true);
     node.addEventListener(
       MESSAGE_STACK_BOTTOM_REPIN_REQUEST_EVENT,
       handleBottomRepinRequest,
     );
     return () => {
+      stopObservingLandings();
+      node.removeEventListener("load", handleImageSettled, true);
+      node.removeEventListener("error", handleImageSettled, true);
       node.removeEventListener(
         MESSAGE_STACK_BOTTOM_REPIN_REQUEST_EVENT,
         handleBottomRepinRequest,
@@ -1219,6 +1418,7 @@ export function useSessionPaneScrollState({
     let conversationPage: HTMLElement | null = null;
     let resizeObserver: ResizeObserver;
     let pageVisibilityObserver: MutationObserver | null = null;
+    let stopObservingSlots: (() => void) | undefined;
 
     const bindActiveConversationPage = () => {
       const nextConversationPage = node.querySelector(
@@ -1246,10 +1446,15 @@ export function useSessionPaneScrollState({
       if (conversationPage) {
         resizeObserver.unobserve(conversationPage);
       }
+      stopObservingSlots?.();
+      stopObservingSlots = undefined;
       pageVisibilityObserver?.disconnect();
       conversationPage = nextPage;
       if (conversationPage) {
         resizeObserver.observe(conversationPage);
+        if (!liveTailPinned && !virtualizerHandleRef.current) {
+          stopObservingSlots = observeDetachedMessageSlots(node, conversationPage, resizeObserver);
+        }
         pageVisibilityObserver?.observe(conversationPage, {
           attributeFilter: ["hidden"],
           attributes: true,
@@ -1262,7 +1467,13 @@ export function useSessionPaneScrollState({
       if (currentScrollStateKeyRef.current !== scrollStateKey) {
         return;
       }
+      detachedScrollRestoreController.flushPendingCollapse();
       bindActiveConversationPage();
+      // The queued cards sit outside the measured list. Even a small change
+      // can make a clamped offset reachable without resizing a message.
+      if (!reconcileTailFollowBeforeRepin() && !adoptMeasuredLanding(node, "resize")) {
+        virtualizerHandleRef.current?.retryClampedAnchor?.();
+      }
       const shouldRepinEveryMeasuredPixel =
         liveFlowActiveRef.current || isSettledProgrammaticBottomFollowActive();
       // Mermaid and other asynchronously measured cards can alternate by a
@@ -1274,13 +1485,9 @@ export function useSessionPaneScrollState({
       }
       if (!getTailFollowIntent()) {
         const saved = paneScrollPositions[scrollStateKey];
-        if (
-          !node.querySelector(".virtualized-message-list") &&
-          saved?.anchor
-        ) {
-          // Rich cards and Markdown can finish measuring after a short,
-          // non-virtualized transcript becomes active. Keep the saved point
-          // inside the message fixed while that late layout settles.
+        if (saved?.queuedAnchor || (saved?.anchor && !node.querySelector(".virtualized-message-list"))) {
+          // Ordinary rows and queued prompts outside the virtualized window
+          // share the pane's mounted-slot correction for late measurements.
           restoreMountedDetachedMessageAnchor(node, saved);
         }
         clearSeenTailIndicator();
@@ -1312,10 +1519,12 @@ export function useSessionPaneScrollState({
         : null;
     bindActiveConversationPage();
 
-    // The composer is a sibling of the message stack. Observe the stable pane
-    // frame rather than the stack itself: pane/window resizing changes this
-    // frame, while textarea growth is handled by the explicit repin request and
-    // does not generate a second correction for each transition frame.
+    // A composer resize can clamp an ordinary row or a queued prompt
+    // without resizing the page. The reader may enter the queue later,
+    // without changing the virtualizer or the pane's follow state.
+    if (!liveTailPinned) {
+      resizeObserver.observe(node);
+    }
     const paneFrame = paneRootRef.current;
     if (paneFrame && paneFrame !== node) {
       resizeObserver.observe(paneFrame);
@@ -1332,6 +1541,7 @@ export function useSessionPaneScrollState({
     window.addEventListener("resize", handleWindowResize);
 
     return () => {
+      stopObservingSlots?.();
       resizeObserver.disconnect();
       rootChildObserver?.disconnect();
       pageVisibilityObserver?.disconnect();
@@ -1342,6 +1552,7 @@ export function useSessionPaneScrollState({
     hasUnloadedNewerHistory,
     isSending,
     isSessionTabActive,
+    liveTailPinned,
     paneViewMode,
     scrollStateKey,
     showWaitingIndicator,
@@ -1456,7 +1667,7 @@ export function useSessionPaneScrollState({
       hasUnloadedNewerHistory ||
       !isSessionTabActive ||
       paneViewMode !== "session" ||
-      !getTailFollowIntent()
+      !reconcileTailFollowBeforeRepin()
     ) {
       return;
     }
@@ -1602,7 +1813,7 @@ export function useSessionPaneScrollState({
       setNewResponseIndicator(scrollStateKey, true, "activity");
       return undefined;
     }
-    if (!getTailFollowIntent()) {
+    if (!reconcileTailFollowBeforeRepin()) {
       return undefined;
     }
     repinAttachedLiveContentBeforePaint();
@@ -1651,6 +1862,16 @@ export function useSessionPaneScrollState({
   ) {
     const canRequestTranscriptBoundaryHistory =
       isSessionTabActive && paneViewMode === "session";
+    const scheduleBoundary = (generation: number, apply: () => void) => {
+      if (!isCurrentMessageStackNavigation(scrollStateKey, generation)) return;
+      requestAnimationFrame(() => {
+        if (!isCurrentMessageStackNavigation(scrollStateKey, generation)) return;
+        // A held selection can move in this frame before scroll delivery.
+        const node = messageStackRef.current;
+        if (node && supersedeNavigationOnDrag(node)) return;
+        apply();
+      });
+    };
     const currentNode = messageStackRef.current;
     if (currentNode) {
       clearLateBottomTickRejections();
@@ -1709,25 +1930,7 @@ export function useSessionPaneScrollState({
           if (pendingTailHistoryDemandRef.current === demand) {
             pendingTailHistoryDemandRef.current = null;
           }
-          if (
-            !applied ||
-            !isCurrentMessageStackNavigation(
-              requestedScrollStateKey,
-              navigationGeneration,
-            )
-          ) {
-            return;
-          }
-          requestAnimationFrame(() => {
-            if (
-              isCurrentMessageStackNavigation(
-                requestedScrollStateKey,
-                navigationGeneration,
-              )
-            ) {
-              applyBottomBoundary();
-            }
-          });
+          if (applied) scheduleBoundary(navigationGeneration, applyBottomBoundary);
         });
         return;
       }
@@ -1788,27 +1991,10 @@ export function useSessionPaneScrollState({
       if (pendingStartHistoryDemandRef.current === demand) {
         pendingStartHistoryDemandRef.current = null;
       }
-      if (
-        !isCurrentMessageStackNavigation(
-          requestedScrollStateKey,
-          navigationGeneration,
-        )
-      ) {
-        return;
-      }
       // A failed/superseded page request still honors the user's navigation
       // against the resident window. Silently swallowing the keypress makes a
       // transient history race indistinguishable from broken input.
-      requestAnimationFrame(() => {
-        if (
-          isCurrentMessageStackNavigation(
-            requestedScrollStateKey,
-            navigationGeneration,
-          )
-        ) {
-          applyTopBoundary();
-        }
-      });
+      scheduleBoundary(navigationGeneration, applyTopBoundary);
     });
   }
 
@@ -2383,8 +2569,8 @@ export function useSessionPaneScrollState({
         return;
       }
       if (
-        options.scrollKind === "bottom_follow" &&
-        (!getTailFollowIntent() || hasDetachedTailFollowAuthority())
+        (options.preferVirtualizedBoundary || options.scrollKind === "bottom_follow") &&
+        (hasDetachedTailFollowAuthority() || !reconcileTailFollowBeforeRepin())
       ) {
         cancelPaneProgrammaticBottomFollow();
         complete();
@@ -2496,8 +2682,8 @@ export function useSessionPaneScrollState({
   }
 
   function handleMessageStackTouchStart(event: ReactTouchEvent<HTMLElement>) {
-    paneLastTouchClientYRef.current = event.touches[0]?.clientY ?? null;
     const node = messageStackRef.current;
+    paneTouchRef.current = node ? startMessageStackTouch(event.nativeEvent, node) : null;
     if (node) {
       clearPendingKeyboardWheelGuard();
       claimMessageStackNativeScrollOwnership(
@@ -2551,26 +2737,31 @@ export function useSessionPaneScrollState({
       if (!node) {
         return false;
       }
-      const currentTouchClientY = event.touches[0]?.clientY ?? null;
-      const previousTouchClientY = paneLastTouchClientYRef.current;
-      paneLastTouchClientYRef.current = currentTouchClientY;
-      const deltaY =
-        currentTouchClientY !== null && previousTouchClientY !== null
-          ? previousTouchClientY - currentTouchClientY
-          : 0;
+      const touch = measureMessageStackTouch(paneTouchRef.current, event.touches[0]);
+      if (!touch) return false;
+      const { deltaY, requiresStackMovement } = touch;
       const canMove = canMoveMessageStackByDelta(
         node.scrollTop,
         node.scrollHeight,
         node.clientHeight,
         deltaY,
       );
-      if (canMove && Math.abs(deltaY) >= 0.5) {
+      if (requiresStackMovement || (canMove && Math.abs(deltaY) >= 0.5)) {
         clearPendingKeyboardWheelGuard();
         claimMessageStackNativeScrollOwnership(
           node,
-          { direction: deltaY < 0 ? "up" : "down", owner: "touch" },
+          { direction: requiresStackMovement ? null : deltaY < 0 ? "up" : "down", owner: "touch" },
           MESSAGE_STACK_BOTTOM_FOLLOW_SCROLL_MS,
         );
+      }
+      // Only actual stack travel can detach a pan that started inside
+      // a different scroll container or moved horizontally.
+      if (requiresStackMovement) return false;
+      const saved = paneScrollPositions[scrollStateKey];
+      if ((saved?.anchor || saved?.queuedAnchor) && !getTailFollowIntent() &&
+          ((saved.anchor && clampedReaderRef.current === saved.anchor) || atReaderScrollLimit(node)) &&
+          readerMovementOrigin(node, saved.top) === undefined) {
+        return false;
       }
       return canMove;
     }
@@ -2585,16 +2776,28 @@ export function useSessionPaneScrollState({
       return ownsKeyboardScroll;
     }
 
-    const ownsPointerScroll =
-      event.type === "mousedown" && event.target === event.currentTarget;
     if (event.type === "mousedown") {
       if ("button" in event && event.button !== 0) {
         return false;
       }
       clearPendingKeyboardWheelGuard();
       claimMessageStackPointerScrollOwnership(event.currentTarget);
+      if (event.target !== event.currentTarget) return false;
+      if (getTailFollowIntent()) {
+        // A press on padding or the thumb only starts a possible drag.
+        // A track jump may already have moved the stack since capture.
+        capturePointerEscape(event.currentTarget);
+        return false;
+      }
+      const saved = paneScrollPositions[scrollStateKey];
+      if (saved && readerMovementOrigin(event.currentTarget, saved.top) === undefined) {
+        // Keep a pending Home or End through a padding click or thumb
+        // press. A track jump may already have moved the stack by now.
+        return false;
+      }
+      return true;
     }
-    return ownsPointerScroll;
+    return false;
   }
 
   function handleMessageStackUserScrollIntent(
@@ -2774,11 +2977,71 @@ export function useSessionPaneScrollState({
     });
   }
 
+  function detachOnNativeScroll(node: HTMLElement, direction: "up" | "down") {
+    beginMessageStackManualNavigation();
+    notifyMessageStackUserScrollIntent(node, {
+      detachFromBottomAtBoundary: false,
+      // Upward intent already detaches. Downward input needs a proven landing.
+      ...(direction === "down" && { landedAwayFromBottom: true }),
+      direction,
+      scrollKind: "incremental",
+      viewportCanMove: true,
+    });
+    takeMessageStackUserScrollAuthority(node, direction);
+  }
+
+  // While content grows the reader can travel down from the previous pin
+  // and still stop short of the new end. Compare actual landings, including
+  // any correction since the press, before scroll or a repin consumes them.
+  function readPointerTravel(node: HTMLElement, ownership = peekMessageStackNativeScrollOwnership(node)) {
+    if (ownership?.owner !== "pointer" && ownership?.owner !== "touch") return;
+    const saved = paneScrollPositions[scrollStateKey];
+    if (!saved) return;
+    const previous = peekMessageStackVirtualizerPositionCorrection(node) ??
+      recordedPaneScrollGeometry.get(saved)?.scrollTop ?? saved.top;
+    if (previous >= Number.MAX_SAFE_INTEGER / 2) return;
+    const delta = node.scrollTop - previous;
+    if (Math.abs(delta) <= SESSION_INPUT_MOVEMENT_EPSILON_PX) return;
+    if (atReaderScrollLimit(node)) return "limit";
+    const direction = delta < 0 ? "up" : "down";
+    if (ownership.direction === null || ownership.direction === direction) return direction;
+  }
+
+  function capturePointerEscape(node: HTMLElement, ownership = peekMessageStackNativeScrollOwnership(node)) {
+    const travel = readPointerTravel(node, ownership);
+    if (travel === "up" || travel === "down") {
+      detachOnNativeScroll(node, travel);
+      recordPointerLanding(node, "moved");
+      return true;
+    }
+    if (travel === "limit") {
+      // Release may be the only observation of a clamp before regrowth.
+      recordMessageStackPassiveClamp(node);
+      keepPaneScrollPositionPinned(node);
+    }
+    return false;
+  }
+
+  // A commit or measurement can beat both scroll and release. Observe the
+  // gesture before a follow write replaces its landing with the new bottom.
+  function reconcileTailFollowBeforeRepin() {
+    if (!getTailFollowIntent()) return false;
+    const node = messageStackRef.current;
+    if (node) capturePointerEscape(node);
+    return getTailFollowIntent();
+  }
+
   function handleMessageStackScroll(event: ReactUIEvent<HTMLElement>) {
     const node = event.currentTarget;
     const nativeScrollOwnership =
       readMessageStackNativeScrollOwnershipForEvent(node, event.nativeEvent);
+    if (getTailFollowIntent() && capturePointerEscape(node, nativeScrollOwnership)) {
+      clearSeenTailIndicator();
+      return;
+    }
+    const movedFrom = readerMovementOrigin(node);
     if (
+      movedFrom === undefined &&
       detachedScrollRestoreController.consumeNativeScroll({
         key: scrollStateKey,
         node,
@@ -2804,10 +3067,14 @@ export function useSessionPaneScrollState({
     const isVirtualizerPositionCorrection =
       consumeMessageStackVirtualizerPositionCorrection(node);
     const previousScrollPosition = paneScrollPositions[scrollStateKey];
-    const previousTop = previousScrollPosition?.top;
     const previousGeometry = previousScrollPosition
       ? recordedPaneScrollGeometry.get(previousScrollPosition)
       : undefined;
+    const pointerOrTouch =
+      nativeScrollOwnership?.owner === "pointer" || nativeScrollOwnership?.owner === "touch";
+    const previousTop = movedFrom ??
+      (pointerOrTouch && previousScrollPosition?.shouldStick ? previousGeometry?.scrollTop : undefined) ??
+      previousScrollPosition?.top;
     const recordedTop =
       typeof previousTop !== "number"
         ? undefined
@@ -2857,10 +3124,8 @@ export function useSessionPaneScrollState({
     // cannot always witness; such a frame must not detach tail-follow.
     const movedUpFromRecordedPosition =
       !preservesFollowAuthority &&
-      contentDidNotShrink &&
-      !isViewportGrowthClamp &&
-      !isAtPhysicalBottom &&
       typeof recordedTop === "number" &&
+      !pointerOrTouch && contentDidNotShrink && !isViewportGrowthClamp && !isAtPhysicalBottom &&
       node.scrollTop < recordedTop - SESSION_INPUT_MOVEMENT_EPSILON_PX;
     const movedDownFromRecordedPosition =
       messageStackNativeScrollOwnershipMovesTowardBottom(
@@ -2911,12 +3176,39 @@ export function useSessionPaneScrollState({
     ) {
       cancelledBottomFollowTickRef.current = null;
     }
+    // Keep the signed offset while layout temporarily puts it past the end.
+    // A queued scroll with no movement can also arrive after regrowth but
+    // before the measurement correction. Neither is a new reading position.
+    const anchor = tailFollowIsDetached ? previousScrollPosition?.anchor : undefined;
+    const movedDuringRestore = !isVirtualizerPositionCorrection && movedFrom !== undefined;
+    const landing = tailFollowIsDetached && !movedDownFromRecordedPosition && !movedDuringRestore &&
+      classifyPaneReaderLanding(node, previousScrollPosition, clampedReaderRef.current);
+    if (landing === "removed") {
+      adoptReachablePosition(node, { removed: anchor });
+      clearSeenTailIndicator();
+      return;
+    }
+    if (movedDuringRestore) {
+      cancelDetachedMessageStackRestore();
+    }
+    const retainedPosition = landing === "clamped" || landing === "unchanged"
+      ? recordPaneScrollGeometry(
+          node,
+          preserveDetachedPaneScrollAnchor(previousScrollPosition, node.scrollTop),
+        )
+      : undefined;
+    if (landing === "clamped") {
+      clampedReaderRef.current = anchor;
+      recordMessageStackPassiveClamp(node);
+    } else if (node.scrollTop !== recordedTop) {
+      clampedReaderRef.current = undefined;
+    }
     if (hasUnloadedNewerHistory) {
       cancelPaneProgrammaticBottomFollow();
       cancelSettledScrollToBottom();
       setTailFollowIntent(false);
       paneScrollPositions[scrollStateKey] =
-        captureRecordedDetachedPaneScrollPosition(node);
+        retainedPosition ?? captureRecordedDetachedPaneScrollPosition(node);
       setNewResponseIndicator(scrollStateKey, true);
       return;
     }
@@ -2942,6 +3234,11 @@ export function useSessionPaneScrollState({
       // An owned upward frame interrupts even an active bottom-follow write.
       cancelPaneProgrammaticBottomFollow({ rejectLateFrame: true });
     }
+    if (retainedPosition) {
+      paneScrollPositions[scrollStateKey] = retainedPosition;
+      clearSeenTailIndicator();
+      return;
+    }
     if (hasDetachedTailFollow && isVirtualizerPositionCorrection) {
       // The virtualizer preserved the visible message anchor after a page-
       // height, prepend, or mounted-range correction. It owns this one native
@@ -2961,18 +3258,11 @@ export function useSessionPaneScrollState({
         movedUpFromRecordedPosition &&
         (!hasDetachedTailFollow || getTailFollowIntent())
       ) {
-        beginMessageStackManualNavigation();
         // Every pane detach path must synchronously publish the normalized
         // intent so pane and virtualizer authority cannot disagree for even
         // one commit. The existing detached-authority guard prevents a second
         // publication when the keydown producer already ran.
-        notifyMessageStackUserScrollIntent(node, {
-          detachFromBottomAtBoundary: false,
-          direction: "up",
-          scrollKind: "incremental",
-          viewportCanMove: true,
-        });
-        takeMessageStackUserScrollAuthority(node, "up");
+        detachOnNativeScroll(node, "up");
       }
       paneScrollPositions[scrollStateKey] =
         captureRecordedDetachedPaneScrollPosition(node);
@@ -3011,8 +3301,8 @@ export function useSessionPaneScrollState({
     } else if (
       (!tailFollowIsDetached && shouldStick) ||
       (tailFollowIsDetached &&
-        isAtPhysicalBottom &&
-        movedDownFromRecordedPosition)
+        movedDownFromRecordedPosition &&
+        isOwnedReaderArrival(node, nativeScrollOwnership))
     ) {
       // Reaching the physical bottom through a real downward reader movement
       // is the natural reattachment action. A shrink can make an unchanged
@@ -3020,12 +3310,7 @@ export function useSessionPaneScrollState({
       // must not manufacture bottom-follow authority and replay a later pin.
       // Do not require a whole CSS pixel here: fractional zoom can leave only
       // a 0.5px input-owned step to the reachable bottom.
-      paneScrollPositions[scrollStateKey] = recordPaneScrollGeometry(node, {
-        top: node.scrollTop,
-        shouldStick: true,
-      });
-      setTailFollowIntent(true);
-      setNewResponseIndicator(scrollStateKey, false);
+      resumeFollowingAtBottom(node);
     } else if (hasDetachedTailFollow || !getTailFollowIntent()) {
       paneScrollPositions[scrollStateKey] =
         captureRecordedDetachedPaneScrollPosition(node);
@@ -3045,6 +3330,7 @@ export function useSessionPaneScrollState({
         getCurrentKey: () => currentScrollStateKeyRef.current,
         getNode: () => messageStackRef.current,
         isTailFollowAttached: getTailFollowIntent,
+        adoptMovedReader,
         notifyPositionRestore: (node) => {
           notifyMessageStackScrollWrite(node, {
             scrollKind: "position_restore",
@@ -3052,6 +3338,7 @@ export function useSessionPaneScrollState({
           const pending = pendingReaderRestoreRef.current;
           if (pending?.key === restoreKey && !pending.accepted) {
             // This request's own numeric fallback is not newer user input.
+            pending.fallbackTop = node.scrollTop;
             pending.navigationGeneration = pending.handle?.getUserScrollGeneration();
           }
         },
@@ -3078,7 +3365,7 @@ export function useSessionPaneScrollState({
             : position;
         },
         publishUnloadedNewerHistory: () => {
-          if (hasUnloadedNewerHistory) {
+          if (hasNewerHistoryRef.current) {
             setNewResponseIndicator(restoreKey, true);
           }
         },
@@ -3088,39 +3375,194 @@ export function useSessionPaneScrollState({
     });
   }
 
+  // A gesture boundary or page resize can observe a passive clamp before
+  // scroll. Preserve the measured depth in both owners before regrowth.
+  function adoptMeasuredLanding(node: HTMLElement, source: "press" | "release" | "resize") {
+    const movement = virtualizerHandleRef.current?.getUnreportedScroll?.();
+    if (!movement || (source === "resize" && node.scrollTop >= movement.top)) return false;
+    if (source !== "press") supersedeNavigationOnDrag(node, true);
+    settleMeasuredReader(node, false, movement);
+    if (!getTailFollowIntent()) recordPointerLanding(node, "moved", movement.top);
+    return true;
+  }
+
+  function recordPointerLanding(node: HTMLElement, reason: "stationary" | "moved", measuredTop?: number) {
+    const saved = paneScrollPositions[scrollStateKey];
+    const previousTop = measuredTop ?? saved?.top;
+    const clamp = saved?.anchor && previousTop !== undefined && node.scrollTop < previousTop
+      ? classifyMountedMessageAnchorClamp(node, node, saved.anchor, previousTop) : null;
+    const queuedClamp = saved?.queuedAnchor && node.scrollTop < saved.top && atReaderScrollLimit(node);
+    if (clamp?.kind === "clamped" || queuedClamp) {
+      clampedReaderRef.current = clamp?.kind === "clamped" ? clamp.anchor : undefined;
+      paneScrollPositions[scrollStateKey] = recordPaneScrollGeometry(
+        node, preserveDetachedPaneScrollAnchor(saved, node.scrollTop),
+      );
+      recordMessageStackPassiveClamp(node);
+    } else if (reason === "stationary") {
+      return;
+    } else {
+      clearMessageStackVirtualizerPositionCorrection(node);
+    }
+    virtualizerHandleRef.current?.recordReaderPosition?.(node.scrollTop, saved?.anchor ?? null, {
+      moved: reason === "moved",
+      clampedSlotTop: clamp?.kind === "clamped" ? clamp.slotTop : undefined,
+    });
+  }
+
+  function readerBaseline(settledTop?: number) {
+    const pending = pendingReaderRestoreRef.current;
+    // A temporary window can scroll before the native event or generation
+    // change. Track its actual landing separately from the requested point.
+    if (pending?.key !== scrollStateKey) {
+      // A removed prompt or a numeric-only position has no pending row.
+      // Compare input with the clamped landing, not the unreachable target.
+      return detachedScrollRestoreController.getLandedTop(scrollStateKey) ?? settledTop;
+    }
+    return pending.accepted ? paneScrollPositions[scrollStateKey]?.top : pending.fallbackTop;
+  }
+
+  function readerMovementOrigin(node: HTMLElement, settledTop?: number) {
+    const pending = pendingReaderRestoreRef.current;
+    const previousTop = readerBaseline(settledTop);
+    if (previousTop === undefined) return;
+    const correction = peekMessageStackVirtualizerPositionCorrection(node);
+    const origin = correction ?? previousTop;
+    if (movedFromReaderPosition(node, origin)) return origin;
+    if (pending?.key === scrollStateKey && !pending.accepted) {
+      // A passive clamp must still be recognized after the range grows.
+      pending.fallbackTop = node.scrollTop;
+      if (correction !== undefined && correction !== node.scrollTop) {
+        clearMessageStackVirtualizerPositionCorrection(node);
+      }
+    }
+  }
+
+  function adoptMovedReader(node: HTMLElement, settledTop?: number, options?: { captureOnly: boolean }) {
+    const origin = readerMovementOrigin(node, settledTop);
+    if (origin === undefined) return false;
+    // Resize can adopt a drag before scroll or release. Invalidate the
+    // pending jump before that adoption replaces the movement baseline.
+    if (!options?.captureOnly) supersedeNavigationOnDrag(node, true);
+    if (!followOwnedArrival(node, node.scrollTop - origin)) adoptReachablePosition(node, options);
+    return true;
+  }
+
+  function settleMeasuredReader(
+    node: HTMLElement, departing: boolean,
+    movement: MeasuredReaderMovement | undefined = virtualizerHandleRef.current?.getUnreportedScroll?.(),
+  ) {
+    if (!movement) return false;
+    if (!movement.ownedArrival || !followOwnedArrival(node, movement.deltaPx, departing ? "departure" : "measured")) {
+      // Persist the actual landing and the original reading point together.
+      // A clamp can hide part of the message before the next measurement.
+      cancelDetachedMessageStackRestore();
+      paneScrollPositions[scrollStateKey] = recordPaneScrollGeometry(node, {
+        anchor: movement.anchor, top: node.scrollTop, shouldStick: false,
+      });
+    }
+    return true;
+  }
+
+  function followOwnedArrival(node: HTMLElement, deltaPx: number, source: "current" | "measured" | "departure" = "current") {
+    // A selection drag may reach the end during a provisional restore.
+    // Resolve its ownership before recapture erases the downward movement.
+    if (hasNewerHistoryRef.current || deltaPx <= SESSION_INPUT_MOVEMENT_EPSILON_PX) return false;
+    if (source === "current" && !isOwnedReaderArrival(node)) return false;
+    if (source === "measured") {
+      // The end may have moved since measurement. Publish even a no-op
+      // pin so the list releases any outstanding detached retry.
+      clearMessageStackVirtualizerPositionCorrection(node);
+      scrollToLatestMessage("auto", true, "bottom_follow", { snapBottomFollowBeforePaint: true });
+    } else {
+      // Departure only records intent. Never scroll the outgoing tab.
+      resumeFollowingAtBottom(node);
+    }
+    return true;
+  }
+
+  function adoptReachablePosition(
+    node: HTMLElement,
+    { removed, captureOnly }: { removed?: PaneScrollPosition["anchor"]; captureOnly?: boolean } = {},
+  ) {
+    // Releasing the scoped request also invalidates the virtualizer's
+    // deferred copy when a card collapse removed the requested point.
+    const pending = pendingReaderRestoreRef.current;
+    const returning = pending?.key === scrollStateKey;
+    const held = clampedReaderRef.current;
+    const landing = removed
+      ? shortenedMessageLanding(node, removed, returning && pending.anchor !== held)
+      : undefined;
+    cancelDetachedMessageStackRestore();
+    if (captureOnly) {
+      // Neither a pointer release nor a tab departure writes the viewport.
+      paneScrollPositions[scrollStateKey] = landing ?? captureRecordedDetachedPaneScrollPosition(node);
+      return;
+    }
+    if (landing) writeMessageStackScrollTopImmediately(node, landing.top);
+    const position = captureRecordedDetachedPaneScrollPosition(node);
+    paneScrollPositions[scrollStateKey] = position;
+    if (returning || virtualizerHandleRef.current) {
+      // Keeping the current top produces no native scroll to update the list.
+      notifyMessageStackScrollWrite(node, {
+        scrollKind: "position_restore", adoptedAnchor: position.anchor,
+      });
+    }
+  }
+
   function restoreMountedDetachedMessageAnchor(
     node: HTMLElement,
     saved: PaneScrollPosition,
+    activating = false,
   ) {
-    if (!saved.anchor) {
-      return false;
+    // A second resize can beat the same native scroll. Measure the new
+    // point now so only subsequent layout shifts are compensated.
+    if (!activating && adoptMovedReader(node, saved.top)) return true;
+    const anchor = saved.anchor ?? saved.queuedAnchor;
+    if (!anchor) return false;
+    const slot = "messageId" in anchor
+      ? findMountedMessageSlotById(node, anchor.messageId)
+      : findQueuedSlot(node, anchor.itemKey);
+    if (!slot) return false;
+    if (saved.anchor && messageAnchorPointWasRemoved(slot, saved.anchor)) {
+      adoptReachablePosition(node, { removed: saved.anchor });
+      return true;
     }
-    const slot = findMountedMessageSlotById(node, saved.anchor.messageId);
-    if (!slot) {
-      return false;
+    let landing = measureMountedAnchorRestore(node, slot, anchor);
+    if (!activating && landing.restored && !clampedReaderRef.current && !pendingReaderRestoreRef.current) {
+      return true;
     }
-    const targetTop = Math.min(
-      Math.max(node.scrollHeight - node.clientHeight, 0),
-      Math.max(node.scrollTop + getMountedSlotViewportOffsetPx(node, slot) -
-        saved.anchor.viewportOffsetPx, 0),
-    );
-    if (Math.abs(node.scrollTop - targetTop) > 0.5) {
-      writeMessageStackScrollTopImmediately(node, targetTop);
+    const previousTop = node.scrollTop;
+    if (Math.abs(previousTop - landing.targetTop) > ANCHOR_TOLERANCE_PX) {
+      writeMessageStackScrollTopImmediately(node, landing.targetTop);
+      landing = measureMountedAnchorRestore(node, slot, anchor);
     }
-    notifyMessageStackScrollWrite(node, {
-      scrollKind: "position_restore",
-    });
+    // Transfer ownership on activation even at the same numeric top. An
+    // unchanged retry must leave the thumb's final native scroll intact.
+    if (activating || node.scrollTop !== previousTop) {
+      notifyMessageStackScrollWrite(node, { scrollKind: "position_restore" });
+    }
     setTailFollowIntent(false, { preserveDetachedRestore: true });
-    paneScrollPositions[scrollStateKey] = recordPaneScrollGeometry(node, {
-      anchor: saved.anchor,
-      shouldStick: false,
-      top: node.scrollTop,
-    });
-    const restored = Math.abs(getMountedSlotViewportOffsetPx(node, slot) -
-      saved.anchor.viewportOffsetPx) <= 0.5;
+    paneScrollPositions[scrollStateKey] = recordPaneScrollGeometry(
+      node, preserveDetachedPaneScrollAnchor(saved, node.scrollTop),
+    );
+    // The page observer owns later changes to a mounted queue item. It
+    // must never enter the resident history lookup or its retry machinery.
+    if (!saved.anchor) return true;
+    const { restored } = landing;
+    if (restored) {
+      clampedReaderRef.current = undefined;
+    } else if (!virtualizerHandleRef.current) {
+      // A settled card can reload while later rows keep the stack scrollable.
+      // Preserve the point through our provisional write and its scroll event.
+      clampedReaderRef.current = saved.anchor;
+      pendingReaderRestoreRef.current ??= {
+        anchor: saved.anchor, key: scrollStateKey, handle: null, accepted: true,
+      };
+    }
     const pending = pendingReaderRestoreRef.current;
-    if (restored && pending?.key === scrollStateKey && pending.anchor === saved.anchor) {
-      completeDetachedReaderRestore(pending);
+    if (pending?.key === scrollStateKey && pending.anchor === saved.anchor) {
+      pending.accepted = true;
+      if (restored) completeDetachedReaderRestore(pending);
     }
     return restored;
   }
@@ -3130,6 +3572,7 @@ export function useSessionPaneScrollState({
   ) {
     if (pendingReaderRestoreRef.current !== pending) return;
     pendingReaderRestoreRef.current = null;
+    clampedReaderRef.current = undefined;
     pending.unsubscribe?.();
     const node = messageStackRef.current;
     if (node) {
@@ -3148,6 +3591,7 @@ export function useSessionPaneScrollState({
     const node = messageStackRef.current;
     if (!pending || !isCurrent() || !node) return false;
 
+    if (!pending.accepted && adoptMovedReader(node)) return true;
     const handle = virtualizerHandleRef.current;
     if (handle !== pending.handle) {
       pending.unsubscribe?.();
@@ -3163,16 +3607,30 @@ export function useSessionPaneScrollState({
       cancelDetachedMessageStackRestore(pending.key);
       return false;
     }
-    if (pending.accepted && handle) {
-      return true;
-    }
     if (handle) {
+      // The committed-layout subscription runs before the list refines its
+      // deferred copy. Revoke both copies if the reader already moved.
+      if (adoptMovedReader(node)) return true;
+      const slot = findMountedMessageSlotById(node, pending.anchor.messageId);
+      if (slot && messageAnchorPointWasRemoved(slot, pending.anchor)) {
+        adoptReachablePosition(node, { removed: pending.anchor });
+        return true;
+      }
+      if (pending.accepted) return true;
       const accepted = handle.restoreViewportAnchor(pending.anchor, {
         isCurrent,
         beforeRestore: () => detachedScrollRestoreController.cancel(pending.key),
         onRestored: () => completeDetachedReaderRestore(pending),
       });
       pending.accepted = accepted;
+      // The two tabs may share the same reachable scrollTop, in which case
+      // no native scroll follows. Measure the next gesture from the actual
+      // landing while keeping the original message offset for refinement.
+      if (accepted && isCurrent()) {
+        paneScrollPositions[pending.key] = recordPaneScrollGeometry(node, {
+          anchor: pending.anchor, shouldStick: false, top: node.scrollTop,
+        });
+      }
       // position_restore advances the virtualizer generation synchronously.
       // Only later navigation may invalidate this accepted correction.
       pending.navigationGeneration = handle.getUserScrollGeneration();
@@ -3209,6 +3667,27 @@ export function useSessionPaneScrollState({
     setNewResponseIndicator(scrollStateKey, false);
   }
 
+  // Dispatch moves a pending prompt into the transcript under the same ID.
+  // Transfer its depth before activation tries the old numeric scrollTop.
+  // While active, the normal layout retry below handles the same handoff.
+  useLayoutEffect(() => {
+    if (!isSessionTabActive || paneViewMode !== "session" || getTailFollowIntent()) return;
+    const node = messageStackRef.current;
+    const saved = paneScrollPositions[scrollStateKey];
+    const queued = saved?.queuedAnchor;
+    const prefix = "pendingPrompt:";
+    if (!node || !queued?.itemKey.startsWith(prefix) || findQueuedSlot(node, queued.itemKey)) return;
+    const messageId = queued.itemKey.slice(prefix.length);
+    if (!activeSession?.messages.some(message =>
+      message.id === messageId && message.type === "text" && message.author === "you")) return;
+    const anchor = { messageId, viewportOffsetPx: queued.viewportOffsetPx };
+    cancelDetachedMessageStackRestore();
+    paneScrollPositions[scrollStateKey] = { anchor, top: saved.top, shouldStick: false };
+    pendingReaderRestoreRef.current = {
+      anchor, key: scrollStateKey, handle: null, accepted: false, fallbackTop: node.scrollTop,
+    };
+  }, [activeSession?.messages, isSessionTabActive, paneViewMode, scrollStateKey]);
+
   useLayoutEffect(() => {
     let restoreCleanup: (() => void) | undefined;
     const restoreKey = scrollStateKey;
@@ -3242,7 +3721,8 @@ export function useSessionPaneScrollState({
             anchor: saved.anchor, key: restoreKey, handle: null, accepted: false,
           };
         }
-        if (!retryDetachedReaderRestore()) {
+        const restoredQueue = saved.queuedAnchor && restoreMountedDetachedMessageAnchor(node, saved, true);
+        if (!restoredQueue && !retryDetachedReaderRestore()) {
           restoreCleanup = scheduleDetachedMessageStackRestore(saved.top);
         }
       }
@@ -3262,7 +3742,173 @@ export function useSessionPaneScrollState({
       });
     }
 
+    // Register after activation so a tab return still restores only once.
+    virtualizerHandleRef.captureBeforeListUpdate = (sessionId, mountingVirtualizer) => {
+      if (sessionId !== activeSession?.id || currentScrollStateKeyRef.current !== restoreKey) return;
+      const ownership = peekMessageStackNativeScrollOwnership(node);
+      const following = getTailFollowIntent();
+      const travel = following ? readPointerTravel(node, ownership) : undefined;
+      if (following && !travel) return;
+      if (travel === "limit") return () => keepPaneScrollPositionPinned(node);
+      // An earlier band measurement may have seen this movement before a
+      // resize moved the end onto or away from the reader. The list measures
+      // any subsequent reversal from that landing.
+      const measured = following ? undefined : virtualizerHandleRef.current?.getUnreportedScroll?.();
+      const origin = peekMessageStackVirtualizerPositionCorrection(node) ??
+        readerBaseline(paneScrollPositions[restoreKey]?.top);
+      if (!travel && !measured && !movedFromReaderPosition(node, origin)) {
+        // A shorter range can clamp an already delivered drag. Record the
+        // actual landing while the shorter DOM still proves it was clamped,
+        // even if the pointer has been released and no scroll has fired.
+        recordPointerLanding(node, "stationary");
+        // Replacing cards above a surviving prompt can move it without
+        // resizing the page. A newly mounted list does this in onListMount.
+        const saved = paneScrollPositions[restoreKey];
+        if (!mountingVirtualizer && saved?.queuedAnchor) {
+          return () => {
+            if (currentScrollStateKeyRef.current === restoreKey &&
+                paneScrollPositions[restoreKey] === saved && !getTailFollowIntent()) {
+              restoreMountedDetachedMessageAnchor(node, saved);
+            }
+          };
+        }
+        return;
+      }
+      // An ordinary marker uses scrollIntoView. Its landing can already
+      // replace the queued point without an active input lease.
+      if (!mountingVirtualizer && !ownership && !paneScrollPositions[restoreKey]?.queuedAnchor) return;
+      // Both the queue and the physical end can shift. Resolve the
+      // gesture against the outgoing content, before the append.
+      const delta = measured?.deltaPx ?? (node.scrollTop - (origin ?? node.scrollTop));
+      const arrival = !following && !hasNewerHistoryRef.current &&
+        delta > SESSION_INPUT_MOVEMENT_EPSILON_PX &&
+        (measured?.ownedArrival ?? isOwnedReaderArrival(node, ownership));
+      const position: PaneScrollPosition = measured
+        ? { anchor: measured.anchor, top: measured.top, shouldStick: false }
+        : captureDetachedPaneScrollPosition(node);
+      return () => {
+        // Keep the partial drag if the shorter range puts it at the end.
+        // Also retire a queued point when a drag back into the transcript
+        // beats dispatch of that prompt and its pending scroll event.
+        const partial = !mountingVirtualizer && !arrival && !position.queuedAnchor;
+        if (partial && !paneScrollPositions[restoreKey]?.queuedAnchor && !atReaderScrollLimit(node)) return;
+        // Once the landing is recorded the next native scroll has no
+        // remaining delta to supersede an older Home or End request.
+        if (ownership?.owner === "pointer" || ownership?.owner === "touch") {
+          invalidatePendingMessageStackNavigation();
+        }
+        clearMessageStackVirtualizerPositionCorrection(node);
+        if (arrival && followOwnedArrival(node, delta, "departure")) return;
+        if (travel) detachOnNativeScroll(node, travel);
+        else cancelDetachedMessageStackRestore();
+        const saved = recordPaneScrollGeometry(node, { ...position, top: node.scrollTop });
+        paneScrollPositions[restoreKey] = saved;
+        if (partial) recordPointerLanding(node, "moved", position.top);
+        if (!mountingVirtualizer) restoreMountedDetachedMessageAnchor(node, saved);
+      };
+    };
+    virtualizerHandleRef.reconcileTailFollow = (sessionId) =>
+      sessionId !== activeSession?.id || currentScrollStateKeyRef.current !== restoreKey ||
+      reconcileTailFollowBeforeRepin();
+    virtualizerHandleRef.capturePaneNavigation = (stage) => {
+      // A new request supersedes pending Home/End, even before the target
+      // page loads. A correction continues an already published jump.
+      if (stage === "request") invalidatePendingMessageStackNavigation();
+      const generation = messageStackNavigationGenerationRef.current;
+      return () => isCurrentMessageStackNavigation(restoreKey, generation) &&
+        !supersedeNavigationOnDrag(node);
+    };
+    virtualizerHandleRef.onBeforeMarkerScroll = (sessionId, target) => {
+      if (sessionId !== activeSession?.id || currentScrollStateKeyRef.current !== restoreKey ||
+          !node.contains(target)) return;
+      beginMessageStackManualNavigation();
+      const slot = target.getBoundingClientRect();
+      const center = node.getBoundingClientRect().top + node.clientTop + node.clientHeight / 2;
+      const delta = slot.top + slot.height / 2 - center;
+      // Idle measurements can leave a following pane just short of the end.
+      // Predict the clamped center before the first smooth scroll frame.
+      const limit = node.scrollHeight - node.clientHeight;
+      const staysAtEnd = limit <= 0 || (delta >= 0 && atReaderScrollLimit(node));
+      const reachesEnd = delta > 0 && node.scrollTop + delta >= limit - ANCHOR_TOLERANCE_PX;
+      if ((staysAtEnd || reachesEnd) && getTailFollowIntent()) return;
+      takeMessageStackUserScrollAuthority(node);
+      if (staysAtEnd || delta === 0 || (delta < 0 && node.scrollTop === 0)) {
+        paneScrollPositions[restoreKey] = captureRecordedDetachedPaneScrollPosition(node);
+        return;
+      }
+      // Smooth scrolling starts after the click. Keep the starting top for
+      // movement detection without letting an old queued point or restore
+      // take over before the first native scroll.
+      paneScrollPositions[restoreKey] = recordPaneScrollGeometry(node, {
+        top: node.scrollTop, shouldStick: false,
+      });
+    };
+    virtualizerHandleRef.onMessageJump = (sessionId, anchor, wasFollowing) => {
+      if (sessionId !== activeSession?.id || currentScrollStateKeyRef.current !== restoreKey) return;
+      invalidatePendingMessageStackNavigation();
+      if (wasFollowing && !hasNewerHistoryRef.current && atReaderScrollLimit(node)) {
+        // Centering the mounted slot can go beyond the list into the queue.
+        // Publish the final stack landing to both owners before native scroll.
+        clearMessageStackVirtualizerPositionCorrection(node);
+        resumeFollowingAtBottom(node);
+        notifyMessageStackScrollWrite(node, { scrollKind: "bottom_pin" });
+        return;
+      }
+      if (getTailFollowIntent() && atReaderScrollLimit(node)) {
+        keepPaneScrollPositionPinned(node);
+        return;
+      }
+      takeMessageStackUserScrollAuthority(node);
+      if (anchor === undefined) {
+        // Native centering refined the virtualizer's jump. Share the actual
+        // landing with the list before a measurement or tab change can win.
+        adoptReachablePosition(node);
+        return;
+      }
+      paneScrollPositions[restoreKey] = recordPaneScrollGeometry(node, {
+        anchor: anchor ?? undefined, shouldStick: false, top: node.scrollTop,
+      });
+    };
+    virtualizerHandleRef.onListMount = (sessionId) => {
+      if (sessionId !== activeSession?.id || currentScrollStateKeyRef.current !== restoreKey ||
+          getTailFollowIntent()) return;
+      const saved = paneScrollPositions[restoreKey];
+      if (saved?.queuedAnchor) {
+        restoreMountedDetachedMessageAnchor(node, saved);
+        return;
+      }
+      if (!saved?.anchor) return;
+      if (adoptMovedReader(node, saved.top)) return;
+      pendingReaderRestoreRef.current ??= {
+        anchor: saved.anchor, key: restoreKey, handle: null, accepted: false,
+      };
+      retryDetachedReaderRestore();
+    };
+    virtualizerHandleRef.hasQueuedReader = (sessionId) => {
+      if (sessionId !== activeSession?.id || currentScrollStateKeyRef.current !== restoreKey) return false;
+      const saved = paneScrollPositions[restoreKey];
+      return !!saved?.queuedAnchor && !getTailFollowIntent() &&
+        !!findQueuedSlot(node, saved.queuedAnchor.itemKey);
+    };
+    virtualizerHandleRef.getPendingRestoreMessageId = () => {
+      const pending = pendingReaderRestoreRef.current;
+      if (pending?.key === restoreKey && !pending.accepted && pending.handle &&
+          pending.handle === virtualizerHandleRef.current &&
+          pending.navigationGeneration === pending.handle.getUserScrollGeneration()) {
+        return pending.anchor.messageId;
+      }
+    };
     return () => {
+      virtualizerHandleRef.getPendingRestoreMessageId = undefined;
+      virtualizerHandleRef.hasQueuedReader = undefined;
+      virtualizerHandleRef.captureBeforeListUpdate = undefined;
+      virtualizerHandleRef.reconcileTailFollow = undefined;
+      virtualizerHandleRef.capturePaneNavigation = undefined;
+      virtualizerHandleRef.onMessageJump = undefined;
+      virtualizerHandleRef.onBeforeMarkerScroll = undefined;
+      virtualizerHandleRef.onListMount = undefined;
+      // The next tab reuses the same node, but never its queued correction.
+      clearMessageStackVirtualizerPositionCorrection(node);
       restoreCleanup?.();
       cancelDetachedMessageStackRestore(restoreKey);
     };
@@ -3278,6 +3924,7 @@ export function useSessionPaneScrollState({
   // both; neither raw scroll convergence nor session identity proves that the
   // requested message has mounted at its saved viewport offset.
   useLayoutEffect(() => {
+    detachedScrollRestoreController.flushPendingCollapse();
     retryDetachedReaderRestore();
   });
 
@@ -3399,15 +4046,6 @@ export function useSessionPaneScrollState({
       }
       return;
     }
-    if (contentTransitionKind === "pendingPromptsAdvanced") {
-      if (getTailFollowIntent()) {
-        setNewResponseIndicator(scrollStateKey, false);
-        repinAttachedLiveContentBeforePaint();
-        return;
-      }
-      setNewResponseIndicator(scrollStateKey, true, "activity");
-      return;
-    }
     if (contentTransitionKind === "residentHistoryOnly") {
       // Loading or trimming an older resident prefix is a consequence of the
       // user's scroll, not unseen live-tail activity. The broad conversation
@@ -3420,8 +4058,9 @@ export function useSessionPaneScrollState({
       paneViewMode === "session" &&
       showWaitingIndicator &&
       previousMessageContentSignature === visibleMessageContentSignature;
-    if (onlyPendingPromptsChanged) {
-      if (getTailFollowIntent()) {
+    const shouldScroll = reconcileTailFollowBeforeRepin();
+    if (contentTransitionKind === "pendingPromptsAdvanced" || onlyPendingPromptsChanged) {
+      if (shouldScroll) {
         setNewResponseIndicator(scrollStateKey, false);
         repinAttachedLiveContentBeforePaint();
         return;
@@ -3430,7 +4069,6 @@ export function useSessionPaneScrollState({
       return;
     }
 
-    const shouldScroll = getTailFollowIntent();
     if (!shouldScroll) {
       if (paneViewMode === "session") {
         setNewResponseIndicator(
@@ -3470,7 +4108,7 @@ export function useSessionPaneScrollState({
 
     const requestToken = pendingScrollToBottomRequest.token;
     const shouldReattach = pendingScrollToBottomRequest.reattach === true;
-    if (shouldReattach && !getTailFollowIntent()) {
+    if (shouldReattach && !reconcileTailFollowBeforeRepin()) {
       // Resuming an agent turn is new activity, not explicit navigation. Keep
       // a reader's detached viewport fixed and let the indicator offer the
       // deliberate jump back to the live tail.

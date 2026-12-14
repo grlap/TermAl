@@ -683,7 +683,17 @@ export function canNestedScrollableConsumeWheel(
   container: HTMLElement,
   deltaY: number,
 ) {
-  let current = target instanceof HTMLElement ? target : null;
+  return target instanceof HTMLElement && hasNestedVerticalScroller(target, container, deltaY);
+}
+
+// Touch contact can start at either edge. Wheel and keyboard callers
+// already know the direction and can check whether there is room to move.
+export function hasNestedVerticalScroller(
+  target: EventTarget | null,
+  container: HTMLElement,
+  deltaY?: number,
+) {
+  let current: Element | null = target instanceof Element ? target : null;
 
   while (current && current !== container) {
     if (isMonacoEditorEventTarget(current, container)) {
@@ -698,9 +708,10 @@ export function canNestedScrollableConsumeWheel(
     const overflowY = style.overflowY;
     const canScrollY =
       (overflowY === "auto" || overflowY === "scroll" || overflowY === "overlay") &&
-      current.scrollHeight > current.clientHeight + 1;
+      current.scrollHeight > current.clientHeight + (deltaY === undefined ? 0 : 1);
 
     if (canScrollY) {
+      if (deltaY === undefined) return true;
       const maxScrollTop = current.scrollHeight - current.clientHeight;
       if (deltaY < 0 && current.scrollTop > 0) {
         return true;

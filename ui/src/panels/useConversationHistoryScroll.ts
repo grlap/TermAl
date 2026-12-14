@@ -7,8 +7,9 @@ import {
   MESSAGE_STACK_NAVIGATION_START_EVENT,
   MESSAGE_STACK_USER_SCROLL_INTENT_EVENT,
   MESSAGE_STACK_SCROLL_WRITE_EVENT,
-  markMessageStackVirtualizerPositionCorrection,
+  notifyMessageStackPrefixCorrection,
   writeMessageStackScrollTopImmediately,
+  type MeasuredReaderMovement,
   type MessageStackUserScrollIntentDetail,
   type MessageStackScrollWriteDetail,
 } from "../message-stack-scroll-sync";
@@ -29,6 +30,7 @@ const HELD_FAR_PX = 2_000;
 type PendingPrefixCorrection = {
   sameWindow: boolean;
   top: number;
+  movement?: MeasuredReaderMovement;
   generation: number | undefined;
   prependRestoreVersion: number | undefined;
   delta: number;
@@ -245,6 +247,9 @@ export function useConversationHistoryScroll(options: Omit<PositionNavigationCon
       setRestore({
         sameWindow,
         top: node.scrollTop,
+        // The prefix commit can clamp the stack and replace the list's
+        // visible row before either scroll listener handles this movement.
+        movement: handle.current?.getUnreportedScroll?.(),
         generation: handle.current?.getUserScrollGeneration(),
         prependRestoreVersion: handle.current?.getPrependRestoreVersion?.(),
         // An adoption moves the estimate, not the content: no correction.
@@ -268,12 +273,12 @@ export function useConversationHistoryScroll(options: Omit<PositionNavigationCon
       restore.scope === options.scrollStateKey && restore.sessionId === options.sessionId &&
       restore.start === options.messageStartIndex && restore.resident === options.renderedMessageCount &&
       restore.generation === handle.current?.getUserScrollGeneration() &&
-      // A child that just remounted the anchor measured it with the new
-      // prefix already in the DOM. Its restore supersedes this estimate.
+      // A remounted or deferred anchor was measured with the new prefix
+      // already in the DOM. Its restore supersedes this estimate.
       restore.prependRestoreVersion === handle.current?.getPrependRestoreVersion?.()) {
       const target = Math.min(Math.max(0, node.scrollHeight - node.clientHeight), Math.max(0, restore.top + restore.delta));
-      markMessageStackVirtualizerPositionCorrection(node, target);
       writeMessageStackScrollTopImmediately(node, target);
+      notifyMessageStackPrefixCorrection(node, restore.top, restore.movement);
       // The write moves scrollTop under a pending request, which then lapses.
       rearmAfterCorrectionRef.current?.();
     }
@@ -471,6 +476,11 @@ export function useConversationHistoryScroll(options: Omit<PositionNavigationCon
     const written = (event: Event) => {
       const detail = (event as CustomEvent<MessageStackScrollWriteDetail>).detail;
       if (detail?.scrollSource === "user" && (detail.scrollKind === "incremental" || detail.scrollKind === "page_jump")) return;
+      // Preserve the restored inset of a centered first or last message.
+      // Sliding the window to cover that inset would undo the saved offset.
+      if (detail?.restoringMessage && !navigation.isPending() && slideRef.current === 0) {
+        holdSuspended.current = true;
+      }
       // Explicit seeks, restoration and follow writes are not native drag
       // continuation. They must not reuse an earlier wheel/key lease.
       manualUntil = Number.NEGATIVE_INFINITY;

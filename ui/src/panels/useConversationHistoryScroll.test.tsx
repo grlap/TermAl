@@ -6,7 +6,12 @@ import * as api from "../api";
 import { installAnimationFrameHarness, session } from "../SessionPaneView.scroll.fixtures";
 import { addSessionHistoryPageDemandListener } from "../session-history-demand";
 import { loadBoundedSessionHistoryWindow, type SessionHistoryLoadingContext } from "../session-history-loading";
-import { notifyMessageStackNavigationStart, notifyMessageStackScrollWrite, notifyMessageStackUserScrollIntent } from "../message-stack-scroll-sync";
+import {
+  consumeMessageStackVirtualizerPositionCorrection,
+  notifyMessageStackNavigationStart,
+  notifyMessageStackScrollWrite,
+  notifyMessageStackUserScrollIntent,
+} from "../message-stack-scroll-sync";
 import { useConversationHistoryScroll } from "./useConversationHistoryScroll";
 import { VirtualizedConversationMessageList } from "./VirtualizedConversationMessageList";
 import type { VirtualizedConversationMessageListHandle, VirtualizedConversationMessageListHandleRef } from "./virtualized-conversation-types";
@@ -404,6 +409,18 @@ describe("native history scrolling", () => {
     expect(hook.result.current.prefixHeight).toBe(nextStart * 400);
     expect(node.scrollTop).toBe(expectedTop);
     hook.unmount();
+  });
+
+  it("recognizes the native landing of a rounded history prefix correction", () => {
+    const { node, commit } = mountMeasuredWindow({ scrollHeight: 120_000 });
+    let top = node.scrollTop;
+    Object.defineProperty(node, "scrollTop", {
+      get: () => top,
+      set: (value: number) => { top = Math.min(value, 119_399.25); },
+    });
+    commit({ height: 8_000, start: 490 });
+    expect(node.scrollTop).toBe(119_399.25);
+    expect(consumeMessageStackVirtualizerPositionCorrection(node)).toBe(true);
   });
 
   it.each([

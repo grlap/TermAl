@@ -20,12 +20,12 @@ type NoticeTimer = { id: number; observation: object; phase: "pending" | "holdin
 export function useTemporaryConversationNotices<T>(
   active: ReadonlyMap<string, T>,
   {
-    canDisplay = true, limit = Infinity, immediateKey, minimumVisibleMs,
+    canDisplay = true, limit = Infinity, showImmediately = false, minimumVisibleMs,
     requirePresentation = false, retainUntilPresented,
   }: {
     canDisplay?: boolean;
     limit?: number;
-    immediateKey?: string;
+    showImmediately?: boolean;
     minimumVisibleMs?: number;
     requirePresentation?: boolean;
     retainUntilPresented?: (value: T) => boolean;
@@ -38,23 +38,26 @@ export function useTemporaryConversationNotices<T>(
   const displayed = useMemo(() => {
     const notices = new Map<string, T>();
     if (!canDisplay) return notices;
-    // Give the immediate notice its slot on the very first render. Keep it
-    // ahead of older holds until its own minimum display interval ends.
-    if (immediateKey !== undefined && limit > 0) {
-      const entry = visibility.get(immediateKey);
-      if (active.has(immediateKey)) notices.set(immediateKey, active.get(immediateKey)!);
-      else if (entry?.phase === "holding") notices.set(immediateKey, entry.lastValue);
-    }
+    // Keep the original order of overlapping waits across snapshot updates.
     for (const [key, entry] of visibility) {
       if (notices.size >= limit) break;
       if (entry.phase !== "pending" && active.has(key)) {
         notices.set(key, active.get(key)!);
-      } else if (entry.phase === "holding" || (entry.phase === "ready" && retainUntilPresented?.(entry.lastValue))) {
+      } else if (!showImmediately && (entry.phase === "holding" ||
+          (entry.phase === "ready" && retainUntilPresented?.(entry.lastValue)))) {
         notices.set(key, entry.lastValue);
       }
     }
+    // New immediate notices can occupy a slot on their first render,
+    // before the layout effect registers them for the minimum display time.
+    if (showImmediately) {
+      for (const [key, value] of active) {
+        if (notices.size >= limit) break;
+        notices.set(key, value);
+      }
+    }
     return notices;
-  }, [active, canDisplay, immediateKey, limit, retainUntilPresented, visibility]);
+  }, [active, canDisplay, showImmediately, limit, retainUntilPresented, visibility]);
 
   useLayoutEffect(() => {
     const scheduled = timers.current;
@@ -95,9 +98,15 @@ export function useTemporaryConversationNotices<T>(
 
     for (const [key, entry] of visibility) {
       const isActive = active.has(key);
-      if (!isActive && entry.phase !== "holding" && !(entry.phase === "ready" && retainUntilPresented?.(entry.lastValue))) {
-        transitions.set(key, null);
-        continue;
+      // A replacement like Working → Waiting takes over the same line.
+      // Never bring the old label back when the replacement ends.
+      if (!isActive) {
+        const retain = entry.phase === "holding" ||
+          (entry.phase === "ready" && retainUntilPresented?.(entry.lastValue));
+        if (showImmediately || !retain) {
+          transitions.set(key, null);
+          continue;
+        }
       }
 
       if (entry.phase === "pending") {
@@ -116,7 +125,7 @@ export function useTemporaryConversationNotices<T>(
     for (const [key, value] of active) {
       if (!visibility.has(key)) {
         transitions.set(key, {
-          phase: key === immediateKey ? "ready" : "pending",
+          phase: showImmediately ? "ready" : "pending",
           observation: {},
           lastValue: value,
         });
@@ -138,7 +147,7 @@ export function useTemporaryConversationNotices<T>(
         return next;
       });
     }
-  }, [active, displayed, immediateKey, minimumVisibleMs, requirePresentation, retainUntilPresented, visibility]);
+  }, [active, displayed, showImmediately, minimumVisibleMs, requirePresentation, retainUntilPresented, visibility]);
 
   // A scrollable list can mount rows outside its viewport. Capture this
   // observation so a late notification cannot start a subsequent attempt.

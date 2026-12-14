@@ -149,8 +149,14 @@ export function makeMessageNavigationLookup(
   };
 }
 
+type PagedJump = {
+  isCurrent: () => boolean;
+  jumpToMessageId: (messageId: string) => void;
+};
+
 type PendingAdjacentNavigation = {
   direction: MessageNavigationDirection;
+  jump: PagedJump;
   kind: MessageNavigationKind;
   messageId: string;
   token: number;
@@ -161,6 +167,7 @@ type PendingAdjacentNavigation = {
 // requests one bounded page at a time until the adjacent matching card appears
 // or that history direction is exhausted.
 export function usePagedMessageNavigation({
+  beginPagedJump,
   hasNewerHistory,
   hasOlderHistory,
   jumpToMessageId,
@@ -169,6 +176,7 @@ export function usePagedMessageNavigation({
   requestOlderPage,
   sessionId,
 }: {
+  beginPagedJump: () => PagedJump;
   hasNewerHistory: boolean;
   hasOlderHistory: boolean;
   jumpToMessageId: (messageId: string) => void;
@@ -189,8 +197,6 @@ export function usePagedMessageNavigation({
   const requestInFlightTokenRef = useRef<number | null>(null);
   const nextNavigationTokenRef = useRef(1);
 
-  pendingNavigationRef.current = pendingNavigation;
-
   const navigateToAdjacentMessage = useCallback(
     (
       messageId: string,
@@ -203,6 +209,7 @@ export function usePagedMessageNavigation({
           ? targets.prevMessageId
           : targets.nextMessageId;
       if (residentTarget !== null) {
+        pendingNavigationRef.current = null;
         setPendingNavigation(null);
         jumpToMessageId(residentTarget);
         return;
@@ -214,6 +221,7 @@ export function usePagedMessageNavigation({
       }
       const nextPending = {
         direction,
+        jump: beginPagedJump(),
         kind,
         messageId,
         token: nextNavigationTokenRef.current,
@@ -223,6 +231,7 @@ export function usePagedMessageNavigation({
       setPendingNavigation(nextPending);
     },
     [
+      beginPagedJump,
       getNavigationTargets,
       hasNewerHistory,
       hasOlderHistory,
@@ -236,10 +245,18 @@ export function usePagedMessageNavigation({
     }
     const {
       direction,
+      jump,
       kind,
       messageId,
       token,
     } = pendingNavigation;
+    // A prepend can reveal the target before the request settles. A newer
+    // command or gesture wins both the jump and any further page requests.
+    if (!jump.isCurrent()) {
+      pendingNavigationRef.current = null;
+      setPendingNavigation(null);
+      return;
+    }
     const targets = getNavigationTargets(messageId, kind);
     const residentTarget =
       direction === "previous"
@@ -248,7 +265,7 @@ export function usePagedMessageNavigation({
     if (residentTarget !== null) {
       pendingNavigationRef.current = null;
       setPendingNavigation(null);
-      jumpToMessageId(residentTarget);
+      jump.jumpToMessageId(residentTarget);
       return;
     }
     const canLoad =
@@ -276,10 +293,11 @@ export function usePagedMessageNavigation({
         }
       })
       .finally(() => {
-        if (requestInFlightTokenRef.current === token) {
-          requestInFlightTokenRef.current = null;
-        }
-        if (pendingNavigationRef.current?.token === token) {
+        if (requestInFlightTokenRef.current !== token) return;
+        requestInFlightTokenRef.current = null;
+        // A later arrow can be waiting for this request to release the
+        // single page slot. Recheck that selection even if direction changed.
+        if (pendingNavigationRef.current) {
           setRequestSettledVersion((version) => version + 1);
         }
       });
@@ -287,7 +305,6 @@ export function usePagedMessageNavigation({
     getNavigationTargets,
     hasNewerHistory,
     hasOlderHistory,
-    jumpToMessageId,
     pendingNavigation,
     requestNewerPage,
     requestOlderPage,

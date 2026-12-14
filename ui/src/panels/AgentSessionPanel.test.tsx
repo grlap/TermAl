@@ -55,6 +55,16 @@ import type {
   Session,
 } from "../types";
 import { RESPONSE_BOARD_MESSAGE_MIME } from "../response-board";
+import {
+  RESPONSE_BOARD_SOURCE_NAVIGATION_TTL_MS,
+  requestResponseBoardSourceNavigation,
+} from "../response-board-navigation";
+import {
+  addSessionHistoryPageDemandListener,
+  completeSessionHistoryPageDemand,
+} from "../session-history-demand";
+import { useSessionPaneScrollState } from "../SessionPaneView.scroll";
+import { installAnimationFrameHarness, params } from "../SessionPaneView.scroll.fixtures";
 
 function makeSession(id: string, overrides?: Partial<Session>): Session {
   return {
@@ -72,6 +82,107 @@ function makeSession(id: string, overrides?: Partial<Session>): Session {
 }
 
 describe("AgentSessionPanel response-board actions", () => {
+  it("keeps End on tab return and only jumps again on a fresh board request", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] });
+    const { drainAnimationFrames } = installAnimationFrameHarness(1_000 / 60);
+    let first = makeSession("board-return-a", { messages: makeTextMessages(4), messagesLoaded: true });
+    const other = makeSession("board-return-b", { messages: makeTextMessages(3), messagesLoaded: true });
+    const shared = params(first);
+    let state!: ReturnType<typeof useSessionPaneScrollState>;
+    const center = vi.fn(() => { state.messageStackRef.current!.scrollTop = 0; });
+    const panel = createAgentSessionPanelHarness({
+      onConversationSearchItemMount: (key, slot) => {
+        if (slot && key === "message:message-1") {
+          slot.scrollIntoView = center;
+          slot.getBoundingClientRect = () =>
+            new DOMRect(0, -state.messageStackRef.current!.scrollTop, 600, 100);
+        }
+      },
+    });
+    const publish = () => syncComposerSessionsStore({
+      sessions: [first, other], draftsBySessionId: {}, draftAttachmentsBySessionId: {},
+    });
+    const bindStack = (node: HTMLElement | null) => {
+      state.messageStackRef.current = node;
+      if (!node) return;
+      Object.defineProperties(node, {
+        clientHeight: { value: 200 },
+        clientWidth: { value: 600 },
+        scrollHeight: { get: () => node.querySelectorAll(".message-card").length * 100 },
+        scrollTo: { value: ({ top }: ScrollToOptions) => { node.scrollTop = top ?? 0; } },
+      });
+    };
+    function Pane({ session }: { session: Session }) {
+      const scrollStateKey = `pane-1:session:${session.id}`;
+      const signature = `${session.id}:${session.messages.length}`;
+      state = useSessionPaneScrollState({
+        ...shared, activeSession: session, scrollStateKey, defaultScrollToBottom: true,
+        isActive: true, isSessionTabActive: true,
+        visibleContentSignature: signature, visibleMessageContentSignature: signature,
+      });
+      return (
+        <section className="message-stack" ref={bindStack} onScroll={state.handleMessageStackScroll}>
+          {panel({
+            activeSessionId: session.id, scrollStateKey, liveTailPinned: state.liveTailPinned,
+            scrollContainerRef: state.messageStackRef, virtualizerHandleRef: state.virtualizerHandleRef,
+          })}
+        </section>
+      );
+    }
+
+    publish();
+    const view = render(<Pane session={first} />);
+    const stack = state.messageStackRef.current!;
+    const around = vi.fn();
+    const remove = addSessionHistoryPageDemandListener((demand) => {
+      if (demand.sessionId === first.id && demand.direction === "around") {
+        around(demand.position);
+        completeSessionHistoryPageDemand(demand.requestId, true);
+      }
+    });
+    const openSource = () => requestResponseBoardSourceNavigation({
+      sessionId: first.id, messageId: "message-1", messagePosition: 0,
+    });
+    try {
+      drainAnimationFrames();
+      await act(async () => openSource());
+      drainAnimationFrames();
+      fireEvent.scroll(stack);
+      expect(center).toHaveBeenCalledOnce();
+      expect(state.liveTailPinned).toBe(false);
+      act(() => state.scrollMessageStackToBoundary("bottom"));
+      drainAnimationFrames();
+      fireEvent.scroll(stack);
+      expect(stack.scrollTop).toBe(200);
+      expect(state.liveTailPinned).toBe(true);
+
+      view.rerender(<Pane session={other} />);
+      drainAnimationFrames();
+      view.rerender(<Pane session={first} />);
+      // Subscription replays retained requests in a microtask.
+      await act(async () => { await Promise.resolve(); });
+      drainAnimationFrames();
+      expect(around).toHaveBeenCalledOnce();
+      expect(center).toHaveBeenCalledOnce();
+      expect(state.liveTailPinned).toBe(true);
+      first = { ...first, messages: makeTextMessages(5) };
+      act(() => { publish(); view.rerender(<Pane session={first} />); });
+      drainAnimationFrames();
+      expect(stack.scrollTop).toBe(300);
+
+      await act(async () => openSource());
+      drainAnimationFrames();
+      expect(around).toHaveBeenCalledTimes(2);
+      expect(center).toHaveBeenCalledTimes(2);
+      expect(stack.scrollTop).toBe(0);
+      expect(state.liveTailPinned).toBe(false);
+    } finally {
+      remove();
+      view.unmount();
+      vi.advanceTimersByTime(RESPONSE_BOARD_SOURCE_NAVIGATION_TTL_MS);
+    }
+  });
+
   it("drags from the message header while leaving the message body selectable", () => {
     const onPinResponseBoardMessage = vi.fn();
     const activeSession = makeSession("session-board-source", {

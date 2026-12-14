@@ -41,9 +41,11 @@ import {
   MESSAGE_STACK_BOTTOM_REPIN_REQUEST_EVENT,
   MESSAGE_STACK_KEYBOARD_OWNERSHIP_MS,
   MESSAGE_STACK_NAVIGATION_START_EVENT,
+  MESSAGE_STACK_READER_LANDING_EVENT,
   MESSAGE_STACK_SCROLL_WRITE_EVENT,
   MESSAGE_STACK_USER_SCROLL_INTENT_EVENT,
   claimMessageStackNativeScrollOwnership,
+  consumeMessageStackVirtualizerPositionCorrection,
   markMessageStackWheelEventSuppressed,
   notifyMessageStackScrollWrite,
   notifyMessageStackUserScrollIntent,
@@ -1566,6 +1568,33 @@ describe("VirtualizedConversationMessageList foundation", () => {
     }
   });
 
+  it.each([8, 15])("centers unmounted history target %i on the first write", (index) => {
+    const virtualizerHandleRef: VirtualizedConversationMessageListHandleRef = { current: null };
+    const harness = renderVirtualizedHarness({
+      messages: makeTextMessages(64), virtualizerHandleRef, manualAnimationFrames: true,
+      slotHeight: (message) => estimateConversationMessageHeight(message, { availableWidthPx: 1_000 }),
+    });
+    try {
+      const handle = virtualizerHandleRef.current!;
+      const layout = handle.getLayoutSnapshot();
+      const target = layout.messages[index]!;
+      const slot = () => harness.container.querySelector<HTMLElement>(`[data-message-id="${target.messageId}"]`);
+      expect(slot()).toBeNull();
+      harness.scrollWrites.length = 0;
+      act(() => {
+        handle.beginUserScrollNavigation();
+        expect(handle.jumpToMessageIndex(target.messageIndex, {
+          align: "center", flush: true, preserveDetachedAuthority: true,
+        })).toBe(true);
+      });
+      const center = (harness.scrollNode.clientHeight - target.estimatedHeightPx) / 2;
+      expect.soft(harness.scrollWrites[0]).toBe(target.estimatedTopPx - center);
+      expect(slot()?.getBoundingClientRect().top).toBe(center);
+    } finally {
+      harness.restore();
+    }
+  });
+
   it("restores a mounted message at its exact saved viewport offset", async () => {
     const messages = makeTextMessages(48);
     const virtualizerHandleRef: VirtualizedConversationMessageListHandleRef = {
@@ -1661,6 +1690,148 @@ describe("VirtualizedConversationMessageList foundation", () => {
         harness.rerenderWithMessages(messages.map((message) => ({ ...message })));
         expect(restored).toHaveBeenCalledTimes(1);
       }
+    } finally {
+      harness.restore();
+    }
+  });
+
+  it.each([
+    { target: "message-24", mounted: false },
+    { target: "message-32", mounted: true },
+  ])("keeps an earlier jump while the previous card is pending (target mounted=$mounted)", ({ target, mounted }) => {
+    const messages = makeTextMessages(80);
+    const virtualizerHandleRef: VirtualizedConversationMessageListHandleRef = { current: null };
+    const harness = renderVirtualizedHarness({
+      messages, virtualizerHandleRef, manualAnimationFrames: true,
+      slotHeight: (message) => estimateConversationMessageHeight(message, { availableWidthPx: 1_000 }),
+    });
+    try {
+      const jump = (id: string) => act(() => {
+        const handle = virtualizerHandleRef.current!;
+        handle.beginUserScrollNavigation();
+        expect(handle.jumpToMessageId(id, { align: "start", flush: true })).toBe(true);
+      });
+      jump("message-48");
+      fireEvent.scroll(harness.scrollNode);
+      const previous = harness.container.querySelector<HTMLElement>('[data-message-id="message-48"]')!;
+      expect(previous.getBoundingClientRect().top).toBe(0);
+      previous.querySelector("article")!.setAttribute("data-deferred-content-pending", "true");
+      const targetSlot = () => harness.container.querySelector<HTMLElement>(`[data-message-id="${target}"]`);
+      expect(Boolean(targetSlot())).toBe(mounted);
+      jump(target);
+      expect(previous.isConnected).toBe(true);
+      expect(targetSlot()?.getBoundingClientRect().top).toBe(0);
+      fireEvent.scroll(harness.scrollNode);
+      harness.advanceAnimationFrame();
+      harness.rerenderWithMessages(messages.map((message) => ({ ...message })));
+      expect(targetSlot()?.getBoundingClientRect().top).toBe(0);
+    } finally {
+      harness.restore();
+    }
+  });
+
+  it("reports the preserved point before native scroll when a spacer replaces a resized page", async () => {
+    vi.useFakeTimers();
+    const harness = renderVirtualizedHarness({
+      messages: makeTextMessages(48), clientHeight: 300,
+      committedDomGeometry: true, manualAnimationFrames: true,
+      slotHeight: () => 125.0625,
+    });
+    try {
+      act(() => {
+        harness.setScrollTop(2_400);
+        notifyMessageStackScrollWrite(harness.scrollNode, {
+          scrollKind: "page_jump", scrollSource: "user",
+        });
+      });
+      fireEvent.scroll(harness.scrollNode);
+      consumeMessageStackVirtualizerPositionCorrection(harness.scrollNode);
+      // Compaction beats the resize observer for a row above the viewport.
+      const first = harness.container.querySelector<HTMLElement>('[data-message-id="message-1"]')!;
+      first.querySelector<HTMLElement>("[data-fixture-height]")!.dataset.fixtureHeight = "105.0625";
+      const before = harness.capturePaint();
+      const reader = before.visible[0]!;
+      const landings: unknown[] = [];
+      harness.scrollNode.addEventListener(MESSAGE_STACK_READER_LANDING_EVENT, (event) => {
+        if (event instanceof CustomEvent) landings.push({ ...event.detail, top: harness.scrollTop });
+      });
+      await advanceIdleMountedRangeCompaction();
+      expect(harness.scrollTop).toBe(before.scrollTop + 20.5);
+      expect(reader.node.getBoundingClientRect().top).toBe(reader.top);
+      expect(landings).toContainEqual({
+        state: "corrected", top: harness.scrollTop,
+        anchor: { messageId: reader.id, viewportOffsetPx: reader.top },
+      });
+    } finally {
+      harness.restore();
+    }
+  });
+
+  it("compensates growth after a fractional spacer change skips the scroll write", async () => {
+    vi.useFakeTimers();
+    const harness = renderVirtualizedHarness({
+      messages: makeTextMessages(48), clientHeight: 300,
+      committedDomGeometry: true, manualAnimationFrames: true,
+      slotHeight: () => 125.0625,
+    });
+    try {
+      act(() => {
+        harness.setScrollTop(2_400);
+        notifyMessageStackScrollWrite(harness.scrollNode, {
+          scrollKind: "page_jump", scrollSource: "user",
+        });
+      });
+      fireEvent.scroll(harness.scrollNode);
+      // The pane consumes any correction on that native scroll.
+      consumeMessageStackVirtualizerPositionCorrection(harness.scrollNode);
+      const before = harness.scrollTop;
+      const reader = harness.capturePaint().visible[0]!;
+      harness.scrollWrites.length = 0;
+      // Replacing eight fractional rows with a rounded spacer moves the
+      // reader by half a pixel, too little to warrant a scroll write.
+      await advanceIdleMountedRangeCompaction();
+      const offset = reader.node.getBoundingClientRect().top;
+      expect(offset - reader.top).toBe(0.5);
+      expect(harness.scrollWrites).toEqual([]);
+
+      const earlier = harness.container.querySelector<HTMLElement>('[data-message-id="message-9"]')!;
+      earlier.querySelector<HTMLElement>("[data-fixture-height]")!.dataset.fixtureHeight = "325.0625";
+      act(() => harness.resizeCallbacks.get(earlier)!([], {} as ResizeObserver));
+      harness.advanceAnimationFrame();
+      expect(reader.node.getBoundingClientRect().top).toBe(offset);
+      expect(harness.scrollTop).toBe(before + 200);
+    } finally {
+      harness.restore();
+    }
+  });
+
+  it("compensates fractional growth on an earlier page while the reader's image loads", () => {
+    const virtualizerHandleRef: VirtualizedConversationMessageListHandleRef = { current: null };
+    let firstHeight = 79.625;
+    const harness = renderVirtualizedHarness({
+      messages: makeTextMessages(24), virtualizerHandleRef, manualAnimationFrames: true,
+      slotHeight: (message) => message.id === "message-1" ? firstHeight : 80,
+    });
+    try {
+      const slot = (id: number) => harness.container.querySelector<HTMLElement>(`[data-message-id="message-${id}"]`)!;
+      const earlier = slot(1);
+      const reader = slot(10);
+      expect(reader.closest(".virtualized-message-page")).not.toBe(earlier.closest(".virtualized-message-page"));
+      reader.querySelector("article")!.setAttribute("data-deferred-content-pending", "true");
+      const restored = vi.fn();
+      act(() => {
+        expect(virtualizerHandleRef.current!.restoreViewportAnchor(
+          { messageId: "message-10", viewportOffsetPx: -40 },
+          { isCurrent: () => true, beforeRestore: () => {}, onRestored: restored },
+        )).toBe(true);
+      });
+      expect(restored).not.toHaveBeenCalled();
+      expect(reader.getBoundingClientRect().top).toBe(-40);
+      // Only the previous page reports. Its rounded total stays unchanged.
+      firstHeight = 80.375;
+      act(() => harness.resizeCallbacks.get(earlier)!([], {} as ResizeObserver));
+      expect(reader.getBoundingClientRect().top).toBe(-40);
+      expect(restored).not.toHaveBeenCalled();
     } finally {
       harness.restore();
     }
@@ -2282,6 +2453,35 @@ describe("VirtualizedConversationMessageList foundation", () => {
       }
     },
   );
+
+  it.each([680, 600])("keeps a tall reader mounted while prepending a shorter page at %s", (top) => {
+    const messages = makeTextMessages(9);
+    const harness = renderVirtualizedHarness({
+      messages: messages.slice(8), clientHeight: 200,
+      committedDomGeometry: true, manualAnimationFrames: true,
+      slotHeight: (message) => message.id === "message-9" ? 1_000 : 8,
+    });
+    try {
+      act(() => {
+        harness.setScrollTop(680);
+        notifyMessageStackScrollWrite(harness.scrollNode, {
+          scrollKind: "position_restore",
+          adoptedAnchor: { messageId: "message-9", viewportOffsetPx: -680 },
+        });
+      });
+      fireEvent.scroll(harness.scrollNode);
+      harness.setScrollTop(top);
+      const reader = harness.capturePaint().visible[0]!;
+      harness.scrollWrites.length = 0;
+      harness.rerenderWithMessages(messages);
+      expect.soft(harness.scrollTop).toBe(top + 160);
+      harness.advanceAnimationFrame();
+      expect(harness.capturePaint().visible[0]).toMatchObject({ id: reader.id, top: reader.top });
+      expect(harness.scrollWrites.every((value) => value === top + 160)).toBe(true);
+    } finally {
+      harness.restore();
+    }
+  });
 
   it("keeps following new output at the bottom through a history prepend", () => {
     vi.useFakeTimers();

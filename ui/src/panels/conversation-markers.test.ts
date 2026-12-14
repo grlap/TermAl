@@ -412,7 +412,7 @@ describe("conversation marker helpers", () => {
     }
   });
 
-  it("ignores a delayed marker-jump correction after the session changes", () => {
+  it.each(["session", "navigation"])("ignores a delayed marker-jump correction after the %s changes", (change) => {
     const frames = installManualAnimationFrames({
       cancelRemovesCallbacks: false,
     });
@@ -447,19 +447,20 @@ describe("conversation marker helpers", () => {
       });
       expect(frames.callbacks.size).toBe(1);
 
+      if (change === "navigation") virtualizerHandle.beginUserScrollNavigation();
       rerender(
         createElement(MarkerJumpHarness, {
           onReady: (api) => {
             markerJump = api;
           },
           scrollRoot,
-          sessionId: "session-2",
+          sessionId: change === "session" ? "session-2" : "session-1",
           virtualizerHandle,
         }),
       );
-      const newSessionSlot = document.createElement("article");
-      newSessionSlot.dataset.sessionSearchItemKey = "message:shared-message";
-      scrollRoot.append(newSessionSlot);
+      const mountedSlot = document.createElement("article");
+      mountedSlot.dataset.sessionSearchItemKey = "message:shared-message";
+      scrollRoot.append(mountedSlot);
 
       act(() => {
         frames.flushNextFrame();
@@ -817,7 +818,9 @@ describe("conversation marker helpers", () => {
     }
   });
 
-  it("clears an older-page recovery when a newer marker click succeeds", async () => {
+  it.each([
+    "marker", "scroll before adoption", "scroll before retry",
+  ])("drops stale page retries after %s", async (action) => {
     const frames = installManualAnimationFrames();
     const jumpToMessageId = vi.fn((_messageId: string) => false);
     const virtualizerHandle = makeVirtualizerHandle(jumpToMessageId);
@@ -851,18 +854,18 @@ describe("conversation marker helpers", () => {
       });
       expect(onMissingMessageJump).toHaveBeenCalledOnce();
 
-      const residentSlot = document.createElement("article");
-      residentSlot.dataset.sessionSearchItemKey = "message:message-resident";
-      scrollRoot.append(residentSlot);
-      jumpToMessageId.mockReturnValue(true);
-      act(() =>
-        markerJump?.jumpToMarker(
-          makeMarker("marker-resident", {
-            messageId: "message-resident",
-            messageIndexHint: 520,
-          }),
-        ),
-      );
+      if (action === "marker") {
+        const residentSlot = document.createElement("article");
+        residentSlot.dataset.sessionSearchItemKey = "message:message-resident";
+        scrollRoot.append(residentSlot);
+        jumpToMessageId.mockReturnValue(true);
+        act(() => markerJump?.jumpToMarker(makeMarker("marker-resident", {
+          messageId: "message-resident", messageIndexHint: 520,
+        })));
+      } else if (action === "scroll before adoption") {
+        virtualizerHandle.beginUserScrollNavigation();
+        jumpToMessageId.mockReturnValue(true);
+      }
       rerender(
         createElement(MarkerJumpHarness, {
           historyWindowKey: "window-2",
@@ -878,6 +881,12 @@ describe("conversation marker helpers", () => {
         }),
       );
 
+      if (action === "scroll before retry") {
+        act(() => frames.flushNextFrame());
+        virtualizerHandle.beginUserScrollNavigation();
+      }
+      if (frames.callbacks.size) act(() => frames.flushNextFrame());
+      expect.soft(jumpToMessageId).toHaveBeenCalledTimes(action === "scroll before adoption" ? 1 : 2);
       expect(onMissingMessageJump).toHaveBeenCalledOnce();
       expect(frames.callbacks.size).toBe(0);
     } finally {

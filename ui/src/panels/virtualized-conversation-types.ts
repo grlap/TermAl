@@ -119,6 +119,9 @@ export type ViewportAnchorRestoreOptions = {
 };
 
 export type DeferredViewportAnchor = VisibleMessageAnchor & {
+  // The slot's measured position in scroll coordinates at a provisional
+  // landing. A prepend can move the slot before native scroll delivery.
+  measuredSlotTop?: number;
   isCurrent?: () => boolean;
   onRestored?: () => void;
 };
@@ -134,8 +137,17 @@ export type VirtualizedConversationMessageListHandle = {
   // cancel that delayed write if any newer wheel/key/thumb input takes over.
   // An origin lets the initiating navigation recognize its own DOM signal.
   beginUserScrollNavigation: (origin?: object) => number;
-  getUserScrollGeneration: () => number;
-  // Advances only when the list restores a measured message after a prepend.
+  // Layout work also expires on a position restore. Pending user commands
+  // compare only the generation of the last navigation or reader movement.
+  getUserScrollGeneration: (scope?: "navigation") => number;
+  getUnreportedScroll?: () => VisibleMessageAnchor["unreportedScroll"];
+  recordReaderPosition?: (
+    top: number,
+    anchor: VisibleMessageAnchor | null,
+    landing: { moved: boolean; clampedSlotTop?: number },
+  ) => void;
+  retryClampedAnchor?: () => void;
+  // A measured prepend or deferred anchor supersedes a pending prefix estimate.
   getPrependRestoreVersion?: () => number;
   // Returns false when the list is inactive, the scroll node is missing, or the
   // target cannot be resolved from the currently loaded transcript.
@@ -164,6 +176,22 @@ export type VirtualizedConversationMessageListHandle = {
 export type VirtualizedConversationMessageListHandleRef = {
   // Set while the list is mounted; cleared on unmount.
   current: VirtualizedConversationMessageListHandle | null;
+  // A renderer switch or an append can precede native scroll.
+  captureBeforeListUpdate?: (sessionId: string, mountingVirtualizer: boolean) => (() => void) | undefined;
+  reconcileTailFollow?: (sessionId: string) => boolean;
+  onListMount?: (sessionId: string) => void;
+  // Pane commands and a drag release can supersede a jump before the
+  // virtualizer observes any scroll. Check again before a delayed write.
+  capturePaneNavigation?: (stage: "request" | "correction") => () => boolean;
+  // Publish successful explicit jumps before their native scroll is delivered.
+  // Omit the anchor after native centering so the pane remeasures the landing.
+  onMessageJump?: (sessionId: string, anchor?: VisibleMessageAnchor | null, wasFollowing?: boolean) => void;
+  // Ordinary lists center a mounted slot asynchronously with scrollIntoView.
+  onBeforeMarkerScroll?: (sessionId: string, target: HTMLElement) => void;
+  // A prompt below the history window has its own pane-owned offset.
+  hasQueuedReader?: (sessionId: string) => boolean;
+  // A numeric fallback can show a different row until the saved message arrives.
+  getPendingRestoreMessageId?: () => string | undefined;
 };
 
 export type UserScrollKind = "incremental" | "page_jump" | "seek" | null;

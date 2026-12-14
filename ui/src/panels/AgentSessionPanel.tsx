@@ -1,4 +1,5 @@
 import {
+  PureComponent,
   memo,
   useCallback,
   useDeferredValue,
@@ -23,7 +24,10 @@ import {
 } from "./session-activity-cards";
 import { SourceTrackingRecoveryIndicator } from "./source-tracking-recovery-card";
 import { VirtualizedConversationMessageList } from "./VirtualizedConversationMessageList";
-import { type RenderMessageCard } from "./virtualized-conversation-types";
+import type {
+  RenderMessageCard,
+  VirtualizedConversationMessageListHandleRef,
+} from "./virtualized-conversation-types";
 import { usePendingUserInputSubmissions } from "./pending-user-input-submissions";
 import { CheckpointScrollbarDots } from "./CheckpointScrollbarDots";
 import { useConversationHistoryScroll } from "./useConversationHistoryScroll";
@@ -851,6 +855,7 @@ const SessionConversationPage = memo(
       [session.id],
     );
     const {
+      beginPagedJump,
       handleConversationItemMount,
       jumpToMarker: jumpToConversationMarker,
       jumpToMessageId,
@@ -869,7 +874,9 @@ const SessionConversationPage = memo(
       requestHistoryAround: requestMarkerHistoryWindow,
       scrollContainerRef,
       sessionId: session.id,
-      subscriberKey: conversationPageRef,
+      // The conversation page remounts on tab changes. A retained board
+      // request should reach each pane only once, even on a return visit.
+      subscriberKey: scrollContainerRef,
       virtualizerHandleRef: conversationHistoryScroll.virtualizerHandleRef,
     });
     const requestOlderPromptNavigationPage = useCallback(
@@ -882,6 +889,7 @@ const SessionConversationPage = memo(
     );
     const messageNavigationContextValue: MessageNavigationContextValue =
       usePagedMessageNavigation({
+        beginPagedJump,
         hasNewerHistory,
         hasOlderHistory,
         jumpToMessageId,
@@ -1216,10 +1224,6 @@ const SessionConversationPage = memo(
       );
     }
 
-    const isConversationVirtualized =
-      hasOlderHistory ||
-      hasNewerHistory ||
-      visibleMessages.length >= CONVERSATION_VIRTUALIZATION_MIN_MESSAGES;
     const conversationMessages = (
       <ConversationMessageList
         renderMessageCard={renderMarkedMessageCard}
@@ -1229,15 +1233,10 @@ const SessionConversationPage = memo(
         historyAfterPx={conversationHistoryScroll.suffixHeight}
         historyPrefixCorrectionPending={conversationHistoryScroll.prefixCorrectionPending}
         messages={visibleMessages}
+        visiblePendingPrompts={visiblePendingPrompts}
         scrollContainerRef={scrollContainerRef}
         tailFollowIntent={liveTailPinned}
-        virtualizerHandleRef={
-          // Marker jumps need the virtualizer handle whenever the transcript is
-          // virtualized, including bounded history without any checkpoints.
-          isConversationVirtualized
-            ? conversationHistoryScroll.virtualizerHandleRef
-            : undefined
-        }
+        virtualizerHandleRef={conversationHistoryScroll.virtualizerHandleRef}
         isActive={isActive}
         onApprovalDecision={onApprovalDecision}
         onUserInputSubmit={onUserInputSubmit}
@@ -1341,6 +1340,35 @@ const SessionConversationPage = memo(
       next.onConversationSearchItemMount,
 );
 
+type ListTransitionProps = {
+  sessionId: string;
+  ordinary: boolean;
+  messages: ConversationMessageListProps["messages"];
+  visiblePendingPrompts?: readonly PendingPrompt[];
+  handle?: VirtualizedConversationMessageListHandleRef;
+};
+
+// A list update can move the end of the conversation or the prompt being
+// read before the browser reports a drag. Commit the outgoing measurement
+// before the list's layout effects, including the first virtualized render.
+class ListTransition extends PureComponent<ListTransitionProps, unknown, () => void> {
+  getSnapshotBeforeUpdate(previous: ListTransitionProps) {
+    const { handle, ordinary, sessionId, messages } = this.props;
+    if (!handle || previous.sessionId !== sessionId || previous.handle !== handle) return null;
+    const mountingVirtualizer = previous.ordinary && !ordinary;
+    // The queue is a sibling. Its height can change with the same messages.
+    if (!mountingVirtualizer && previous.messages === messages &&
+        previous.visiblePendingPrompts === this.props.visiblePendingPrompts) return null;
+    return handle.captureBeforeListUpdate?.(sessionId, mountingVirtualizer) ?? null;
+  }
+
+  componentDidUpdate(_props: ListTransitionProps, _state: unknown, commit?: () => void) {
+    commit?.();
+  }
+
+  render() { return null; }
+}
+
 export function ConversationMessageList({
   historyBeforePx,
   historyAfterPx,
@@ -1349,6 +1377,7 @@ export function ConversationMessageList({
   sessionId,
   messageStartIndex,
   messages,
+  visiblePendingPrompts,
   scrollContainerRef,
   tailFollowIntent,
   virtualizerHandleRef,
@@ -1370,12 +1399,28 @@ export function ConversationMessageList({
     [onUserInputSubmit, sessionId],
   );
 
-  if (
-    !forceVirtualized &&
-    messages.length < CONVERSATION_VIRTUALIZATION_MIN_MESSAGES
-  ) {
+  // Keep the mounted list through the last history page. Its pre-mutation
+  // snapshot captures any scroll that has not yet reached the pane. A fresh
+  // mount with complete history can use ordinary slots again.
+  // The history hook supplies the prefix even when its estimate is zero.
+  const paging = forceVirtualized && historyBeforePx !== undefined;
+  const [pagedSession, setPagedSession] = useState(paging ? sessionId : null);
+  const retainVirtualizer = paging || pagedSession === sessionId;
+  useLayoutEffect(() => {
+    setPagedSession(retainVirtualizer ? sessionId : null);
+  }, [retainVirtualizer, sessionId]);
+
+  const ordinary = !forceVirtualized && !retainVirtualizer &&
+    messages.length < CONVERSATION_VIRTUALIZATION_MIN_MESSAGES;
+  const transition = (
+    <ListTransition sessionId={sessionId} ordinary={ordinary} messages={messages}
+      visiblePendingPrompts={visiblePendingPrompts}
+      handle={isActive ? virtualizerHandleRef : undefined} />
+  );
+  if (ordinary) {
     return (
       <>
+        {transition}
         {/* Only the active mounted page exposes find anchors so cached hidden pages cannot hijack scroll targets. */}
         {messages.map((message, index) => (
           <MessageSlot
@@ -1408,7 +1453,7 @@ export function ConversationMessageList({
     );
   }
 
-  return (
+  const virtualizedList = (
     <VirtualizedConversationMessageList
       // Keying by sessionId remounts the virtualizer on every session switch
       // so all per-session scroll-intent refs and pending timers/RAFs reset
@@ -1443,4 +1488,5 @@ export function ConversationMessageList({
       onCodexAppRequestSubmit={onCodexAppRequestSubmit}
     />
   );
+  return <>{transition}{virtualizedList}</>;
 }

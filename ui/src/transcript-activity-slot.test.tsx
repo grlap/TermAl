@@ -27,7 +27,7 @@ function advanceActivity(ms = 5000) {
   act(() => vi.advanceTimersByTime(ms));
 }
 
-it("suppresses brief send and stop states and shows a persistent delegation wait", () => {
+it("suppresses brief send and stop states but shows a delegation wait immediately", () => {
   vi.useFakeTimers();
   const idle = session([], { status: "idle" });
   const view = render(<TranscriptActivitySlot session={idle} isSending />);
@@ -38,10 +38,8 @@ it("suppresses brief send and stop states and shows a persistent delegation wait
   advanceActivity(3000);
   expect(slot).toBeEmptyDOMElement();
   view.rerender(<TranscriptActivitySlot session={idle} delegationWaitPrompt="Review pending" />);
-  advanceActivity(4999);
-  expect(slot).toBeEmptyDOMElement();
-  advanceActivity(1);
   expect(slot).toHaveTextContent(/^Waiting$/);
+  expect(slot?.querySelector(".message-activity-status")).toHaveAttribute("data-activity", "waiting");
   view.rerender(<TranscriptActivitySlot session={idle} />);
   expect(view.container.firstElementChild).toBe(slot);
   advanceActivity(3999);
@@ -50,21 +48,24 @@ it("suppresses brief send and stop states and shows a persistent delegation wait
   expect(slot).toBeEmptyDOMElement();
 });
 
-it("replaces a displayed wait immediately when work resumes, even with a pending wait record", () => {
+it("switches immediately between work and waiting without reviving a superseded label", () => {
   vi.useFakeTimers();
   const idle = session([], { status: "idle" });
   const waits = { delegationWaitPrompt: "Review pending", delegationWaitIds: ["first"] };
-  const view = render(<TranscriptActivitySlot session={idle} {...waits} />);
+  const view = render(<TranscriptActivitySlot session={session([prompt])} />);
   const slot = view.container.firstElementChild!;
-  advanceActivity();
-  expect(slot).toHaveTextContent(/^Waiting$/);
   const squares = slot.querySelector(".message-activity-squares");
+  view.rerender(<TranscriptActivitySlot session={idle} {...waits} />);
+  expect(slot).toHaveTextContent(/^Waiting$/);
+  expect(slot.querySelector(".message-activity-squares")).toBe(squares);
+  view.rerender(<TranscriptActivitySlot session={idle} />);
+  expect(slot).toHaveTextContent(/^Waiting$/);
   view.rerender(<TranscriptActivitySlot session={session([prompt])} {...waits} />);
   expect(slot).toHaveTextContent(/^Agent is working$/);
   expect(slot.querySelector(".message-activity-squares")).toBe(squares);
 });
 
-it("delays the registered wait for Engram verification and holds its displayed label after settlement", () => {
+it("shows a registered wait immediately and holds it from first display across progress updates", () => {
   vi.useFakeTimers();
   const wait = makeTestRunWait({ title: "Wait for Engram verification settlement" });
   const view = (waits: TestRunWaitRecord[], status: Session["status"] = "idle") => (
@@ -74,23 +75,15 @@ it("delays the registered wait for Engram verification and holds its displayed l
   );
   const rendered = render(view([wait]));
   const slot = rendered.container.firstElementChild;
-  advanceActivity(4999);
-  expect(slot).toBeEmptyDOMElement();
-  rendered.rerender(view([]));
-  advanceActivity();
-  expect(slot).toBeEmptyDOMElement();
-  rendered.rerender(view([wait]));
+  expect(slot).toHaveTextContent(/^Waiting$/);
   advanceActivity(3000);
   rendered.rerender(view([
     { ...wait, title: "Engram receipt received, settling" },
     makeTestRunWait({ id: "unrelated-wait", sessionId: wait.sessionId }),
   ]));
-  advanceActivity(1999);
-  expect(slot).toBeEmptyDOMElement();
-  advanceActivity(1);
   expect(slot).toHaveTextContent(/^Waiting$/);
   rendered.rerender(view([makeTestRunWait({ sessionId: "other" })]));
-  advanceActivity(3999);
+  advanceActivity(999);
   expect(slot).toHaveTextContent(/^Waiting$/);
   advanceActivity(1);
   expect(slot).toBeEmptyDOMElement();
@@ -100,6 +93,18 @@ it("delays the registered wait for Engram verification and holds its displayed l
   rendered.rerender(view([]));
   expect(rendered.container.firstElementChild).toBe(slot);
   expect(slot).toBeEmptyDOMElement();
+});
+
+it("shows waiting on return to the live tail without leaking the hold to another session", () => {
+  vi.useFakeTimers();
+  const idle = session([], { status: "idle" });
+  const wait = { delegationWaitPrompt: "Review pending", delegationWaitIds: ["first"] };
+  const view = render(<TranscriptActivitySlot session={{ ...idle, hasNewerHistory: true }} {...wait} />);
+  expect(view.container.firstElementChild).toBeEmptyDOMElement();
+  view.rerender(<TranscriptActivitySlot session={idle} {...wait} />);
+  expect(view.container).toHaveTextContent(/^Waiting$/);
+  view.rerender(<TranscriptActivitySlot session={{ ...idle, id: "other" }} />);
+  expect(view.container.firstElementChild).toBeEmptyDOMElement();
 });
 
 it("shows working immediately and keeps the squares through command and text updates", () => {
@@ -164,7 +169,7 @@ it("gives current work priority over a recently displayed stopping indicator", (
   expect(slot).toBeEmptyDOMElement();
 });
 
-it("does not hold an overlapping wait that never occupied the visible slot", () => {
+it("does not restart the visible wait when overlapping records change order", () => {
   vi.useFakeTimers();
   const first = makeTestRunWait({ id: "first" });
   const second = makeTestRunWait({ id: "second", sessionId: first.sessionId });
@@ -174,14 +179,11 @@ it("does not hold an overlapping wait that never occupied the visible slot", () 
     </TestRunsProvider>
   );
   const rendered = render(view([first]));
-  advanceActivity();
   expect(rendered.container).toHaveTextContent(/^Waiting$/);
-  advanceActivity(1000);
+  advanceActivity(4000);
   rendered.rerender(view([first, second]));
-  advanceActivity();
-  advanceActivity(3000);
-  rendered.rerender(view([first]));
-  advanceActivity(900);
+  rendered.rerender(view([second, first]));
+  expect(rendered.container).toHaveTextContent(/^Waiting$/);
   rendered.rerender(view([]));
   expect(rendered.container.firstElementChild).toBeEmptyDOMElement();
 });

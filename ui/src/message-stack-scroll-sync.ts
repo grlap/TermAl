@@ -4,19 +4,90 @@
 // history loading; those consumers interpret the normalized events and leases.
 
 import { detectBrowserPlatform, isApplePlatform } from "./browser-platform";
+import type { PaneScrollPosition } from "./pane-scroll-position-migration";
+import { classifyScrollbarPress } from "./panels/message-stack-scrollbar-press";
 import {
   canNestedScrollableConsumeWheel,
+  hasNestedVerticalScroller,
   normalizeWheelDelta,
 } from "./app-utils";
 
 export const MESSAGE_STACK_SCROLL_WRITE_EVENT =
   "termal:message-stack-scroll-write";
+export const MESSAGE_STACK_READER_LANDING_EVENT =
+  "termal:message-stack-reader-landing";
 export const MESSAGE_STACK_BOTTOM_REPIN_REQUEST_EVENT =
   "termal:message-stack-bottom-repin-request";
 export const MESSAGE_STACK_USER_SCROLL_INTENT_EVENT =
   "termal:message-stack-user-scroll-intent";
 export const MESSAGE_STACK_NAVIGATION_START_EVENT =
   "termal:message-stack-navigation-start";
+
+type MeasuredReaderLanding = {
+  anchor: NonNullable<PaneScrollPosition["anchor"]>;
+  state: "limited" | "removed" | "corrected";
+};
+
+export type MeasuredReaderMovement = {
+  anchor: MeasuredReaderLanding["anchor"];
+  top: number;
+  deltaPx: number;
+  ownedArrival: boolean;
+};
+
+// A history correction can land before the reader's own scroll event.
+// Only the movement before compensation counts toward bottom follow.
+export type ReaderLandingDetail = MeasuredReaderLanding | {
+  state: "prefix";
+  previousTop: number;
+  movement?: MeasuredReaderMovement;
+} | {
+  state: "arrival";
+  deltaPx: number;
+  accepted: boolean;
+} | {
+  state: "moved";
+  anchor: MeasuredReaderLanding["anchor"] | null;
+  // Only a move first observed during compensation still needs a tail check.
+  unmeasuredDeltaPx: number | undefined;
+};
+
+export function notifyMessageStackPrefixCorrection(
+  node: HTMLElement, previousTop: number, movement?: MeasuredReaderMovement,
+) {
+  markMessageStackVirtualizerPositionCorrection(node, node.scrollTop);
+  node.dispatchEvent(new CustomEvent<ReaderLandingDetail>(MESSAGE_STACK_READER_LANDING_EVENT, {
+    detail: { state: "prefix", previousTop, movement },
+  }));
+}
+
+// The list saw an input-owned end position. The pane decides whether the
+// loaded end is live before layout can mask that movement.
+export function requestMessageStackReaderArrival(node: HTMLElement, deltaPx: number) {
+  const detail: ReaderLandingDetail = { state: "arrival", deltaPx, accepted: false };
+  node.dispatchEvent(new CustomEvent(MESSAGE_STACK_READER_LANDING_EVENT, { detail }));
+  return detail.accepted;
+}
+
+export function notifyMessageStackReaderMovement(
+  node: HTMLElement,
+  anchor: MeasuredReaderLanding["anchor"] | null,
+  unmeasuredDeltaPx: number | undefined,
+) {
+  node.dispatchEvent(new CustomEvent<ReaderLandingDetail>(MESSAGE_STACK_READER_LANDING_EVENT, {
+    detail: { state: "moved", anchor, unmeasuredDeltaPx },
+  }));
+}
+
+export function notifyMessageStackReaderLanding(
+  node: HTMLElement,
+  { messageId, viewportOffsetPx }: MeasuredReaderLanding["anchor"],
+  state: MeasuredReaderLanding["state"],
+) {
+  node.dispatchEvent(new CustomEvent<ReaderLandingDetail>(MESSAGE_STACK_READER_LANDING_EVENT, {
+    detail: { anchor: { messageId, viewportOffsetPx }, state },
+  }));
+}
 
 // Revoke asynchronous seeks before a new owner admits history or writes scroll.
 // This is authority invalidation, not a geometry change or a FOLLOW decision.
@@ -32,12 +103,56 @@ export const MESSAGE_STACK_BOTTOM_FOLLOW_SCROLL_MS = 1200;
 export const MESSAGE_STACK_KEYBOARD_OWNERSHIP_MS =
   MESSAGE_STACK_BOTTOM_FOLLOW_SCROLL_MS;
 export const MESSAGE_STACK_WHEEL_OWNERSHIP_MS = 120;
+// Tolerance for measured anchor geometry. Two scrollTop readings from
+// the browser can be compared directly, even at fractional zoom.
+export const ANCHOR_TOLERANCE_PX = 0.5;
 
 // Some browsers make later WheelEvents in one gesture non-cancelable. The
 // pane capture arbiter still needs to revoke those stale events before any
 // bubble-phase pane, React, or virtualizer consumer mutates scroll authority.
 // A WeakSet carries that same-event decision without retaining the event.
 const suppressedMessageStackWheelEvents = new WeakSet<Event>();
+
+type TouchPoint = Pick<Touch, "clientX" | "clientY">;
+export type MessageStackTouch = {
+  nested: boolean;
+  startX: number;
+  startY: number;
+  lastY: number;
+  horizontalExtent: number;
+};
+
+const nestedTouchTargets = new WeakMap<TouchEvent, { container: HTMLElement; nested: boolean }>();
+
+export function startMessageStackTouch(event: TouchEvent, container: HTMLElement): MessageStackTouch | null {
+  const point = event.touches[0];
+  if (!point) return null;
+  // Classify once for the pane and list, before the inner scroller can
+  // reach its edge. Native chaining can still move the stack afterwards.
+  let route = nestedTouchTargets.get(event);
+  if (route?.container !== container) {
+    route = { container, nested: hasNestedVerticalScroller(point.target ?? event.target, container) };
+    nestedTouchTargets.set(event, route);
+  }
+  return {
+    nested: route.nested,
+    startX: point.clientX,
+    startY: point.clientY,
+    lastY: point.clientY,
+    horizontalExtent: 0,
+  };
+}
+
+// A pan can double back across its starting point. Keep its horizontal
+// extent until vertical travel overtakes it. Prewarming needs each step.
+export function measureMessageStackTouch(gesture: MessageStackTouch | null, point: TouchPoint | undefined) {
+  if (!gesture || !point) return null;
+  const deltaY = gesture.lastY - point.clientY;
+  gesture.lastY = point.clientY;
+  gesture.horizontalExtent = Math.max(gesture.horizontalExtent, Math.abs(point.clientX - gesture.startX));
+  const horizontal = gesture.horizontalExtent > Math.abs(point.clientY - gesture.startY);
+  return { deltaY, requiresStackMovement: gesture.nested || horizontal };
+}
 
 type MessageStackWheelRouting = {
   container: HTMLElement;
@@ -96,6 +211,7 @@ export type MessageStackNativeScrollOwnership = {
 type MessageStackNativeScrollOwnershipLease =
   MessageStackNativeScrollOwnership & {
     expiresAt: number;
+    releasedThumb?: { top: number; height: number; viewport: number };
     focusNavigation?: {
       target: HTMLElement;
       targetTop: number;
@@ -113,6 +229,7 @@ const pendingMessageStackFocusNavigation = new WeakMap<HTMLElement, object>();
 
 type MessageStackPointerReleaseObserver = {
   cleanup: () => void;
+  correctThumbOrigin: (top?: number) => void;
   subscribers: number;
 };
 
@@ -215,13 +332,36 @@ export function observeMessageStackPointerOwnershipRelease(
   if (!observer) {
     const ownerDocument = node.ownerDocument;
     const ownerWindow = ownerDocument.defaultView;
-    const release = () => {
+    let thumb: { y: number; top: number } | undefined;
+    const press = (event: MouseEvent) => {
+      if (event.button !== 0) return;
+      thumb = event.target === node && classifyScrollbarPress(node, event.clientX, event.clientY)?.kind === "thumb"
+        ? { y: event.clientY, top: node.scrollTop } : undefined;
+    };
+    const release = (event?: Event) => {
+      const start = thumb;
+      thumb = undefined;
+      const lease = messageStackNativeScrollOwnership.get(node);
+      if (lease?.owner !== "pointer") return;
+      if (event?.type === "mouseup" && lease.releasedThumb) return;
+      // Chrome can expose the thumb's final scrollTop after both pointerup
+      // and mouseup. Allow just that frame, only for a real thumb drag.
+      if (start && ownerWindow && event instanceof MouseEvent &&
+          (event.type === "mouseup" || event.type === "pointerup") &&
+          (event.clientY !== start.y || node.scrollTop !== start.top)) {
+        lease.releasedThumb = { top: node.scrollTop, height: node.scrollHeight, viewport: node.clientHeight };
+        ownerWindow.requestAnimationFrame(() => {
+          if (messageStackNativeScrollOwnership.get(node) === lease) clearMessageStackNativeScrollOwnership(node, "pointer");
+        });
+        return;
+      }
       clearMessageStackNativeScrollOwnership(node, "pointer");
     };
     const releaseOnWindowBlur = () => {
       release();
       clearMessageStackNativeScrollOwnership(node, "focus");
     };
+    node.addEventListener("mousedown", press, true);
     node.addEventListener("lostpointercapture", release);
     ownerDocument.addEventListener("mouseup", release);
     ownerDocument.addEventListener("pointerup", release);
@@ -230,7 +370,11 @@ export function observeMessageStackPointerOwnershipRelease(
     ownerDocument.addEventListener("dragend", release, true);
     ownerWindow?.addEventListener("blur", releaseOnWindowBlur);
     observer = {
+      correctThumbOrigin(top) {
+        if (thumb) thumb.top = top ?? node.scrollTop;
+      },
       cleanup: () => {
+        node.removeEventListener("mousedown", press, true);
         node.removeEventListener("lostpointercapture", release);
         ownerDocument.removeEventListener("mouseup", release);
         ownerDocument.removeEventListener("pointerup", release);
@@ -271,6 +415,11 @@ export function peekMessageStackNativeScrollOwnership(
   if (!current) {
     return null;
   }
+  const thumb = current.releasedThumb;
+  if (thumb && (node.scrollTop === thumb.top || node.scrollHeight !== thumb.height ||
+      node.clientHeight !== thumb.viewport)) {
+    return null;
+  }
   const focus = current.focusNavigation;
   if (focus) {
     if (
@@ -292,26 +441,26 @@ export function peekMessageStackNativeScrollOwnership(
   };
 }
 
-const focusOwnershipByNativeEvent = new WeakMap<Event, {
+const ownershipByNativeEvent = new WeakMap<Event, {
   node: HTMLElement;
   ownership: MessageStackNativeScrollOwnership | null;
 }>();
 
-// A proven focus landing owns one native event, shared by both listener
+// A proven focus or released thumb landing owns one event, shared by both listener
 // orders. Consuming the lease cannot hide it from the second listener, and a
 // different event cannot reuse it even if both events arrive in one task.
 export function readMessageStackNativeScrollOwnershipForEvent(
   node: HTMLElement,
   event?: Event,
 ) {
-  const cached = event ? focusOwnershipByNativeEvent.get(event) : undefined;
+  const cached = event ? ownershipByNativeEvent.get(event) : undefined;
   if (cached?.node === node) {
     return cached.ownership;
   }
   const ownership = peekMessageStackNativeScrollOwnership(node);
-  if (ownership?.owner === "focus" && event) {
-    focusOwnershipByNativeEvent.set(event, { node, ownership });
-    clearMessageStackNativeScrollOwnership(node, "focus");
+  if (event && (ownership?.owner === "focus" || messageStackNativeScrollOwnership.get(node)?.releasedThumb)) {
+    ownershipByNativeEvent.set(event, { node, ownership });
+    clearMessageStackNativeScrollOwnership(node);
   }
   return ownership;
 }
@@ -339,7 +488,7 @@ export function revokeMessageStackNativeScrollOwnershipOnConflict(
     if (event) {
       // A consumed focus lease can already live only on this event. Keep a
       // null verdict so later listeners cannot resurrect the revoked owner.
-      focusOwnershipByNativeEvent.set(event, { node, ownership: null });
+      ownershipByNativeEvent.set(event, { node, ownership: null });
     }
     return true;
   }
@@ -395,6 +544,10 @@ export type MessageStackScrollWriteSource = "programmatic" | "user";
 export type MessageStackScrollWriteDetail = {
   scrollKind?: MessageStackScrollWriteKind;
   scrollSource?: MessageStackScrollWriteSource;
+  // Only a settled position_restore can replace the old reading point.
+  adoptedAnchor?: PaneScrollPosition["anchor"];
+  // Restoring a known message can intentionally leave space at a history edge.
+  restoringMessage?: boolean;
 };
 
 const pendingVirtualizerPositionCorrections = new WeakMap<
@@ -414,16 +567,37 @@ export function markMessageStackVirtualizerPositionCorrection(
     pendingVirtualizerPositionCorrections.delete(node);
     return;
   }
-  pendingVirtualizerPositionCorrections.set(
-    node,
-    Math.max(targetScrollTop, 0),
-  );
+  const top = Math.max(targetScrollTop, 0);
+  pendingVirtualizerPositionCorrections.set(node, top);
+  syncThumbAfterScrollWrite(node, top);
+}
+
+// Pane and list corrections move the origin of a held thumb. A write
+// after release supersedes the thumb's pending native frame instead.
+function syncThumbAfterScrollWrite(node: HTMLElement, top?: number) {
+  messageStackPointerReleaseObservers.get(node)?.correctThumbOrigin(top);
+  if (messageStackNativeScrollOwnership.get(node)?.releasedThumb) {
+    clearMessageStackNativeScrollOwnership(node, "pointer");
+  }
 }
 
 export function clearMessageStackVirtualizerPositionCorrection(
   node: HTMLElement,
 ) {
   pendingVirtualizerPositionCorrections.delete(node);
+}
+
+// A browser clamp can overtake an undelivered correction while the thumb
+// is held. Its displacement is not evidence of a drag at release.
+export function recordMessageStackPassiveClamp(node: HTMLElement) {
+  clearMessageStackVirtualizerPositionCorrection(node);
+  messageStackPointerReleaseObservers.get(node)?.correctThumbOrigin(node.scrollTop);
+}
+
+// A layout retry or tab departure can beat native scroll delivery. Leave
+// the correction available for the pane's eventual scroll event.
+export function peekMessageStackVirtualizerPositionCorrection(node: HTMLElement) {
+  return pendingVirtualizerPositionCorrections.get(node);
 }
 
 export function consumeMessageStackVirtualizerPositionCorrection(
@@ -437,7 +611,7 @@ export function consumeMessageStackVirtualizerPositionCorrection(
   // browser coalesced or clamped that write, a later reader scroll must not be
   // reclassified merely because it happens to land on the stale target.
   pendingVirtualizerPositionCorrections.delete(node);
-  return Math.abs(node.scrollTop - targetScrollTop) < 1;
+  return node.scrollTop === targetScrollTop;
 }
 
 export type MessageStackBottomRepinRequestDetail = {
@@ -453,6 +627,8 @@ export type MessageStackUserScrollIntentDetail = {
   // A focus prelude does not grant navigation or history-demand authority.
   // Its input owner must first prove that focus actually moved the viewport.
   pendingNativeMovement?: boolean;
+  // A native gesture has already moved the stack and stopped off the end.
+  landedAwayFromBottom?: boolean;
   detachFromBottomAtBoundary?: boolean;
   direction: "up" | "down";
   scrollKind: Extract<
@@ -844,6 +1020,12 @@ export function notifyMessageStackScrollWrite(
   detail?: MessageStackScrollWriteDetail,
 ) {
   clearMessageStackNativeScrollOwnership(node, "focus");
+  syncThumbAfterScrollWrite(node);
+  // A restored landing supersedes even a history-prefix correction whose
+  // scroll is still queued. Short lists have no virtualizer to retire it.
+  if (detail?.scrollKind === "position_restore") {
+    clearMessageStackVirtualizerPositionCorrection(node);
+  }
   node.dispatchEvent(
     new CustomEvent<MessageStackScrollWriteDetail>(
       MESSAGE_STACK_SCROLL_WRITE_EVENT,

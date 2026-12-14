@@ -54,6 +54,34 @@ function withInputTimestamp<T extends Event>(event: T, timeStamp: number) {
   return event;
 }
 
+function paneTouchEvent(
+  target: HTMLElement,
+  type: "touchstart" | "touchmove",
+  clientY: number,
+) {
+  const point: Touch = {
+    target,
+    identifier: 1,
+    clientX: 80, clientY,
+    pageX: 80, pageY: clientY,
+    screenX: 80, screenY: clientY,
+    radiusX: 1, radiusY: 1, rotationAngle: 0, force: 1,
+  };
+  const nativeEvent = new TouchEvent(type, {
+    bubbles: true,
+    touches: [point],
+    changedTouches: [point],
+    targetTouches: [point],
+  });
+  return {
+    type,
+    target,
+    currentTarget: target,
+    touches: nativeEvent.touches,
+    nativeEvent,
+  } as unknown as ReactTouchEvent<HTMLElement>;
+}
+
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -2523,8 +2551,8 @@ describe("session pane historical-window tail state", () => {
     visibleSlot.dataset.messageId = "message-visible";
     virtualizedList.append(visibleSlot);
     scrollNode.append(virtualizedList);
-    scrollNode.getBoundingClientRect = () =>
-      ({ top: 100, bottom: 300 } as DOMRect);
+    scrollNode.getBoundingClientRect = () => new DOMRect(0, 100, 1_000, scrollNode.clientHeight);
+    virtualizedList.getBoundingClientRect = () => new DOMRect(0, 100 - scrollNode.scrollTop, 1_000, scrollNode.scrollHeight);
     visibleSlot.getBoundingClientRect = () =>
       ({ top: 124, bottom: 204 } as DOMRect);
     const hook = renderHook(() => {
@@ -3441,8 +3469,8 @@ describe("session pane historical-window tail state", () => {
     visibleSlot.dataset.messageId = "message-visible";
     virtualizedList.append(visibleSlot);
     scrollNode.append(virtualizedList);
-    scrollNode.getBoundingClientRect = () =>
-      ({ top: 100, bottom: 300 } as DOMRect);
+    scrollNode.getBoundingClientRect = () => new DOMRect(0, 100, 1_000, scrollNode.clientHeight);
+    virtualizedList.getBoundingClientRect = () => new DOMRect(0, 100 - scrollNode.scrollTop, 1_000, scrollNode.scrollHeight);
     visibleSlot.getBoundingClientRect = () =>
       ({ top: 124, bottom: 204 } as DOMRect);
     const hook = renderHook(() => {
@@ -3714,10 +3742,9 @@ describe("session pane historical-window tail state", () => {
       const focusedButton = document.createElement("button");
       scrollNode.append(focusedButton);
       document.body.append(scrollNode);
-      scrollNode.getBoundingClientRect = () =>
-        ({ top: 0, bottom: 200 } as DOMRect);
+      scrollNode.getBoundingClientRect = () => new DOMRect(0, 0, 1_000, scrollNode.clientHeight);
       focusedButton.getBoundingClientRect = () =>
-        ({ top: 240, bottom: 272 } as DOMRect);
+        new DOMRect(0, scrollNode.scrollHeight - scrollNode.scrollTop - 32, 100, 32);
       Object.defineProperties(scrollNode, {
         clientHeight: { configurable: true, value: 200 },
         scrollHeight: { configurable: true, value: 1_000 },
@@ -3748,16 +3775,12 @@ describe("session pane historical-window tail state", () => {
         act(() => {
           hook.result.current.scrollMessageStackToBoundary("top");
           if (ownerKind === "touch inertia") {
-            hook.result.current.handleMessageStackTouchStart({
-              currentTarget: scrollNode,
-              touches: [{ clientY: 100 }],
-            } as unknown as ReactTouchEvent<HTMLElement>);
-            hook.result.current.handleMessageStackUserScrollIntent({
-              currentTarget: scrollNode,
-              target: scrollNode,
-              touches: [{ clientY: 80 }],
-              type: "touchmove",
-            } as unknown as ReactTouchEvent<HTMLElement>);
+            hook.result.current.handleMessageStackTouchStart(
+              paneTouchEvent(scrollNode, "touchstart", 100),
+            );
+            hook.result.current.handleMessageStackUserScrollIntent(
+              paneTouchEvent(scrollNode, "touchmove", 80),
+            );
           } else if (ownerKind === "focus scrollIntoView") {
             hook.result.current.handleMessageStackFocusCapture({
               currentTarget: scrollNode,
@@ -4275,15 +4298,12 @@ describe("session pane historical-window tail state", () => {
 
     armReveal();
     act(() => {
-      hook.result.current.handleMessageStackTouchStart({
-        touches: [{ clientY: 100 }],
-      } as unknown as ReactTouchEvent<HTMLElement>);
-      hook.result.current.handleMessageStackUserScrollIntent({
-        currentTarget: scrollNode,
-        target: scrollNode,
-        touches: [{ clientY: 140 }],
-        type: "touchmove",
-      } as unknown as ReactTouchEvent<HTMLElement>);
+      hook.result.current.handleMessageStackTouchStart(
+        paneTouchEvent(scrollNode, "touchstart", 100),
+      );
+      hook.result.current.handleMessageStackUserScrollIntent(
+        paneTouchEvent(scrollNode, "touchmove", 140),
+      );
     });
     expect(revealShell).not.toHaveClass(
       "conversation-message-entry-reveal",

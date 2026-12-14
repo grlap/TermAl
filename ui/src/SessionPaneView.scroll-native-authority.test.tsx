@@ -509,6 +509,8 @@ describe("native scroll attachment authority", () => {
         if (input === "keyboard") fireEvent.keyDown(view.node, { key: "ArrowUp" });
         if (input === "pointer") {
           fireEvent.mouseDown(view.node);
+          view.browserTop(700);
+          view.nativeScroll();
           fireEvent.mouseUp(document);
         }
         if (input === "touch") {

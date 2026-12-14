@@ -70,9 +70,10 @@ function TimedTranscriptActivitySlot({ session, ...inputs }: ActivitySlotProps) 
     if (notices.size === 0) notices.set(currentKey, currentLabel);
     return notices;
   }, [currentKey, currentLabel, delegationWaitIds, runWaitIds]);
-  // Only active work appears immediately. Brief waits stay out of the transcript.
   const { displayed } = useTemporaryConversationNotices(active, {
-    canDisplay: atLiveTail, limit: 1, immediateKey: "working",
+    canDisplay: atLiveTail,
+    limit: 1,
+    showImmediately: currentKey === "working" || currentKey === "waiting",
   });
   return <TranscriptActivityLine label={displayed.values().next().value ?? null} />;
 }

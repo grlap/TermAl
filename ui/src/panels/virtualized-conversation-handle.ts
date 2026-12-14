@@ -17,12 +17,19 @@ import {
   clampVirtualizedViewportScrollTop,
 } from "./conversation-virtualization";
 import {
+  captureFirstVisibleMountedMessageAnchor,
   estimateMessageOffsetWithinPage,
+  estimatePageHeight,
   findPageIndexContainingMessage,
   findMountedMessageSlotById,
-  getMountedSlotViewportOffsetPx,
+  matchingReaderMovement,
+  measureMountedAnchorRestore,
+  measureMountedAnchorTarget,
+  retainMeasuredReaderAnchor,
+  type AnchorScrollWriter,
   type MessageLocation,
   type MessagePage,
+  type PendingVisibleMessageAnchor,
   type VirtualizedRange,
   type VisibleMessageAnchor,
 } from "./virtualized-conversation-measurement";
@@ -70,6 +77,7 @@ export function useVirtualizedConversationHandle({
   getUserScrollGeneration,
   isActive,
   isDetachedFromBottomRef,
+  lastNativeScrollTopRef,
   lastUserScrollInputTimeRef,
   lastUserScrollKindRef,
   latestVisibleMessageAnchorRef,
@@ -82,10 +90,12 @@ export function useVirtualizedConversationHandle({
   pendingAggressiveIdleCompactionRef,
   pendingDeferredLayoutAnchorRef,
   pendingMountedPrependRestoreRef,
+  pendingPrependedMessageAnchorRef,
   pendingProgrammaticBottomFollowUntilRef,
   pendingProgrammaticScrollTopRef,
   renderedListRef,
   renderedMountedPageRange,
+  retryClampedAnchor,
   scrollContainerRef,
   sessionId,
   setHasUserScrollInteraction,
@@ -111,6 +121,7 @@ export function useVirtualizedConversationHandle({
   estimateMessageHeight: (message: Message) => number;
   isActive: boolean;
   isDetachedFromBottomRef: MutableRefObject<boolean>;
+  lastNativeScrollTopRef: MutableRefObject<number>;
   lastUserScrollInputTimeRef: MutableRefObject<number>;
   lastUserScrollKindRef: MutableRefObject<UserScrollKind>;
   latestVisibleMessageAnchorRef: MutableRefObject<VisibleMessageAnchor | null>;
@@ -123,10 +134,12 @@ export function useVirtualizedConversationHandle({
   pendingAggressiveIdleCompactionRef: MutableRefObject<boolean>;
   pendingDeferredLayoutAnchorRef: MutableRefObject<DeferredViewportAnchor | null>;
   pendingMountedPrependRestoreRef: MutableRefObject<MountedPrependRestore | null>;
+  pendingPrependedMessageAnchorRef: MutableRefObject<PendingVisibleMessageAnchor | null>;
   pendingProgrammaticBottomFollowUntilRef: MutableRefObject<number>;
   pendingProgrammaticScrollTopRef: MutableRefObject<number | null>;
   renderedListRef: RefObject<HTMLDivElement | null>;
   renderedMountedPageRange: VirtualizedRange;
+  retryClampedAnchor: () => void;
   scrollContainerRef: RefObject<HTMLElement | null>;
   sessionId: string;
   setHasUserScrollInteraction: (nextValue: boolean) => void;
@@ -137,8 +150,8 @@ export function useVirtualizedConversationHandle({
   viewportWidth: number;
   virtualizerHandleRef?: VirtualizedConversationMessageListHandleRef;
   visiblePageRange: VirtualizedRange;
-  writeScrollTopAndSyncViewport: (node: HTMLElement, nextScrollTop: number) => void;
-  getUserScrollGeneration: () => number;
+  writeScrollTopAndSyncViewport: AnchorScrollWriter;
+  getUserScrollGeneration: VirtualizedConversationMessageListHandle["getUserScrollGeneration"];
 }) {
   const committedLayoutListenersRef = useRef(new Set<() => void>());
   const scopedAnchorRef = useRef<DeferredViewportAnchor | null>(null);
@@ -159,7 +172,13 @@ export function useVirtualizedConversationHandle({
       );
       let messageTop: number;
       let messageHeight: number;
+      const viewportOffsetPx = options.viewportOffsetPx;
       if (node && mountedSlot) {
+        if (options.preserveDetachedAuthority && viewportOffsetPx !== undefined && Number.isFinite(viewportOffsetPx)) {
+          // An already mounted card can be taller than the entire estimated
+          // list. Use its actual position on the first write, too.
+          return measureMountedAnchorTarget(node, mountedSlot, { viewportOffsetPx }).requestedTop;
+        }
         const nodeRect = node.getBoundingClientRect();
         const slotRect = mountedSlot.getBoundingClientRect();
         messageTop = node.scrollTop + (slotRect.top - nodeRect.top);
@@ -182,15 +201,26 @@ export function useVirtualizedConversationHandle({
         messageHeight = estimateMessageHeight(location.message);
       }
 
-      const viewportOffsetPx = options.viewportOffsetPx;
       const align = options.align ?? "center";
-      const rawScrollTop = Number.isFinite(viewportOffsetPx)
+      let rawScrollTop = Number.isFinite(viewportOffsetPx)
         ? messageTop - viewportOffsetPx!
         : align === "start"
           ? messageTop
           : align === "end"
             ? messageTop - Math.max(viewportHeight - messageHeight, 0)
             : messageTop - Math.max((viewportHeight - messageHeight) / 2, 0);
+      if (options.preserveDetachedAuthority && !mountedSlot && Number.isFinite(viewportOffsetPx)) {
+        // The saved depth can exceed the entire estimated page. Bring the
+        // page into the mounted range first. The deferred anchor still has
+        // the full offset to apply once the actual slot is measurable.
+        const pageTop = pageLayout.tops[location.pageIndex] ?? 0;
+        const pageHeight = pageHeightsRef.current[page.key] ?? estimatePageHeight(page, estimateMessageHeight);
+        rawScrollTop = pageTop + clampVirtualizedViewportScrollTop({
+          scrollTop: rawScrollTop - pageTop,
+          viewportHeight,
+          totalHeight: pageHeight,
+        });
+      }
       return clampVirtualizedViewportScrollTop({
         scrollTop: rawScrollTop,
         viewportHeight,
@@ -199,6 +229,7 @@ export function useVirtualizedConversationHandle({
     },
     [
       estimateMessageHeight,
+      pageHeightsRef,
       pageLayout.totalHeight,
       pageLayout.tops,
       pages,
@@ -222,9 +253,15 @@ export function useVirtualizedConversationHandle({
       pendingProgrammaticScrollTopRef.current = nextScrollTop;
       pendingAggressiveIdleCompactionRef.current = true;
       pendingMountedPrependRestoreRef.current = null;
+      // The resolved target already includes any newly inserted history.
+      // Adding its deferred height again would undo the jump.
+      pendingPrependedMessageAnchorRef.current = null;
       skipNextMountedPrependRestoreRef.current = false;
       clearPendingDeferredLayoutTimer();
       clearPendingIdleCompactionTimer();
+      // Mounting the jump target can synchronously remeasure the outgoing
+      // message. It must not arm a fresh retry for the position we just left.
+      latestVisibleMessageAnchorRef.current = null;
       pendingDeferredLayoutAnchorRef.current = null;
       lastUserScrollKindRef.current = null;
       lastUserScrollInputTimeRef.current = Number.NEGATIVE_INFINITY;
@@ -250,13 +287,19 @@ export function useVirtualizedConversationHandle({
         nextMountedRange.endIndex !== mountedPageRangeRef.current.endIndex) {
         applyMountedPageRange(nextMountedRange, { flush: options.flush });
       }
-      writeScrollTopAndSyncViewport(node, nextScrollTop);
+      writeScrollTopAndSyncViewport(
+        node, nextScrollTop, preserveDetachedAuthority ? { intent: "anchor" } : undefined,
+      );
+      // The browser may snap or clamp the requested jump.
+      pendingProgrammaticScrollTopRef.current = node.scrollTop;
     },
     [
       applyMountedPageRange,
       buildWorkingMountedRangeForScrollTop,
       clearPendingDeferredLayoutTimer,
       clearPendingIdleCompactionTimer,
+      latestVisibleMessageAnchorRef,
+      pendingPrependedMessageAnchorRef,
       setHasUserScrollInteraction,
       writeScrollTopAndSyncViewport,
     ],
@@ -282,13 +325,28 @@ export function useVirtualizedConversationHandle({
       }
 
       commitResolvedMessageLocationJump(node, nextScrollTop, options);
+      // A marker jump can stay inside the mounted range. There may be no
+      // subsequent layout commit to replace the old reading position.
+      // Pair this capture with the actual landing even if pointer input
+      // clears the one-event correction before scroll delivery.
+      lastNativeScrollTopRef.current = node.scrollTop;
+      latestVisibleMessageAnchorRef.current =
+        captureFirstVisibleMountedMessageAnchor(renderedListRef.current, node);
+      // An explicit jump supersedes the pane's queued or deferred point
+      // even when the next list update beats native scroll delivery.
+      virtualizerHandleRef?.onMessageJump?.(sessionId, latestVisibleMessageAnchorRef.current);
       return true;
     },
     [
       commitResolvedMessageLocationJump,
       isActive,
+      lastNativeScrollTopRef,
+      latestVisibleMessageAnchorRef,
+      renderedListRef,
       resolveScrollTopForMessageLocation,
       scrollContainerRef,
+      sessionId,
+      virtualizerHandleRef,
     ],
   );
 
@@ -413,6 +471,7 @@ export function useVirtualizedConversationHandle({
       // restore's deferred anchor only after notifying.
       notifyMessageStackScrollWrite(node, {
         scrollKind: "position_restore",
+        restoringMessage: true,
       });
 
       // The initial write already honors the offset when the slot is mounted;
@@ -432,10 +491,13 @@ export function useVirtualizedConversationHandle({
       pendingDeferredLayoutAnchorRef.current = deferredAnchor;
       latestVisibleMessageAnchorRef.current = anchor;
       const slot = findMountedMessageSlotById(renderedListRef.current, anchor.messageId);
-      if (slot && Math.abs(getMountedSlotViewportOffsetPx(node, slot) -
-          anchor.viewportOffsetPx) <= 0.5) {
-        pendingDeferredLayoutAnchorRef.current = null;
-        deferredAnchor.onRestored?.();
+      if (slot) {
+        const landing = measureMountedAnchorRestore(node, slot, anchor);
+        deferredAnchor.measuredSlotTop = landing.slotTop;
+        if (landing.restored) {
+          pendingDeferredLayoutAnchorRef.current = null;
+          deferredAnchor.onRestored?.();
+        }
       }
       return true;
     },
@@ -506,6 +568,32 @@ export function useVirtualizedConversationHandle({
         readVirtualizerHandleState().buildLayoutSnapshot(),
       getPrependRestoreVersion: () => prependRestoreVersion.current,
       getUserScrollGeneration,
+      retryClampedAnchor,
+      recordReaderPosition: (top, anchor, { moved, clampedSlotTop }) => {
+        // Release can beat native scroll. Retire the old observation and
+        // pair the chosen row with its actual landing without a scroll write
+        // or navigation signal, either of which would cancel a history seek.
+        if (moved) pendingDeferredLayoutAnchorRef.current = null;
+        if (anchor && clampedSlotTop !== undefined) {
+          // A measured drag can itself be clamped before release. Retry its
+          // new point, preserving an existing scope only for stationary contact.
+          pendingDeferredLayoutAnchorRef.current = retainMeasuredReaderAnchor(
+            pendingDeferredLayoutAnchorRef.current, anchor, clampedSlotTop,
+          );
+        }
+        latestVisibleMessageAnchorRef.current = anchor;
+        lastNativeScrollTopRef.current = top;
+        pendingProgrammaticScrollTopRef.current = null;
+      },
+      getUnreportedScroll: () => {
+        const node = scrollContainerRef.current;
+        const observed = latestVisibleMessageAnchorRef.current?.unreportedScroll;
+        if (!node || !observed) return;
+        // A reversal supersedes the arrival, but its direction starts at
+        // the last measured position, even inside the bottom tolerance.
+        return matchingReaderMovement(node, observed) ??
+          captureFirstVisibleMountedMessageAnchor(renderedListRef.current, node, observed.top)?.unreportedScroll;
+      },
       getViewportSnapshot: () =>
         readVirtualizerHandleState().buildViewportSnapshot(),
       jumpToMessageId: (messageId, options) => {
@@ -557,8 +645,15 @@ export function useVirtualizedConversationHandle({
     [
       beginUserScrollNavigation,
       getUserScrollGeneration,
+      lastNativeScrollTopRef,
+      latestVisibleMessageAnchorRef,
+      pendingDeferredLayoutAnchorRef,
+      pendingProgrammaticScrollTopRef,
       prependRestoreVersion,
       readVirtualizerHandleState,
+      renderedListRef,
+      retryClampedAnchor,
+      scrollContainerRef,
     ],
   );
 

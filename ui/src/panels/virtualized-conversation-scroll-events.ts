@@ -4,26 +4,32 @@
 // Split from: ui/src/panels/VirtualizedConversationMessageList.tsx.
 // Keyboard authority arrives as MESSAGE_STACK_USER_SCROLL_INTENT_EVENT from the
 // pane host; this hook owns wheel/touch/native-scroll observation on the node.
-import { useLayoutEffect, type MutableRefObject, type RefObject } from "react";
+import { useLayoutEffect, useRef, type MutableRefObject, type RefObject } from "react";
 import { SESSION_STICKY_BOTTOM_BAND_PX } from "../scroll-position";
 import {
   MESSAGE_STACK_BOTTOM_FOLLOW_SCROLL_MS,
+  MESSAGE_STACK_READER_LANDING_EVENT,
   MESSAGE_STACK_SCROLL_WRITE_EVENT,
   MESSAGE_STACK_USER_SCROLL_INTENT_EVENT,
   MESSAGE_STACK_WHEEL_OWNERSHIP_MS,
   claimMessageStackNativeScrollOwnership,
   claimMessageStackPointerScrollOwnership,
   clearMessageStackNativeScrollOwnership,
+  clearMessageStackVirtualizerPositionCorrection,
   isMessageStackWheelEventSuppressed,
-  messageStackNativeScrollOwnershipMovesTowardBottom,
+  measureMessageStackTouch,
   nativeScrollPreservesFollowAuthority,
   observeMessageStackPointerOwnershipRelease,
   peekMessageStackNativeScrollOwnership,
+  peekMessageStackVirtualizerPositionCorrection,
   readMessageStackNativeScrollOwnershipForEvent,
   resolveMessageStackWheelRouting,
   revokeMessageStackNativeScrollOwnershipOnConflict,
+  startMessageStackTouch,
   type MessageStackScrollWriteDetail,
+  type MessageStackTouch,
   type MessageStackUserScrollIntentDetail,
+  type ReaderLandingDetail,
 } from "../message-stack-scroll-sync";
 import { isViewportGrowthBottomClamp } from "../message-stack-viewport-clamp";
 import {
@@ -33,13 +39,20 @@ import {
   isScrollContainerNearBottom,
 } from "./conversation-virtualization";
 import {
+  atReaderScrollLimit,
   captureFirstVisibleMountedMessageAnchor,
+  classifyMountedMessageAnchorClamp,
+  isOwnedReaderArrival,
+  matchingReaderMovement,
+  mountedReaderPoint,
+  movedFromReaderPosition,
+  retainMeasuredReaderAnchor,
   type PendingVisibleMessageAnchor,
   type VirtualizedRange,
   type VisibleMessageAnchor,
 } from "./virtualized-conversation-measurement";
 import type { MountedPrependRestore } from "./virtualized-conversation-mounted-range";
-import type { UserScrollKind } from "./virtualized-conversation-types";
+import type { DeferredViewportAnchor, UserScrollKind } from "./virtualized-conversation-types";
 
 export function resolveBottomReentryScrollKind(): UserScrollKind {
   return null;
@@ -143,11 +156,6 @@ export function nativeScrollKeepsPassiveTailFollow({
   );
 }
 
-type DeferredLayoutAnchor = {
-  messageId: string;
-  viewportOffsetPx: number;
-};
-
 export type PendingPrependNativeReflow = {
   expectedScrollHeight: number;
   expectedScrollTop: number;
@@ -242,7 +250,6 @@ export function useVirtualizedConversationScrollEvents({
   lastNativeScrollTopRef,
   lastNativeScrollHeightRef,
   lastNativeClientHeightRef,
-  lastTouchClientYRef,
   lastUserScrollInputTimeRef,
   lastUserScrollKindRef,
   latestVisibleMessageAnchorRef,
@@ -278,7 +285,7 @@ export function useVirtualizedConversationScrollEvents({
     nextRange: VirtualizedRange,
     options?: { flush?: boolean; preserveCoveringRange?: boolean },
   ) => void;
-  advanceUserScrollGeneration: () => void;
+  advanceUserScrollGeneration: (cause?: "position_restore") => void;
   buildBottomMountedRange: (clientHeight: number) => VirtualizedRange;
   cancelPostActivationBottomRestore: () => void;
   captureLatestVisibleMessageAnchor: (
@@ -295,7 +302,6 @@ export function useVirtualizedConversationScrollEvents({
   lastNativeScrollTopRef: MutableRefObject<number>;
   lastNativeScrollHeightRef: MutableRefObject<number>;
   lastNativeClientHeightRef: MutableRefObject<number>;
-  lastTouchClientYRef: MutableRefObject<number | null>;
   lastUserScrollInputTimeRef: MutableRefObject<number>;
   lastUserScrollKindRef: MutableRefObject<UserScrollKind>;
   latestVisibleMessageAnchorRef: MutableRefObject<VisibleMessageAnchor | null>;
@@ -303,7 +309,7 @@ export function useVirtualizedConversationScrollEvents({
   pendingAggressiveIdleCompactionRef: MutableRefObject<boolean>;
   pendingBottomBoundaryRevealNodeRef: MutableRefObject<HTMLElement | null>;
   pendingBottomBoundarySeekRef: MutableRefObject<boolean>;
-  pendingDeferredLayoutAnchorRef: MutableRefObject<DeferredLayoutAnchor | null>;
+  pendingDeferredLayoutAnchorRef: MutableRefObject<DeferredViewportAnchor | null>;
   pendingMountedPrependRestoreRef: MutableRefObject<MountedPrependRestore | null>;
   pendingPrependNativeReflowRef: MutableRefObject<PendingPrependNativeReflow | null>;
   pendingPrependedBottomGapRef: MutableRefObject<number | null>;
@@ -335,6 +341,7 @@ export function useVirtualizedConversationScrollEvents({
   tailFollowIntent: boolean;
   userScrollAdjustmentCooldownMs: number;
 }) {
+  const touchGestureRef = useRef<MessageStackTouch | null>(null);
   useLayoutEffect(() => {
     if (!isActive) {
       return;
@@ -405,11 +412,16 @@ export function useVirtualizedConversationScrollEvents({
         lastNativeClientHeightRef.current = node.clientHeight;
         const pendingProgrammaticScrollTop =
           pendingProgrammaticScrollTopRef.current;
-        const isProgrammaticScrollEvent =
-          pendingProgrammaticScrollTop !== null &&
-          Math.abs(node.scrollTop - pendingProgrammaticScrollTop) < 1;
-        if (isProgrammaticScrollEvent || isBottomBoundaryRevealScroll) {
-          pendingProgrammaticScrollTopRef.current = null;
+        const isProgrammaticScrollEvent = node.scrollTop === pendingProgrammaticScrollTop;
+        pendingProgrammaticScrollTopRef.current = null;
+        // A queued event at the same top can precede a slot measurement.
+        // Keep the reader's point and don't start a new input cooldown.
+        const reader = latestVisibleMessageAnchorRef.current;
+        const unchangedReader = pendingProgrammaticScrollTop === null && isDetachedFromBottomRef.current &&
+          node.scrollTop === lastNativeScrollTopRef.current && reader && !reader.predictedFromWheel &&
+          !reader.unreportedScroll &&
+          mountedReaderPoint(renderedListRef.current, reader) === "available";
+        if (isProgrammaticScrollEvent || isBottomBoundaryRevealScroll || unchangedReader) {
           lastNativeScrollTopRef.current = node.scrollTop;
         } else if (isProgrammaticBottomFollowScroll) {
           pendingProgrammaticBottomFollowUntilRef.current =
@@ -417,7 +429,11 @@ export function useVirtualizedConversationScrollEvents({
           enterBottomFollowMode();
         } else {
           const hadUserScrollInteraction = hasUserScrollInteractionRef.current;
-          const previousNativeScrollTop = lastNativeScrollTopRef.current;
+          // A final anchor correction can land before its native event.
+          // Movement back to the previous native top is still a real move.
+          const previousNativeScrollTop = isDetachedFromBottomRef.current
+            ? pendingProgrammaticScrollTop ?? lastNativeScrollTopRef.current
+            : lastNativeScrollTopRef.current;
           const scrollDelta = node.scrollTop - previousNativeScrollTop;
           const scrollHeightDelta =
             node.scrollHeight - previousNativeScrollHeight;
@@ -434,7 +450,25 @@ export function useVirtualizedConversationScrollEvents({
             ownership: nativeScrollOwnership,
             scrollDelta,
           });
-          if (!preservesFollowAuthority) {
+          const detachedAnchor = isDetachedFromBottomRef.current
+            ? latestVisibleMessageAnchorRef.current : null;
+          const measured = matchingReaderMovement(node, detachedAnchor?.unreportedScroll);
+          const readerDelta = detachedAnchor?.unreportedScroll
+            ? node.scrollTop - detachedAnchor.unreportedScroll.top : scrollDelta;
+          // A forward jump to the end replaces the reading point, even
+          // without the ownership required to reattach tail follow.
+          const clamp = classifyMountedMessageAnchorClamp(
+            renderedListRef.current, node, measured?.anchor ?? detachedAnchor, measured?.top ?? previousNativeScrollTop,
+          );
+          const preserveAnchor = clamp?.kind === "clamped" ||
+            (!clamp && scrollDelta === 0 && pendingDeferredLayoutAnchorRef.current !== null);
+          if (clamp?.kind === "clamped") {
+            // The viewport itself may shrink again with no page measurement.
+            // Reuse the same layout restore that owns remounted messages.
+            pendingDeferredLayoutAnchorRef.current = retainMeasuredReaderAnchor(
+              pendingDeferredLayoutAnchorRef.current, clamp.anchor, clamp.slotTop,
+            );
+          } else if (!preservesFollowAuthority && !preserveAnchor) {
             if (isMeasuringPostActivation) {
               cancelPostActivationBottomRestore();
             }
@@ -463,12 +497,14 @@ export function useVirtualizedConversationScrollEvents({
             currentScrollHeight: node.scrollHeight,
             currentClientHeight: node.clientHeight,
           });
-          // The recorded client height cannot witness every viewport change:
-          // a sub-pixel footer jitter between two native frames drops
-          // scrollTop by a pixel while the reader is still at the physical
-          // bottom. No genuine upward movement ends there, so treat every
-          // such landing like the growth clamp.
-          const isBottomLandingClamp = resolveBottomLandingClamp({
+          // A track jump may land in the newly estimated history while the
+          // stack still reports growth. Only actual travel takes authority.
+          const pointerTravel = nativeScrollOwnership?.owner === "pointer" &&
+            !isDetachedFromBottomRef.current && Math.abs(scrollDelta) >= 0.5 &&
+            !isProgrammaticNavigation && !atReaderScrollLimit(node);
+          // A drop ending at the physical limit is still a passive clamp,
+          // including subpixel footer changes between native events.
+          const isBottomLandingClamp = !pointerTravel && resolveBottomLandingClamp({
             isAtPhysicalBottom: isScrollContainerAtPhysicalBottom(node),
             isViewportGrowthClamp,
             scrollDelta,
@@ -478,7 +514,7 @@ export function useVirtualizedConversationScrollEvents({
           const isNativeUserMovement =
             !preservesFollowAuthority &&
             !isBottomLandingClamp &&
-            (isStableHeightNativeUserMovement ||
+            (pointerTravel || isStableHeightNativeUserMovement ||
               (scrollDelta < 0 && scrollHeightDelta >= 0));
           if (
             nativeScrollAdvancesUserScrollGeneration({
@@ -498,7 +534,7 @@ export function useVirtualizedConversationScrollEvents({
           ) {
             pendingPrependedBottomGapRef.current = null;
           }
-          const isPassiveTailFollowScroll = nativeScrollKeepsPassiveTailFollow({
+          const isPassiveTailFollowScroll = !pointerTravel && nativeScrollKeepsPassiveTailFollow({
             hadUserScrollInteraction,
             isBottomLandingClamp,
             isDetachedFromBottom: isDetachedFromBottomRef.current,
@@ -524,11 +560,11 @@ export function useVirtualizedConversationScrollEvents({
             shouldKeepBottomAfterLayoutRef.current = true;
           } else {
             if (
-              scrollDelta < 0 &&
+              (pointerTravel || scrollDelta < 0) &&
               isNativeUserMovement &&
               !isProgrammaticNavigation
             ) {
-              // Owned upward movement wins even inside the near-bottom band.
+              // Owned movement wins even inside the near-bottom band.
               shouldKeepBottomAfterLayoutRef.current = false;
               isDetachedFromBottomRef.current = true;
               clearPendingDeferredBottomRestore();
@@ -536,7 +572,9 @@ export function useVirtualizedConversationScrollEvents({
             releaseConversationSearchPinForUserScroll();
             setHasUserScrollInteraction(true);
             lastUserScrollInputTimeRef.current = performance.now();
-            captureLatestVisibleMessageAnchor(node);
+            if (!preserveAnchor) {
+              captureLatestVisibleMessageAnchor(node);
+            }
             scheduleIdleMountedRangeCompaction(userScrollAdjustmentCooldownMs);
           }
           // Scrollbar-thumb drags and touch-inertia scrolls have no guaranteed
@@ -554,12 +592,10 @@ export function useVirtualizedConversationScrollEvents({
             { flush: shouldFlushActiveNativeScroll },
           );
           if (
-            scrollDelta > 0.5 &&
-            messageStackNativeScrollOwnershipMovesTowardBottom(
-              nativeScrollOwnership,
-            ) &&
+            readerDelta > 0.5 &&
+            !measured &&
             !isProgrammaticNavigation &&
-            isScrollContainerAtPhysicalBottom(node)
+            isOwnedReaderArrival(node, nativeScrollOwnership)
           ) {
             // The user just scrolled DOWN to the bottom. Re-arm the
             // bottom-follow flags so subsequent
@@ -650,17 +686,11 @@ export function useVirtualizedConversationScrollEvents({
         typeof TouchEvent !== "undefined" &&
         event instanceof TouchEvent
       ) {
-        const touch = event.touches[0] ?? event.changedTouches[0] ?? null;
-        if (touch) {
-          const previousTouchClientY = lastTouchClientYRef.current;
-          lastTouchClientYRef.current = touch.clientY;
-          if (previousTouchClientY !== null) {
-            // Finger moves down => scrollTop moves up, matching a negative
-            // wheel delta. Feed the same prewarm path before native scroll
-            // exposes the top spacer.
-            touchDeltaY = previousTouchClientY - touch.clientY;
-          }
-        }
+        const touch = measureMessageStackTouch(touchGestureRef.current, event.touches[0] ?? event.changedTouches[0]);
+        // Rely on native stack movement for sideways and nested pans. A
+        // pending follow write may have advanced the top since last scroll.
+        if (!touch || touch.requiresStackMovement) return;
+        touchDeltaY = touch.deltaY;
       }
       const inputScrollDeltaY = wheelDeltaY ?? touchDeltaY;
       const bottomGapBeforeInput = getScrollContainerBottomGap(node);
@@ -676,6 +706,16 @@ export function useVirtualizedConversationScrollEvents({
         scrollTop: node.scrollTop,
         shouldKeepBottom: shouldKeepBottomAfterLayoutRef.current,
       });
+      // Advancing the generation clears a correction whose native scroll
+      // may still be queued. Pair a touch capture with its actual landing.
+      const previousTop = peekMessageStackVirtualizerPositionCorrection(node) ?? lastNativeScrollTopRef.current;
+      if (event?.type === "touchmove") {
+        const protectReader = isDetachedFromBottomRef.current &&
+          (!inputCanMoveViewport || touchDeltaY === null || Math.abs(touchDeltaY) < 0.5 ||
+            pendingDeferredLayoutAnchorRef.current || atReaderScrollLimit(node));
+        const origin = latestVisibleMessageAnchorRef.current?.unreportedScroll?.top ?? previousTop;
+        if (protectReader && !movedFromReaderPosition(node, origin)) return;
+      }
       if (invalidatesPrependAuthority) {
         pendingPrependNativeReflowRef.current = null;
         advanceUserScrollGeneration();
@@ -709,7 +749,9 @@ export function useVirtualizedConversationScrollEvents({
             SESSION_STICKY_BOTTOM_BAND_PX + upwardInputDeltaPx
           : isScrollContainerNearBottom(node);
       const visibleAnchorBeforeNativeScroll =
-        captureFirstVisibleMountedMessageAnchor(renderedListRef.current, node);
+        captureFirstVisibleMountedMessageAnchor(
+          renderedListRef.current, node, wheelDeltaY === null ? previousTop : undefined,
+        );
       if (visibleAnchorBeforeNativeScroll) {
         // Wheel delta is the browser's intended scroll delta. Touch delta is a
         // finger movement approximation; at scroll boundaries or inside nested
@@ -719,6 +761,7 @@ export function useVirtualizedConversationScrollEvents({
           wheelDeltaY !== null
             ? {
                 ...visibleAnchorBeforeNativeScroll,
+                predictedFromWheel: true,
                 viewportOffsetPx:
                   visibleAnchorBeforeNativeScroll.viewportOffsetPx -
                   wheelDeltaY,
@@ -732,9 +775,12 @@ export function useVirtualizedConversationScrollEvents({
         pendingProgrammaticScrollTopRef.current = null;
       }
       pendingPrependedTopBoundaryRef.current = false;
-      if (upwardInputDeltaPx === null || !isLikelyBottomEscape) {
-        pendingPrependedBottomGapRef.current = null;
-      }
+      // As with the visible anchor, never predict a prepend position from
+      // finger travel. The stack may move less or not at all before release.
+      pendingPrependedBottomGapRef.current =
+        isLikelyBottomEscape && wheelDeltaY !== null && wheelDeltaY < 0
+          ? bottomGapBeforeInput - wheelDeltaY
+          : null;
       releaseConversationSearchPinForUserScroll();
       if (inputCanMoveViewport) {
         cancelBottomBoundaryRestore();
@@ -751,23 +797,16 @@ export function useVirtualizedConversationScrollEvents({
         explicitIntent?.direction === "up" ||
         (wheelDeltaY !== null && wheelDeltaY < 0) ||
         (touchDeltaY !== null && touchDeltaY < 0);
-      if (isExplicitUpwardScrollIntent) {
+      if (isExplicitUpwardScrollIntent || explicitIntent?.landedAwayFromBottom) {
         clearPendingDeferredBottomRestore();
-        if (isLikelyBottomEscape) {
+        if (isExplicitUpwardScrollIntent && isLikelyBottomEscape) {
           // Preserve the browser's first upward escape from the bottom. The
           // mounted-band prepend that follows should expand DOM above without
           // replaying a scrollHeight-delta restore that can undo the page jump.
           skipNextMountedPrependRestoreRef.current = true;
-          if (upwardInputDeltaPx !== null) {
-            pendingPrependedBottomGapRef.current =
-              bottomGapBeforeInput + upwardInputDeltaPx;
-          }
         }
-        // The first upward gesture from the bottom should always break the
-        // "stick to latest" intent immediately. Waiting until the native
-        // scroll lands outside the shared sticky-bottom band keeps the
-        // bottom-pin armed long enough for a later layout tick to snap the
-        // viewport back down once.
+        // An upward gesture or a confirmed landing short of the new end
+        // must disarm the next layout pin, even inside the sticky band.
         shouldKeepBottomAfterLayoutRef.current = false;
         isDetachedFromBottomRef.current = true;
       }
@@ -811,17 +850,25 @@ export function useVirtualizedConversationScrollEvents({
       // user cooldown before the body-targeted key produces native motion.
       markUserScroll(undefined, detail);
     };
+    const syncHistoryPrefix = (event: Event) => {
+      const landing = (event as CustomEvent<ReaderLandingDetail>).detail;
+      if (landing?.state !== "prefix") return;
+      // The pane can consume its correction marker before native delivery.
+      // Keep the list's own event guard and input baseline at the actual
+      // landing, even if new content offsets the change in scrollHeight.
+      pendingProgrammaticScrollTopRef.current = node.scrollTop;
+      lastNativeScrollTopRef.current = node.scrollTop;
+      // A child layout effect can have measured a temporary row before
+      // the parent moved the prefix. Don't let a resize undo that write.
+      if (isDetachedFromBottomRef.current && !pendingDeferredLayoutAnchorRef.current) {
+        captureLatestVisibleMessageAnchor(node);
+      }
+    };
     const syncProgrammaticScrollWrite = (event: Event) => {
-      const explicitScrollKind =
-        event instanceof CustomEvent
-          ? ((event.detail as MessageStackScrollWriteDetail | undefined)
-              ?.scrollKind ?? null)
-          : null;
-      const explicitScrollSource =
-        event instanceof CustomEvent
-          ? ((event.detail as MessageStackScrollWriteDetail | undefined)
-              ?.scrollSource ?? "programmatic")
-          : "programmatic";
+      const detail: MessageStackScrollWriteDetail | undefined =
+        event instanceof CustomEvent ? event.detail : undefined;
+      const explicitScrollKind = detail?.scrollKind ?? null;
+      const explicitScrollSource = detail?.scrollSource ?? "programmatic";
       if (explicitScrollSource === "user") {
         // The pre-navigation anchor belongs to the old viewport. Clear it
         // explicitly; later spacer-only captures then preserve null, while a
@@ -844,13 +891,13 @@ export function useVirtualizedConversationScrollEvents({
       }
 
       if (explicitScrollKind === "position_restore") {
-        latestVisibleMessageAnchorRef.current = null;
+        latestVisibleMessageAnchorRef.current = detail?.adoptedAnchor ?? null;
         // A pane-owned detached restore is newer authority than any mounted-
         // range or anchor correction captured from the outgoing DOM. Those
         // delayed records already carry this generation; advance it before
         // reconciling the restored range so a literal old-bottom target cannot
         // land after the absolute saved position.
-        advanceUserScrollGeneration();
+        advanceUserScrollGeneration("position_restore");
         const previousScrollTop = lastNativeScrollTopRef.current;
         const scrollDelta = node.scrollTop - previousScrollTop;
         pendingProgrammaticBottomFollowUntilRef.current =
@@ -1015,13 +1062,10 @@ export function useVirtualizedConversationScrollEvents({
           explicitScrollSource === "user" &&
           scrollDelta < 0 &&
           !hasBottomAuthorityAfterWrite;
-        const shouldRefreshUserScrollAnchor =
-          explicitScrollSource === "user" && !hasBottomAuthorityAfterWrite;
-        if (shouldRefreshUserScrollAnchor) {
-          // The normalized intent captures an anchor before a pane-owned
-          // Arrow/Page/wheel write. Replace it before range reconciliation:
-          // that path may flush newly mounted pages whose layout effects
-          // measure synchronously and must already see the post-write anchor.
+        if (!hasBottomAuthorityAfterWrite) {
+          // A search result can move inside the same range without another
+          // commit. Refresh before a range flush can measure the old anchor.
+          latestVisibleMessageAnchorRef.current = null;
           captureLatestVisibleMessageAnchor(node);
         }
         reconcileMountedRangeForNativeScroll(
@@ -1033,7 +1077,7 @@ export function useVirtualizedConversationScrollEvents({
             flush: isActiveUpwardUserScrollWrite,
           },
         );
-        if (shouldRefreshUserScrollAnchor) {
+        if (explicitScrollSource === "user" && !hasBottomAuthorityAfterWrite) {
           // Refine once more against any DOM mounted by the synchronous range
           // commit. Later ResizeObserver delivery then preserves the reader's
           // deliberate movement instead of writing the old position back.
@@ -1052,17 +1096,50 @@ export function useVirtualizedConversationScrollEvents({
     // the cooldown unconditionally on mousedown is correct: a click on message
     // content costs nothing (no native scroll fires), and a click on the
     // scrollbar correctly hands control back to the user.
+    const beginPointerGesture = () => {
+      if (!isDetachedFromBottomRef.current) {
+        // Start from the actual press, including any still-undelivered pin.
+        lastNativeScrollTopRef.current = node.scrollTop;
+        pendingProgrammaticScrollTopRef.current = null;
+        return;
+      }
+      // The pane settled earlier motion during capture. Start even an
+      // in-message drag there, retiring any older queued correction so
+      // a drag back to that exact top counts as new movement.
+      const observed = latestVisibleMessageAnchorRef.current?.unreportedScroll;
+      if (observed) {
+        latestVisibleMessageAnchorRef.current = matchingReaderMovement(node, observed)
+          ? observed.anchor
+          : captureFirstVisibleMountedMessageAnchor(renderedListRef.current, node);
+      } else {
+        // A prepend may lift the limit before scroll delivery. A stationary
+        // press at the old limit changes only the origin of the next drag.
+        const previousTop = peekMessageStackVirtualizerPositionCorrection(node) ?? lastNativeScrollTopRef.current;
+        if (node.scrollTop >= previousTop || !atReaderScrollLimit(node)) return;
+      }
+      clearMessageStackVirtualizerPositionCorrection(node);
+      pendingProgrammaticScrollTopRef.current = null;
+      lastNativeScrollTopRef.current = node.scrollTop;
+    };
     const cancelBottomFollowOnMouseDown = (event: MouseEvent) => {
       if (event.button !== 0) {
         return;
       }
+      beginPointerGesture();
       claimMessageStackPointerScrollOwnership(node);
       pendingPrependNativeReflowRef.current = null;
       pendingProgrammaticBottomFollowUntilRef.current =
         Number.NEGATIVE_INFINITY;
       pendingProgrammaticNavigationUntilRef.current = Number.NEGATIVE_INFINITY;
-      if (event.target === node) {
+      // Neither a thumb press nor a padding press proves movement. A
+      // subsequent drag supersedes the anchor through the native listener.
+      if (event.target === node && isDetachedFromBottomRef.current &&
+          movedFromReaderPosition(node, peekMessageStackVirtualizerPositionCorrection(node) ?? lastNativeScrollTopRef.current)) {
         advanceUserScrollGeneration();
+        if (pendingDeferredLayoutAnchorRef.current) {
+          pendingDeferredLayoutAnchorRef.current = null;
+          captureLatestVisibleMessageAnchor(node);
+        }
         pendingProgrammaticScrollTopRef.current = null;
         shouldKeepBottomAfterLayoutRef.current = false;
         isDetachedFromBottomRef.current = true;
@@ -1071,8 +1148,9 @@ export function useVirtualizedConversationScrollEvents({
       }
     };
     const recordTouchStart = (event: TouchEvent) => {
+      beginPointerGesture();
       pendingPrependNativeReflowRef.current = null;
-      lastTouchClientYRef.current = event.touches[0]?.clientY ?? null;
+      touchGestureRef.current = startMessageStackTouch(event, node);
       claimMessageStackNativeScrollOwnership(
         node,
         { direction: null, owner: "touch" },
@@ -1080,7 +1158,7 @@ export function useVirtualizedConversationScrollEvents({
       );
     };
     const recordTouchEnd = (event: TouchEvent) => {
-      lastTouchClientYRef.current = event.touches[0]?.clientY ?? null;
+      touchGestureRef.current = startMessageStackTouch(event, node);
       const currentOwnership = peekMessageStackNativeScrollOwnership(node);
       if (currentOwnership?.owner === "touch") {
         claimMessageStackNativeScrollOwnership(
@@ -1099,6 +1177,7 @@ export function useVirtualizedConversationScrollEvents({
       syncViewport({ isNativeScrollEvent: true, nativeEvent: event });
     };
     node.addEventListener("scroll", onNativeScroll, { passive: true });
+    node.addEventListener(MESSAGE_STACK_READER_LANDING_EVENT, syncHistoryPrefix);
     node.addEventListener(
       MESSAGE_STACK_SCROLL_WRITE_EVENT,
       syncProgrammaticScrollWrite,
@@ -1124,6 +1203,7 @@ export function useVirtualizedConversationScrollEvents({
 
     return () => {
       node.removeEventListener("scroll", onNativeScroll);
+      node.removeEventListener(MESSAGE_STACK_READER_LANDING_EVENT, syncHistoryPrefix);
       node.removeEventListener(
         MESSAGE_STACK_SCROLL_WRITE_EVENT,
         syncProgrammaticScrollWrite,

@@ -17,6 +17,10 @@ export type PaneScrollPosition = {
     messageId: string;
     viewportOffsetPx: number;
   };
+  queuedAnchor?: {
+    itemKey: string;
+    viewportOffsetPx: number;
+  };
   shouldStick: boolean;
   top: number;
 };

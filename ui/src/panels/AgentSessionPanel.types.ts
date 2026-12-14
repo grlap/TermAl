@@ -25,6 +25,7 @@ import type {
   JsonValue,
   Message,
   McpElicitationAction,
+  PendingPrompt,
   SandboxMode,
   Session,
   SessionModelOptionsRefreshRequest,
@@ -344,6 +345,7 @@ export type SessionConversationPageProps = {
 };
 
 export type ConversationMessageListProps = {
+  visiblePendingPrompts?: readonly PendingPrompt[];
   historyBeforePx?: number;
   historyAfterPx?: number;
   historyPrefixCorrectionPending?: boolean;

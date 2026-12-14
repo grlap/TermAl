@@ -177,6 +177,7 @@ function MermaidDiagram({
     <div
       {...(lineAttributes ?? {})}
       className={`mermaid-diagram-block${renderState.status === "loading" ? " mermaid-diagram-loading" : ""}`}
+      data-deferred-content-pending={renderState.status === "loading" ? "true" : undefined}
       contentEditable={false}
       data-markdown-serialization="skip"
       role="img"

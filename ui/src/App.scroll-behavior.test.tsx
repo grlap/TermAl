@@ -205,6 +205,20 @@ vi.mock("./MonacoCodeEditor", () => ({
   }),
 }));
 
+async function dragTranscriptUp(stack: HTMLElement, top: number) {
+  expect(stack).toHaveClass("is-tail-following");
+  expect(stack.scrollTop).toBeGreaterThan(top);
+  await act(async () => {
+    fireEvent.mouseDown(stack);
+    stack.scrollTop = top;
+    fireEvent.scroll(stack);
+    fireEvent.mouseUp(document);
+    await flushUiWork();
+  });
+  expect(stack.scrollTop).toBe(top);
+  expect(stack).not.toHaveClass("is-tail-following");
+}
+
 describe("App scroll behaviour", () => {
   installAppScrollTestHarness();
 
@@ -2970,12 +2984,7 @@ describe("App scroll behaviour", () => {
         ).not.toBeInTheDocument();
 
         scrollToMock.mockClear();
-        messageStack.scrollTop = 760;
-        await act(async () => {
-          fireEvent.mouseDown(messageStack);
-          fireEvent.scroll(messageStack);
-          await flushUiWork();
-        });
+        await dragTranscriptUp(messageStack, 760);
 
         scrollHeight = 1300;
         await dispatchStateEvent(latestEventSource(), {
@@ -3239,12 +3248,7 @@ describe("App scroll behaviour", () => {
         });
         await settleAsyncUi();
 
-        messageStack.scrollTop = 700;
-        await act(async () => {
-          fireEvent.mouseDown(messageStack);
-          fireEvent.scroll(messageStack);
-          await flushUiWork();
-        });
+        await dragTranscriptUp(messageStack, 700);
 
         scrollHeight = 1120;
         await dispatchStateEvent(latestEventSource(), {
@@ -3415,12 +3419,7 @@ describe("App scroll behaviour", () => {
         });
         await settleAsyncUi();
 
-        messageStack.scrollTop = 700;
-        await act(async () => {
-          fireEvent.mouseDown(messageStack);
-          fireEvent.scroll(messageStack);
-          await flushUiWork();
-        });
+        await dragTranscriptUp(messageStack, 700);
 
         const responseMessages: Session["messages"] = [
           ...baseMessages,

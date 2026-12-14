@@ -9,6 +9,7 @@ import {
   MESSAGE_STACK_USER_SCROLL_INTENT_EVENT,
 } from "../message-stack-scroll-sync";
 import type { VirtualizedConversationMessageListHandleRef } from "./virtualized-conversation-types";
+import { useCommittedRef } from "./use-committed-ref";
 
 export function useResponseBoardSourceNavigation({
   jumpToMessageId,
@@ -25,6 +26,9 @@ export function useResponseBoardSourceNavigation({
   subscriberKey: object;
   virtualizerHandleRef: VirtualizedConversationMessageListHandleRef;
 }) {
+  // Adopting the requested window changes the marker callback. Keep the
+  // subscription alive and jump through the callback for the new rows.
+  const jumpRef = useCommittedRef(jumpToMessageId);
   useEffect(() => {
     let activeRequestToken = 0;
     let disposed = false;
@@ -71,13 +75,14 @@ export function useResponseBoardSourceNavigation({
         }
         let userScrollGeneration =
           virtualizerHandle?.beginUserScrollNavigation(navigationOrigin) ?? null;
+        const paneIsCurrent = virtualizerHandleRef.capturePaneNavigation?.("request");
         const tryJoinFreshVirtualizer = () => {
           const currentVirtualizerHandle = virtualizerHandleRef.current;
           if (virtualizerHandle === null && currentVirtualizerHandle !== null) {
             // A short DOM transcript may become virtualized after history is
             // adopted. Join its generation guard only if no scroll/navigation
             // has happened since that fresh handle mounted.
-            if (currentVirtualizerHandle.getUserScrollGeneration() !== 0) {
+            if (currentVirtualizerHandle.getUserScrollGeneration("navigation") !== 0) {
               return false;
             }
             virtualizerHandle = currentVirtualizerHandle;
@@ -90,6 +95,7 @@ export function useResponseBoardSourceNavigation({
           if (
             disposed ||
             activeRequestToken !== requestToken ||
+            paneIsCurrent?.() === false ||
             !tryJoinFreshVirtualizer()
           ) {
             return false;
@@ -100,7 +106,7 @@ export function useResponseBoardSourceNavigation({
           }
           return (
             currentVirtualizerHandle === virtualizerHandle &&
-            virtualizerHandle.getUserScrollGeneration() ===
+            virtualizerHandle.getUserScrollGeneration("navigation") ===
               userScrollGeneration
           );
         };
@@ -113,7 +119,7 @@ export function useResponseBoardSourceNavigation({
             retryFrame = window.requestAnimationFrame(() => {
               retryFrame = null;
               if (requestIsCurrent()) {
-                jumpToMessageId(request.messageId);
+                jumpRef.current(request.messageId);
               }
             });
           },
@@ -145,7 +151,7 @@ export function useResponseBoardSourceNavigation({
       unsubscribe();
     };
   }, [
-    jumpToMessageId,
+    jumpRef,
     requestHistoryAround,
     scrollContainerRef,
     sessionId,

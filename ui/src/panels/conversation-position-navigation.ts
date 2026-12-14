@@ -46,13 +46,16 @@ export function createConversationPositionNavigation(current: () => PositionNavi
     if (!context.isActive || context.messageCount <= 0) return Promise.resolve(false);
     context.onNavigateStart?.();
     const generation = context.virtualizerHandleRef.current?.beginUserScrollNavigation();
+    const capturePane = () => context.virtualizerHandleRef.capturePaneNavigation?.("correction");
+    let paneIsCurrent = capturePane();
     const request = new AbortController();
     abort = request;
     const target = Math.max(0, Math.min(Math.floor(position), context.messageCount - 1));
     const isCurrent = () => {
       const next = current();
       return !request.signal.aborted && next.isActive && next.sessionId === context.sessionId && next.scrollStateKey === context.scrollStateKey &&
-        (generation === undefined || next.virtualizerHandleRef.current?.getUserScrollGeneration() === generation);
+        (generation === undefined || next.virtualizerHandleRef.current?.getUserScrollGeneration("navigation") === generation) &&
+        (paneIsCurrent?.() ?? true);
     };
     const jump = () => {
       const next = current();
@@ -80,6 +83,9 @@ export function createConversationPositionNavigation(current: () => PositionNavi
         if (!isCurrent()) { finish(false); return; }
         phase = "positioning";
         if (!jump()) { phase = "waiting"; return; }
+        // The first jump publishes its own pane landing. Only a later
+        // gesture or command should cancel the second positioning pass.
+        paneIsCurrent = capturePane();
         schedule(() => {
           if (!isCurrent()) { finish(false); return; }
           if (jump()) finish(true);

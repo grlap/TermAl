@@ -20,7 +20,7 @@ import { useCommittedRef } from "./use-committed-ref";
 import { createPortal } from "react-dom";
 
 import { DiffNavArrow } from "./DiffPanelIcons";
-import type { VirtualizedConversationMessageListHandle } from "./virtualized-conversation-types";
+import type { VirtualizedConversationMessageListHandleRef } from "./virtualized-conversation-types";
 import { normalizeConversationMarkerColor } from "../conversation-marker-colors";
 import type {
   ConversationMarker,
@@ -150,7 +150,7 @@ export function useConversationMarkerJump({
   requestMarkerHistoryAround?: (position: number) => Promise<boolean>;
   scrollContainerRef: RefObject<HTMLElement | null>;
   sessionId: string;
-  virtualizerHandleRef: RefObject<VirtualizedConversationMessageListHandle | null>;
+  virtualizerHandleRef: VirtualizedConversationMessageListHandleRef;
 }) {
   const correctionFrameRef = useRef<number | null>(null);
   const correctionTokenRef = useRef(0);
@@ -159,9 +159,11 @@ export function useConversationMarkerJump({
   const activeSessionIdRef = useCommittedRef(sessionId);
   const messageSlotNodesRef = useRef<Map<string, HTMLElement>>(new Map());
   const messageSlotNodesSessionIdRef = useRef(sessionId);
-  const [pendingHydratedJumpMessageId, setPendingHydratedJumpMessageId] =
-    useState<string | null>(null);
-  const requestedHistoryWindowKeyRef = useRef<string | null>(null);
+  const [pendingJump, setPendingJump] = useState<{
+    messageId: string;
+    requestedWindow: string;
+    isCurrent: () => boolean;
+  } | null>(null);
   const ensureMessageSlotCacheForCurrentSession = useCallback(() => {
     if (messageSlotNodesSessionIdRef.current !== sessionId) {
       messageSlotNodesRef.current = new Map();
@@ -208,7 +210,7 @@ export function useConversationMarkerJump({
   );
 
   const scrollMountedMarkerSlotIntoView = useCallback(
-    (messageId: string, behavior: ScrollBehavior = "smooth") => {
+    (messageId: string, behavior: ScrollBehavior = "smooth", wasFollowing = false) => {
       const messageSlotNodes = ensureMessageSlotCacheForCurrentSession();
       const markerSlot =
         messageSlotNodes.get(messageId) ??
@@ -216,118 +218,111 @@ export function useConversationMarkerJump({
           messageId,
           scrollContainerRef.current ?? document,
         );
-      markerSlot?.scrollIntoView?.({ block: "center", behavior });
+      if (markerSlot?.scrollIntoView) {
+        const stack = scrollContainerRef.current;
+        const before = stack?.scrollTop;
+        if (behavior === "smooth") {
+          virtualizerHandleRef.onBeforeMarkerScroll?.(sessionId, markerSlot);
+        }
+        markerSlot.scrollIntoView({ block: "center", behavior });
+        if (behavior === "auto" && stack && (stack.scrollTop !== before || wasFollowing)) {
+          virtualizerHandleRef.onMessageJump?.(sessionId, undefined, wasFollowing);
+        }
+      }
       return Boolean(markerSlot);
     },
-    [ensureMessageSlotCacheForCurrentSession, scrollContainerRef],
+    [ensureMessageSlotCacheForCurrentSession, scrollContainerRef, sessionId, virtualizerHandleRef],
   );
 
+  const captureJumpGuard = useCallback((stage: "request" | "correction") => {
+    const request = markerRequestTokenRef.current;
+    const handle = virtualizerHandleRef.current;
+    const generation = handle?.getUserScrollGeneration("navigation");
+    const paneIsCurrent = virtualizerHandleRef.capturePaneNavigation?.(stage);
+    return () =>
+      markerRequestTokenRef.current === request &&
+      activeSessionIdRef.current === sessionId &&
+      (!handle || (virtualizerHandleRef.current === handle &&
+        handle.getUserScrollGeneration("navigation") === generation)) &&
+      (paneIsCurrent?.() ?? true);
+  }, [activeSessionIdRef, sessionId, virtualizerHandleRef]);
+
   const scheduleCorrectionFrame = useCallback(
-    (messageId: string) => {
+    (messageId: string, wasFollowing = false) => {
       cancelCorrectionFrame();
       const correctionToken = correctionTokenRef.current;
-      const correctionSessionId = sessionId;
+      // The initial jump published its own landing. Only later navigation
+      // should cancel refinement when the slot mounts.
+      const isCurrent = captureJumpGuard("correction");
+      const stillCurrent = () => correctionTokenRef.current === correctionToken && isCurrent();
       correctionFrameRef.current = window.requestAnimationFrame(() => {
         correctionFrameRef.current = null;
-        if (
-          correctionTokenRef.current !== correctionToken ||
-          activeSessionIdRef.current !== correctionSessionId
-        ) {
-          return;
-        }
-        if (scrollMountedMarkerSlotIntoView(messageId, "auto")) {
+        if (!stillCurrent()) return;
+        if (scrollMountedMarkerSlotIntoView(messageId, "auto", wasFollowing)) {
           return;
         }
         correctionFrameRef.current = window.requestAnimationFrame(() => {
           correctionFrameRef.current = null;
-          if (
-            correctionTokenRef.current !== correctionToken ||
-            activeSessionIdRef.current !== correctionSessionId
-          ) {
-            return;
-          }
-          scrollMountedMarkerSlotIntoView(messageId, "auto");
+          if (!stillCurrent()) return;
+          scrollMountedMarkerSlotIntoView(messageId, "auto", wasFollowing);
         });
       });
     },
-    [cancelCorrectionFrame, scrollMountedMarkerSlotIntoView, sessionId],
+    [cancelCorrectionFrame, captureJumpGuard, scrollMountedMarkerSlotIntoView],
   );
 
   const tryJumpToMessageId = useCallback(
     (messageId: string) => {
-      const jumpedWithVirtualizer =
-        virtualizerHandleRef.current?.jumpToMessageId(messageId, {
-          align: "center",
-          flush: true,
-        }) ?? false;
-      if (jumpedWithVirtualizer) {
-        if (!scrollMountedMarkerSlotIntoView(messageId, "auto")) {
-          scheduleCorrectionFrame(messageId);
-        }
-        return true;
+      const handle = virtualizerHandleRef.current;
+      if (!handle) return scrollMountedMarkerSlotIntoView(messageId);
+
+      // The list can only jump as far as its own extent. Keep the original
+      // intent for this jump's guarded native centering against the full stack.
+      const wasFollowing = virtualizerHandleRef.reconcileTailFollow?.(sessionId);
+      const jumped = handle.jumpToMessageId(messageId, {
+        align: "center",
+        flush: true,
+        // Centering may leave scrollTop unchanged. The list must already
+        // know to compensate later changes above a detached reader.
+        ...(wasFollowing === false && { preserveDetachedAuthority: true }),
+      });
+      if (!jumped) return scrollMountedMarkerSlotIntoView(messageId);
+      if (!scrollMountedMarkerSlotIntoView(messageId, "auto", wasFollowing)) {
+        scheduleCorrectionFrame(messageId, wasFollowing);
       }
-      return scrollMountedMarkerSlotIntoView(messageId);
+      return true;
     },
     [
       scheduleCorrectionFrame,
       scrollMountedMarkerSlotIntoView,
+      sessionId,
       virtualizerHandleRef,
     ],
   );
 
   useEffect(() => {
-    if (
-      pendingHydratedJumpMessageId === null ||
-      requestedHistoryWindowKeyRef.current === historyWindowKey
-    ) {
-      return undefined;
-    }
-    let secondRetryFrame: number | null = null;
-    // A changed bounded-window key means the requested page has been adopted.
-    // Give React and the virtualizer two frames to mount/measure it. If the
-    // target is still absent, request exactly one more bounded page; repeat on
-    // the next key change until the target is found or history is exhausted.
-    const retryFrame = window.requestAnimationFrame(() => {
-      if (activeSessionIdRef.current !== sessionId) {
-        return;
-      }
-      if (tryJumpToMessageId(pendingHydratedJumpMessageId)) {
-        setPendingHydratedJumpMessageId(null);
-        return;
-      }
-      secondRetryFrame = window.requestAnimationFrame(() => {
-        if (activeSessionIdRef.current !== sessionId) {
-          return;
-        }
-        if (tryJumpToMessageId(pendingHydratedJumpMessageId)) {
-          requestedHistoryWindowKeyRef.current = null;
-          setPendingHydratedJumpMessageId(null);
-          return;
-        }
-        requestedHistoryWindowKeyRef.current = historyWindowKey;
-        if (onMissingMessageJump?.() !== true) {
-          requestedHistoryWindowKeyRef.current = null;
-          setPendingHydratedJumpMessageId(null);
-        }
-      });
-    });
-    return () => {
-      window.cancelAnimationFrame(retryFrame);
-      if (secondRetryFrame !== null) {
-        window.cancelAnimationFrame(secondRetryFrame);
+    if (!pendingJump || pendingJump.requestedWindow === historyWindowKey) return;
+    const { messageId, isCurrent } = pendingJump;
+    // Keep the original navigation across every fallback page. Adoption
+    // can race with input before either of the two mount attempts.
+    let frame: number;
+    const retry = (lastAttempt: boolean) => {
+      if (!isCurrent() || tryJumpToMessageId(messageId)) {
+        setPendingJump(current => current === pendingJump ? null : current);
+      } else if (!lastAttempt) {
+        frame = window.requestAnimationFrame(() => retry(true));
+      } else {
+        const requested = isCurrent() && onMissingMessageJump?.() === true;
+        const next = requested ? { ...pendingJump, requestedWindow: historyWindowKey } : null;
+        setPendingJump(current => current === pendingJump ? next : current);
       }
     };
-  }, [
-    historyWindowKey,
-    onMissingMessageJump,
-    pendingHydratedJumpMessageId,
-    sessionId,
-    tryJumpToMessageId,
-  ]);
+    frame = window.requestAnimationFrame(() => retry(false));
+    return () => window.cancelAnimationFrame(frame);
+  }, [historyWindowKey, onMissingMessageJump, pendingJump, tryJumpToMessageId]);
 
   useEffect(() => {
-    requestedHistoryWindowKeyRef.current = null;
-    setPendingHydratedJumpMessageId(null);
+    setPendingJump(null);
     cancelPendingMarkerJump();
   }, [cancelPendingMarkerJump, sessionId]);
 
@@ -338,66 +333,64 @@ export function useConversationMarkerJump({
     sessionId,
   ]);
 
-  // Generic message-id jump. The marker-specific entry point below is the same
-  // logic with a `marker` wrapper. Both arrow-jump navigation on cards and the
-  // marker rail share this helper so they get identical virtualizer-aware
-  // correction frames for off-band messages.
+  const startJump = useCallback(() => {
+    cancelPendingMarkerJump();
+    cancelCorrectionFrame();
+    setPendingJump(null);
+    virtualizerHandleRef.current?.beginUserScrollNavigation();
+  }, [cancelCorrectionFrame, cancelPendingMarkerJump, virtualizerHandleRef]);
+
+  // The arrow click owns the navigation even though its target ID is only
+  // known after paging. Use the existing guard and the live list handle.
+  const beginPagedJump = useCallback(() => {
+    startJump();
+    const isCurrent = captureJumpGuard("request");
+    return {
+      isCurrent,
+      jumpToMessageId(messageId: string) {
+        // The page can reveal the target in the same commit that schedules a
+        // prefix correction. Center against the corrected layout, and only
+        // renew navigation if the original arrow still owns the jump.
+        markerRetryFrameRef.current = window.requestAnimationFrame(() => {
+          markerRetryFrameRef.current = null;
+          if (!isCurrent()) return;
+          virtualizerHandleRef.current?.beginUserScrollNavigation();
+          tryJumpToMessageId(messageId);
+        });
+      },
+    };
+  }, [captureJumpGuard, startJump, tryJumpToMessageId, virtualizerHandleRef]);
+
+  const beginJump = useCallback((messageId: string) => {
+    startJump();
+    if (tryJumpToMessageId(messageId)) return null;
+    const isCurrent = captureJumpGuard("request");
+    const requestOlder = () => {
+      if (isCurrent() && onMissingMessageJump?.()) {
+        setPendingJump({ messageId, requestedWindow: historyWindowKey, isCurrent });
+      }
+    };
+    return { isCurrent, requestOlder };
+  }, [captureJumpGuard, historyWindowKey, onMissingMessageJump, startJump, tryJumpToMessageId]);
+
   const jumpToMessageId = useCallback(
-    (messageId: string) => {
-      cancelPendingMarkerJump();
-      cancelCorrectionFrame();
-      setPendingHydratedJumpMessageId(null);
-      requestedHistoryWindowKeyRef.current = null;
-      virtualizerHandleRef.current?.beginUserScrollNavigation();
-      if (tryJumpToMessageId(messageId)) {
-        return;
-      }
-      if (onMissingMessageJump?.()) {
-        requestedHistoryWindowKeyRef.current = historyWindowKey;
-        setPendingHydratedJumpMessageId(messageId);
-      }
-    },
-    [
-      cancelPendingMarkerJump,
-      cancelCorrectionFrame,
-      historyWindowKey,
-      onMissingMessageJump,
-      tryJumpToMessageId,
-    ],
+    (messageId: string) => beginJump(messageId)?.requestOlder(),
+    [beginJump],
   );
 
   const jumpToMarker = useCallback(
     (marker: ConversationMarker) => {
-      cancelPendingMarkerJump();
-      cancelCorrectionFrame();
-      setPendingHydratedJumpMessageId(null);
-      requestedHistoryWindowKeyRef.current = null;
-      const virtualizerHandle = virtualizerHandleRef.current;
-      const userScrollGeneration =
-        virtualizerHandle?.beginUserScrollNavigation() ?? null;
-      if (tryJumpToMessageId(marker.messageId)) {
-        return;
-      }
+      const jump = beginJump(marker.messageId);
+      if (!jump) return;
       if (
         !requestMarkerHistoryAround ||
         marker.messageIndexHint === null ||
         !Number.isFinite(marker.messageIndexHint)
       ) {
-        if (onMissingMessageJump?.()) {
-          requestedHistoryWindowKeyRef.current = historyWindowKey;
-          setPendingHydratedJumpMessageId(marker.messageId);
-        }
+        jump.requestOlder();
         return;
       }
-
-      const requestToken = markerRequestTokenRef.current;
-      const expectedSessionId = sessionId;
-      const markerJumpIsCurrent = () =>
-        markerRequestTokenRef.current === requestToken &&
-        activeSessionIdRef.current === expectedSessionId &&
-        (userScrollGeneration === null ||
-          virtualizerHandleRef.current?.getUserScrollGeneration() ===
-            userScrollGeneration);
+      const markerJumpIsCurrent = jump.isCurrent;
       let terminalFailureHandled = false;
       const handleTerminalFailure = () => {
         if (terminalFailureHandled) {
@@ -413,10 +406,7 @@ export function useConversationMarkerJump({
         // The legacy fallback can only reveal older pages. Using it for a
         // newer target would fetch in the wrong direction and leave a pending
         // jump that could fire after an unrelated window change.
-        if (onMissingMessageJump?.()) {
-          requestedHistoryWindowKeyRef.current = historyWindowKey;
-          setPendingHydratedJumpMessageId(marker.messageId);
-        }
+        jump.requestOlder();
       };
       void requestMarkerHistoryAround(marker.messageIndexHint).then(
         (applied) => {
@@ -451,19 +441,15 @@ export function useConversationMarkerJump({
       );
     },
     [
-      cancelCorrectionFrame,
-      cancelPendingMarkerJump,
-      historyWindowKey,
+      beginJump,
       messageStartIndex,
-      onMissingMessageJump,
       requestMarkerHistoryAround,
-      sessionId,
       tryJumpToMessageId,
-      virtualizerHandleRef,
     ],
   );
 
   return {
+    beginPagedJump,
     handleConversationItemMount,
     jumpToMarker,
     jumpToMessageId,

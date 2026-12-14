@@ -91,6 +91,7 @@ describe("mounted prepend restore generation", () => {
       },
     };
     const hookArgs = {
+      advanceUserScrollGeneration: vi.fn(),
       applyMountedPageRange: vi.fn(),
       buildWorkingMountedRangeForScrollTop: vi.fn(() => ({
         endIndex: 0,
@@ -113,6 +114,7 @@ describe("mounted prepend restore generation", () => {
       prependRestoreVersion: { current: 0 },
       pageLayout: { tops: [], totalHeight: 0 },
       pages: [],
+      pendingDeferredLayoutAnchorRef: { current: null },
       pendingMountedPrependRestoreRef: { current: null },
       pendingPrependedBottomGapRef: { current: null },
       pendingPrependedMessageAnchorRef,

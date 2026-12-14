@@ -281,7 +281,6 @@ describe("SessionPaneView session-store synchronization", () => {
       id: "wait-1", parentSessionId: session.id, delegationIds: ["child-1"],
       mode: "all", createdAt: "2026-09-11T23:00:00Z", title: "Review",
     }]} />);
-    act(() => vi.advanceTimersByTime(5000));
     expect(slot).toHaveTextContent(/^Waiting$/);
     expect(view.getByRole("status")).toHaveTextContent("is waiting for delegated sessions");
     view.rerender(<SessionPaneView {...props} />);

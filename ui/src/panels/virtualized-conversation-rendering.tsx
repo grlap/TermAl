@@ -39,6 +39,7 @@ export const MeasuredPageBand = memo(function MeasuredPageBand({
   onMcpElicitationSubmit,
   onCodexAppRequestSubmit,
   onHeightChange,
+  shouldMeasureReaderBeforePaint,
 }: {
   isActive: boolean;
   page: MessagePage;
@@ -55,6 +56,7 @@ export const MeasuredPageBand = memo(function MeasuredPageBand({
   pendingUserInputMessageIds?: ReadonlySet<string>;
   onMcpElicitationSubmit: BoundMcpElicitationSubmitHandler;
   onCodexAppRequestSubmit: BoundCodexAppRequestSubmitHandler;
+  shouldMeasureReaderBeforePaint?: (pageIndex: number) => boolean;
   onHeightChange: (
     pageKey: string,
     pageIndex: number,
@@ -188,6 +190,12 @@ export const MeasuredPageBand = memo(function MeasuredPageBand({
     const resizeObserver =
       typeof ResizeObserverCtor === "function"
         ? new ResizeObserverCtor(() => {
+            // A detached reader can see a shift for one paint if a card
+            // above them resizes. Leave cold activation and tail batching alone.
+            if (!deferMeasurementUntilNextFrame && shouldMeasureReaderBeforePaint?.(page.pageIndex)) {
+              measureNowRef.current?.();
+              return;
+            }
             // Page bands report geometry only. The page-height owner resolves
             // bottom-follow, detached anchors, and the user-scroll cooldown
             // together after the coalesced measurement; dispatching a pane
@@ -213,6 +221,7 @@ export const MeasuredPageBand = memo(function MeasuredPageBand({
   }, [
     isActive,
     onHeightChange,
+    shouldMeasureReaderBeforePaint,
     page.hasTrailingGap,
     page.key,
     page.pageIndex,

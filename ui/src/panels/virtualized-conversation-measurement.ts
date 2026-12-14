@@ -3,9 +3,17 @@
 // Does not own React state, mounted-range scheduling, or message rendering.
 // Split from: ui/src/panels/VirtualizedConversationMessageList.tsx.
 import { isExpandedPromptOpen } from "../ExpandedPromptPanel";
+import {
+  ANCHOR_TOLERANCE_PX,
+  messageStackNativeScrollOwnershipMovesTowardBottom,
+  peekMessageStackNativeScrollOwnership,
+  type MeasuredReaderMovement,
+} from "../message-stack-scroll-sync";
 import type { Message } from "../types";
+import type { DeferredViewportAnchor } from "./virtualized-conversation-types";
 import {
   DEFAULT_VIRTUALIZED_VIEWPORT_HEIGHT,
+  isScrollContainerAtPhysicalBottom,
   VIRTUALIZED_MESSAGE_GAP_PX,
 } from "./conversation-virtualization";
 
@@ -24,11 +32,24 @@ export type MessageLocation = {
 export type VisibleMessageAnchor = {
   messageId: string;
   viewportOffsetPx: number;
+  // Geometry and pointer ownership can both change before native delivery.
+  // This observation belongs only to the movement that exposed this point.
+  unreportedScroll?: MeasuredReaderMovement;
+  predictedFromWheel?: true;
 };
+
+export type AnchorScrollWriter = (
+  node: HTMLElement,
+  top: number,
+  options?: { intent: "anchor"; preservedAnchor?: VisibleMessageAnchor | null },
+) => void;
 
 export type PendingVisibleMessageAnchor = VisibleMessageAnchor & {
   remainingAttempts: number;
   userScrollGeneration: number;
+  // If navigation beat scroll delivery, compensate the slot displacement
+  // when it remounts. Its previous message offset is no longer the target.
+  movedReader?: { slotTop: number; origin: number; arrivalTop: number | undefined };
   // Set while a history prepend's compensation is still unapplied: the
   // estimated scrollTop delta that keeps the viewport on its content when the
   // exact anchor restore cannot run.
@@ -239,6 +260,8 @@ export function findMountedMessageSlotById(
 export function captureFirstVisibleMountedMessageAnchor(
   virtualizedListRoot: ParentNode | null,
   scrollContainerNode: HTMLElement,
+  previousTop?: number,
+  observed?: VisibleMessageAnchor["unreportedScroll"],
 ): VisibleMessageAnchor | null {
   const containerRect = scrollContainerNode.getBoundingClientRect();
   for (const slot of getMountedMessageSlots(virtualizedListRoot)) {
@@ -249,21 +272,200 @@ export function captureFirstVisibleMountedMessageAnchor(
     if (!slot.dataset.messageId) {
       return null;
     }
-    return {
+    const anchor: VisibleMessageAnchor = {
       messageId: slot.dataset.messageId,
       viewportOffsetPx: rect.top - containerRect.top,
     };
+    // Wheel prewarm or a layout commit may expose a new reader before
+    // native scroll delivery. A prepend needs the position measured now,
+    // not this offset combined with the previous scrollTop.
+    const movement = matchingReaderMovement(scrollContainerNode, observed);
+    const origin = observed?.top ?? previousTop;
+    if (movement) {
+      anchor.unreportedScroll = movement;
+    } else if (origin !== undefined && movedFromReaderPosition(scrollContainerNode, origin)) {
+      anchor.unreportedScroll = {
+        anchor: { messageId: anchor.messageId, viewportOffsetPx: anchor.viewportOffsetPx },
+        top: scrollContainerNode.scrollTop,
+        deltaPx: scrollContainerNode.scrollTop - origin,
+        ownedArrival: isOwnedReaderArrival(scrollContainerNode),
+      };
+    }
+    return anchor;
   }
   return null;
 }
 
-export function getMountedSlotViewportOffsetPx(
-  scrollContainerNode: HTMLElement,
-  slotNode: HTMLElement,
+export const DEFERRED_CONTENT_PENDING_SELECTOR = '[data-deferred-content-pending="true"]';
+
+export function isAnchorImage(target: EventTarget | null, anchor: VisibleMessageAnchor) {
+  return target instanceof HTMLImageElement &&
+    target.closest<HTMLElement>("[data-message-id]")?.dataset.messageId === anchor.messageId;
+}
+
+function messageContentPending(slot: HTMLElement, pointY?: number) {
+  for (const item of slot.querySelectorAll(`${DEFERRED_CONTENT_PENDING_SELECTOR}, img`)) {
+    if (item instanceof HTMLImageElement && item.complete) continue;
+    if (pointY === undefined || item.getBoundingClientRect().top <= pointY) return true;
+  }
+  return false;
+}
+
+// A placeholder can shrink again even after the point fits. Content below
+// the point cannot move it and may stay deferred until the reader scrolls.
+type MountedReaderOffset = Pick<VisibleMessageAnchor, "viewportOffsetPx">;
+
+export function messageAnchorContentPending(slot: HTMLElement, anchor: MountedReaderOffset, slotTop: number) {
+  return messageContentPending(slot, slotTop - anchor.viewportOffsetPx);
+}
+
+// Later messages can make the desired scrollTop reachable before this card
+// contains the saved point. Keep the loading card in view until it grows.
+export function reachableReaderOffset(
+  slot: HTMLElement,
+  offset: number,
+  height: number,
+  viewportHeight: number,
 ) {
-  const containerRect = scrollContainerNode.getBoundingClientRect();
-  const slotRect = slotNode.getBoundingClientRect();
-  return slotRect.top - containerRect.top;
+  // Rounding scrollTop can hide the last fraction of a loading card.
+  const room = height + offset;
+  if (height > 0 && (room <= 0 || (room <= ANCHOR_TOLERANCE_PX && messageContentPending(slot)))) {
+    return -Math.max(0, height - viewportHeight);
+  }
+  return offset;
+}
+
+// A prepend can move the slot before the virtual spacers have settled. Use
+// the point available in the card, without capping the compensation at the
+// provisional scrollHeight. Only a landing check needs the current DOM limit.
+export function measureMountedAnchorTarget(
+  node: HTMLElement,
+  slot: HTMLElement,
+  anchor: MountedReaderOffset,
+) {
+  const rect = slot.getBoundingClientRect();
+  const current = rect.top - node.getBoundingClientRect().top;
+  const offset = reachableReaderOffset(slot, anchor.viewportOffsetPx, rect.height, node.clientHeight);
+  return {
+    rect, current, requestedTop: Math.max(node.scrollTop + current - offset, 0),
+    limitedByCard: offset !== anchor.viewportOffsetPx,
+  };
+}
+
+export function measureMountedAnchorRestore(
+  node: HTMLElement,
+  slot: HTMLElement,
+  anchor: MountedReaderOffset,
+) {
+  const { rect, current, requestedTop, limitedByCard } = measureMountedAnchorTarget(node, slot, anchor);
+  const remaining = current - anchor.viewportOffsetPx;
+  const containsPoint = rect.height > 0 && rect.height + anchor.viewportOffsetPx > 0;
+  // Rounded heights can understate the reachable end. Let the browser
+  // clamp the request, but don't repeat a write at the physical limit.
+  const targetTop = requestedTop > node.scrollTop && atReaderScrollLimit(node)
+    ? node.scrollTop : requestedTop;
+  const restored = containsPoint && Math.abs(remaining) <= ANCHOR_TOLERANCE_PX &&
+    !messageAnchorContentPending(slot, anchor, rect.top);
+  return { remaining, restored, targetTop, limitedByCard, slotTop: node.scrollTop + current };
+}
+
+// A collapsed card can remove the point itself. Zero height is unmeasured,
+// and deferred content or an image may still expand the remounted message.
+export function messageAnchorPointWasRemoved(
+  slot: HTMLElement,
+  anchor: VisibleMessageAnchor,
+  height = slot.getBoundingClientRect().height,
+) {
+  if (!(height > 0 && height + anchor.viewportOffsetPx <= 0)) return false;
+  return !messageContentPending(slot);
+}
+
+export function mountedReaderPoint(
+  root: ParentNode | null,
+  anchor: VisibleMessageAnchor,
+) {
+  const slot = findMountedMessageSlotById(root, anchor.messageId);
+  if (!slot) return null;
+  return messageAnchorPointWasRemoved(slot, anchor) ? "removed" : "available";
+}
+
+// scrollHeight and clientHeight round independently. Check the rendered
+// end of the stack in the ambiguous range so rounding at fractional zoom
+// doesn't hide a deliberate small move away from the bottom.
+export function atReaderScrollLimit(node: HTMLElement) {
+  const gap = Math.max(0, node.scrollHeight - node.clientHeight) - node.scrollTop;
+  if (Math.abs(gap) > 1) return false;
+  const last = node.lastElementChild;
+  if (!last) return Math.abs(gap) <= ANCHOR_TOLERANCE_PX;
+  const padding = Number.parseFloat(getComputedStyle(node).paddingBottom) || 0;
+  // Chrome snaps the viewport and content extents separately to device
+  // pixels. Compare them from the same origin before subtracting.
+  const viewport = node.getBoundingClientRect();
+  const end = last.getBoundingClientRect().bottom + padding - viewport.top;
+  const scale = window.devicePixelRatio || 1;
+  return Math.round(end * scale) <= Math.round(viewport.height * scale);
+}
+
+// Every frame of a drag uses the same rendered end as the initial escape.
+// Wheel and key steps keep their existing bottom tolerance.
+export function isOwnedReaderArrival(node: HTMLElement, ownership = peekMessageStackNativeScrollOwnership(node)) {
+  return messageStackNativeScrollOwnershipMovesTowardBottom(ownership) &&
+    (ownership?.owner === "pointer" || ownership?.owner === "touch"
+      ? atReaderScrollLimit(node)
+      : isScrollContainerAtPhysicalBottom(node));
+}
+
+// A passive clamp only moves back from a position the stack can no longer
+// contain. A reader moving away from an already measured limit wins.
+export function movedFromReaderPosition(node: HTMLElement, top: number | undefined) {
+  // Compare actual browser landings exactly. The geometry tolerance would
+  // swallow a whole device pixel of reader movement at 2x scaling.
+  if (top === undefined || node.scrollTop === top) return false;
+  return node.scrollTop > top || !atReaderScrollLimit(node);
+}
+
+// The browser can clamp the observed top while the scroll event is queued.
+// Keep its original end verdict until a different reader movement takes over.
+export function matchingReaderMovement(node: HTMLElement, movement: VisibleMessageAnchor["unreportedScroll"]) {
+  return movement && !movedFromReaderPosition(node, movement.top) ? movement : undefined;
+}
+
+// Keep the scoped request's identity and callbacks. A prepend can arrive
+// before the next layout effect, so remember where the slot is now, even
+// when the point inside it is still out of reach.
+export function retainMeasuredReaderAnchor(
+  pending: DeferredViewportAnchor | null,
+  anchor: VisibleMessageAnchor,
+  slotTop: number,
+): DeferredViewportAnchor {
+  if (!pending) return { ...anchor, unreportedScroll: undefined, measuredSlotTop: slotTop };
+  if (pending.messageId === anchor.messageId) pending.measuredSlotTop = slotTop;
+  return pending;
+}
+
+// Shrinking content above the reader can clamp the old scrollTop even
+// when the same message offset now fits higher up. Keep the identity until
+// measurement can correct it, just as for a temporarily unreachable point.
+export function classifyMountedMessageAnchorClamp(
+  root: ParentNode | null,
+  node: HTMLElement,
+  anchor: VisibleMessageAnchor | null | undefined,
+  previousTop: number,
+): { kind: "clamped"; anchor: VisibleMessageAnchor; slotTop: number } | { kind: "removed" } | null {
+  // A wheel prewarm can change the limit before the native wheel step.
+  // Its predicted offset already includes that step and must not be replayed.
+  if (!anchor || anchor.predictedFromWheel || node.scrollTop > previousTop ||
+      !atReaderScrollLimit(node)) return null;
+  const slot = findMountedMessageSlotById(root, anchor.messageId);
+  if (!slot) return null;
+  const rect = slot.getBoundingClientRect();
+  if (messageAnchorPointWasRemoved(slot, anchor, rect.height)) {
+    return { kind: "removed" };
+  }
+  const slotTop = node.scrollTop + rect.top - node.getBoundingClientRect().top;
+  const anchorTop = slotTop - anchor.viewportOffsetPx;
+  return previousTop > node.scrollTop || anchorTop > node.scrollTop + ANCHOR_TOLERANCE_PX
+    ? { kind: "clamped", anchor, slotTop } : null;
 }
 
 export function doesMountedPageIntersectViewport(

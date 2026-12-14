@@ -4,11 +4,19 @@
 // Split from: ui/src/panels/VirtualizedConversationMessageList.tsx.
 
 import {
+  Component,
+  useCallback,
   useLayoutEffect,
+  useRef,
   type MutableRefObject,
   type RefObject,
 } from "react";
 import type { Message } from "../types";
+import {
+  notifyMessageStackReaderMovement,
+  peekMessageStackVirtualizerPositionCorrection,
+  requestMessageStackReaderArrival,
+} from "../message-stack-scroll-sync";
 import { SESSION_STICKY_BOTTOM_BAND_PX } from "../scroll-position";
 import {
   clampVirtualizedViewportScrollTop,
@@ -21,17 +29,46 @@ import {
 } from "./virtualized-conversation-controller";
 import {
   captureFirstVisibleMountedMessageAnchor,
+  classifyMountedMessageAnchorClamp,
   estimateMessageOffsetWithinPage,
   findMountedMessageSlotById,
   findPageIndexContainingMessageBoundary,
-  getMountedSlotViewportOffsetPx,
+  isOwnedReaderArrival,
+  matchingReaderMovement,
+  measureMountedAnchorTarget,
+  movedFromReaderPosition,
+  retainMeasuredReaderAnchor,
+  type AnchorScrollWriter,
   type MessageLocation,
   type MessagePage,
   type PendingVisibleMessageAnchor,
   type VirtualizedRange,
   type VisibleMessageAnchor,
 } from "./virtualized-conversation-measurement";
-import type { MessageWindowSnapshot } from "./virtualized-conversation-types";
+import type { DeferredViewportAnchor, MessageWindowSnapshot } from "./virtualized-conversation-types";
+
+// A prepend can beat both scroll and resize delivery. Only the pre-mutation
+// DOM still has the row, scroll range and possible clamp of the last move.
+type PrependViewport = {
+  moved: boolean;
+  movement: VisibleMessageAnchor["unreportedScroll"];
+  arrivalTop: number | undefined;
+};
+type PrependSnapshotProps = { read?: () => PrependViewport | null };
+
+export class PrependScrollSnapshot extends Component<PrependSnapshotProps, unknown, PrependViewport> {
+  viewport: PrependViewport | null = null;
+
+  getSnapshotBeforeUpdate() {
+    return this.props.read?.() ?? null;
+  }
+
+  componentDidUpdate(_props: PrependSnapshotProps, _state: unknown, viewport?: PrependViewport) {
+    this.viewport = viewport ?? null;
+  }
+
+  render() { return null; }
+}
 
 type MountedPrependRestore = {
   anchor: VisibleMessageAnchor | null;
@@ -39,12 +76,37 @@ type MountedPrependRestore = {
   scrollTop: number;
 };
 
+// The pending offset may still point deep inside an unloaded card. Only
+// the change in the slot's measured position belongs to the prepend.
+function measurePrependTarget(
+  node: HTMLElement,
+  slot: HTMLElement,
+  anchor: VisibleMessageAnchor,
+  movedReader: PendingVisibleMessageAnchor["movedReader"],
+) {
+  if (!movedReader || matchingReaderMovement(node, anchor.unreportedScroll)) {
+    return measureMountedAnchorTarget(node, slot, anchor).requestedTop;
+  }
+  const currentSlotTop = node.scrollTop + slot.getBoundingClientRect().top - node.getBoundingClientRect().top;
+  return Math.max(0, node.scrollTop + (currentSlotTop - movedReader.slotTop));
+}
+
+export function mountedRangeForPrependedReader(pageIndex: number, pageCount: number) {
+  return {
+    startIndex: Math.max(pageIndex - 3, 0),
+    endIndex: Math.min(pageIndex + 5, pageCount),
+  };
+}
+
 export function useVirtualizedConversationPrependEffects({
+  advanceUserScrollGeneration,
   applyMountedPageRange,
   buildWorkingMountedRangeForScrollTop,
   flushPrependLayout,
   estimateMessageHeight,
   getUserScrollGeneration,
+  getPendingRestoreMessageId,
+  hasQueuedReader,
   hasUserScrollInteractionRef,
   historyPrefixCorrectionPending,
   isActive,
@@ -59,6 +121,7 @@ export function useVirtualizedConversationPrependEffects({
   prependRestoreVersion,
   pageLayout,
   pages,
+  pendingDeferredLayoutAnchorRef,
   pendingMountedPrependRestoreRef,
   pendingPrependedBottomGapRef,
   pendingPrependedMessageAnchorRef,
@@ -73,6 +136,7 @@ export function useVirtualizedConversationPrependEffects({
   viewportHeight,
   writeScrollTopAndSyncViewport,
 }: {
+  advanceUserScrollGeneration: () => void;
   applyMountedPageRange: (
     nextRange: VirtualizedRange,
     options?: { flush?: boolean },
@@ -84,6 +148,8 @@ export function useVirtualizedConversationPrependEffects({
   flushPrependLayout: () => void;
   estimateMessageHeight: (message: Message) => number;
   getUserScrollGeneration: () => number;
+  getPendingRestoreMessageId?: () => string | undefined;
+  hasQueuedReader?: () => boolean;
   hasUserScrollInteractionRef: MutableRefObject<boolean>;
   historyPrefixCorrectionPending: boolean;
   isActive: boolean;
@@ -98,6 +164,7 @@ export function useVirtualizedConversationPrependEffects({
   prependRestoreVersion: MutableRefObject<number>;
   pageLayout: { tops: readonly number[]; totalHeight: number };
   pages: readonly MessagePage[];
+  pendingDeferredLayoutAnchorRef: MutableRefObject<DeferredViewportAnchor | null>;
   pendingMountedPrependRestoreRef: MutableRefObject<MountedPrependRestore | null>;
   pendingPrependedBottomGapRef: MutableRefObject<number | null>;
   pendingPrependedMessageAnchorRef: MutableRefObject<PendingVisibleMessageAnchor | null>;
@@ -110,19 +177,69 @@ export function useVirtualizedConversationPrependEffects({
   shouldKeepBottomAfterLayoutRef: MutableRefObject<boolean>;
   skipNextMountedPrependRestoreRef: MutableRefObject<boolean>;
   viewportHeight: number;
-  writeScrollTopAndSyncViewport: (
-    node: HTMLElement,
-    nextScrollTop: number,
-  ) => void;
+  writeScrollTopAndSyncViewport: AnchorScrollWriter;
 }) {
+  const applyMeasuredPrepend = useCallback((
+    node: HTMLElement, top: number, anchor: VisibleMessageAnchor,
+    moved: PendingVisibleMessageAnchor["movedReader"],
+  ) => {
+    let point = anchor;
+    if (moved) {
+      // If native delivery and measurement are both pending, the old
+      // extent and slot describe the drag. The prepend can change both.
+      const measured = matchingReaderMovement(node, anchor.unreportedScroll);
+      const ownedArrival = measured?.ownedArrival ?? (moved.arrivalTop === node.scrollTop);
+      const delta = measured?.deltaPx ?? node.scrollTop - moved.origin;
+      if (ownedArrival && requestMessageStackReaderArrival(node, delta)) return;
+      point = measured?.anchor ?? {
+        messageId: anchor.messageId, viewportOffsetPx: moved.slotTop - node.scrollTop,
+      };
+    }
+    writeScrollTopAndSyncViewport(node, top, { intent: "anchor", preservedAnchor: point });
+    lastNativeScrollTopRef.current = node.scrollTop;
+    if (moved) {
+      // The inserted height can exactly cancel the move. A matching numeric
+      // top would then hide the new reading point from the pane.
+      // A shorter stack can clamp the prepend. Keep the measured depth
+      // alongside the actual landing until the stack can show it again.
+      const adopted = pendingDeferredLayoutAnchorRef.current
+        ? point
+        : captureFirstVisibleMountedMessageAnchor(renderedListRef.current, node);
+      latestVisibleMessageAnchorRef.current = adopted;
+      notifyMessageStackReaderMovement(node, adopted, undefined);
+    }
+  }, [
+    lastNativeScrollTopRef, latestVisibleMessageAnchorRef, pendingDeferredLayoutAnchorRef,
+    renderedListRef, writeScrollTopAndSyncViewport,
+  ]);
+
+  const prependSnapshotRef = useRef<PrependScrollSnapshot>(null);
+  function readBeforePrepend(): PrependViewport | null {
+    const node = scrollContainerRef.current;
+    if (!node) return null;
+    const observed = pendingDeferredLayoutAnchorRef.current
+      ? undefined : latestVisibleMessageAnchorRef.current?.unreportedScroll;
+    const origin = observed?.top ?? peekMessageStackVirtualizerPositionCorrection(node) ?? lastNativeScrollTopRef.current;
+    const moved = movedFromReaderPosition(node, origin);
+    // A reversal starts at the last observed top. A passive clamp keeps
+    // the observed depth and direction paired with the reachable top.
+    const movement = moved
+      ? captureFirstVisibleMountedMessageAnchor(renderedListRef.current, node, origin)?.unreportedScroll
+      : observed && { ...observed, top: node.scrollTop };
+    // A spacer-only viewport has no row to carry the observed arrival.
+    const arrivalTop = moved && !movement && isOwnedReaderArrival(node) ? node.scrollTop : undefined;
+    return { moved, movement, arrivalTop };
+  }
+
   useLayoutEffect(() => {
     const previousWindow = previousMessageWindowRef.current;
+    const node = isActive ? scrollContainerRef.current : null;
     previousMessageWindowRef.current = {
       ids: messages.map((message) => message.id),
       sessionId,
     };
 
-    if (!isActive) {
+    if (!node) {
       return;
     }
 
@@ -132,11 +249,6 @@ export function useVirtualizedConversationPrependEffects({
       sessionId,
     );
     if (prependedCount === null) {
-      return;
-    }
-
-    const node = scrollContainerRef.current;
-    if (!node) {
       return;
     }
 
@@ -188,19 +300,56 @@ export function useVirtualizedConversationPrependEffects({
         applyMountedPageRange(nextMountedRange);
       }
       writeScrollTopAndSyncViewport(node, 0);
-      lastNativeScrollTopRef.current = 0;
+      lastNativeScrollTopRef.current = node.scrollTop;
       return;
     }
 
+    // A native move can beat its scroll event. Retire both copies of the
+    // deferred restore before our own write masks that movement.
+    const pending = pendingDeferredLayoutAnchorRef.current;
+    const reader = pending ?? latestVisibleMessageAnchorRef.current;
+    const lastTop = peekMessageStackVirtualizerPositionCorrection(node) ?? lastNativeScrollTopRef.current;
+    let movedReader: PendingVisibleMessageAnchor["movedReader"];
+    const before = prependSnapshotRef.current?.viewport;
+    const observed = pending ? undefined : reader?.unreportedScroll;
+    const measured = before ? before.movement : matchingReaderMovement(node, observed);
+    const moved = before?.moved ?? movedFromReaderPosition(node, lastTop);
+    if (isDetachedFromBottomRef.current && reader && !reader.predictedFromWheel &&
+        (observed || moved)) {
+      const origin = observed?.top ?? lastTop;
+      const slotTop = measured ? measured.top + measured.anchor.viewportOffsetPx
+        : pending ? pending.measuredSlotTop : origin + reader.viewportOffsetPx;
+      if (slotTop !== undefined) {
+        movedReader = { slotTop, origin, arrivalTop: before?.arrivalTop };
+      }
+      latestVisibleMessageAnchorRef.current = null;
+      if (pending) {
+        pendingDeferredLayoutAnchorRef.current = null;
+        advanceUserScrollGeneration();
+      }
+    }
+    // The pane restores a queued prompt or newly available message by
+    // identity. Never move it first using the history-only height estimate.
+    const pendingId = getPendingRestoreMessageId?.();
+    if (!movedReader && !moved &&
+        (hasQueuedReader?.() || (pendingId !== undefined && messageLocationById.has(pendingId)))) {
+      pendingMountedPrependRestoreRef.current = null;
+      pendingPrependedMessageAnchorRef.current = null;
+      flushPrependLayout();
+      return;
+    }
     const shouldPreserveBottomGapAfterPrepend =
+      !movedReader &&
       pendingBottomGapAfterPrepend !== null &&
       pendingBottomGapAfterPrepend >= 0 &&
       pendingBottomGapAfterPrepend <= Math.max(viewportHeightPx * 1.5, 72);
-    const hasUnsyncedScrollTop =
-      Math.abs(node.scrollTop - lastNativeScrollTopRef.current) > 1;
-    const preservedAnchor = hasUnsyncedScrollTop
-      ? null
-      : latestVisibleMessageAnchorRef.current;
+    // A passive clamp can precede this commit even after native delivery.
+    // Keep the reader on the same slot, including when a later observation
+    // of the clamped viewport has a different first visible message.
+    const hasUnsyncedScrollTop = moved && Math.abs(node.scrollTop - lastTop) > 1;
+    const preservedAnchor = movedReader && measured
+      ? { ...measured.anchor, unreportedScroll: measured }
+      : movedReader ? reader : hasUnsyncedScrollTop ? null : latestVisibleMessageAnchorRef.current;
     const preservedAnchorSlot = preservedAnchor
       ? findMountedMessageSlotById(
           renderedListRef.current,
@@ -218,12 +367,7 @@ export function useVirtualizedConversationPrependEffects({
           viewportHeight: viewportHeightPx,
         })
       : preservedAnchor && preservedAnchorSlot
-        ? Math.max(
-            node.scrollTop +
-              getMountedSlotViewportOffsetPx(node, preservedAnchorSlot) -
-              preservedAnchor.viewportOffsetPx,
-            0,
-          )
+        ? measurePrependTarget(node, preservedAnchorSlot, preservedAnchor, movedReader)
         : clampVirtualizedViewportScrollTop({
             scrollTop: estimatedTargetScrollTop,
             totalHeight: pageLayout.totalHeight,
@@ -255,6 +399,7 @@ export function useVirtualizedConversationPrependEffects({
       preservedAnchor && !shouldPreserveBottomGapAfterPrepend
         ? {
             ...preservedAnchor,
+            movedReader,
             remainingAttempts: PREPENDED_MESSAGE_ANCHOR_RESTORE_ATTEMPTS,
             userScrollGeneration: getUserScrollGeneration(),
           }
@@ -268,13 +413,7 @@ export function useVirtualizedConversationPrependEffects({
       preservedAnchor &&
       !shouldPreserveBottomGapAfterPrepend &&
       preservedAnchorLocation
-        ? {
-            startIndex: Math.max(preservedAnchorLocation.pageIndex - 3, 0),
-            endIndex: Math.min(
-              preservedAnchorLocation.pageIndex + 5,
-              pages.length,
-            ),
-          }
+        ? mountedRangeForPrependedReader(preservedAnchorLocation.pageIndex, pages.length)
         : buildWorkingMountedRangeForScrollTop(
             targetScrollTop,
             node.clientHeight,
@@ -287,10 +426,12 @@ export function useVirtualizedConversationPrependEffects({
       applyMountedPageRange(nextMountedRange);
     }
 
+    // The first prepend commit already mounts the detached reader's new
+    // page. Resolve movement there before the pane retries a missing row.
     if (
       preservedAnchor &&
       !shouldPreserveBottomGapAfterPrepend &&
-      (mountedRangeWillChange || !preservedAnchorSlot)
+      ((mountedRangeWillChange && !movedReader) || !preservedAnchorSlot)
     ) {
       // The anchor restore waits for its pages to mount. Keep the estimated
       // compensation with it, so newer input or a missing slot still keeps
@@ -304,14 +445,25 @@ export function useVirtualizedConversationPrependEffects({
       return;
     }
 
-    writeScrollTopAndSyncViewport(node, targetScrollTop);
-    lastNativeScrollTopRef.current = targetScrollTop;
+    if (preservedAnchor && preservedAnchorSlot && !shouldPreserveBottomGapAfterPrepend) {
+      // A later layout may refine a saved anchor, but the displacement of
+      // a moved reader has already been accounted for in this write.
+      if (movedReader) pendingPrependedMessageAnchorRef.current = null;
+      applyMeasuredPrepend(node, targetScrollTop, preservedAnchor, movedReader);
+    } else {
+      writeScrollTopAndSyncViewport(node, targetScrollTop);
+      lastNativeScrollTopRef.current = node.scrollTop;
+    }
   }, [
+    advanceUserScrollGeneration,
+    applyMeasuredPrepend,
     applyMountedPageRange,
     buildWorkingMountedRangeForScrollTop,
     flushPrependLayout,
     estimateMessageHeight,
     getUserScrollGeneration,
+    getPendingRestoreMessageId,
+    hasQueuedReader,
     isActive,
     messageLocationById,
     messages,
@@ -383,18 +535,12 @@ export function useVirtualizedConversationPrependEffects({
     }
 
     pendingPrependedMessageAnchorRef.current = null;
-    const targetScrollTop = Math.max(
-      node.scrollTop +
-        (anchorSlot.getBoundingClientRect().top -
-          node.getBoundingClientRect().top) -
-        pendingAnchor.viewportOffsetPx,
-      0,
-    );
-    writeScrollTopAndSyncViewport(node, targetScrollTop);
-    lastNativeScrollTopRef.current = targetScrollTop;
+    const targetScrollTop = measurePrependTarget(node, anchorSlot, pendingAnchor, pendingAnchor.movedReader);
+    applyMeasuredPrepend(node, targetScrollTop, pendingAnchor, pendingAnchor.movedReader);
     prependRestoreVersion.current += 1;
     flushPrependLayout();
   }, [
+    applyMeasuredPrepend,
     flushPrependLayout,
     getUserScrollGeneration,
     isActive,
@@ -405,9 +551,10 @@ export function useVirtualizedConversationPrependEffects({
     writeScrollTopAndSyncViewport,
   ]);
 
+  const historyBeforePx = pageLayout.tops[0] ?? 0;
+
   // The history hook can shift the loaded rows to the viewport edge after
   // the native scroll listener captured its anchor, without a range change.
-  const historyBeforePx = pageLayout.tops[0] ?? 0;
   useLayoutEffect(() => {
     if (!isActive || pendingPrependedMessageAnchorRef.current || historyPrefixCorrectionPending) {
       return;
@@ -419,12 +566,56 @@ export function useVirtualizedConversationPrependEffects({
       return;
     }
 
+    // The identity restore runs later in this commit. Its current target is
+    // authoritative until it lands; capturing the provisional DOM here would
+    // leave subsequent page measurements anchored to the pre-restore layout.
+    const pendingIdentityRestore = pendingDeferredLayoutAnchorRef.current;
+    if (pendingIdentityRestore && pendingIdentityRestore.isCurrent?.() !== false) {
+      return;
+    }
+    const lastTop = peekMessageStackVirtualizerPositionCorrection(node) ?? lastNativeScrollTopRef.current;
+    if (hasQueuedReader?.() && !movedFromReaderPosition(node, lastTop)) {
+      // Growth can temporarily expose the preceding row before the pane
+      // puts the prompt back. That row is not a new reading position.
+      latestVisibleMessageAnchorRef.current = null;
+      return;
+    }
+    const clamp = isDetachedFromBottomRef.current ? classifyMountedMessageAnchorClamp(
+      renderedListRef.current, node, latestVisibleMessageAnchorRef.current, lastTop,
+    ) : null;
+    if (clamp?.kind === "clamped") {
+      // A resize commit can precede the native scroll. Arm the same retry
+      // here so even coalesced scroll events preserve the reader's offset.
+      pendingDeferredLayoutAnchorRef.current = retainMeasuredReaderAnchor(null, clamp.anchor, clamp.slotTop);
+      return;
+    }
     const nextAnchor = captureFirstVisibleMountedMessageAnchor(
       renderedListRef.current,
       node,
+      lastTop,
+      latestVisibleMessageAnchorRef.current?.unreportedScroll,
     );
     if (nextAnchor) {
+      // Replacing several measured pages with rounded spacers can shift a
+      // restored slot in subpixel steps. Keep the original reference until
+      // the reader moves so those steps are measured together.
+      const previous = latestVisibleMessageAnchorRef.current;
+      if (isDetachedFromBottomRef.current && !hasUserScrollInteractionRef.current &&
+          node.scrollTop === lastTop && previous?.messageId === nextAnchor.messageId &&
+          !previous.predictedFromWheel && !previous.unreportedScroll) return;
       latestVisibleMessageAnchorRef.current = nextAnchor;
     }
-  }, [historyBeforePx, historyPrefixCorrectionPending, isActive, layoutVersion, mountedPageRange, scrollContainerRef]);
+  }, [
+    hasQueuedReader,
+    historyBeforePx,
+    historyPrefixCorrectionPending,
+    isActive,
+    layoutVersion,
+    mountedPageRange,
+    pendingDeferredLayoutAnchorRef,
+    scrollContainerRef,
+    viewportHeight,
+  ]);
+
+  return { readBeforePrepend, prependSnapshotRef };
 }

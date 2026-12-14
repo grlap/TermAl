@@ -303,6 +303,31 @@ describe("MessageNavigationButtons", () => {
 });
 
 describe("usePagedMessageNavigation", () => {
+  it.each(["cancel", "reverse"])("rechecks the current arrow before paging again (%s)", async (action) => {
+    let finish!: (applied: boolean) => void;
+    const requestOlderPage = vi.fn(() => new Promise<boolean>(resolve => { finish = resolve; }));
+    const requestNewerPage = vi.fn(async () => false);
+    const messages = [makeUserPrompt("u2")];
+    const jumpToMessageId = vi.fn();
+    let generation = 0;
+    const { result } = renderHook(() => usePagedMessageNavigation({
+      messages, hasOlderHistory: true, hasNewerHistory: true, sessionId: "session-1",
+      requestOlderPage, requestNewerPage, jumpToMessageId,
+      beginPagedJump() {
+        const current = ++generation;
+        return { isCurrent: () => generation === current, jumpToMessageId };
+      },
+    }));
+    act(() => result.current.navigateToAdjacentMessage("u2", "userPrompt", "previous"));
+    expect(requestOlderPage).toHaveBeenCalledOnce();
+    if (action === "cancel") generation++;
+    else act(() => result.current.navigateToAdjacentMessage("u2", "userPrompt", "next"));
+    await act(async () => finish(true));
+    expect(requestOlderPage).toHaveBeenCalledOnce();
+    expect(requestNewerPage).toHaveBeenCalledTimes(action === "reverse" ? 1 : 0);
+    expect(jumpToMessageId).not.toHaveBeenCalled();
+  });
+
   it("loads a newer bounded page and jumps to the adjacent off-window prompt", async () => {
     let resolveNewerPage: ((applied: boolean) => void) | null = null;
     const requestNewerPage = vi.fn(
@@ -322,6 +347,7 @@ describe("usePagedMessageNavigation", () => {
         messages: Message[];
       }) =>
         usePagedMessageNavigation({
+          beginPagedJump: () => ({ isCurrent: () => true, jumpToMessageId }),
           hasNewerHistory,
           hasOlderHistory: false,
           jumpToMessageId,
@@ -370,6 +396,7 @@ describe("usePagedMessageNavigation", () => {
         messages: Message[];
       }) =>
         usePagedMessageNavigation({
+          beginPagedJump: () => ({ isCurrent: () => true, jumpToMessageId }),
           hasNewerHistory: false,
           hasOlderHistory,
           jumpToMessageId,
