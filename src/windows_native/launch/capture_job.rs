@@ -11,8 +11,6 @@ use std::os::windows::io::{AsRawHandle, OwnedHandle};
 use std::ptr::null;
 use std::ptr::null_mut;
 use std::sync::{Arc, Mutex};
-#[cfg(test)]
-use std::time::Duration;
 use std::time::Instant;
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::System::IO::{CreateIoCompletionPort, GetQueuedCompletionStatus};
@@ -365,7 +363,7 @@ mod pid_reuse_tests {
         // when the RED assertion fails. Never wait on a substituted PID.
         job.terminate().unwrap();
         process
-            .wait_timeout(Duration::from_secs(30))
+            .wait_timeout(crate::TEST_PHASE_DEADLOCK_GUARD)
             .unwrap()
             .expect("fixture exited");
         drop(job);

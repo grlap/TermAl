@@ -206,17 +206,10 @@ impl UnixFixtureLink {
         let guard = libc::c_int::try_from(crate::TEST_PHASE_DEADLOCK_GUARD.as_millis()).unwrap();
         let mut reader = &self.ready_reader;
         let mut report = [0];
-        loop {
-            let reported = match unsafe { libc::poll(&mut readable, 1, guard) } {
-                0 => bail!("{missing}"),
-                1 => reader.read(&mut report),
-                _ => Err(io::Error::last_os_error()),
-            };
-            match reported {
-                Ok(length) => return Ok(length),
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-                Err(error) => return Err(error.into()),
-            }
+        match unsafe { libc::poll(&mut readable, 1, guard) } {
+            0 => bail!("{missing}"),
+            1 => Ok(reader.read(&mut report)?),
+            _ => Err(io::Error::last_os_error().into()),
         }
     }
 }

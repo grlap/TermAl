@@ -548,12 +548,54 @@ pub(crate) fn run_terminal_shell_command_with_timeout(
     run_terminal_shell_command_with_timeout_and_stream(command, workdir, Some(timeout), None, None)
 }
 
+#[cfg(test)]
+type TerminalSetupHook<'a> = Box<dyn FnOnce() -> Result<()> + 'a>;
+
+#[cfg(test)]
+pub(crate) fn run_terminal_shell_command_with_timeout_after_setup<F>(
+    command: &str,
+    workdir: &FsPath,
+    timeout: Duration,
+    before_wait: F,
+) -> Result<TerminalCommandResponse, ApiError>
+where
+    F: FnOnce() -> Result<()>,
+{
+    run_terminal_shell_command_with_timeout_and_stream_inner(
+        command,
+        workdir,
+        Some(timeout),
+        None,
+        None,
+        Some(Box::new(before_wait)),
+    )
+}
+
 fn run_terminal_shell_command_with_timeout_and_stream(
     command: &str,
     workdir: &FsPath,
     timeout: Option<Duration>,
     event_tx: Option<TerminalCommandStreamSender>,
     cancellation: Option<Arc<AtomicBool>>,
+) -> Result<TerminalCommandResponse, ApiError> {
+    run_terminal_shell_command_with_timeout_and_stream_inner(
+        command,
+        workdir,
+        timeout,
+        event_tx,
+        cancellation,
+        #[cfg(test)]
+        None,
+    )
+}
+
+fn run_terminal_shell_command_with_timeout_and_stream_inner(
+    command: &str,
+    workdir: &FsPath,
+    timeout: Option<Duration>,
+    event_tx: Option<TerminalCommandStreamSender>,
+    cancellation: Option<Arc<AtomicBool>>,
+    #[cfg(test)] before_wait: Option<TerminalSetupHook<'_>>,
 ) -> Result<TerminalCommandResponse, ApiError> {
     let (shell_label, mut child_command) = build_terminal_shell_command(command);
     // Test-only: the shell's temporary files stay in its test root
@@ -698,6 +740,36 @@ fn run_terminal_shell_command_with_timeout_and_stream(
         let _ = process_tree.kill(&process, "terminal command");
         return Err(ApiError::internal(format!(
             "failed to resume terminal command process tree: {err:#}"
+        )));
+    }
+
+    #[cfg(test)]
+    if let Some(before_wait) = before_wait
+        && let Err(err) = before_wait()
+    {
+        let mut teardown_notes = Vec::new();
+        if let Err(kill_err) = process_tree.kill(&process, "terminal command") {
+            teardown_notes.push(format!("kill failed: {kill_err:#}"));
+        }
+        match terminal_wait_timeout(
+            &process,
+            crate::TEST_PHASE_DEADLOCK_GUARD,
+            "terminal command",
+        ) {
+            Ok(Some(_)) => {}
+            Ok(None) => teardown_notes.push(format!(
+                "process did not exit within {:?}",
+                crate::TEST_PHASE_DEADLOCK_GUARD
+            )),
+            Err(wait_err) => teardown_notes.push(format!("reap failed: {wait_err:#}")),
+        }
+        let teardown_suffix = if teardown_notes.is_empty() {
+            String::new()
+        } else {
+            format!(" (teardown: {})", teardown_notes.join("; "))
+        };
+        return Err(ApiError::internal(format!(
+            "terminal command test setup failed: {err:#}{teardown_suffix}"
         )));
     }
 

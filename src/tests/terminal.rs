@@ -1670,75 +1670,189 @@ fn run_terminal_shell_command_runs_trivial_local_command() {
     fs::remove_dir_all(root).unwrap();
 }
 
-// Pins `run_terminal_shell_command_with_timeout` tearing down the
-// entire process tree — including a backgrounded grandchild that would
-// otherwise outlive the shell — via the Windows Job Object on kill and
-// the Unix PGID on `killpg`. Guards against a timeout leaving an
-// orphaned writer that eventually creates the marker file.
+const TERMINAL_FIXTURE_LINK_ENV: &str = "TERMAL_TERMINAL_FIXTURE_ENDPOINT";
+const TERMINAL_FIXTURE_READY_LINE: &str = "TERMAL_TERMINAL_FIXTURE_READY";
+
+/// Loopback readiness and lifetime channel for terminal process-tree tests.
+/// The grandchild connects here, sends a single readiness byte, waits for a
+/// single ACK byte, and then blocks on the connection with no timer of its
+/// own. Only process-tree teardown (or dropping the test's peer) can end it.
+struct TerminalFixtureLink {
+    endpoint: std::net::SocketAddr,
+    ready: std::sync::mpsc::Receiver<io::Result<std::net::TcpStream>>,
+    acceptor: Option<std::thread::JoinHandle<()>>,
+}
+
+impl TerminalFixtureLink {
+    fn open() -> Self {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = listener.local_addr().unwrap();
+        let (ready_tx, ready) = std::sync::mpsc::channel();
+        let acceptor = std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            let _ = ready_tx.send(listener.accept().and_then(|(mut peer, _)| {
+                peer.set_read_timeout(Some(crate::TEST_PHASE_DEADLOCK_GUARD))?;
+                peer.set_write_timeout(Some(crate::TEST_PHASE_DEADLOCK_GUARD))?;
+                let mut ready = [0];
+                peer.read_exact(&mut ready)?;
+                peer.write_all(&[2])?;
+                Ok(peer)
+            }));
+        });
+        Self {
+            endpoint,
+            ready,
+            acceptor: Some(acceptor),
+        }
+    }
+
+    fn accept_ready(&self) -> Result<std::net::TcpStream> {
+        let reported = phase_sync::receive_before_cleanup(&self.ready, "grandchild readiness")
+            .context("terminal fixture grandchild never reported ready")?;
+        Ok(reported?)
+    }
+}
+
+impl Drop for TerminalFixtureLink {
+    fn drop(&mut self) {
+        let Some(acceptor) = self.acceptor.take() else {
+            return;
+        };
+        if !acceptor.is_finished() {
+            let _ = std::net::TcpStream::connect(self.endpoint);
+        }
+        let _ = acceptor.join();
+    }
+}
+
+fn assert_terminal_fixture_closed(peer: &mut std::net::TcpStream, message: &str) {
+    use std::io::Read;
+    let mut buf = [0];
+    match peer.read(&mut buf) {
+        Ok(0) => {}
+        Err(err)
+            if matches!(
+                err.kind(),
+                io::ErrorKind::ConnectionReset
+                    | io::ErrorKind::ConnectionAborted
+                    | io::ErrorKind::BrokenPipe
+            ) => {}
+        Ok(n) => panic!("{message}: unexpected {n} byte(s) from grandchild"),
+        Err(err) => panic!("{message}: grandchild connection remained open ({err})"),
+    }
+}
+
+#[test]
+fn terminal_process_tree_fixture_process() {
+    let Ok(endpoint) = std::env::var(TERMINAL_FIXTURE_LINK_ENV) else {
+        return;
+    };
+    use std::io::{Read, Write};
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .as_deref()
+        .and_then(FsPath::parent)
+    {
+        let _ = std::env::set_current_dir(dir);
+    }
+    let mut link = std::net::TcpStream::connect(&endpoint)
+        .expect("terminal fixture grandchild should connect to owning test");
+    link.write_all(&[1])
+        .expect("terminal fixture grandchild should report ready");
+    let mut ack = [0];
+    link.read_exact(&mut ack)
+        .expect("owning test should acknowledge terminal fixture readiness");
+    // Signal parent shells that wait on redirected stdout before exiting.
+    // A leading newline separates the marker from libtest's `--nocapture` line.
+    // Keep the stdout lock held across the final blocking read below: libtest's
+    // 60-second slow-test notice thread writes to stdout and terminates the
+    // process if that write fails against a closed parent pipe, which would
+    // otherwise end the grandchild on its own timer before the owning test's
+    // shared deadlock guard expires.
+    let mut stdout = io::stdout().lock();
+    let _ = writeln!(stdout, "\n{TERMINAL_FIXTURE_READY_LINE}");
+    let _ = stdout.flush();
+    // Hold the connection open until process-tree teardown kills this process
+    // or the owning test drops its peer.
+    let mut released = [0];
+    let _ = link.read(&mut released);
+    drop(stdout);
+}
+
+// Pins `run_terminal_shell_command_with_timeout_after_setup` (timeout path of
+// `run_terminal_shell_command_with_timeout`) tearing down the entire process
+// tree — including a backgrounded grandchild that would otherwise outlive the
+// shell — via the Windows Job Object on kill and the Unix PGID on `killpg`.
+// The grandchild reports ready before the zero-duration timeout runs, then
+// stays blocked on the held loopback connection so EOF/reset after return
+// proves teardown terminated it.
 #[test]
 fn run_terminal_shell_command_timeout_kills_process_tree() {
-    // Margin budget for this test, tuned for Windows CI: the shell has 500ms
-    // to reach `Start-Process` before the timeout fires, and the grandchild
-    // sleeps for 1500ms before touching the marker, giving us a 1000ms
-    // margin for PowerShell startup + JIT + Job assignment + ResumeThread +
-    // command parse + process creation + child startup. Do NOT shrink these
-    // numbers without validating against a cold Windows CI agent (first
-    // PowerShell launch, unjitted .NET, AV first-scan), which is the worst
-    // case. The `assert_path_absent_throughout` window (2500ms) then
-    // continuously asserts the marker stays absent for the rest of the
-    // grandchild's scheduled sleep + a safety margin.
     let root = test_temp_dir().join(format!("termal-terminal-timeout-{}", Uuid::new_v4()));
     fs::create_dir_all(&root).unwrap();
-    let marker = root.join("orphan-marker.txt");
-    let command = terminal_timeout_process_tree_command(&marker);
+    let link = TerminalFixtureLink::open();
+    let command = terminal_timeout_process_tree_command(link.endpoint);
 
-    let response =
-        run_terminal_shell_command_with_timeout(&command, &root, Duration::from_millis(500))
-            .expect("timeout command should return a response");
+    let mut grandchild = None;
+    let response = crate::terminal::run_terminal_shell_command_with_timeout_after_setup(
+        &command,
+        &root,
+        Duration::ZERO,
+        || {
+            grandchild = Some(link.accept_ready()?);
+            Ok(())
+        },
+    )
+    .expect("timeout command should return a response");
 
     assert!(response.timed_out);
     assert!(!response.success);
-    assert_path_absent_throughout(
-        &marker,
-        Duration::from_millis(2_500),
+    let mut grandchild = grandchild.expect("grandchild should have reported ready before timeout");
+    assert_terminal_fixture_closed(
+        &mut grandchild,
         "grandchild process should not survive terminal timeout",
     );
+    drop(grandchild);
 
     fs::remove_dir_all(root).unwrap();
 }
 
 // Pins `run_terminal_shell_command` succeeding on a normal shell exit and —
-// on Windows — still reaping a backgrounded
-// grandchild via `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`. Unix deliberately
-// skips `killpg` on clean exit (PID-reuse race), so there is no Unix cleanup
-// contract to test here; ordinary Unix shell exit is covered separately.
+// on Windows — still reaping a backgrounded grandchild via
+// `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`. Unix deliberately skips `killpg` on
+// clean exit (PID-reuse race), so there is no Unix cleanup contract to test
+// here; ordinary Unix shell exit is covered separately.
 #[cfg(windows)]
 #[test]
 fn run_terminal_shell_command_cleans_up_background_children_after_shell_exit() {
     let root = test_temp_dir().join(format!("termal-terminal-background-{}", Uuid::new_v4()));
     fs::create_dir_all(&root).unwrap();
-    let marker = root.join("background-marker.txt");
-    let command = terminal_background_process_tree_command(&marker);
+    let link = TerminalFixtureLink::open();
+    let command = terminal_background_process_tree_command(link.endpoint);
 
-    let response = run_terminal_shell_command(&command, &root)
-        .expect("background command should return a response");
+    let response =
+        run_terminal_shell_command_with_timeout(&command, &root, crate::TEST_PHASE_DEADLOCK_GUARD)
+            .expect("background command should return a response");
 
     assert!(!response.timed_out);
-    assert!(response.success);
+    assert!(response.success, "stderr: {:?}", response.stderr);
     assert!(
         response.stdout.contains("done"),
         "expected parent shell output, got {:?}",
         response.stdout
     );
 
-    // The Job Object terminates every assigned process when the shell exits
-    // (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), so the background grandchild
-    // must remain absent throughout its scheduled write window.
-    assert_path_absent_throughout(
-        &marker,
-        Duration::from_millis(2_500),
+    // The grandchild acknowledged readiness before PowerShell exited and has
+    // no timer of its own, so peer closure under the shared guard proves the
+    // Job Object terminated it on shell exit.
+    let mut grandchild = link
+        .accept_ready()
+        .expect("background grandchild should have reported ready before shell exit");
+    assert_terminal_fixture_closed(
+        &mut grandchild,
         "background grandchild process should not survive terminal command completion on Windows",
     );
+    drop(grandchild);
 
     fs::remove_dir_all(root).unwrap();
 }
@@ -1788,58 +1902,41 @@ fn run_terminal_shell_command_succeeds_with_live_unix_grandchild() {
         .expect("background grandchild PID should be available for cleanup");
 }
 
-/// Polls `path` every 50ms for the entire `timeout` window, asserting that
-/// it remains absent on every tick. This is deliberately a continuous
-/// assertion rather than a poll-with-early-exit helper: the terminal
-/// process-tree tests need to prove that a backgrounded grandchild could
-/// not have created the marker during the window, not merely that the
-/// marker was absent at some instant before the deadline. The helper runs
-/// for the full `timeout` even on a warm machine where the kill landed in
-/// microseconds.
-///
-/// `timeout` MUST be substantially larger than the poll interval so the
-/// window observes multiple ticks — otherwise the test would trivially
-/// pass on a broken kill. We assert this up front so that any future
-/// shrinking of the window (or growing of the internal sleep) fails fast
-/// with a clear message instead of silently weakening the test.
-fn assert_path_absent_throughout(path: &FsPath, timeout: Duration, message: &str) {
-    const POLL_INTERVAL: Duration = Duration::from_millis(50);
-    const MIN_POLLS: u32 = 4;
-    assert!(
-        timeout >= POLL_INTERVAL.saturating_mul(MIN_POLLS),
-        "assert_path_absent_throughout timeout {timeout:?} is too small for \
-         {MIN_POLLS} polls at {POLL_INTERVAL:?}; widen the window or shorten \
-         the poll interval"
-    );
-    let deadline = std::time::Instant::now() + timeout;
-    while std::time::Instant::now() < deadline {
-        assert!(!path.exists(), "{message}");
-        std::thread::sleep(POLL_INTERVAL);
-    }
-    assert!(!path.exists(), "{message}");
+#[cfg(windows)]
+fn powershell_os_str_expr(value: &std::ffi::OsStr) -> String {
+    use std::os::windows::ffi::OsStrExt;
+    let units = value
+        .encode_wide()
+        .map(|unit| unit.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    format!("-join [char[]]@({units})")
 }
 
 #[cfg(windows)]
-fn terminal_timeout_process_tree_command(marker: &FsPath) -> String {
-    let marker = marker.to_string_lossy().replace('\'', "''");
+fn terminal_timeout_process_tree_command(endpoint: std::net::SocketAddr) -> String {
+    let exe = std::env::current_exe().expect("current test executable path should resolve");
+    let exe_expr = powershell_os_str_expr(exe.as_os_str());
     format!(
-        "Start-Process -FilePath powershell.exe -ArgumentList @('-NoLogo','-NoProfile','-Command','Start-Sleep -Milliseconds 1500; Set-Content -LiteralPath ''{marker}'' done') -WindowStyle Hidden; Start-Sleep -Seconds 5"
+        "$exe = {exe_expr}; $env:{TERMINAL_FIXTURE_LINK_ENV}='{endpoint}'; Start-Process -FilePath $exe -ArgumentList @('--exact','tests::terminal::terminal_process_tree_fixture_process','--nocapture') -WindowStyle Hidden -Wait"
     )
 }
 
 #[cfg(not(windows))]
-fn terminal_timeout_process_tree_command(marker: &FsPath) -> String {
+fn terminal_timeout_process_tree_command(endpoint: std::net::SocketAddr) -> String {
+    let exe = std::env::current_exe().expect("current test executable path should resolve");
+    let exe = shell_single_quote(exe.to_string_lossy().as_ref());
     format!(
-        "(sleep 1.5; touch {}) & sleep 5",
-        shell_single_quote(marker.to_string_lossy().as_ref())
+        "{TERMINAL_FIXTURE_LINK_ENV}='{endpoint}' {exe} --exact tests::terminal::terminal_process_tree_fixture_process --nocapture </dev/null >/dev/null 2>&1 & wait"
     )
 }
 
 #[cfg(windows)]
-fn terminal_background_process_tree_command(marker: &FsPath) -> String {
-    let marker = marker.to_string_lossy().replace('\'', "''");
+fn terminal_background_process_tree_command(endpoint: std::net::SocketAddr) -> String {
+    let exe = std::env::current_exe().expect("current test executable path should resolve");
+    let exe_expr = powershell_os_str_expr(exe.as_os_str());
     format!(
-        "Start-Process -FilePath powershell.exe -ArgumentList @('-NoLogo','-NoProfile','-Command','Start-Sleep -Milliseconds 1500; Set-Content -LiteralPath ''{marker}'' done') -WindowStyle Hidden; Write-Output done"
+        "$exe = {exe_expr}; $psi = New-Object System.Diagnostics.ProcessStartInfo; $psi.FileName = $exe; $psi.Arguments = '--exact tests::terminal::terminal_process_tree_fixture_process --nocapture'; $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; $psi.RedirectStandardOutput = $true; $psi.EnvironmentVariables['{TERMINAL_FIXTURE_LINK_ENV}'] = '{endpoint}'; $p = [System.Diagnostics.Process]::Start($psi); $ready = $false; while (($line = $p.StandardOutput.ReadLine()) -ne $null) {{ if ($line -eq '{TERMINAL_FIXTURE_READY_LINE}') {{ $ready = $true; break }} }}; if (-not $ready) {{ exit 1 }}; Write-Output done"
     )
 }
 
