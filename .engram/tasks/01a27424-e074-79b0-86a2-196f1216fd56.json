@@ -1,0 +1,29 @@
+{
+  "id": "01a27424-e074-79b0-86a2-196f1216fd56",
+  "external_ref": null,
+  "title": "Recover an unreported Windows watch cancellation when the same directory returns between physical probes",
+  "outcome": "Recover an individual directory registration that notify discarded while the directory was temporarily absent, even when no observable path or ID change survives to the next physical probe. Preserve coverage of healthy watches without periodic churn.",
+  "acceptance": [
+    "Reproduce silent cancellation followed by return of the same directory and identity between two physical probes with a controlled registration backend. Show exactly one recovery for the lost watch, no rearming of unrelated healthy or intentionally retired watches, and delivery of subsequent changes.",
+    "Verify the specific supported Windows backend mechanism and how it avoids interpreting a superseded registration as a current loss."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "recovery",
+    "windows",
+    "workspace-watch"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
