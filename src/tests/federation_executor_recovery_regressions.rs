@@ -273,6 +273,14 @@ async fn federation_m4_review_one_drain_pass_delivers_a_bounded_burst_without_wa
         "SELECT COUNT(*) FROM federation_mailbox_wake_obligations WHERE state='pending'", [],
         |row| row.get(0)).unwrap();
     assert_eq!(pending, 0, "three ready peers' wakes must not need three 15-second supervisor ticks");
+    // The last dispatch checked capacity against earlier mirrors. The next
+    // idle reservation pass must release the settled slot without scanning them.
+    let store = &fixture.central.mailbox_store;
+    let scan_steps = || store.executor_reservations.lock().unwrap().operation_scan_steps;
+    let busy = scan_steps();
+    assert!(busy > 0, "pending reservations exercised the operation totals query");
+    assert!(store.reserve_federation_executor_wakes().unwrap().is_empty());
+    assert_eq!(scan_steps(), busy, "an idle drain must skip the operation history");
     let _ = stop.send(());
     server.await.unwrap();
 }

@@ -35,6 +35,8 @@ pub(crate) struct FederationExecutorReservationCache {
     pub(crate) stale: u64,
     pub(crate) unsupported: u64,
     pub(crate) window: BTreeMap<i64, (String, FederationExecutorWakeRequest)>,
+    #[cfg(test)]
+    pub(crate) operation_scan_steps: i64,
 }
 
 impl FederationExecutorReservationCache {
@@ -143,10 +145,23 @@ impl FederationExecutorReservationCache {
                 "remote wake reservation scan pending; retry without changing identity",
             ));
         }
+        // Only a complete, empty window can skip sizing the reserved prefix.
+        if self.window.is_empty() {
+            return Ok(Vec::new());
+        }
         let (count, bytes) = connection.query_row(
             "SELECT COUNT(*),COALESCE(SUM(payload_bytes),0) FROM federation_executor_operations",
             [],
-            |row| Ok((row.get::<_, u64>(0)?, row.get::<_, u64>(1)?)),
+            |row| {
+                #[cfg(test)]
+                {
+                    self.operation_scan_steps += i64::from(
+                        row.as_ref()
+                            .get_status(rusqlite::StatementStatus::FullscanStep),
+                    );
+                }
+                Ok((row.get::<_, u64>(0)?, row.get::<_, u64>(1)?))
+            },
         )?;
         let mut requests = self.window.values().cloned().collect::<Vec<_>>();
         let sizes = requests.iter().map(|(_, request)| {
