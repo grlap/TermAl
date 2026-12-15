@@ -8,26 +8,7 @@
     "Deterministic focused regression tests reproduce the confirmed boundary and prove valid typed remote FULL recognition, exact execution/registration association, durable provider observation, and native completion correlation on exact source and execution identity, while missing, mismatched, or unproven observations remain explicitly uncredited and refused fail-closed.",
     "The maintained full gate passes on the exact input with zero regressions across existing recognition, causal completion, and admission tests."
   ],
-  "acceptance_bindings": [
-    {
-      "criterion": 1,
-      "requirement": {
-        "check_kind": "test"
-      }
-    },
-    {
-      "criterion": 2,
-      "requirement": {
-        "check_kind": "test"
-      }
-    },
-    {
-      "criterion": 3,
-      "requirement": {
-        "check_kind": "test"
-      }
-    }
-  ],
+  "acceptance_bindings": [],
   "evaluation_mode": null,
   "kind": "bug",
   "priority": 1,
@@ -37,12 +18,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Landed Boundary #1 Option A linked-worktree provider observation fix on origin/master 0f8f1486fd021d5c17a9abfbfdd77377e4d9fab3 (tree fccbe9654601ff39957a59ae06f5d0c4458bc03e, WinB FULL test-f94ad5d4 PASS / gate db2ec59a, Central release installed 2026-12-15T04:33:51Z, .engram-data sync be12189d, Coordinator2 verification-special-cases concurrence f979069f, independent acceptance 3/3 PASS; Boundary #2 tracked in w-52b058985997).",
+    "completed_at": "2026-12-15T04:46:52.895565800Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }
