@@ -5,7 +5,10 @@
 
 use crate::engram::host_adapter::ENGRAM_MIN_CALL_TIMEOUT;
 use crate::engram::verification_record::cursor::{
-    EngramVerificationRecordCursor, VerificationIndexedDiskSignal,
+    ENGRAM_VERIFICATION_RECORD_MAX_BACKOFF_RETRIES_PER_TICK,
+    ENGRAM_VERIFICATION_RECORD_MAX_UNSETTLED_PROBES_PER_TICK,
+    ENGRAM_VERIFICATION_RECORD_RESERVED_DUE_RETRY_SLOTS, EngramVerificationRecordCursor,
+    VerificationIndexedDiskSignal,
 };
 use crate::engram::verification_record::prepare::{
     engram_verification_record_registration_bound, engram_verification_record_retire_legacy,
@@ -16,7 +19,7 @@ use crate::engram::verification_record::progress::{
 };
 use crate::engram::verification_record::unclassified::unclassified_verification_detail;
 use crate::state::{AppState, StateInner};
-use crate::test_run::TestRunRegistration;
+use crate::test_run::{TestRunRegistration, TestRunState};
 use std::collections::HashSet;
 use std::time::Duration;
 
@@ -113,6 +116,66 @@ fn verification_indexed_disk_signal(
     })
 }
 
+fn verification_has_actionable_signal(
+    registration: &TestRunRegistration,
+    indexed_disk: VerificationIndexedDiskSignal,
+    wait_follow_up_after: Option<u64>,
+) -> bool {
+    registration.declared_terminal.is_some()
+        || registration.verification_record.is_some()
+        || wait_follow_up_after.is_some()
+        || matches!(
+            indexed_disk,
+            Some((TestRunState::Passed | TestRunState::Failed, _, _))
+        )
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum VerificationTickBucket {
+    ActionableFresh,
+    ColdNoSignal,
+    DueRetry,
+}
+
+/// Retains at most `limit` items in ascending round-robin order starting
+/// strictly after `after` (wrapping to the beginning of the sorted sequence)
+/// during a single pass over `pending_verification_runs()` (`BTreeSet` order),
+/// avoiding O(N) temporary allocations or sorting under `StateInner`.
+struct BoundedRoundRobin<T> {
+    limit: usize,
+    tail: Vec<T>,
+    head: Vec<T>,
+}
+
+impl<T> BoundedRoundRobin<T> {
+    fn new(limit: usize) -> Self {
+        Self {
+            limit,
+            tail: Vec::with_capacity(limit),
+            head: Vec::with_capacity(limit),
+        }
+    }
+
+    fn push(&mut self, after: Option<&str>, run_id: &str, item: T) {
+        if self.limit == 0 {
+            return;
+        }
+        if after.is_none_or(|last| run_id > last) {
+            if self.tail.len() < self.limit {
+                self.tail.push(item);
+            }
+        } else if self.head.len() < self.limit {
+            self.head.push(item);
+        }
+    }
+
+    fn finish(mut self) -> Vec<T> {
+        let remaining = self.limit.saturating_sub(self.tail.len());
+        self.tail.extend(self.head.into_iter().take(remaining));
+        self.tail
+    }
+}
+
 impl AppState {
     /// One pass over the registered, bound runs, given
     /// `ENGRAM_VERIFICATION_RECORD_TICK_BUDGET`; tests call it directly.
@@ -155,13 +218,22 @@ impl AppState {
         )
     }
 
-    /// `engram_verification_records_tick_within`, starting after the run
-    /// `cursor` names and leaving it at the last run this pass looked at.
-    /// A run whose look left it pending, waiting, not eligible, or with its
-    /// receipt unsettled waits out its backoff in `cursor` before the next
-    /// look, unless its acknowledgment, declared terminal outcome, indexed
-    /// disk state, or wait follow-up mark changes first. Driven by a thread of
-    /// its own (tick_thread.rs), which keeps `cursor` across its passes.
+    /// `engram_verification_records_tick_within`, advancing separate round-robin
+    /// cursors in `cursor` for actionable fresh runs (`last`), bounded cold
+    /// no-signal runs (`last_cold`), and bounded due historical backoff retries
+    /// (`last_backoff_retry`). Fresh actionable runs stay reachable under the
+    /// pass deadline without consuming the `ColdNoSignal`/`DueRetry` unsettled
+    /// probe cap (`ENGRAM_VERIFICATION_RECORD_MAX_UNSETTLED_PROBES_PER_TICK`),
+    /// while due retries stay capped per pass at
+    /// `ENGRAM_VERIFICATION_RECORD_MAX_BACKOFF_RETRIES_PER_TICK` with a reserved
+    /// probe slot when both cold no-signal and due retries are present, and one
+    /// owed due retry admitted first on the next pass if a pass with due retries
+    /// exits before looking at any of them. A run whose look left it pending,
+    /// waiting, not eligible, or with its receipt unsettled waits out its
+    /// backoff in `cursor` before the next look, unless its acknowledgment,
+    /// declared terminal outcome, indexed disk state, or wait follow-up mark
+    /// changes first. Driven by a thread of its own (`tick_thread.rs`), which
+    /// keeps `cursor` across its passes.
     pub(crate) fn engram_verification_records_tick_from(
         &self,
         budget: Duration,
@@ -173,15 +245,27 @@ impl AppState {
         let deadline = now + budget;
         // Producer outcomes are finished. Local refusals also retain bounded
         // presentation repair work until this process has completed it.
+        let deadline_reached = now >= deadline;
         // Only indexed bound/non-final registrations are visited under the
         // lock, so historical Settled/Unassociated/Rejected/unbound rows add
         // zero per-tick visits.
-        let (registrations, active_ids): (
+        let (actionable_runs, cold_runs, mut due_retries, cold_limit, active_ids): (
             Vec<(
                 TestRunRegistration,
                 VerificationIndexedDiskSignal,
                 Option<u64>,
             )>,
+            Vec<(
+                TestRunRegistration,
+                VerificationIndexedDiskSignal,
+                Option<u64>,
+            )>,
+            Vec<(
+                TestRunRegistration,
+                VerificationIndexedDiskSignal,
+                Option<u64>,
+            )>,
+            usize,
             Option<HashSet<String>>,
         ) = {
             let inner = self.inner.lock().expect("state mutex poisoned");
@@ -190,11 +274,21 @@ impl AppState {
                 .index()
                 .has_pending_verification_runs()
             {
-                (Vec::new(), None)
+                (
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                    ENGRAM_VERIFICATION_RECORD_MAX_UNSETTLED_PROBES_PER_TICK,
+                    None,
+                )
             } else {
-                let mut selected = Vec::new();
+                let mut actionable_candidates = Vec::new();
+                let mut cold_selector = BoundedRoundRobin::new(
+                    ENGRAM_VERIFICATION_RECORD_MAX_UNSETTLED_PROBES_PER_TICK,
+                );
+                let mut due_retry_selector =
+                    BoundedRoundRobin::new(ENGRAM_VERIFICATION_RECORD_MAX_BACKOFF_RETRIES_PER_TICK);
                 let mut active = HashSet::new();
-                let deadline_reached = now >= deadline;
                 for key in inner
                     .test_run_registrations
                     .index()
@@ -222,22 +316,119 @@ impl AppState {
                     if cursor.waits(registration, indexed_disk, wait_follow_up_after, now) {
                         continue;
                     }
-                    count_verification_registration_clone();
-                    selected.push((registration.clone(), indexed_disk, wait_follow_up_after));
+                    let candidate = (
+                        registration.run_id.as_str(),
+                        indexed_disk,
+                        wait_follow_up_after,
+                    );
+                    if cursor.backoff.contains_key(&registration.run_id) {
+                        due_retry_selector.push(
+                            cursor.last_backoff_retry.as_deref(),
+                            registration.run_id.as_str(),
+                            candidate,
+                        );
+                    } else if verification_has_actionable_signal(
+                        registration,
+                        indexed_disk,
+                        wait_follow_up_after,
+                    ) {
+                        actionable_candidates.push(candidate);
+                    } else {
+                        cold_selector.push(
+                            cursor.last_cold.as_deref(),
+                            registration.run_id.as_str(),
+                            candidate,
+                        );
+                    }
                 }
-                (selected, Some(active))
+                let due_retry_candidates = due_retry_selector.finish();
+                let cold_limit = if due_retry_candidates.is_empty() {
+                    ENGRAM_VERIFICATION_RECORD_MAX_UNSETTLED_PROBES_PER_TICK
+                } else {
+                    ENGRAM_VERIFICATION_RECORD_MAX_UNSETTLED_PROBES_PER_TICK
+                        .saturating_sub(ENGRAM_VERIFICATION_RECORD_RESERVED_DUE_RETRY_SLOTS)
+                };
+                let mut cold_candidates = cold_selector.finish();
+                cold_candidates.truncate(cold_limit);
+                let actionable_candidates = EngramVerificationRecordCursor::order_after(
+                    cursor.last.as_deref(),
+                    actionable_candidates,
+                    |(run_id, _, _)| run_id,
+                );
+                let clone_selected =
+                    |candidates: Vec<(&str, VerificationIndexedDiskSignal, Option<u64>)>| {
+                        let mut cloned = Vec::with_capacity(candidates.len());
+                        for (run_id, indexed_disk, wait_follow_up_after) in candidates {
+                            if let Some(registration) = inner.test_run_registrations.get(run_id) {
+                                count_verification_registration_clone();
+                                cloned.push((
+                                    registration.clone(),
+                                    indexed_disk,
+                                    wait_follow_up_after,
+                                ));
+                            }
+                        }
+                        cloned
+                    };
+                (
+                    clone_selected(actionable_candidates),
+                    clone_selected(cold_candidates),
+                    clone_selected(due_retry_candidates),
+                    cold_limit,
+                    Some(active),
+                )
             }
         };
         match active_ids {
             Some(active) => cursor.retain_ids(&active),
             None => cursor.clear_pending(),
         }
+        let had_due_retries = !due_retries.is_empty();
+        // When a prior pass skipped all due retries (e.g., fresh work spent the
+        // pass deadline or unsettled probe budget), admit one due retry first so
+        // overdue historical recovery cannot starve under continuous fresh work.
+        let owed_retry = if cursor.due_retry_owed && had_due_retries {
+            Some(due_retries.remove(0))
+        } else {
+            None
+        };
+        let ordered_runs = owed_retry
+            .into_iter()
+            .map(|entry| (entry, VerificationTickBucket::DueRetry))
+            .chain(
+                actionable_runs
+                    .into_iter()
+                    .map(|entry| (entry, VerificationTickBucket::ActionableFresh)),
+            )
+            .chain(
+                cold_runs
+                    .into_iter()
+                    .map(|entry| (entry, VerificationTickBucket::ColdNoSignal)),
+            )
+            .chain(
+                due_retries
+                    .into_iter()
+                    .map(|entry| (entry, VerificationTickBucket::DueRetry)),
+            );
         let mut looked = 0;
-        for (registration, indexed_disk, wait_follow_up_after) in
-            cursor.order_by_run_id(registrations, |(registration, _, _)| &registration.run_id)
-        {
+        let mut due_retries_looked = 0;
+        let mut unsettled_looks = 0;
+        for ((registration, indexed_disk, wait_follow_up_after), bucket) in ordered_runs {
             if stopping() || clock.now() >= deadline {
                 break;
+            }
+            match bucket {
+                VerificationTickBucket::ActionableFresh => {}
+                VerificationTickBucket::ColdNoSignal => {
+                    if unsettled_looks >= cold_limit {
+                        continue;
+                    }
+                }
+                VerificationTickBucket::DueRetry => {
+                    if unsettled_looks >= ENGRAM_VERIFICATION_RECORD_MAX_UNSETTLED_PROBES_PER_TICK {
+                        continue;
+                    }
+                }
             }
             if cursor.is_finished_local_refusal(&registration) {
                 continue;
@@ -252,7 +443,18 @@ impl AppState {
                 continue;
             }
             looked += 1;
-            cursor.last = Some(registration.run_id.clone());
+            match bucket {
+                VerificationTickBucket::ActionableFresh => {
+                    cursor.last = Some(registration.run_id.clone());
+                }
+                VerificationTickBucket::ColdNoSignal => {
+                    cursor.last_cold = Some(registration.run_id.clone());
+                }
+                VerificationTickBucket::DueRetry => {
+                    due_retries_looked += 1;
+                    cursor.last_backoff_retry = Some(registration.run_id.clone());
+                }
+            }
             let settled = |settlement: EngramVerificationRecordSettlement| {
                 settlement == EngramVerificationRecordSettlement::Settled
             };
@@ -362,8 +564,16 @@ impl AppState {
             if done {
                 cursor.backoff.remove(&registration.run_id);
             } else {
+                if bucket != VerificationTickBucket::ActionableFresh {
+                    unsettled_looks += 1;
+                }
                 cursor.back_off(&attempted, indexed_disk, wait_follow_up_after, clock.now());
             }
+        }
+        if due_retries_looked > 0 || (!deadline_reached && !had_due_retries) {
+            cursor.due_retry_owed = false;
+        } else if had_due_retries && !stopping() {
+            cursor.due_retry_owed = true;
         }
         // Copies for the launcher summary come after the producer's own work,
         // within what is left of this pass.

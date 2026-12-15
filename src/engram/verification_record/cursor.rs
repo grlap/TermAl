@@ -22,18 +22,50 @@ pub(crate) type VerificationIndexedDiskSignal =
 /// state/stamps, or wait follow-up mark clears the backoff immediately.
 pub(crate) const ENGRAM_VERIFICATION_RECORD_BACKOFF_START: Duration = Duration::from_secs(2);
 
-/// The longest wait between two looks at a run that stays pending.
+/// The ceiling on the minimum wait before a run left pending, waiting, not
+/// eligible, or with its receipt unsettled is eligible for retry again. Actual
+/// retry spacing may be longer when many backed-off runs expire together and
+/// share the per-tick retry cap.
 pub(crate) const ENGRAM_VERIFICATION_RECORD_BACKOFF_MAX: Duration = Duration::from_secs(5 * 60);
 
-/// Where the passes over the registered runs go on from: the run the last
-/// one looked at last. Each pass starts after it, in run id order, wrapping,
-/// so a run whose calls spend a pass's budget goes behind the runs it held
-/// up, and every run is looked at within a bounded number of passes. Kept by
-/// the tick's own thread (tick_thread.rs) across its passes, in memory only,
-/// with each run's backoff.
+/// Maximum number of due historical backoff retries selected and probed in a
+/// single tick pass. Due retries are selected round-robin after
+/// `last_backoff_retry` during the single `BTreeSet` scan (retaining at most
+/// this cap before cloning) so aligned backoff expiries stay O(1) in
+/// allocations, clones, probes, and `StateInner` locks.
+pub(crate) const ENGRAM_VERIFICATION_RECORD_MAX_BACKOFF_RETRIES_PER_TICK: usize = 2;
+
+/// Maximum number of non-settling looks allowed to start for `ColdNoSignal` and
+/// `DueRetry` work in a single tick pass. `ActionableFresh` runs stay reachable
+/// under the pass deadline and do not consume this `ColdNoSignal`/`DueRetry`
+/// unsettled probe budget (each unsettled fresh run enters backoff immediately),
+/// so ready eligible runs—including unindexed `ColdNoSignal` runs—settle
+/// promptly even behind dirty fresh runs while `ColdNoSignal` and `DueRetry`
+/// stay O(1) in allocations, clones, probes, and locks.
+pub(crate) const ENGRAM_VERIFICATION_RECORD_MAX_UNSETTLED_PROBES_PER_TICK: usize = 3;
+
+/// Unsettled probe slots reserved for overdue backoff retries whenever both
+/// cold no-signal work and due retries are pending in the same tick, preventing
+/// cold `Waiting` churn from starving due recovery.
+pub(super) const ENGRAM_VERIFICATION_RECORD_RESERVED_DUE_RETRY_SLOTS: usize = 1;
+
+/// Round-robin cursors and in-memory per-run backoff kept across passes by the
+/// tick thread (`tick_thread.rs`). Actionable fresh runs advance `last`, cold
+/// no-signal runs advance `last_cold`, and due historical backoff retries
+/// advance `last_backoff_retry`.
 #[derive(Debug, Default)]
 pub(crate) struct EngramVerificationRecordCursor {
+    /// Last actionable fresh run looked at; actionable runs wrap after it.
     pub(crate) last: Option<String>,
+    /// Last cold no-signal run looked at; bounded cold-start selection wraps after it.
+    pub(crate) last_cold: Option<String>,
+    /// Last due historical backoff retry looked at; bounded due retries wrap after it.
+    pub(crate) last_backoff_retry: Option<String>,
+    /// Set when a pass had due retries ready but exited before looking at any of
+    /// them (for example, fresh work spent the pass deadline). The next pass
+    /// admits one due retry first so overdue historical recovery cannot starve
+    /// under continuous fresh work.
+    pub(crate) due_retry_owed: bool,
     pub(crate) backoff: HashMap<String, EngramVerificationRecordBackoff>,
     // Presentation repaired once per unchanged registration in this process.
     // A fresh process retries from the authoritative local disposition.
@@ -125,6 +157,7 @@ impl EngramVerificationRecordCursor {
     pub(crate) fn clear_pending(&mut self) {
         self.backoff.clear();
         self.local_refusals.clear();
+        self.due_retry_owed = false;
     }
 
     pub(crate) fn retain_ids(&mut self, runs: &HashSet<String>) {
@@ -168,16 +201,16 @@ impl EngramVerificationRecordCursor {
         self.mirror_repair_backoff.remove(run_id);
     }
 
-    pub(crate) fn order_by_run_id<T>(
-        &self,
+    pub(crate) fn order_after<T>(
+        last: Option<&str>,
         mut items: Vec<T>,
         run_id: impl Fn(&T) -> &str,
     ) -> Vec<T> {
         items.sort_by(|left, right| run_id(left).cmp(run_id(right)));
-        let start = self.last.as_ref().map_or(0, |last| {
+        let start = last.map_or(0, |last| {
             items
                 .iter()
-                .position(|item| run_id(item) > last.as_str())
+                .position(|item| run_id(item) > last)
                 .unwrap_or(0)
         });
         items.rotate_left(start);
