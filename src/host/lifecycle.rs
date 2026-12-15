@@ -17,6 +17,7 @@ use crate::state::AppState;
 use axum::extract::State;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::VecDeque;
 use std::fs;
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -34,6 +35,20 @@ pub(crate) const HOST_LIFECYCLE_PANIC_MESSAGE_BYTES: usize = 256;
 pub(crate) enum HostShutdownOutcome {
     Graceful,
     Fatal,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum HostShutdownPhase {
+    Signal,
+    HttpDrain,
+    Federation,
+    Utilization,
+    BootWorker,
+    Telegram,
+    Persist,
+    Capture,
+    StateBroadcast,
 }
 
 /// Counters only: no identifiers, paths or text beyond a source location.
@@ -83,6 +98,11 @@ pub(crate) enum HostLifecycleRecord {
         #[serde(default)]
         backtrace: HostPanicTrace,
     },
+    ShutdownPhase {
+        at: String,
+        instance_id: String,
+        phase: HostShutdownPhase,
+    },
     Shutdown {
         at: String,
         instance_id: String,
@@ -97,6 +117,7 @@ impl HostLifecycleRecord {
             | Self::Heartbeat { instance_id, .. }
             | Self::OutputSize { instance_id, .. }
             | Self::Panic { instance_id, .. }
+            | Self::ShutdownPhase { instance_id, .. }
             | Self::Shutdown { instance_id, .. } => instance_id,
         }
     }
@@ -119,7 +140,7 @@ pub(crate) enum HostPreviousEnd {
         outcome: HostShutdownOutcome,
         panics: usize,
     },
-    /// A panic was its last record: no heartbeat or shutdown followed it.
+    /// A panic was its last record: no heartbeat, shutdown phase or shutdown followed it.
     Panic {
         instance_id: String,
         at: String,
@@ -129,14 +150,26 @@ pub(crate) enum HostPreviousEnd {
         boot_at: String,
         last_heartbeat_at: Option<String>,
         panics: usize,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        shutdown_requested_at: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        shutdown_phase: Option<HostShutdownPhase>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        shutdown_phase_at: Option<String>,
     },
     /// No shutdown, and it kept running after any panic: killed, crashed
-    /// natively, or the machine reset.
+    /// natively, interrupted during shutdown, or the machine reset.
     Unclean {
         instance_id: String,
         boot_at: String,
         last_heartbeat_at: Option<String>,
         panics: usize,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        shutdown_requested_at: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        shutdown_phase: Option<HostShutdownPhase>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        shutdown_phase_at: Option<String>,
     },
 }
 
@@ -168,6 +201,7 @@ pub(crate) fn host_lifecycle_classify(records: &[HostLifecycleRecord]) -> HostPr
         })
         .unwrap_or_default();
     let (mut panics, mut last_panic, mut last_heartbeat, mut ran_on) = (0, None, None, false);
+    let (mut shutdown_requested_at, mut shutdown_phase, mut shutdown_phase_at) = (None, None, None);
     for record in own {
         match record {
             HostLifecycleRecord::Shutdown { at, outcome, .. } => {
@@ -185,6 +219,14 @@ pub(crate) fn host_lifecycle_classify(records: &[HostLifecycleRecord]) -> HostPr
             }
             HostLifecycleRecord::Heartbeat { at, .. } => {
                 last_heartbeat = Some(at.clone());
+                ran_on = true;
+            }
+            HostLifecycleRecord::ShutdownPhase { at, phase, .. } => {
+                if shutdown_requested_at.is_none() {
+                    shutdown_requested_at = Some(at.clone());
+                }
+                shutdown_phase = Some(*phase);
+                shutdown_phase_at = Some(at.clone());
                 ran_on = true;
             }
             HostLifecycleRecord::Boot { .. } | HostLifecycleRecord::OutputSize { .. } => {}
@@ -206,12 +248,18 @@ pub(crate) fn host_lifecycle_classify(records: &[HostLifecycleRecord]) -> HostPr
             boot_at,
             last_heartbeat_at: last_heartbeat,
             panics,
+            shutdown_requested_at,
+            shutdown_phase,
+            shutdown_phase_at,
         },
         _ => HostPreviousEnd::Unclean {
             instance_id,
             boot_at,
             last_heartbeat_at: last_heartbeat,
             panics,
+            shutdown_requested_at,
+            shutdown_phase,
+            shutdown_phase_at,
         },
     }
 }
@@ -442,20 +490,69 @@ pub(crate) struct HostLifecycle {
     pub(crate) previous: HostPreviousEnd,
 }
 
-/// Asks the lifecycle thread to record a shutdown and stop.
+#[derive(Default)]
+struct HostLifecycleControl {
+    requested: Option<HostShutdownOutcome>,
+    phases: VecDeque<(HostShutdownPhase, tokio::sync::oneshot::Sender<()>)>,
+    exited: bool,
+}
+
+/// Asks the lifecycle thread to record shutdown phases or a final shutdown and stop.
 #[derive(Default)]
 pub(crate) struct HostLifecycleStop {
-    pub(crate) requested: Mutex<Option<HostShutdownOutcome>>,
+    control: Mutex<HostLifecycleControl>,
     pub(crate) wake: std::sync::Condvar,
 }
 
 impl HostLifecycleStop {
     pub(crate) fn request(&self, outcome: HostShutdownOutcome) {
-        *self
-            .requested
+        self.control
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(outcome);
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .requested = Some(outcome);
         self.wake.notify_all();
+    }
+
+    pub(crate) fn enqueue_phase(
+        &self,
+        phase: HostShutdownPhase,
+    ) -> Option<tokio::sync::oneshot::Receiver<()>> {
+        let mut control = self
+            .control
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if control.exited {
+            return None;
+        }
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        control.phases.push_back((phase, tx));
+        self.wake.notify_all();
+        Some(rx)
+    }
+
+    fn mark_exited(&self) {
+        let mut control = self
+            .control
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        control.exited = true;
+        control.phases.clear();
+        self.wake.notify_all();
+    }
+}
+
+/// Async handle for appending and flushing shutdown phase records on the
+/// journal thread without blocking an async worker.
+#[derive(Clone)]
+pub(crate) struct HostLifecyclePhaseRecorder {
+    stop: Arc<HostLifecycleStop>,
+}
+
+impl HostLifecyclePhaseRecorder {
+    pub(crate) async fn record_phase(&self, phase: HostShutdownPhase) {
+        if let Some(rx) = self.stop.enqueue_phase(phase) {
+            let _ = rx.await;
+        }
     }
 }
 
@@ -466,6 +563,12 @@ pub(crate) struct HostLifecycleRuntime {
 }
 
 impl HostLifecycleRuntime {
+    pub(crate) fn phase_recorder(&self) -> HostLifecyclePhaseRecorder {
+        HostLifecyclePhaseRecorder {
+            stop: Arc::clone(&self.stop),
+        }
+    }
+
     /// Records how the server ended and waits for the journal thread.
     pub(crate) fn finish(self, outcome: HostShutdownOutcome) {
         self.stop.request(outcome);
@@ -526,6 +629,13 @@ impl HostLifecycle {
     /// until run_server asks it to record the shutdown. The panic record is
     /// the one exception: see record_panic.
     pub(crate) fn start(state: &AppState) -> Option<HostLifecycleRuntime> {
+        Self::start_with_global_hook(state, true)
+    }
+
+    pub(crate) fn start_with_global_hook(
+        state: &AppState,
+        install_global_hook: bool,
+    ) -> Option<HostLifecycleRuntime> {
         let directory = state.persistence_path.parent()?.to_path_buf();
         let stop = Arc::new(HostLifecycleStop::default());
         let thread_stop = Arc::clone(&stop);
@@ -533,8 +643,15 @@ impl HostLifecycle {
         let thread = std::thread::Builder::new()
             .name("termal-host-lifecycle".to_owned())
             .spawn(move || {
+                struct ExitGuard<'a>(&'a HostLifecycleStop);
+                impl Drop for ExitGuard<'_> {
+                    fn drop(&mut self) {
+                        self.0.mark_exited();
+                    }
+                }
+                let _exit_guard = ExitGuard(&thread_stop);
                 let lifecycle = Arc::new(Self::open(directory, state.server_instance_id.clone()));
-                if HOST_LIFECYCLE.set(Arc::clone(&lifecycle)).is_ok() {
+                if install_global_hook && HOST_LIFECYCLE.set(Arc::clone(&lifecycle)).is_ok() {
                     let previous_hook = std::panic::take_hook();
                     std::panic::set_hook(host_lifecycle_panic_hook(previous_hook, || {
                         HOST_LIFECYCLE.get().cloned()
@@ -594,6 +711,19 @@ impl HostLifecycle {
         })
     }
 
+    fn record_shutdown_phase(&self, phase: HostShutdownPhase) {
+        if let Err(error) = self.journal.append(&HostLifecycleRecord::ShutdownPhase {
+            at: host_lifecycle_now(),
+            instance_id: self.instance_id.clone(),
+            phase,
+        }) {
+            eprintln!(
+                "host lifecycle> shutdown phase record not written: {}",
+                error.kind()
+            );
+        }
+    }
+
     fn record_shutdown(&self, outcome: HostShutdownOutcome) {
         self.record_output_sizes();
         if let Err(error) = self.journal.append(&HostLifecycleRecord::Shutdown {
@@ -636,35 +766,46 @@ impl HostLifecycle {
         heartbeat: Duration,
         before_wait: impl Fn(),
     ) {
-        let mut requested = stop
-            .requested
+        let mut control = stop
+            .control
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         loop {
+            if let Some((phase, done)) = control.phases.pop_front() {
+                drop(control);
+                self.record_shutdown_phase(phase);
+                let _ = done.send(());
+                control = stop
+                    .control
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                continue;
+            }
             // Checked before every wait: a stop requested before this thread
             // first waits must not cost a whole interval.
-            if let Some(outcome) = *requested {
-                drop(requested);
+            if let Some(outcome) = control.requested {
+                control.exited = true;
+                drop(control);
                 self.record_shutdown(outcome);
                 return;
             }
             before_wait();
             let (guard, wait) = stop
                 .wake
-                .wait_timeout(requested, heartbeat)
+                .wait_timeout(control, heartbeat)
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            requested = guard;
-            if requested.is_some() || !wait.timed_out() {
+            control = guard;
+            if !control.phases.is_empty() || control.requested.is_some() || !wait.timed_out() {
                 continue;
             }
             // Never hold the stop flag across the append.
-            drop(requested);
+            drop(control);
             if let Err(error) = self.record_heartbeat(state) {
                 eprintln!("host lifecycle> heartbeat not written: {}", error.kind());
             }
             self.record_output_sizes();
-            requested = stop
-                .requested
+            control = stop
+                .control
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
         }

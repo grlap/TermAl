@@ -57,6 +57,11 @@ skipped, and the lines around it still count.
   on the panicking thread: a panic can be the process's last act, so it cannot
   wait for the journal's thread. If another record is being appended at that
   moment, the panic record is skipped rather than waited for.
+- `shutdownPhase`: written and flushed before each shutdown step in order:
+  `signal`, `httpDrain`, `federation`, `utilization`, `bootWorker`, `telegram`,
+  `persist`, `capture`, `stateBroadcast`. `signal` is written as soon as the
+  shutdown signal resolves, before workers are retired. Failed appends are
+  reported on stderr and do not stop shutdown.
 - `shutdown`: `graceful` after a normal stop, `fatal` after a server error.
 
 Each record is one small append, flushed to disk. The heartbeat takes only the
@@ -86,12 +91,17 @@ instance's own records in both files:
 
 - `shutdown`: it recorded a shutdown, with its outcome and the number of panics
   it recorded before it. A panic on a worker thread does not end the process.
-- `panic`: a panic was its last record, with no heartbeat or shutdown after
-  it. The result also carries the boot time, the last heartbeat time and the
-  number of panics.
-- `unclean`: no shutdown, and if it panicked, it kept running afterwards. It
-  was killed, crashed natively, or the machine reset. The result carries the
-  boot time, the last heartbeat time and the number of panics.
+- `panic`: a panic was its last record, with no heartbeat, shutdown phase or
+  shutdown after it. The result also carries the boot time, the last heartbeat
+  time, the number of panics, and optional `shutdownRequestedAt` (first phase
+  record time), `shutdownPhase` and `shutdownPhaseAt` (last phase record) when
+  shutdown had begun.
+- `unclean`: no shutdown, and if it panicked, it kept running afterwards
+  (including into a `shutdownPhase` record). It was killed, crashed natively,
+  interrupted during shutdown, or the machine reset. The result carries the
+  boot time, the last heartbeat time, the number of panics, and optional
+  `shutdownRequestedAt`, `shutdownPhase` and `shutdownPhaseAt` when shutdown
+  had begun (omitted when the instance never began to stop).
 - `unknown`: no earlier boot is recorded.
 
 `GET /api/diagnostics/host-lifecycle` returns `serverInstanceId`, the journal

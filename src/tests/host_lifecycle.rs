@@ -43,6 +43,14 @@ fn panic_record(id: &str, at: &str) -> HostLifecycleRecord {
     }
 }
 
+fn shutdown_phase(id: &str, at: &str, phase: HostShutdownPhase) -> HostLifecycleRecord {
+    HostLifecycleRecord::ShutdownPhase {
+        at: at.to_owned(),
+        instance_id: id.to_owned(),
+        phase,
+    }
+}
+
 fn shutdown(id: &str, outcome: HostShutdownOutcome) -> HostLifecycleRecord {
     HostLifecycleRecord::Shutdown {
         at: format!("{id}-end"),
@@ -85,7 +93,10 @@ fn host_lifecycle_classifies_clean_fatal_panic_unclean_and_unknown_ends() {
             message: "boom".into(),
             boot_at: "a-boot".into(),
             last_heartbeat_at: Some("t1".into()),
-            panics: 1
+            panics: 1,
+            shutdown_requested_at: None,
+            shutdown_phase: None,
+            shutdown_phase_at: None,
         },
     );
     // A caught panic that the process outlived is not its end.
@@ -95,7 +106,10 @@ fn host_lifecycle_classifies_clean_fatal_panic_unclean_and_unknown_ends() {
             instance_id: "a".into(),
             boot_at: "a-boot".into(),
             last_heartbeat_at: Some("t2".into()),
-            panics: 1
+            panics: 1,
+            shutdown_requested_at: None,
+            shutdown_phase: None,
+            shutdown_phase_at: None,
         },
     );
     assert_eq!(
@@ -104,7 +118,10 @@ fn host_lifecycle_classifies_clean_fatal_panic_unclean_and_unknown_ends() {
             instance_id: "a".into(),
             boot_at: "a-boot".into(),
             last_heartbeat_at: Some("t2".into()),
-            panics: 0
+            panics: 0,
+            shutdown_requested_at: None,
+            shutdown_phase: None,
+            shutdown_phase_at: None,
         },
     );
     assert_eq!(
@@ -113,7 +130,10 @@ fn host_lifecycle_classifies_clean_fatal_panic_unclean_and_unknown_ends() {
             instance_id: "a".into(),
             boot_at: "a-boot".into(),
             last_heartbeat_at: None,
-            panics: 0
+            panics: 0,
+            shutdown_requested_at: None,
+            shutdown_phase: None,
+            shutdown_phase_at: None,
         },
     );
     // Only the last boot counts, and only its own instance's records.
@@ -129,7 +149,10 @@ fn host_lifecycle_classifies_clean_fatal_panic_unclean_and_unknown_ends() {
             instance_id: "b".into(),
             boot_at: "b-boot".into(),
             last_heartbeat_at: Some("t3".into()),
-            panics: 0
+            panics: 0,
+            shutdown_requested_at: None,
+            shutdown_phase: None,
+            shutdown_phase_at: None,
         },
     );
 }
@@ -202,7 +225,10 @@ fn host_lifecycle_reads_an_earlier_boot_record_and_writes_none_of_its_binary_dig
             instance_id: "old".into(),
             boot_at: "old-boot".into(),
             last_heartbeat_at: Some("t1".into()),
-            panics: 0
+            panics: 0,
+            shutdown_requested_at: None,
+            shutdown_phase: None,
+            shutdown_phase_at: None,
         },
     );
     // This build's own boot record names the instance and the process only.
@@ -300,7 +326,15 @@ fn host_lifecycle_journal_stays_bounded_and_keeps_the_boot_anchor_across_rotatio
         assert_eq!(first, boot("long"), "{name}");
     }
     assert!(matches!(host_lifecycle_classify(&journal.read_records()),
-        HostPreviousEnd::Unclean { instance_id, boot_at, last_heartbeat_at: Some(_), panics: 0 }
+        HostPreviousEnd::Unclean {
+            instance_id,
+            boot_at,
+            last_heartbeat_at: Some(_),
+            panics: 0,
+            shutdown_requested_at: None,
+            shutdown_phase: None,
+            shutdown_phase_at: None,
+        }
         if instance_id == "long" && boot_at == "long-boot"));
 
     let directory = journal_directory(&state, "bound-shutdown");
@@ -587,14 +621,332 @@ fn host_lifecycle_previous_end_serializes_as_documented() {
         boot_at: "b".into(),
         last_heartbeat_at: None,
         panics: 2,
+        shutdown_requested_at: None,
+        shutdown_phase: None,
+        shutdown_phase_at: None,
     };
     assert_eq!(
         serde_json::to_value(&end).unwrap(),
         json!({ "ended": "unclean", "instanceId": "a", "bootAt": "b", "lastHeartbeatAt": null, "panics": 2 })
     );
+    let interrupted = HostPreviousEnd::Unclean {
+        instance_id: "a".into(),
+        boot_at: "b".into(),
+        last_heartbeat_at: Some("hb".into()),
+        panics: 0,
+        shutdown_requested_at: Some("s0".into()),
+        shutdown_phase: Some(HostShutdownPhase::HttpDrain),
+        shutdown_phase_at: Some("s1".into()),
+    };
+    assert_eq!(
+        serde_json::to_value(&interrupted).unwrap(),
+        json!({
+            "ended": "unclean",
+            "instanceId": "a",
+            "bootAt": "b",
+            "lastHeartbeatAt": "hb",
+            "panics": 0,
+            "shutdownRequestedAt": "s0",
+            "shutdownPhase": "httpDrain",
+            "shutdownPhaseAt": "s1"
+        })
+    );
     assert_eq!(
         serde_json::to_value(HostPreviousEnd::Unknown).unwrap(),
         json!({ "ended": "unknown" })
+    );
+}
+
+const EXPECTED_SHUTDOWN_PHASES: [HostShutdownPhase; 9] = [
+    HostShutdownPhase::Signal,
+    HostShutdownPhase::HttpDrain,
+    HostShutdownPhase::Federation,
+    HostShutdownPhase::Utilization,
+    HostShutdownPhase::BootWorker,
+    HostShutdownPhase::Telegram,
+    HostShutdownPhase::Persist,
+    HostShutdownPhase::Capture,
+    HostShutdownPhase::StateBroadcast,
+];
+
+#[test]
+fn host_lifecycle_classifies_shutdown_phase_records_and_post_panic_continuation() {
+    // T3: no phase record gives today's unclean with none of the three fields.
+    let plain_unclean = host_lifecycle_classify(&[boot("a"), heartbeat("a", "t1")]);
+    assert_eq!(
+        plain_unclean,
+        HostPreviousEnd::Unclean {
+            instance_id: "a".into(),
+            boot_at: "a-boot".into(),
+            last_heartbeat_at: Some("t1".into()),
+            panics: 0,
+            shutdown_requested_at: None,
+            shutdown_phase: None,
+            shutdown_phase_at: None,
+        }
+    );
+    let plain_json = serde_json::to_value(&plain_unclean).unwrap();
+    assert!(plain_json.get("shutdownRequestedAt").is_none());
+    assert!(plain_json.get("shutdownPhase").is_none());
+    assert!(plain_json.get("shutdownPhaseAt").is_none());
+
+    // T3: a panic followed by a shutdown phase counts as kept running -> unclean, not panic.
+    let panic_then_phase = host_lifecycle_classify(&[
+        boot("a"),
+        panic_record("a", "t1"),
+        shutdown_phase("a", "t2", HostShutdownPhase::Signal),
+        shutdown_phase("a", "t3", HostShutdownPhase::Persist),
+    ]);
+    assert_eq!(
+        panic_then_phase,
+        HostPreviousEnd::Unclean {
+            instance_id: "a".into(),
+            boot_at: "a-boot".into(),
+            last_heartbeat_at: None,
+            panics: 1,
+            shutdown_requested_at: Some("t2".into()),
+            shutdown_phase: Some(HostShutdownPhase::Persist),
+            shutdown_phase_at: Some("t3".into()),
+        }
+    );
+
+    // A panic after shutdown began stays panic and retains the shutdown phase context.
+    let phase_then_panic = host_lifecycle_classify(&[
+        boot("a"),
+        shutdown_phase("a", "t1", HostShutdownPhase::Signal),
+        shutdown_phase("a", "t2", HostShutdownPhase::Persist),
+        panic_record("a", "t3"),
+    ]);
+    assert_eq!(
+        phase_then_panic,
+        HostPreviousEnd::Panic {
+            instance_id: "a".into(),
+            at: "t3".into(),
+            thread: "main".into(),
+            location: Some("src/main.rs:1".into()),
+            message: "boom".into(),
+            boot_at: "a-boot".into(),
+            last_heartbeat_at: None,
+            panics: 1,
+            shutdown_requested_at: Some("t1".into()),
+            shutdown_phase: Some(HostShutdownPhase::Persist),
+            shutdown_phase_at: Some("t2".into()),
+        }
+    );
+}
+
+async fn receive_shutdown_phase(
+    rx: &mut tokio::sync::mpsc::UnboundedReceiver<HostShutdownPhase>,
+    label: &str,
+) -> HostShutdownPhase {
+    tokio::time::timeout(phase_sync::DEADLOCK_GUARD, rx.recv())
+        .await
+        .unwrap_or_else(|_| panic!("timed out waiting for shutdown phase: {label}"))
+        .unwrap_or_else(|| panic!("shutdown phase channel closed before: {label}"))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn host_lifecycle_bound_server_graceful_shutdown_records_all_phases_and_graceful_end() {
+    let state = test_app_state();
+    let instance_id = state.server_instance_id.clone();
+    let directory = state.persistence_path.parent().unwrap().to_path_buf();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let bound = listener.local_addr().unwrap();
+    state.set_local_http_base_url(format!("http://{bound}"));
+    let app = app_router(state.clone());
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+    let (phase_tx, mut phase_rx) = tokio::sync::mpsc::unbounded_channel();
+    let server = tokio::spawn(run_bound_server(
+        state,
+        listener,
+        app,
+        async move {
+            let _ = shutdown_rx.await;
+        },
+        false,
+        Some(phase_tx),
+    ));
+
+    let _ = shutdown_tx.send(());
+    let mut observed_phases = Vec::new();
+    for expected in EXPECTED_SHUTDOWN_PHASES {
+        observed_phases.push(
+            receive_shutdown_phase(&mut phase_rx, &format!("shutdown phase {expected:?}")).await,
+        );
+    }
+    assert_eq!(observed_phases, EXPECTED_SHUTDOWN_PHASES);
+    server.await.unwrap().unwrap();
+
+    let records = HostLifecycleJournal::new(directory.clone()).read_records();
+    let own: Vec<_> = records
+        .iter()
+        .filter(|record| record.instance_id() == instance_id)
+        .collect();
+    let phases: Vec<_> = own
+        .iter()
+        .filter_map(|record| match record {
+            HostLifecycleRecord::ShutdownPhase { phase, .. } => Some(*phase),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(phases, EXPECTED_SHUTDOWN_PHASES);
+    assert!(matches!(
+        own.last(),
+        Some(HostLifecycleRecord::Shutdown {
+            outcome: HostShutdownOutcome::Graceful,
+            ..
+        })
+    ));
+    let next = HostLifecycle::open(directory, "after-t1".into());
+    assert!(
+        matches!(
+            &next.previous,
+            HostPreviousEnd::Shutdown {
+                instance_id: prev_id,
+                outcome: HostShutdownOutcome::Graceful,
+                panics: 0,
+                ..
+            } if prev_id == &instance_id
+        ),
+        "{:?}",
+        next.previous
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn host_lifecycle_bound_server_held_http_drain_reports_interrupted_phase_then_completes() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let state = test_app_state();
+    let instance_id = state.server_instance_id.clone();
+    let directory = state.persistence_path.parent().unwrap().to_path_buf();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let bound = listener.local_addr().unwrap();
+    state.set_local_http_base_url(format!("http://{bound}"));
+
+    let (entered_tx, entered_rx) = tokio::sync::oneshot::channel::<()>();
+    let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+    let entered_tx = Arc::new(Mutex::new(Some(entered_tx)));
+    let release_rx = Arc::new(tokio::sync::Mutex::new(Some(release_rx)));
+    let app = app_router(state.clone()).route(
+        "/test-hold-http-drain",
+        get(move || {
+            let entered_tx = Arc::clone(&entered_tx);
+            let release_rx = Arc::clone(&release_rx);
+            async move {
+                if let Some(tx) = entered_tx.lock().unwrap().take() {
+                    let _ = tx.send(());
+                }
+                if let Some(rx) = release_rx.lock().await.take() {
+                    let _ = rx.await;
+                }
+                "released"
+            }
+        }),
+    );
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+    let (phase_tx, mut phase_rx) = tokio::sync::mpsc::unbounded_channel();
+    let server = tokio::spawn(run_bound_server(
+        state,
+        listener,
+        app,
+        async move {
+            let _ = shutdown_rx.await;
+        },
+        false,
+        Some(phase_tx),
+    ));
+
+    let client = tokio::spawn(async move {
+        let mut stream = tokio::net::TcpStream::connect(bound).await.unwrap();
+        stream
+            .write_all(
+                b"GET /test-hold-http-drain HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+            )
+            .await
+            .unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).await.unwrap();
+        response
+    });
+    tokio::time::timeout(phase_sync::DEADLOCK_GUARD, entered_rx)
+        .await
+        .expect("timed out waiting for HTTP request to enter handler")
+        .unwrap();
+
+    // Trigger shutdown while the HTTP request is open.
+    let _ = shutdown_tx.send(());
+    assert_eq!(
+        receive_shutdown_phase(&mut phase_rx, "signal phase recorded").await,
+        HostShutdownPhase::Signal
+    );
+    assert_eq!(
+        receive_shutdown_phase(&mut phase_rx, "httpDrain phase recorded").await,
+        HostShutdownPhase::HttpDrain
+    );
+    assert!(
+        !server.is_finished(),
+        "server must stay held in httpDrain while connection is open"
+    );
+
+    let mid_records = HostLifecycleJournal::new(directory.clone()).read_records();
+    let mid_own: Vec<_> = mid_records
+        .iter()
+        .filter(|record| record.instance_id() == instance_id)
+        .collect();
+    assert!(
+        matches!(
+            mid_own.last(),
+            Some(HostLifecycleRecord::ShutdownPhase {
+                phase: HostShutdownPhase::HttpDrain,
+                ..
+            })
+        ),
+        "{mid_own:?}"
+    );
+    assert!(
+        matches!(
+            host_lifecycle_classify(&mid_records),
+            HostPreviousEnd::Unclean {
+                instance_id: ref prev_id,
+                shutdown_requested_at: Some(ref req_at),
+                shutdown_phase: Some(HostShutdownPhase::HttpDrain),
+                shutdown_phase_at: Some(ref phase_at),
+                ..
+            } if prev_id == &instance_id && !req_at.is_empty() && !phase_at.is_empty()
+        ),
+        "{:?}",
+        host_lifecycle_classify(&mid_records)
+    );
+
+    // Release the connection and verify the rest of shutdown completes cleanly.
+    let _ = release_tx.send(());
+    let response = client.await.unwrap();
+    assert!(response.contains("released"), "{response}");
+    server.await.unwrap().unwrap();
+
+    let final_records = HostLifecycleJournal::new(directory.clone()).read_records();
+    let final_phases: Vec<_> = final_records
+        .iter()
+        .filter(|record| record.instance_id() == instance_id)
+        .filter_map(|record| match record {
+            HostLifecycleRecord::ShutdownPhase { phase, .. } => Some(*phase),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(final_phases, EXPECTED_SHUTDOWN_PHASES);
+    assert!(
+        matches!(
+            host_lifecycle_classify(&final_records),
+            HostPreviousEnd::Shutdown {
+                instance_id: ref prev_id,
+                outcome: HostShutdownOutcome::Graceful,
+                panics: 0,
+                ..
+            } if prev_id == &instance_id
+        ),
+        "{:?}",
+        host_lifecycle_classify(&final_records)
     );
 }
 

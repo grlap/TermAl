@@ -195,7 +195,6 @@ async fn run_server() -> Result<()> {
     // The data directory's instance lock is taken before anything is loaded
     // and held until the process exits, after every background writer.
     let state = AppState::new_server(cwd.clone())?;
-    let shutdown_state = state.clone();
     let static_files = Router::new()
         .fallback_service(
             ServeDir::new(ui_dist_dir).not_found_service(ServeFile::new(ui_index_file)),
@@ -221,6 +220,34 @@ async fn run_server() -> Result<()> {
         boot_started.elapsed().as_millis()
     );
 
+    println!("TermAl backend");
+    println!("listening: http://{bound}");
+    println!("default cwd: {cwd}");
+    println!("ui proxy target: /api");
+
+    run_bound_server(
+        state,
+        listener,
+        app,
+        shutdown_signal(),
+        true,
+        #[cfg(test)]
+        None,
+    )
+    .await
+}
+
+/// Runs a bound server instance through its boot workers, HTTP serving,
+/// ordered shutdown phase journaling, durability drains and cleanup.
+async fn run_bound_server(
+    state: AppState,
+    listener: TcpListener,
+    app: Router,
+    shutdown: impl std::future::Future<Output = ()>,
+    install_global_lifecycle_hook: bool,
+    #[cfg(test)] on_shutdown_phase: Option<tokio::sync::mpsc::UnboundedSender<HostShutdownPhase>>,
+) -> Result<()> {
+    let shutdown_state = state.clone();
     // Restore the full inventory on the owned boot worker. Its publication
     // prepares per-session readiness before dependent requests can observe it.
     // Independent HTTP routes can serve throughout, and resumed runtimes see
@@ -228,15 +255,18 @@ async fn run_server() -> Result<()> {
     let post_listen_boot_worker = state.start_post_listen_boot()?;
     // Bound, with recovery started: the journal's own thread records this boot
     // and, from then on, how this instance ends.
-    let host_lifecycle = HostLifecycle::start(&state);
+    let host_lifecycle = if install_global_lifecycle_hook {
+        HostLifecycle::start(&state)
+    } else {
+        HostLifecycle::start_with_global_hook(&state, false)
+    };
+    let phase_recorder = host_lifecycle
+        .as_ref()
+        .map(HostLifecycleRuntime::phase_recorder);
     let federation_runtime = start_federation_runtime(state.clone());
     let utilization_runtime = host::utilization::Runtime::start(state.clone())
         .context("failed to start host utilization sampler")?;
 
-    println!("TermAl backend");
-    println!("listening: http://{bound}");
-    println!("default cwd: {cwd}");
-    println!("ui proxy target: /api");
     #[cfg(not(test))]
     {
         let reconcile_state = state.clone();
@@ -245,9 +275,26 @@ async fn run_server() -> Result<()> {
         });
     }
 
+    async fn record_phase(
+        recorder: Option<&HostLifecyclePhaseRecorder>,
+        phase: HostShutdownPhase,
+        #[cfg(test)] on_shutdown_phase: Option<
+            &tokio::sync::mpsc::UnboundedSender<HostShutdownPhase>,
+        >,
+    ) {
+        if let Some(recorder) = recorder {
+            recorder.record_phase(phase).await;
+        }
+        #[cfg(test)]
+        if let Some(tx) = on_shutdown_phase {
+            let _ = tx.send(phase);
+        }
+    }
+
     // Compose the graceful-shutdown future:
-    //   1. Wait for Ctrl+C / SIGTERM.
-    //   2. Notify all live SSE handlers to break out of their stream loops.
+    //   1. Wait for Ctrl+C / SIGTERM (or the caller-supplied shutdown future).
+    //   2. Record `signal`, notify live SSE handlers and retire workers.
+    //   3. Record `httpDrain` before `serve_http_with_panic_context` drains connections.
     //
     // Step 2 is mandatory: the SSE handler in `api/sse.rs::state_events`
     // holds `broadcast::Receiver` clones for the state/delta/file event
@@ -259,23 +306,68 @@ async fn run_server() -> Result<()> {
     // See bugs.md "Graceful shutdown blocks forever waiting for SSE
     // streams to drain".
     let shutdown_state_for_signal = shutdown_state.clone();
+    let signal_recorder = phase_recorder.clone();
+    #[cfg(test)]
+    let signal_phase_observer = on_shutdown_phase.clone();
     let graceful_shutdown_future = async move {
-        shutdown_signal().await;
+        shutdown.await;
+        record_phase(
+            signal_recorder.as_ref(),
+            HostShutdownPhase::Signal,
+            #[cfg(test)]
+            signal_phase_observer.as_ref(),
+        )
+        .await;
         // Sticky `watch`-based signal: SSE handlers subscribed before this
         // point see the value flip via `changed()`, and handlers that begin
         // setup AFTER this point observe the `true` value on their initial
         // `borrow_and_update()` pre-check — see api/sse.rs::state_events.
         shutdown_state_for_signal.trigger_shutdown_signal();
+        record_phase(
+            signal_recorder.as_ref(),
+            HostShutdownPhase::HttpDrain,
+            #[cfg(test)]
+            signal_phase_observer.as_ref(),
+        )
+        .await;
     };
     let result = serve_http_with_panic_context(listener, app, graceful_shutdown_future)
         .await
         .context("backend server failed");
+    record_phase(
+        phase_recorder.as_ref(),
+        HostShutdownPhase::Federation,
+        #[cfg(test)]
+        on_shutdown_phase.as_ref(),
+    )
+    .await;
     federation_runtime.shutdown().await;
+    record_phase(
+        phase_recorder.as_ref(),
+        HostShutdownPhase::Utilization,
+        #[cfg(test)]
+        on_shutdown_phase.as_ref(),
+    )
+    .await;
     utilization_runtime.shutdown().await;
+    record_phase(
+        phase_recorder.as_ref(),
+        HostShutdownPhase::BootWorker,
+        #[cfg(test)]
+        on_shutdown_phase.as_ref(),
+    )
+    .await;
     match tokio::task::spawn_blocking(move || post_listen_boot_worker.join()).await {
         Ok(Ok(())) => {}
         _ => eprintln!("startup> post-listen boot worker join failed during shutdown"),
     }
+    record_phase(
+        phase_recorder.as_ref(),
+        HostShutdownPhase::Telegram,
+        #[cfg(test)]
+        on_shutdown_phase.as_ref(),
+    )
+    .await;
     #[cfg(not(test))]
     shutdown_state.stop_telegram_relay_runtime();
 
@@ -289,10 +381,24 @@ async fn run_server() -> Result<()> {
     // last streamed message". Hard kills (SIGKILL, power loss) still
     // race the same window — graceful shutdown only covers the
     // user-initiated restart path.
+    record_phase(
+        phase_recorder.as_ref(),
+        HostShutdownPhase::Persist,
+        #[cfg(test)]
+        on_shutdown_phase.as_ref(),
+    )
+    .await;
     let persist_result = shutdown_state.shutdown_persist_checked();
     if let Err(err) = &persist_result {
         eprintln!("[termal] final synchronous persist failed during graceful shutdown: {err:#}");
     }
+    record_phase(
+        phase_recorder.as_ref(),
+        HostShutdownPhase::Capture,
+        #[cfg(test)]
+        on_shutdown_phase.as_ref(),
+    )
+    .await;
     let capture_result = if shutdown_state.capture_lifetime.stop_and_join() {
         Ok(())
     } else {
@@ -301,6 +407,13 @@ async fn run_server() -> Result<()> {
         ))
     };
     let result = result.and(persist_result).and(capture_result);
+    record_phase(
+        phase_recorder.as_ref(),
+        HostShutdownPhase::StateBroadcast,
+        #[cfg(test)]
+        on_shutdown_phase.as_ref(),
+    )
+    .await;
     shutdown_state.shutdown_state_broadcast_blocking();
     if let Some(lifecycle) = host_lifecycle {
         let outcome = if result.is_ok() {
@@ -308,12 +421,12 @@ async fn run_server() -> Result<()> {
         } else {
             HostShutdownOutcome::Fatal
         };
-        lifecycle.finish(outcome);
+        let _ = tokio::task::spawn_blocking(move || lifecycle.finish(outcome)).await;
     }
 
     // Drop the AppState (which contains reqwest::blocking::Client) on a
     // regular thread so its internal Tokio runtime isn't dropped inside our
-    // async context â€” that would panic with "Cannot drop a runtime in a
+    // async context — that would panic with "Cannot drop a runtime in a
     // context where blocking is not allowed".
     std::thread::spawn(move || drop(shutdown_state))
         .join()
@@ -1179,11 +1292,13 @@ use coordination::persist::*;
 use host::lifecycle::{
     HOST_LIFECYCLE_FILE, HOST_LIFECYCLE_MAX_BYTES, HOST_LIFECYCLE_PANIC_MESSAGE_BYTES,
     HOST_LIFECYCLE_PREVIOUS_FILE, HostHeartbeatCounters, HostLifecycleJournal, HostLifecycleRecord,
-    HostLifecycleRuntime, HostLifecycleStop, HostPreviousEnd, host_lifecycle_classify,
-    host_lifecycle_diagnostics_body, host_lifecycle_location, host_lifecycle_panic_hook,
-    host_lifecycle_panic_message,
+    HostLifecycleStop, HostPreviousEnd, host_lifecycle_classify, host_lifecycle_diagnostics_body,
+    host_lifecycle_location, host_lifecycle_panic_hook, host_lifecycle_panic_message,
 };
-use host::lifecycle::{HostLifecycle, HostShutdownOutcome, get_host_lifecycle_diagnostics};
+use host::lifecycle::{
+    HostLifecycle, HostLifecyclePhaseRecorder, HostLifecycleRuntime, HostShutdownOutcome,
+    HostShutdownPhase, get_host_lifecycle_diagnostics,
+};
 use persist::get_persistence_diagnostics;
 #[cfg(test)]
 use persist::*;
