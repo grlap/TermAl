@@ -13,6 +13,20 @@ struct DoctorFixtureOptions {
 fn check_doctor_descendant_deadline(mode: &str, options: DoctorFixtureOptions) {
     let root = TestTempRoot::create("termal-doctor-descendant");
     let (project_file, ready) = prepare_engram_control_process_tree_fixture(&root, mode);
+    #[cfg(windows)]
+    {
+        let endpoint = ready.endpoint();
+        let executable = std::env::current_exe().expect("test executable should resolve");
+        fs::write(
+            root.path().join("engram-descendant.ps1"),
+            format!(
+                "$env:TERMAL_TEST_DESCENDANT_ENDPOINT = '{endpoint}'\n# Names this process in the fixture tree (TEST_FIXTURE_TREE_PIDS_ENV).\nif ($env:{tree}) {{ $env:{tree} += \",$PID\" }} else {{ $env:{tree} = \"$PID\" }}\n& '{}' --exact tests::phase_sync::parked_control_descendant --nocapture\n",
+                executable.to_string_lossy().replace('\'', "''"),
+                tree = crate::tests::phase_sync::TEST_FIXTURE_TREE_PIDS_ENV
+            ),
+        )
+        .expect("Windows doctor descendant fixture should write");
+    }
     // A parked fixture cannot publish descendant readiness. Forced launch
     // expiry makes startup consume the budget without depending on machine
     // load or waiting for an arbitrary sleep to finish.

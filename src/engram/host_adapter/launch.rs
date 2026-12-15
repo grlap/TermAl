@@ -275,7 +275,21 @@ pub(crate) fn engram_host_command_for_program(
         command.args(["/D", "/S", "/C"]).arg(binary);
         command
     } else {
-        Command::new(binary)
+        #[cfg(test)]
+        if extension.eq_ignore_ascii_case("mjs") {
+            let mut command = Command::new(resolve_engram_host_program(
+                FsPath::new("node.exe"),
+                project_root,
+            )?);
+            command.arg(binary);
+            command
+        } else {
+            Command::new(binary)
+        }
+        #[cfg(not(test))]
+        {
+            Command::new(binary)
+        }
     };
     command.current_dir(host_workdir);
     Ok(command)

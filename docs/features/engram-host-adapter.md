@@ -3899,16 +3899,25 @@ request payloads are withheld. No raw stderr is persisted or inherited.
 A class is a pattern observed in stderr, not proof of the failure's cause.
 The last recognized class can survive later unclassified bytes.
 
-The snapshot does not wait for stderr to close: stdout EOF can be reported
-while the child remains alive. Counts describe bytes drained at that point;
-zero bytes with incomplete capture do not prove silent stderr. Process-tree
-termination and reap keep their existing owner, and the pipe reader ends
-when that owned pipe closes. Capture changes no protocol, deadline, retry,
-authority or request-application decision.
+On a startup-handshake stdout EOF only, the worker waits up to the
+handshake's bounded settle limit (250 ms by default, clipped to the remaining
+handshake timeout from worker start) for the child process to exit; if exit
+is observed within that bound, it waits until the same bound for the stderr
+reader to finish (`complete` or `readFailed`) before taking the snapshot. A
+child still running at the bound skips the stderr wait and reports as running
+with the counts drained so far. Reply-path EOF and all other failures take
+an immediate single snapshot without waiting for child exit or stderr closure,
+since stdout EOF can occur while the child remains alive. Counts describe
+bytes drained at that point; zero bytes with incomplete capture do not prove
+silent stderr. Process-tree termination and reap keep their existing owner,
+and the pipe reader ends when that owned pipe closes. Capture changes no
+protocol, deadline, retry, authority or request-application decision.
 
 Actual-child checks cover live-child EOF on Unix and EOF after normal child
-exit on Windows. Windows live-child stdout closure remains an open pipe
-behavior question; the diagnostic capture adds no wait for that condition.
+exit on Windows, verifying the settled exit status and completed stderr
+capture on Windows startup-handshake EOF while keeping reply-path EOF
+non-waiting. Windows live-child stdout closure remains an open pipe behavior
+question; the diagnostic capture adds no wait for that condition.
 
 ## Related
 

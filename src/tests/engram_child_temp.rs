@@ -13,8 +13,14 @@ use super::*;
 fn fixture_child_temp(root: &FsPath, home: &FsPath) -> (String, String) {
     let marker = root.join(".engram-project");
     fs::write(&marker, "fixture-report-temp\n").expect("fixture declaration should be written");
+    let fixture = if cfg!(windows) {
+        FsPath::new(env!("CARGO_MANIFEST_DIR"))
+            .join("src/tests/fixtures/engram-child-temp-fixture.ps1")
+    } else {
+        super::engram_host_adapter::real_engram_control_fixture_path()
+    };
     let output = run_engram_diagnostic_within(
-        &super::engram_host_adapter::real_engram_control_fixture_path(),
+        &fixture,
         &marker,
         home,
         root,

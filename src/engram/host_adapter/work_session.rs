@@ -133,10 +133,11 @@ pub(crate) const ENGRAM_CONTROL_SETTLE_TIMEOUT: Duration =
 // and raise this from a measurement rather than a guess.
 #[cfg(not(test))]
 pub(crate) const ENGRAM_ENABLEMENT_DOCTOR_TIMEOUT: Duration = Duration::from_secs(5 * 60);
-// The Windows fixture launches through powershell.exe, and the full Rust suite
-// starts several process-heavy tests concurrently. Fixtures answer immediately,
-// so tests keep a much shorter bound: a hung fixture must fail the suite
-// quickly instead of holding it for the production window.
+// The Windows control fixture launches through node.exe (and doctor deadline
+// fixtures through powershell.exe), and the full Rust suite starts several
+// process-heavy tests concurrently. Fixtures answer immediately, so tests keep
+// a much shorter bound: a hung fixture must fail the suite quickly instead of
+// holding it for the production window.
 #[cfg(test)]
 pub(crate) const ENGRAM_ENABLEMENT_DOCTOR_TIMEOUT: Duration = ENGRAM_MIN_CALL_TIMEOUT;
 pub(crate) const ENGRAM_WORK_BINDING_COMMAND_TIMEOUT: Duration = ENGRAM_MIN_CALL_TIMEOUT;
@@ -690,6 +691,13 @@ pub(crate) fn engram_command(binary_path: &FsPath) -> Command {
     if extension.eq_ignore_ascii_case("ps1") {
         let mut command = Command::new("powershell.exe");
         command.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-File"]);
+        command.arg(binary_path);
+        return command;
+    }
+
+    #[cfg(all(windows, test))]
+    if extension.eq_ignore_ascii_case("mjs") {
+        let mut command = Command::new("node.exe");
         command.arg(binary_path);
         return command;
     }

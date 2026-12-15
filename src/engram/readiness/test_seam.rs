@@ -156,7 +156,7 @@ pub(crate) fn staged_test_engram_readiness_output(
     staged.then(|| staged_test_engram_readiness_receipt(marker, home))
 }
 
-/// The receipt src/tests/fixtures/engram-control-fixture.ps1 (and .sh) prints
+/// The receipt src/tests/fixtures/engram-control-fixture.mjs (and .sh) prints
 /// for `readiness` under the `fixture-ready` declaration, including the store
 /// file it creates under the home.
 pub(crate) fn staged_test_engram_readiness_receipt(

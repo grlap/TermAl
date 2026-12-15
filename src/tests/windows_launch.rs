@@ -1154,7 +1154,7 @@ fn native_windows_work_spec_matches_adapter_interpreter_and_environment() {
     for binary in [
         std::env::current_exe().unwrap(),
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("src/tests/fixtures/engram-control-fixture.ps1"),
+            .join("src/tests/fixtures/engram-child-temp-fixture.ps1"),
     ] {
         for context in [None, Some("reviewer context".to_owned())] {
             let connection = crate::EngramConnectionConfig {

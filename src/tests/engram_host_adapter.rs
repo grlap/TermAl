@@ -748,7 +748,7 @@ fn queue_test_engram_prompt(
 pub(super) fn real_engram_control_fixture_path() -> PathBuf {
     if cfg!(windows) {
         FsPath::new(env!("CARGO_MANIFEST_DIR"))
-            .join("src/tests/fixtures/engram-control-fixture.ps1")
+            .join("src/tests/fixtures/engram-control-fixture.mjs")
     } else {
         FsPath::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/engram-control-fixture.sh")
     }

@@ -1055,11 +1055,24 @@ pub(super) fn prepare_engram_control_process_tree_fixture(
     let endpoint = ready.address;
     let executable = std::env::current_exe().expect("test executable should resolve");
     #[cfg(windows)]
-    fs::write(
-        temp_root.path().join("engram-descendant.ps1"),
-        format!("$env:TERMAL_TEST_DESCENDANT_ENDPOINT = '{endpoint}'\n# Names this process in the fixture tree (TEST_FIXTURE_TREE_PIDS_ENV).\nif ($env:{tree}) {{ $env:{tree} += \",$PID\" }} else {{ $env:{tree} = \"$PID\" }}\n& '{}' --exact tests::phase_sync::parked_control_descendant --nocapture\n", executable.to_string_lossy().replace('\'', "''"), tree = TEST_FIXTURE_TREE_PIDS_ENV),
-    )
-    .expect("Windows descendant fixture should write");
+    {
+        let executable_json =
+            serde_json::to_string(&executable.to_string_lossy().into_owned()).unwrap();
+        let endpoint_json = serde_json::to_string(&endpoint.to_string()).unwrap();
+        let tree_env_json = serde_json::to_string(TEST_FIXTURE_TREE_PIDS_ENV).unwrap();
+        fs::write(
+            temp_root.path().join("engram-descendant.mjs"),
+            format!(
+                "import {{ spawnSync }} from \"node:child_process\";\n\
+                 const env = {{ ...process.env, TERMAL_TEST_DESCENDANT_ENDPOINT: {endpoint_json} }};\n\
+                 const treeEnv = {tree_env_json};\n\
+                 env[treeEnv] = env[treeEnv] ? `${{env[treeEnv]}},${{process.pid}}` : String(process.pid);\n\
+                 const result = spawnSync({executable_json}, [\"--exact\", \"tests::phase_sync::parked_control_descendant\", \"--nocapture\"], {{ env, stdio: [\"ignore\", \"inherit\", \"inherit\"], windowsHide: true }});\n\
+                 process.exit(result.status ?? 1);\n"
+            ),
+        )
+        .expect("Windows descendant fixture should write");
+    }
     #[cfg(not(windows))]
     fs::write(
         temp_root.path().join("engram-descendant.sh"),
@@ -1202,6 +1215,11 @@ pub(super) struct EngramDescendantReady {
 }
 
 impl EngramDescendantReady {
+    #[cfg(windows)]
+    pub(super) fn endpoint(&self) -> std::net::SocketAddr {
+        self.address
+    }
+
     fn listen() -> Self {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
@@ -1627,7 +1645,8 @@ fn real_process_control_eof_retains_bounded_private_stderr_after_child_exit() {
         fs::write(root.path().join(".engram-project"), mode).unwrap();
         let connection =
             unsent_boundary_connection(&root, real_engram_control_fixture_path(), mode);
-        let transport = real_process_fixture_transport(root.path());
+        let transport = real_process_fixture_transport(root.path())
+            .with_startup_eof_settle_timeout(DEADLOCK_GUARD);
         let error = transport
             .request(
                 &connection,
@@ -1654,7 +1673,14 @@ fn real_process_control_eof_retains_bounded_private_stderr_after_child_exit() {
             .parse::<u32>()
             .unwrap();
         assert_eq!(process.pid, fixture_pid);
-        assert!(!process.exit_state.is_empty());
+        if mode == "fixture-stderr-startup-exit" {
+            assert!(
+                process.exit_state.starts_with("exited"),
+                "{mode}: {error:?}"
+            );
+        } else {
+            assert!(!process.exit_state.is_empty());
+        }
         assert!(error.message.contains("EOF"), "{mode}: {error:?}");
         assert!(
             error.message.contains("stderr class=panic"),
@@ -1662,6 +1688,9 @@ fn real_process_control_eof_retains_bounded_private_stderr_after_child_exit() {
         );
         assert!(error.message.contains("retainedBytes=4096"));
         assert!(error.message.contains("truncated=true"));
+        if mode == "fixture-stderr-startup-exit" {
+            assert!(error.message.contains("complete=true"), "{mode}: {error:?}");
+        }
         let cause = EngramCausalFailure::error(&error, "work_session_read", None, &[]);
         let projected = serde_json::to_string(&cause).unwrap();
         for secret in ["PRIVATE_PATH", "PRIVATE_TOKEN", "PRIVATE_REQUEST"] {

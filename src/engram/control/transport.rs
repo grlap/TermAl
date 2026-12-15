@@ -13,9 +13,7 @@ use crate::acceptance::{
     ACCEPTANCE_PRIVATE_PAGE_MAX_BYTES, ACCEPTANCE_PRIVATE_RESPONSE_MAX_BYTES,
     encode_engram_control_request, engram_control_response_frame_limit,
 };
-use crate::engram::control::stderr::{
-    EngramControlStderr, EngramControlStderrObservation, read_engram_control_stderr,
-};
+use crate::engram::control::stderr::{EngramControlStderr, read_engram_control_stderr};
 #[cfg(test)]
 use crate::engram::host_adapter::ENGRAM_CONTROL_SETTLE_TIMEOUT;
 use crate::engram::host_adapter::EngramBudgetClock;
@@ -46,6 +44,10 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 const ENGRAM_CONTROL_IDLE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+// Unmeasured diagnostic settle bound for child exit and stderr drain after
+// startup-handshake stdout EOF; change only from a recorded observation.
+#[cfg(test)]
+const ENGRAM_CONTROL_STARTUP_EOF_SETTLE_TIMEOUT: Duration = Duration::from_millis(250);
 
 /// The control process a terminal failure was observed on: its pid and its
 /// exit state at that moment, as observed, never inferred afterwards.
@@ -95,6 +97,58 @@ fn observe_engram_control_process(process: &SharedChild) -> EngramControlProcess
         pid: process.id(),
         exit_state,
     }
+}
+
+/// On startup-handshake stdout EOF only, wait up to the bounded settle limit
+/// (clipped to the remaining handshake timeout) for child exit and, once exit
+/// is observed, for the stderr reader to finish before taking the snapshot.
+/// A child still running at the bound skips the stderr wait and reports as
+/// running with the counts drained so far.
+fn observe_engram_control_startup_eof_failure(
+    error: EngramTransportError,
+    process: &SharedChild,
+    stderr: &EngramControlStderr,
+    settle_timeout: Duration,
+    handshake_deadline: std::time::Instant,
+) -> EngramTransportError {
+    let now = std::time::Instant::now();
+    let remaining = handshake_deadline.saturating_duration_since(now);
+    let settle = settle_timeout.min(remaining);
+    if settle.is_zero() {
+        return error
+            .with_control_process(observe_engram_control_process(process))
+            .with_control_stderr(stderr);
+    }
+    let deadline = now + settle;
+    let (evidence, child_exited) = match process.wait_deadline(deadline) {
+        Ok(Some(status)) => (
+            EngramControlProcessEvidence {
+                pid: process.id(),
+                exit_state: format!("exited: {status}"),
+            },
+            true,
+        ),
+        Ok(None) => (
+            EngramControlProcessEvidence {
+                pid: process.id(),
+                exit_state: "running when the failure was seen".to_owned(),
+            },
+            false,
+        ),
+        Err(_) => (
+            EngramControlProcessEvidence {
+                pid: process.id(),
+                exit_state: "unavailable".to_owned(),
+            },
+            false,
+        ),
+    };
+    if child_exited {
+        stderr.wait_until_finished(deadline);
+    }
+    error
+        .with_control_process(evidence)
+        .with_control_stderr(stderr)
 }
 
 pub(crate) struct EngramProcessRequest {
@@ -159,6 +213,7 @@ impl Drop for EngramControlProcess {
 pub(crate) struct EngramControlStartupHandshake {
     pub(crate) expected_line: &'static str,
     pub(crate) timeout: Duration,
+    pub(crate) eof_settle_timeout: Duration,
 }
 
 pub(crate) struct ProcessEngramControlTransport {
@@ -204,10 +259,19 @@ impl ProcessEngramControlTransport {
             startup_handshake: Some(EngramControlStartupHandshake {
                 expected_line,
                 timeout,
+                eof_settle_timeout: ENGRAM_CONTROL_STARTUP_EOF_SETTLE_TIMEOUT,
             }),
             idle_timeout: ENGRAM_CONTROL_IDLE_TIMEOUT,
             start_gate: Mutex::new(None),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_startup_eof_settle_timeout(mut self, timeout: Duration) -> Self {
+        if let Some(handshake) = self.startup_handshake.as_mut() {
+            handshake.eof_settle_timeout = timeout;
+        }
+        self
     }
 
     #[cfg(test)]
@@ -224,6 +288,7 @@ impl ProcessEngramControlTransport {
             startup_handshake: Some(EngramControlStartupHandshake {
                 expected_line,
                 timeout: startup_timeout,
+                eof_settle_timeout: ENGRAM_CONTROL_STARTUP_EOF_SETTLE_TIMEOUT,
             }),
             idle_timeout,
             start_gate: Mutex::new(None),
@@ -632,11 +697,12 @@ fn spawn_engram_control_process(
             "failed preparing Engram control process tree: {err:#}"
         ))
     })?);
-    let stderr = Arc::new(Mutex::new(EngramControlStderrObservation::default()));
+    let stderr = EngramControlStderr::new();
     let worker_stderr = stderr.clone();
     let reader_observation = stderr.clone();
     // The reader owns only this pipe and bounded metadata. Exact tree cleanup
-    // closes the pipe; EOF reporting never waits for the reader to finish.
+    // closes the pipe; only startup-handshake EOF waits within its bounded
+    // settle limit after the child exits.
     let _stderr_reader = std::thread::Builder::new()
         .name("engram-control-stderr".to_owned())
         .spawn(move || read_engram_control_stderr(stderr_pipe, &reader_observation))
@@ -660,12 +726,23 @@ fn spawn_engram_control_process(
         .spawn(move || {
             let mut stdout = BufReader::new(stdout);
             if let Some(handshake) = startup_handshake {
-                let startup_result = read_engram_control_startup_handshake(&mut stdout, handshake)
-                    .map_err(|error| {
-                        error
+                let handshake_deadline = std::time::Instant::now() + handshake.timeout;
+                let startup_result =
+                    match read_engram_control_startup_handshake(&mut stdout, handshake) {
+                        Ok(()) => Ok(()),
+                        Err(EngramControlStartupFailure::Eof(error)) => {
+                            Err(observe_engram_control_startup_eof_failure(
+                                error,
+                                &worker_process,
+                                &worker_stderr,
+                                handshake.eof_settle_timeout,
+                                handshake_deadline,
+                            ))
+                        }
+                        Err(EngramControlStartupFailure::Other(error)) => Err(error
                             .with_control_process(observe_engram_control_process(&worker_process))
-                            .with_control_stderr(&worker_stderr)
-                    });
+                            .with_control_stderr(&worker_stderr)),
+                    };
                 let startup_failed = startup_result.is_err();
                 let _ = startup_tx.send(startup_result);
                 if startup_failed {
@@ -810,24 +887,33 @@ fn finish_engram_control_cleanup(
     }
 }
 
+enum EngramControlStartupFailure {
+    Eof(EngramTransportError),
+    Other(EngramTransportError),
+}
+
 fn read_engram_control_startup_handshake(
     stdout: &mut impl BufRead,
     handshake: EngramControlStartupHandshake,
-) -> std::result::Result<(), EngramTransportError> {
+) -> std::result::Result<(), EngramControlStartupFailure> {
     let mut line = String::new();
     let read = stdout.read_line(&mut line).map_err(|err| {
-        EngramTransportError::transport(format!(
+        EngramControlStartupFailure::Other(EngramTransportError::transport(format!(
             "failed reading Engram control startup handshake: {err}"
-        ))
+        )))
     })?;
     if read == 0 {
-        return Err(EngramTransportError::transport(
-            "Engram control reached EOF before the startup handshake",
+        return Err(EngramControlStartupFailure::Eof(
+            EngramTransportError::transport(
+                "Engram control reached EOF before the startup handshake",
+            ),
         ));
     }
     if line.trim_end_matches(['\r', '\n']) != handshake.expected_line {
-        return Err(EngramTransportError::protocol(
-            "Engram control returned an unexpected startup handshake",
+        return Err(EngramControlStartupFailure::Other(
+            EngramTransportError::protocol(
+                "Engram control returned an unexpected startup handshake",
+            ),
         ));
     }
     Ok(())

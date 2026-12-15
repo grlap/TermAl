@@ -2,7 +2,7 @@
 // metadata escape; it owns no protocol, authority, retry or cleanup decision.
 
 use crate::engram::host_adapter::EngramTransportError;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 const ENGRAM_CONTROL_STDERR_BYTES: usize = 4096;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,7 +26,51 @@ impl Default for EngramControlStderrObservation {
     }
 }
 
-pub(crate) type EngramControlStderr = Arc<Mutex<EngramControlStderrObservation>>;
+#[derive(Default)]
+struct EngramControlStderrInner {
+    observation: Mutex<EngramControlStderrObservation>,
+    finished: Condvar,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct EngramControlStderr(Arc<EngramControlStderrInner>);
+
+impl EngramControlStderr {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(crate) fn snapshot(&self) -> EngramControlStderrObservation {
+        self.0
+            .observation
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    pub(crate) fn wait_until_finished(&self, deadline: std::time::Instant) {
+        let mut guard = self
+            .0
+            .observation
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        while !guard.complete && !guard.read_failed {
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            let (next_guard, timeout) = self
+                .0
+                .finished
+                .wait_timeout(guard, remaining)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard = next_guard;
+            if timeout.timed_out() {
+                break;
+            }
+        }
+    }
+}
 
 impl EngramControlStderrObservation {
     pub(crate) fn summary(&self) -> String {
@@ -73,9 +117,12 @@ pub(crate) fn read_engram_control_stderr(
         match pipe.read(&mut chunk) {
             Ok(0) => {
                 observation
+                    .0
+                    .observation
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .complete = true;
+                observation.0.finished.notify_all();
                 return;
             }
             Ok(count) => {
@@ -84,6 +131,8 @@ pub(crate) fn read_engram_control_stderr(
                 tail.extend_from_slice(&chunk[..count]);
                 let class = engram_control_stderr_class(&tail);
                 let mut seen = observation
+                    .0
+                    .observation
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 seen.observed_bytes = seen.observed_bytes.saturating_add(count as u64);
@@ -95,9 +144,12 @@ pub(crate) fn read_engram_control_stderr(
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(_) => {
                 observation
+                    .0
+                    .observation
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .read_failed = true;
+                observation.0.finished.notify_all();
                 return;
             }
         }
@@ -106,12 +158,7 @@ pub(crate) fn read_engram_control_stderr(
 
 impl EngramTransportError {
     pub(crate) fn with_control_stderr(mut self, observation: &EngramControlStderr) -> Self {
-        // Snapshot before cleanup, without waiting for stderr EOF: stdout can
-        // close while the same child (and its stderr pipe) is still alive.
-        let seen = observation
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
+        let seen = observation.snapshot();
         self.message.push_str("; ");
         self.message.push_str(&seen.summary());
         self
@@ -130,14 +177,14 @@ mod engram_control_stderr_tests {
         );
         let count = bytes.len();
         let mut pipe = std::io::Cursor::new(bytes);
-        let seen = Arc::new(Mutex::new(EngramControlStderrObservation::default()));
+        let seen = EngramControlStderr::new();
         read_engram_control_stderr(&mut pipe, &seen);
         assert_eq!(
             pipe.position(),
             count as u64,
             "keep draining beyond retained storage"
         );
-        let observation = seen.lock().unwrap().clone();
+        let observation = seen.snapshot();
         assert_eq!(observation.observed_bytes, count as u64);
         assert_eq!(observation.retained_bytes, ENGRAM_CONTROL_STDERR_BYTES);
         assert_eq!(
@@ -158,9 +205,9 @@ mod engram_control_stderr_tests {
 
     #[test]
     fn control_stderr_distinguishes_empty_completion_from_a_read_failure() {
-        let seen = Arc::new(Mutex::new(EngramControlStderrObservation::default()));
+        let seen = EngramControlStderr::new();
         read_engram_control_stderr(std::io::empty(), &seen);
-        let empty = seen.lock().unwrap().clone();
+        let empty = seen.snapshot();
         assert!(empty.complete);
         assert_eq!(empty.observed_bytes, 0);
         assert_eq!(empty.class, "unknown");
@@ -170,12 +217,70 @@ mod engram_control_stderr_tests {
                 Err(std::io::Error::other("PRIVATE_READ_ERROR"))
             }
         }
-        let failed = Arc::new(Mutex::new(EngramControlStderrObservation::default()));
+        let failed = EngramControlStderr::new();
         read_engram_control_stderr(FailedPipe, &failed);
-        let observation = failed.lock().unwrap();
+        let observation = failed.snapshot();
         assert!(!observation.complete);
         assert!(observation.read_failed);
         assert_eq!(observation.observed_bytes, 0);
         assert!(!observation.summary().contains("PRIVATE_READ_ERROR"));
+    }
+
+    #[test]
+    fn control_stderr_wait_until_finished_wakes_on_completion() {
+        use crate::session::TEST_PHASE_DEADLOCK_GUARD;
+        use std::sync::mpsc;
+
+        struct ChannelPipe {
+            chunks: mpsc::Receiver<Vec<u8>>,
+            started: Option<mpsc::Sender<()>>,
+        }
+
+        impl std::io::Read for ChannelPipe {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if let Some(started) = self.started.take() {
+                    let _ = started.send(());
+                }
+                match self.chunks.recv() {
+                    Ok(chunk) => {
+                        let count = chunk.len().min(buf.len());
+                        buf[..count].copy_from_slice(&chunk[..count]);
+                        Ok(count)
+                    }
+                    Err(_) => Ok(0),
+                }
+            }
+        }
+
+        let seen = EngramControlStderr::new();
+        let reader_seen = seen.clone();
+        let (chunk_tx, chunk_rx) = mpsc::channel();
+        let (started_tx, started_rx) = mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            read_engram_control_stderr(
+                ChannelPipe {
+                    chunks: chunk_rx,
+                    started: Some(started_tx),
+                },
+                &reader_seen,
+            );
+        });
+        started_rx
+            .recv_timeout(TEST_PHASE_DEADLOCK_GUARD)
+            .expect("stderr reader should start");
+        let waiter_seen = seen.clone();
+        let waiter = std::thread::spawn(move || {
+            waiter_seen.wait_until_finished(std::time::Instant::now() + TEST_PHASE_DEADLOCK_GUARD);
+            waiter_seen.snapshot()
+        });
+        chunk_tx
+            .send(b"thread 'child' panicked at late".to_vec())
+            .unwrap();
+        drop(chunk_tx);
+        let snapshot = waiter.join().expect("waiter should wake on EOF");
+        reader.join().expect("reader should exit on EOF");
+        assert!(snapshot.complete);
+        assert_eq!(snapshot.class, "panic");
+        assert_eq!(snapshot.observed_bytes, 31);
     }
 }
