@@ -5,7 +5,7 @@
 // minimal 1-vs-2 historical fixtures.
 use super::*;
 
-fn running_results(run_id: &str, stage: &str) -> serde_json::Value {
+pub(super) fn running_results(run_id: &str, stage: &str) -> serde_json::Value {
     json!({
         "runId": run_id,
         "state": "running",
@@ -21,7 +21,7 @@ fn running_results(run_id: &str, stage: &str) -> serde_json::Value {
     })
 }
 
-fn write_settled_passed_run(
+pub(super) fn write_settled_passed_run(
     runs_dir: &FsPath,
     root: &FsPath,
     run_id: &str,
@@ -39,7 +39,7 @@ fn write_settled_passed_run(
     write_run(runs_dir, run_id, request, Some(results))
 }
 
-fn compacted_ids(fixture: &RunFixture) -> Vec<String> {
+pub(super) fn compacted_ids(fixture: &RunFixture) -> Vec<String> {
     let inner = fixture.state.inner.lock().unwrap();
     let mut ids: Vec<_> = inner
         .test_run_compacted
@@ -51,7 +51,10 @@ fn compacted_ids(fixture: &RunFixture) -> Vec<String> {
     ids
 }
 
-fn create_second_project(fixture: &RunFixture, name: &str) -> (String, PathBuf, PathBuf) {
+pub(super) fn create_second_project(
+    fixture: &RunFixture,
+    name: &str,
+) -> (String, PathBuf, PathBuf) {
     let root = fixture.root.parent().unwrap().join(name);
     let runs_dir = root.join(".git").join("review-runs");
     fs::create_dir_all(&runs_dir).unwrap();
@@ -2320,14 +2323,27 @@ fn scanner_terminal_retention_cross_project_merged_observation_does_not_queue_se
                 artifact.terminal_digest = None;
             }
         });
-        let mut affected = HashSet::new();
+        inner.test_runs.pending_compaction_projects.clear();
+        inner.test_runs.pending_compaction_runs.clear();
         fixture
             .state
-            .retain_test_command_artifact_terminals_for_projects_locked(&mut inner, &mut affected);
+            .retain_test_command_artifact_terminals_for_runs_locked(&mut inner);
+        assert!(
+            inner.test_runs.pending_compaction_projects.is_empty(),
+            "run-scoped terminal retention must not queue project-wide compaction"
+        );
         assert_eq!(
-            affected,
-            HashSet::from([Some(project_b)]),
-            "merged cross-project terminal retention must queue only the launcher run's Project B and never Project A ({project_a})"
+            inner.test_runs.pending_compaction_runs,
+            HashSet::from([obs_id.clone(), run_id.clone()]),
+            "merged cross-project terminal retention must mark only the execution and its launcher run"
+        );
+        // Verify that Project A is not touched when those run marks execute:
+        // obs_id is merged (no standalone summary) and run_id belongs to Project B.
+        assert!(test_run_compaction_summary(&inner, &obs_id).is_none());
+        assert_eq!(
+            test_run_compaction_summary(&inner, &run_id).and_then(|s| s.project_id),
+            Some(project_b),
+            "merged cross-project terminal retention must resolve only to Project B and never Project A ({project_a})"
         );
     }
 }

@@ -1138,6 +1138,23 @@ impl RegisteredTerminalByProjectCache {
         registrations: &TestRunRegistrationStore,
         observations: &TestRunObservationStore,
     ) -> usize {
+        self.refresh_inner(registrations, observations, true)
+    }
+
+    pub(crate) fn refresh_incremental_only(
+        &mut self,
+        registrations: &TestRunRegistrationStore,
+        observations: &TestRunObservationStore,
+    ) -> usize {
+        self.refresh_inner(registrations, observations, false)
+    }
+
+    fn refresh_inner(
+        &mut self,
+        registrations: &TestRunRegistrationStore,
+        observations: &TestRunObservationStore,
+        allow_rebuild: bool,
+    ) -> usize {
         let reg_stamp = registrations.stamp();
         let obs_stamp = observations.stamp();
         if self.registrations_stamp.as_ref() == Some(&reg_stamp)
@@ -1172,6 +1189,9 @@ impl RegisteredTerminalByProjectCache {
                 self.observations_hints_dirty = observations.dirty_hints_epoch();
                 return visited;
             }
+        }
+        if !allow_rebuild {
+            return 0;
         }
         self.rebuild(registrations, observations)
     }

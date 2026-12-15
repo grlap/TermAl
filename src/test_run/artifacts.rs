@@ -20,15 +20,15 @@ use crate::test_run::native_completion::{
 };
 use crate::test_run::observations::{
     LauncherOutputOwner, TestRunCommandObservation, TestRunObservedArtifact,
-    collect_observation_compaction_projects_locked, test_run_observation_matches_run,
-    test_run_runtime_identity,
+    test_run_observation_matches_run, test_run_runtime_identity,
 };
 use crate::test_run::{
-    TEST_RUN_PATH_MAX_BYTES, TestRunDisk, test_run_display_path, test_run_path_key,
+    TEST_RUN_PATH_MAX_BYTES, TestRunDisk, mark_compaction_run_locked, test_run_display_path,
+    test_run_path_key,
 };
 use crate::test_run::{TestRunPreset, TestRunState, TestRunUnknownReason};
 use anyhow::Result;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path as FsPath, PathBuf};
 use uuid::Uuid;
@@ -105,24 +105,20 @@ impl AppState {
     // evidence settlement here. A native terminal proof is never rewritten.
     #[cfg(test)]
     pub(crate) fn retain_test_command_artifact_terminals_locked(&self, inner: &mut StateInner) {
-        self.retain_test_command_artifact_terminals_with_projects_locked(inner, None);
+        self.retain_test_command_artifact_terminals_with_scope_locked(inner, false);
     }
 
-    pub(crate) fn retain_test_command_artifact_terminals_for_projects_locked(
+    pub(crate) fn retain_test_command_artifact_terminals_for_runs_locked(
         &self,
         inner: &mut StateInner,
-        affected_projects: &mut HashSet<Option<String>>,
     ) {
-        self.retain_test_command_artifact_terminals_with_projects_locked(
-            inner,
-            Some(affected_projects),
-        );
+        self.retain_test_command_artifact_terminals_with_scope_locked(inner, true);
     }
 
-    fn retain_test_command_artifact_terminals_with_projects_locked(
+    fn retain_test_command_artifact_terminals_with_scope_locked(
         &self,
         inner: &mut StateInner,
-        affected_projects: Option<&mut HashSet<Option<String>>>,
+        scoped_to_caller: bool,
     ) {
         // Use maintained row indexes and preserve the entry vector order.
         // The same exact predicates still decide each candidate's outcome.
@@ -285,12 +281,10 @@ impl AppState {
         }
         let observation_changed = !retained_rows.is_empty();
         if observation_changed {
-            if let Some(projects) = affected_projects {
+            if scoped_to_caller {
                 self.persist_test_run_evidence_batch_scoped_compaction_locked(inner, retained_rows);
                 for id in &retained_ids {
-                    if let Some(row) = inner.test_run_observations.get(id) {
-                        collect_observation_compaction_projects_locked(inner, row, projects);
-                    }
+                    mark_compaction_run_locked(inner, id);
                 }
             } else {
                 self.persist_test_run_evidence_batch_locked(inner, retained_rows, Vec::new());

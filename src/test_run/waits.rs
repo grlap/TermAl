@@ -41,7 +41,8 @@ use crate::test_run::remote_waits::{
     remote_test_run_wait_section, remote_test_run_wait_verdict,
 };
 use crate::test_run::{
-    TestRunDisk, TestRunJson, TestRunRead, TestRunWaitEvidence, test_run_read_json,
+    TestRunDisk, TestRunJson, TestRunRead, TestRunWaitEvidence, mark_compaction_run_locked,
+    test_run_read_json,
 };
 use crate::test_run::{
     TestRunPreset, TestRunStageState, TestRunState, TestRunSummary, TestRunUnknownReason,
@@ -849,7 +850,11 @@ pub(crate) fn consume_test_run_waits_for_stopped_session_locked(
     *inner.test_run_waits = remaining;
     if !stopped.is_empty() {
         // A run no wait names any longer can become compaction-eligible.
-        inner.test_runs.compaction_examined_revision = None;
+        for wait in &stopped {
+            for run_id in &wait.run_ids {
+                mark_compaction_run_locked(inner, run_id);
+            }
+        }
     }
     stopped
 }
@@ -1691,7 +1696,11 @@ impl AppState {
             *inner.test_run_waits = remaining;
             if !consumed.is_empty() {
                 // A run no wait names any longer can become compaction-eligible.
-                inner.test_runs.compaction_examined_revision = None;
+                for (wait, _) in &consumed {
+                    for run_id in &wait.run_ids {
+                        mark_compaction_run_locked(&mut inner, run_id);
+                    }
+                }
             }
             if consumed.is_empty() && !progress_changed {
                 return refresh;

@@ -31,8 +31,9 @@ use crate::test_run::InterruptTestRunMonitoringRequest;
 use crate::test_run::TEST_RUN_PROJECTION_STARTED;
 use crate::test_run::artifacts::test_run_observation_launch_unconfirmed;
 use crate::test_run::compaction::{
-    TestRunCompacted, test_run_compact_is_installed, test_run_compact_is_installed_with,
-    test_run_compacted_summary, test_run_indexed_ids, test_run_unavailable_artifact,
+    TestRunCompacted, mark_compaction_run_locked, test_run_compact_is_installed,
+    test_run_compact_is_installed_with, test_run_compacted_summary, test_run_indexed_ids,
+    test_run_unavailable_artifact,
 };
 use crate::test_run::evidence::{
     TestRunEvidenceAssociation, test_run_evidence_impact, test_run_source_summary,
@@ -650,8 +651,6 @@ impl AppState {
         }
         drop(pending);
         inner.test_runs.observations_failed.remove(run_id);
-        // Neither a fence nor a failure holds the run back from compaction now.
-        inner.test_runs.compaction_examined_revision = None;
         if inner
             .test_runs
             .observations_durable
@@ -661,6 +660,9 @@ impl AppState {
             let run = test_run_observation_summary(&inner, &expected);
             self.publish_delta_locked(&inner, DeltaEvent::TestRunChanged { revision, run });
         }
+        // Neither a fence nor a failure holds the run back from compaction now;
+        // mark only after its durability state is current.
+        mark_compaction_run_locked(&mut inner, run_id);
         Ok(test_run_observation_summary(&inner, &expected))
     }
 
@@ -1484,9 +1486,14 @@ impl AppState {
                 }
             }
         }
+        let mut unfenced_compacted = Vec::new();
         for row in &compacted {
             match dispatch {
                 Some(PersistDispatch::Synchronous) => {
+                    inner
+                        .test_runs
+                        .compaction_revalidation_retry
+                        .remove(&row.summary.run_id);
                     inner
                         .test_runs
                         .compactions_durable
@@ -1497,9 +1504,59 @@ impl AppState {
                         .remove(&row.summary.run_id);
                 }
                 Some(PersistDispatch::BackgroundQueued) => {
-                    self.queue_test_run_compaction_fence(inner, row.clone());
+                    if !self.queue_test_run_compaction_fence(inner, row.clone()) {
+                        unfenced_compacted.push(row.clone());
+                    }
                 }
-                None => {}
+                None => {
+                    if inner
+                        .test_runs
+                        .compactions_revalidating
+                        .contains(&row.summary.run_id)
+                        && test_run_compact_is_installed(inner, row)
+                    {
+                        inner
+                            .test_runs
+                            .compaction_revalidation_retry
+                            .insert(row.summary.run_id.clone());
+                    }
+                }
+            }
+        }
+        if !unfenced_compacted.is_empty() {
+            // A disconnected persist channel after BackgroundQueued must not
+            // strand installed compacted proofs in revalidation or rewrite the
+            // full state once per row: attempt one synchronous save for the
+            // batch, and retain any unconfirmed installed proofs for step retry.
+            if self.persist_synchronous_locked(inner).is_ok() {
+                for row in unfenced_compacted {
+                    inner
+                        .test_runs
+                        .compaction_revalidation_retry
+                        .remove(&row.summary.run_id);
+                    inner
+                        .test_runs
+                        .compactions_durable
+                        .insert(row.summary.run_id.clone());
+                    inner
+                        .test_runs
+                        .compactions_revalidating
+                        .remove(&row.summary.run_id);
+                }
+            } else {
+                for row in unfenced_compacted {
+                    if inner
+                        .test_runs
+                        .compactions_revalidating
+                        .contains(&row.summary.run_id)
+                        && test_run_compact_is_installed(inner, &row)
+                    {
+                        inner
+                            .test_runs
+                            .compaction_revalidation_retry
+                            .insert(row.summary.run_id.clone());
+                    }
+                }
             }
         }
         if !ids.is_empty() {

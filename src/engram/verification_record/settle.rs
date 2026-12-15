@@ -22,7 +22,7 @@ use crate::state::{AppState, StateInner};
 use crate::test_run::test_run_path_key;
 use crate::test_run::{
     TestRunCausalBinding, TestRunCommandObservation, TestRunEvidenceAssociation,
-    TestRunRegistration, test_run_runtime_identity,
+    TestRunRegistration, mark_compaction_run_locked, test_run_runtime_identity,
 };
 use crate::wire::SessionStatus;
 use std::collections::{BTreeMap, HashMap};
@@ -223,10 +223,11 @@ impl AppState {
         if !changes {
             return false;
         }
-        if !matches!(
+        let final_ack = !matches!(
             ack,
             TestRunVerificationAck::Received { .. } | TestRunVerificationAck::BindingRetry { .. }
-        ) {
+        );
+        if final_ack {
             // When it became final, for a run wait on a run the index has not
             // listed (test_run/waits.rs).
             let generation = inner.test_run_scan_generation;
@@ -234,15 +235,17 @@ impl AppState {
                 .test_run_record_final_at_scan
                 .entry(registration.run_id.clone())
                 .or_insert(generation);
-            // A received record held the run against compaction
-            // (test_run/compaction.rs): select again now that it is final.
-            inner.test_runs.compaction_examined_revision = None;
         }
         inner
             .test_run_registrations
             .update(&registration.run_id, |row| {
                 row.verification_record = Some(ack)
             });
+        if final_ack {
+            // A received or retry record held the run against compaction
+            // (test_run/compaction.rs): mark the run now that its ack is final.
+            mark_compaction_run_locked(inner, &registration.run_id);
+        }
         if let Some(mut notice) = notice {
             AppState::present_settled_receipt_locked(inner, &mut notice);
         }

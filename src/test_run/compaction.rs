@@ -37,7 +37,7 @@ use std::time::Duration;
 #[cfg(test)]
 thread_local! {
     /// Number of candidate run IDs examined under `StateInner` by
-    /// `compact_test_runs_for_projects_traced_locked`.
+    /// `compact_test_runs_scoped_traced_locked`.
     pub(crate) static TEST_RUN_COMPACTION_CANDIDATES_EXAMINED: std::cell::Cell<usize> =
         const { std::cell::Cell::new(0) };
     /// Number of registered-terminal intersection entries refreshed or visited
@@ -48,6 +48,14 @@ thread_local! {
     /// retirement under `StateInner`.
     pub(crate) static TEST_RUN_COMPACTION_RETIRE_PARSED_VISITS: std::cell::Cell<usize> =
         const { std::cell::Cell::new(0) };
+    /// Number of pending-compaction-fence lookups and per-project pending
+    /// entries visited during scoped compaction under `StateInner`.
+    pub(crate) static TEST_RUN_COMPACTION_PENDING_VISITS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+    /// One-shot fault hook for tests exercising the `queue_test_run_compaction_fence`
+    /// failure path after `BackgroundQueued` dispatch.
+    pub(crate) static TEST_RUN_COMPACTION_FENCE_SEND_FAIL: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -67,10 +75,148 @@ pub(crate) struct TestRunCompacted {
     pub(crate) artifact_unavailable: bool,
 }
 
+#[derive(Default)]
+struct TestRunCompactionPersistenceInner {
+    by_run_id: HashMap<String, (TestRunCompacted, PersistFenceWaiter)>,
+    by_project: HashMap<Option<String>, BTreeSet<String>>,
+}
+
 #[derive(Clone, Default)]
-pub(crate) struct TestRunCompactionPersistence(
-    pub(crate) Arc<Mutex<BTreeMap<String, (TestRunCompacted, PersistFenceWaiter)>>>,
-);
+pub(crate) struct TestRunCompactionPersistence(Arc<Mutex<TestRunCompactionPersistenceInner>>);
+
+impl TestRunCompactionPersistence {
+    pub(crate) fn insert(&self, run_id: String, row: TestRunCompacted, waiter: PersistFenceWaiter) {
+        let mut guard = self.0.lock().expect("test compaction mutex poisoned");
+        let next_project = row.summary.project_id.clone();
+        if let Some((previous, _)) = guard.by_run_id.insert(run_id.clone(), (row, waiter))
+            && previous.summary.project_id != next_project
+            && let Some(bucket) = guard.by_project.get_mut(&previous.summary.project_id)
+        {
+            bucket.remove(&run_id);
+            if bucket.is_empty() {
+                guard.by_project.remove(&previous.summary.project_id);
+            }
+        }
+        guard
+            .by_project
+            .entry(next_project)
+            .or_default()
+            .insert(run_id);
+    }
+
+    pub(crate) fn remove(&self, run_id: &str) {
+        let mut guard = self.0.lock().expect("test compaction mutex poisoned");
+        if let Some((row, _)) = guard.by_run_id.remove(run_id)
+            && let Some(bucket) = guard.by_project.get_mut(&row.summary.project_id)
+        {
+            bucket.remove(run_id);
+            if bucket.is_empty() {
+                guard.by_project.remove(&row.summary.project_id);
+            }
+        }
+        if guard.by_run_id.is_empty() {
+            guard.by_run_id.shrink_to_fit();
+            guard.by_project.shrink_to_fit();
+        } else {
+            let live_runs = guard.by_run_id.len();
+            if guard.by_run_id.capacity() > 32
+                && live_runs.saturating_mul(4) < guard.by_run_id.capacity()
+            {
+                guard
+                    .by_run_id
+                    .shrink_to(live_runs.saturating_mul(2).max(16));
+            }
+            let live_projects = guard.by_project.len();
+            if guard.by_project.capacity() > 32
+                && live_projects.saturating_mul(4) < guard.by_project.capacity()
+            {
+                guard
+                    .by_project
+                    .shrink_to(live_projects.saturating_mul(2).max(16));
+            }
+        }
+    }
+
+    pub(crate) fn contains_key(&self, run_id: &str) -> bool {
+        self.0
+            .lock()
+            .expect("test compaction mutex poisoned")
+            .by_run_id
+            .contains_key(run_id)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0
+            .lock()
+            .expect("test compaction mutex poisoned")
+            .by_run_id
+            .is_empty()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn capacity(&self) -> usize {
+        self.0
+            .lock()
+            .expect("test compaction mutex poisoned")
+            .by_run_id
+            .capacity()
+    }
+
+    fn projects_for_runs(&self, run_ids: &BTreeSet<String>) -> HashSet<Option<String>> {
+        let guard = self.0.lock().expect("test compaction mutex poisoned");
+        let mut touched = HashSet::new();
+        for run_id in run_ids {
+            #[cfg(test)]
+            TEST_RUN_COMPACTION_PENDING_VISITS.with(|count| count.set(count.get() + 1));
+            if let Some((row, _)) = guard.by_run_id.get(run_id) {
+                touched.insert(row.summary.project_id.clone());
+            }
+        }
+        touched
+    }
+
+    fn collect_ids_for_projects(
+        &self,
+        projects: &HashSet<Option<String>>,
+        already_examined: &HashSet<String>,
+        out: &mut BTreeSet<String>,
+    ) {
+        let guard = self.0.lock().expect("test compaction mutex poisoned");
+        for project in projects {
+            if let Some(ids) = guard.by_project.get(project) {
+                for id in ids {
+                    #[cfg(test)]
+                    TEST_RUN_COMPACTION_PENDING_VISITS.with(|count| count.set(count.get() + 1));
+                    if !already_examined.contains(id) {
+                        out.insert(id.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    fn collect_completed(
+        &self,
+    ) -> Vec<(
+        String,
+        TestRunCompacted,
+        Result<(), crate::persist::PersistFenceError>,
+    )> {
+        let guard = self.0.lock().expect("test compaction mutex poisoned");
+        let mut completed: Vec<_> = guard
+            .by_run_id
+            .iter()
+            .filter_map(|(id, (row, waiter))| {
+                waiter
+                    .wait_until(waiter.now())
+                    .map(|result| (id.clone(), row.clone(), result))
+            })
+            .collect();
+        completed.sort_by(|a, b| a.0.cmp(&b.0));
+        completed
+    }
+}
 
 impl std::fmt::Debug for TestRunCompactionPersistence {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -405,6 +551,118 @@ pub(crate) struct TestRunCompactionTrace {
     pub(crate) persistence: TestRunTracePersistence,
 }
 
+pub(crate) enum TestRunCompactionScope<'a> {
+    Unscoped,
+    Scoped {
+        projects: &'a HashSet<Option<String>>,
+        run_ids: &'a HashSet<String>,
+        kept_projects: &'a HashSet<Option<String>>,
+    },
+}
+
+/// Collects the full unscoped terminal compaction candidate population from
+/// `inner`. Shared by the production unscoped pass and test equivalence oracles.
+pub(crate) fn collect_unscoped_compaction_candidates(inner: &StateInner) -> BTreeSet<String> {
+    let mut candidate_ids = BTreeSet::<String>::new();
+    for run_id in inner.test_runs.entries.all_terminal_run_ids() {
+        candidate_ids.insert(run_id.clone());
+    }
+    for obs_key in inner.test_run_observations.index().all_terminal_keys() {
+        candidate_ids.insert(obs_key.clone());
+        if let Some(artifact) = inner
+            .test_run_observations
+            .get(obs_key)
+            .and_then(|row| row.artifact.as_ref())
+        {
+            candidate_ids.insert(artifact.run_id.clone());
+        }
+    }
+    for run_id in inner.test_run_observations.index().terminal_artifact_runs() {
+        candidate_ids.insert(run_id.clone());
+    }
+    if inner.test_run_compacted.len() > inner.test_runs.compactions_durable.len() {
+        for (id, row) in inner.test_run_compacted.iter() {
+            if row.compacted
+                && !inner.test_runs.compactions_durable.contains(id)
+                && matches!(
+                    row.summary.state,
+                    TestRunState::Passed | TestRunState::Failed
+                )
+                && row.summary.ended_at.is_some()
+            {
+                candidate_ids.insert(id.clone());
+            }
+        }
+    }
+    candidate_ids
+}
+
+/// Marks `run_id` and, by point lookup, the artifact run its observation is
+/// associated with as compaction subjects without clearing the global
+/// `compaction_examined_revision` marker.
+pub(crate) fn mark_compaction_run_locked(inner: &mut StateInner, run_id: &str) {
+    let artifact_run_id = inner
+        .test_run_observations
+        .get(run_id)
+        .and_then(|row| row.artifact.as_ref())
+        .map(|artifact| artifact.run_id.clone());
+    inner
+        .test_runs
+        .pending_compaction_runs
+        .insert(run_id.to_owned());
+    if let Some(artifact_run_id) = artifact_run_id {
+        inner
+            .test_runs
+            .pending_compaction_runs
+            .insert(artifact_run_id);
+    }
+}
+
+impl TestRunIndex {
+    fn replace_all_compaction_kept(&mut self, mut next: HashMap<Option<String>, BTreeSet<String>>) {
+        next.retain(|_, ids| !ids.is_empty());
+        self.compaction_kept_project_by_run.clear();
+        for (project, ids) in &next {
+            for id in ids {
+                self.compaction_kept_project_by_run
+                    .insert(id.clone(), project.clone());
+            }
+        }
+        self.compaction_kept_by_project = next;
+    }
+
+    fn replace_project_compaction_kept(
+        &mut self,
+        project: Option<String>,
+        next_kept: BTreeSet<String>,
+    ) {
+        if let Some(old_kept) = self.compaction_kept_by_project.remove(&project) {
+            for old_id in old_kept {
+                if self.compaction_kept_project_by_run.get(&old_id) == Some(&project) {
+                    self.compaction_kept_project_by_run.remove(&old_id);
+                }
+            }
+        }
+        if !next_kept.is_empty() {
+            for new_id in &next_kept {
+                if let Some(previous_project) = self
+                    .compaction_kept_project_by_run
+                    .insert(new_id.clone(), project.clone())
+                    && previous_project != project
+                    && let Some(other_set) =
+                        self.compaction_kept_by_project.get_mut(&previous_project)
+                {
+                    other_set.remove(new_id);
+                    if other_set.is_empty() {
+                        self.compaction_kept_by_project.remove(&previous_project);
+                    }
+                }
+            }
+            self.compaction_kept_by_project.insert(project, next_kept);
+        }
+    }
+}
+
 impl AppState {
     pub(crate) fn persist_test_run_compacted_locked(
         &self,
@@ -424,31 +682,37 @@ impl AppState {
                 .compactions_revalidating
                 .remove(&row.summary.run_id);
             Ok(true)
-        } else {
-            self.queue_test_run_compaction_fence(inner, row);
+        } else if self.queue_test_run_compaction_fence(inner, row) {
             Ok(false)
+        } else {
+            anyhow::bail!("compaction persistence fence channel closed")
         }
     }
     pub(crate) fn queue_test_run_compaction_fence(
         &self,
         inner: &StateInner,
         row: TestRunCompacted,
-    ) {
+    ) -> bool {
+        #[cfg(test)]
+        if TEST_RUN_COMPACTION_FENCE_SEND_FAIL.with(|flag| flag.replace(false)) {
+            return false;
+        }
         let pending = &inner.test_runs.compaction_persistence;
-        let (fence, waiter) = PersistFence::new(
+        let clock = inner.engram_budget_clock_snapshot();
+        let (fence, waiter) = PersistFence::new_with_clock(
             PersistFenceTarget::TestRunCompaction(Box::new(row.clone())),
-            std::time::Instant::now() + Duration::from_secs(5),
+            clock.now() + Duration::from_secs(5),
+            clock,
         );
         if self
             .persist_tx
             .send(PersistRequest::Fence(Box::new(fence)))
             .is_ok()
         {
-            pending
-                .0
-                .lock()
-                .expect("test compaction mutex poisoned")
-                .insert(row.summary.run_id.clone(), (row, waiter));
+            pending.insert(row.summary.run_id.clone(), row, waiter);
+            true
+        } else {
+            false
         }
     }
     pub(crate) fn compact_test_runs_locked(&self, inner: &mut StateInner) {
@@ -459,104 +723,207 @@ impl AppState {
         &self,
         inner: &mut StateInner,
     ) -> TestRunCompactionTrace {
-        self.compact_test_runs_for_projects_traced_locked(inner, None)
+        self.compact_test_runs_scoped_traced_locked(inner, TestRunCompactionScope::Unscoped)
     }
 
-    pub(crate) fn compact_test_runs_for_projects_traced_locked(
+    pub(crate) fn run_pending_test_run_compaction_locked(
         &self,
         inner: &mut StateInner,
-        affected_projects: Option<&HashSet<Option<String>>>,
+        extra_run_ids: HashSet<String>,
+        extra_kept_projects: HashSet<Option<String>>,
+    ) -> Option<TestRunCompactionTrace> {
+        if inner.test_runs.compaction_examined_revision.is_none() {
+            inner.test_runs.pending_compaction_projects.clear();
+            inner.test_runs.pending_compaction_runs.clear();
+            return Some(self.compact_test_runs_traced_locked(inner));
+        }
+        let projects = std::mem::take(&mut inner.test_runs.pending_compaction_projects);
+        let mut run_ids = extra_run_ids;
+        run_ids.extend(inner.test_runs.pending_compaction_runs.drain());
+        if projects.is_empty() && run_ids.is_empty() && extra_kept_projects.is_empty() {
+            return None;
+        }
+        Some(self.compact_test_runs_scoped_traced_locked(
+            inner,
+            TestRunCompactionScope::Scoped {
+                projects: &projects,
+                run_ids: &run_ids,
+                kept_projects: &extra_kept_projects,
+            },
+        ))
+    }
+
+    pub(crate) fn compact_test_runs_scoped_traced_locked(
+        &self,
+        inner: &mut StateInner,
+        scope: TestRunCompactionScope<'_>,
     ) -> TestRunCompactionTrace {
         // One canonical population, terminal time + stable identity, including
         // the explicit null-project bucket. Unknown obligations are unbounded.
-        // Narrow to terminal candidates (and, when a rescan only touched
-        // specific projects after a prior full examination on the same project
-        // set, only those project buckets) instead of rebuilding and sorting
-        // every non-terminal or unrelated historical run under `StateInner`.
+        // Narrow to marked runs plus the last pass's kept and pending runs for
+        // their projects (or project-wide candidates when an observation or
+        // compaction fence queued a project) instead of rebuilding and sorting
+        // every ineligible historical run under `StateInner`.
         let projects_stamp = inner.projects.stamp();
-        let scoped_projects = affected_projects.filter(|_| {
-            inner.test_runs.last_compaction_projects_stamp.as_ref() == Some(&projects_stamp)
-        });
-        #[cfg_attr(not(test), allow(unused_variables))]
-        let intersection_refresh_visits = {
-            let mut cache =
-                std::mem::take(&mut inner.test_runs.registered_terminal_by_project_cache);
-            let visits = cache
-                .refresh_if_needed(&inner.test_run_registrations, &inner.test_run_observations);
-            inner.test_runs.registered_terminal_by_project_cache = cache;
-            visits
+        let effective_scope = match scope {
+            TestRunCompactionScope::Scoped { .. }
+                if inner.test_runs.last_compaction_projects_stamp.as_ref()
+                    != Some(&projects_stamp) =>
+            {
+                TestRunCompactionScope::Unscoped
+            }
+            other => other,
         };
         let mut candidate_ids = BTreeSet::<String>::new();
-        if let Some(projects) = scoped_projects {
-            #[cfg(test)]
-            TEST_RUN_COMPACTION_INTERSECTION_VISITS
-                .with(|count| count.set(count.get() + intersection_refresh_visits));
-            let obs_index = inner.test_run_observations.index();
-            for project in projects {
-                for run_id in inner.test_runs.entries.terminal_for_project(project) {
-                    candidate_ids.insert(run_id.clone());
+        let mut runs = Vec::<TestRunSummary>::new();
+        let mut already_examined = HashSet::<String>::new();
+        let examined_projects: Option<HashSet<Option<String>>> = match effective_scope {
+            TestRunCompactionScope::Scoped {
+                projects,
+                run_ids,
+                kept_projects,
+            } => {
+                // Keep the registered-terminal cache cursor current on every
+                // scoped pass (including run-only passes) so interleaved
+                // registration or observation updates do not overflow the
+                // bounded dirty-key log before a later project-wide pass,
+                // while keeping run-only passes off global rebuild if a single
+                // burst already overflowed the dirty-key log between passes.
+                #[cfg_attr(not(test), allow(unused_variables))]
+                let intersection_refresh_visits = {
+                    let mut cache =
+                        std::mem::take(&mut inner.test_runs.registered_terminal_by_project_cache);
+                    let visits = if projects.is_empty() {
+                        cache.refresh_incremental_only(
+                            &inner.test_run_registrations,
+                            &inner.test_run_observations,
+                        )
+                    } else {
+                        cache.refresh_if_needed(
+                            &inner.test_run_registrations,
+                            &inner.test_run_observations,
+                        )
+                    };
+                    inner.test_runs.registered_terminal_by_project_cache = cache;
+                    visits
+                };
+                #[cfg(test)]
+                TEST_RUN_COMPACTION_INTERSECTION_VISITS
+                    .with(|count| count.set(count.get() + intersection_refresh_visits));
+                if !projects.is_empty() {
+                    let obs_index = inner.test_run_observations.index();
+                    for project in projects {
+                        for run_id in inner.test_runs.entries.terminal_for_project(project) {
+                            candidate_ids.insert(run_id.clone());
+                        }
+                        for obs_key in obs_index.terminal_for_project(project) {
+                            candidate_ids.insert(obs_key.clone());
+                            if let Some(artifact) = inner
+                                .test_run_observations
+                                .get(obs_key)
+                                .and_then(|row| row.artifact.as_ref())
+                            {
+                                candidate_ids.insert(artifact.run_id.clone());
+                            }
+                        }
+                        for reg_id in inner
+                            .test_runs
+                            .registered_terminal_by_project_cache
+                            .for_project(project)
+                        {
+                            #[cfg(test)]
+                            TEST_RUN_COMPACTION_INTERSECTION_VISITS
+                                .with(|count| count.set(count.get() + 1));
+                            candidate_ids.insert(reg_id.clone());
+                        }
+                    }
                 }
-                for obs_key in obs_index.terminal_for_project(project) {
-                    candidate_ids.insert(obs_key.clone());
+                let mut expanded_run_ids = BTreeSet::<String>::new();
+                for run_id in run_ids {
+                    expanded_run_ids.insert(run_id.clone());
                     if let Some(artifact) = inner
                         .test_run_observations
-                        .get(obs_key)
+                        .get(run_id)
                         .and_then(|row| row.artifact.as_ref())
                     {
-                        candidate_ids.insert(artifact.run_id.clone());
+                        expanded_run_ids.insert(artifact.run_id.clone());
                     }
                 }
-                for reg_id in inner
-                    .test_runs
-                    .registered_terminal_by_project_cache
-                    .for_project(project)
-                {
-                    #[cfg(test)]
-                    TEST_RUN_COMPACTION_INTERSECTION_VISITS
-                        .with(|count| count.set(count.get() + 1));
-                    candidate_ids.insert(reg_id.clone());
+                let mut run_touched_projects: HashSet<Option<String>> = kept_projects.clone();
+                if !expanded_run_ids.is_empty() {
+                    run_touched_projects.extend(
+                        inner
+                            .test_runs
+                            .compaction_persistence
+                            .projects_for_runs(&expanded_run_ids),
+                    );
                 }
-            }
-        } else {
-            for run_id in inner.test_runs.entries.all_terminal_run_ids() {
-                candidate_ids.insert(run_id.clone());
-            }
-            for obs_key in inner.test_run_observations.index().all_terminal_keys() {
-                candidate_ids.insert(obs_key.clone());
-                if let Some(artifact) = inner
-                    .test_run_observations
-                    .get(obs_key)
-                    .and_then(|row| row.artifact.as_ref())
-                {
-                    candidate_ids.insert(artifact.run_id.clone());
-                }
-            }
-            for run_id in inner.test_run_observations.index().terminal_artifact_runs() {
-                candidate_ids.insert(run_id.clone());
-            }
-            if inner.test_run_compacted.len() > inner.test_runs.compactions_durable.len() {
-                for (id, row) in inner.test_run_compacted.iter() {
-                    if row.compacted
-                        && !inner.test_runs.compactions_durable.contains(id)
-                        && matches!(
-                            row.summary.state,
-                            TestRunState::Passed | TestRunState::Failed
-                        )
-                        && row.summary.ended_at.is_some()
+                for run_id in &expanded_run_ids {
+                    if let Some(old_project) =
+                        inner.test_runs.compaction_kept_project_by_run.get(run_id)
                     {
-                        candidate_ids.insert(id.clone());
+                        run_touched_projects.insert(old_project.clone());
+                    }
+                    already_examined.insert(run_id.clone());
+                    #[cfg(test)]
+                    TEST_RUN_COMPACTION_CANDIDATES_EXAMINED
+                        .with(|count| count.set(count.get() + 1));
+                    if let Some(run) = test_run_compaction_summary(inner, run_id) {
+                        run_touched_projects.insert(run.project_id.clone());
+                        runs.push(run);
                     }
                 }
+                for project in &run_touched_projects {
+                    if projects.contains(project) {
+                        continue;
+                    }
+                    if let Some(kept_ids) = inner.test_runs.compaction_kept_by_project.get(project)
+                    {
+                        for kept_id in kept_ids {
+                            if !already_examined.contains(kept_id) {
+                                candidate_ids.insert(kept_id.clone());
+                            }
+                        }
+                    }
+                }
+                let mut all_examined = projects.clone();
+                all_examined.extend(run_touched_projects);
+                inner
+                    .test_runs
+                    .compaction_persistence
+                    .collect_ids_for_projects(&all_examined, &already_examined, &mut candidate_ids);
+                Some(all_examined)
             }
-        }
-        let mut runs = Vec::with_capacity(candidate_ids.len());
+            TestRunCompactionScope::Unscoped => {
+                // Keep the registered-terminal cache warm for any later
+                // project-wide pass after an unscoped pass.
+                {
+                    let mut cache =
+                        std::mem::take(&mut inner.test_runs.registered_terminal_by_project_cache);
+                    cache.refresh_if_needed(
+                        &inner.test_run_registrations,
+                        &inner.test_run_observations,
+                    );
+                    inner.test_runs.registered_terminal_by_project_cache = cache;
+                }
+                candidate_ids.extend(collect_unscoped_compaction_candidates(inner));
+                None
+            }
+        };
+        runs.reserve(candidate_ids.len());
         for run_id in candidate_ids {
+            if already_examined.contains(&run_id) {
+                continue;
+            }
             #[cfg(test)]
             TEST_RUN_COMPACTION_CANDIDATES_EXAMINED.with(|count| count.set(count.get() + 1));
             let Some(run) = test_run_compaction_summary(inner, &run_id) else {
                 continue;
             };
-            if scoped_projects.is_some_and(|projects| !projects.contains(&run.project_id)) {
+            if examined_projects
+                .as_ref()
+                .is_some_and(|projects| !projects.contains(&run.project_id))
+            {
                 continue;
             }
             runs.push(run);
@@ -570,7 +937,7 @@ impl AppState {
                 .cmp(&a.ended_at)
                 .then_with(|| a.run_id.cmp(&b.run_id))
         });
-        let mut kept = HashMap::<Option<String>, usize>::new();
+        let mut kept_by_project = HashMap::<Option<String>, BTreeSet<String>>::new();
         let mut retry = false;
         // Nothing below changes a wait, so one read serves the whole pass.
         let waited = test_run_waited_ids(inner);
@@ -579,16 +946,14 @@ impl AppState {
                 continue;
             }
             trace.eligible += 1;
-            let count = kept.entry(run.project_id.clone()).or_default();
-            *count += 1;
-            if *count <= TEST_RUN_TERMINAL_RUNS_PER_PROJECT {
+            let kept_set = kept_by_project.entry(run.project_id.clone()).or_default();
+            if kept_set.len() < TEST_RUN_TERMINAL_RUNS_PER_PROJECT {
+                kept_set.insert(run.run_id.clone());
                 continue;
             }
-            let pending = inner.test_runs.compaction_persistence.clone();
-            if pending
-                .0
-                .lock()
-                .expect("test compaction mutex poisoned")
+            if inner
+                .test_runs
+                .compaction_persistence
                 .contains_key(&run.run_id)
             {
                 continue;
@@ -650,9 +1015,23 @@ impl AppState {
                 }
             }
         }
-        if scoped_projects.is_none() && !retry {
-            inner.test_runs.last_compaction_projects_stamp = Some(projects_stamp);
-            inner.test_runs.pending_compaction_projects.clear();
+        if !retry {
+            match examined_projects {
+                None => {
+                    inner.test_runs.replace_all_compaction_kept(kept_by_project);
+                    inner.test_runs.last_compaction_projects_stamp = Some(projects_stamp);
+                    inner.test_runs.pending_compaction_projects.clear();
+                    inner.test_runs.pending_compaction_runs.clear();
+                }
+                Some(projects) => {
+                    for project in projects {
+                        let next_kept = kept_by_project.remove(&project).unwrap_or_default();
+                        inner
+                            .test_runs
+                            .replace_project_compaction_kept(project, next_kept);
+                    }
+                }
+            }
         }
         inner.test_runs.compaction_examined_revision = (!retry).then_some(inner.revision);
         trace
@@ -742,23 +1121,10 @@ impl AppState {
     pub(crate) fn step_test_run_compaction(&self) {
         let mut inner = self.inner.lock().expect("state mutex poisoned");
         let pending = inner.test_runs.compaction_persistence.clone();
-        let completed: Vec<_> = pending
-            .0
-            .lock()
-            .expect("test compaction mutex poisoned")
-            .iter()
-            .filter_map(|(id, (row, waiter))| {
-                waiter
-                    .wait_until(std::time::Instant::now())
-                    .map(|result| (id.clone(), row.clone(), result))
-            })
-            .collect();
+        let completed = pending.collect_completed();
+        let mut failed_revalidations = Vec::new();
         for (id, row, result) in completed {
-            pending
-                .0
-                .lock()
-                .expect("test compaction mutex poisoned")
-                .remove(&id);
+            pending.remove(&id);
             let mut affected = vec![row.summary.project_id.clone()];
             if let Some(entry) = inner.test_runs.entries.with_run_id(&id).next() {
                 affected.push(test_run_effective_project_id(&inner, entry));
@@ -770,24 +1136,100 @@ impl AppState {
             }
             inner.test_runs.pending_compaction_projects.extend(affected);
             if result.is_ok() && inner.test_run_compacted.get(&id) == Some(&row) {
+                inner.test_runs.compaction_revalidation_retry.remove(&id);
                 inner.test_runs.compactions_revalidating.remove(&id);
                 inner.test_runs.compactions_durable.insert(id);
                 // Even a refused finish is followed by fresh selection below;
                 // its exact current inputs decide whether to retain/retry it.
                 self.finish_test_run_compaction_locked(&mut inner, &row);
                 self.publish_test_run_compact_risk_locked(&mut inner, &row);
+            } else if inner.test_runs.compactions_revalidating.contains(&id)
+                && inner
+                    .test_run_compacted
+                    .get(&id)
+                    .is_some_and(|current| test_run_compact_is_installed(&inner, current))
+            {
+                // Preserve exact-row confirmation above, and schedule a fresh
+                // fence for the current installed row on the next tick when a
+                // fence failed, expired, or saw concurrent metadata drift
+                // (e.g. `artifact_unavailable` updated by the scanner).
+                failed_revalidations.push(id);
             }
         }
-        // Select again only for the affected project(s) queued by fence
-        // settlement, or globally when a writer or failed pass cleared
-        // `compaction_examined_revision`. Fences are polled above on every
-        // tick. Another subsystem's revision does not select. Deferring a
-        // selection never removes detail.
-        if inner.test_runs.compaction_examined_revision.is_none() {
-            self.compact_test_runs_locked(&mut inner);
-        } else if !inner.test_runs.pending_compaction_projects.is_empty() {
-            let projects = std::mem::take(&mut inner.test_runs.pending_compaction_projects);
-            self.compact_test_runs_for_projects_traced_locked(&mut inner, Some(&projects));
+        self.retry_compaction_revalidation_proofs_locked(&mut inner);
+        for id in failed_revalidations {
+            if inner.test_runs.compactions_revalidating.contains(&id)
+                && inner
+                    .test_run_compacted
+                    .get(&id)
+                    .is_some_and(|current| test_run_compact_is_installed(&inner, current))
+            {
+                inner.test_runs.compaction_revalidation_retry.insert(id);
+            }
+        }
+        // Select again only for the affected project(s) or run(s) queued by
+        // fence settlement or run-level writers, or globally when a writer or
+        // failed pass cleared `compaction_examined_revision`. Fences are polled
+        // above on every tick. Another subsystem's revision does not select.
+        // Deferring a selection never removes detail.
+        self.run_pending_test_run_compaction_locked(&mut inner, HashSet::new(), HashSet::new());
+    }
+
+    fn retry_compaction_revalidation_proofs_locked(&self, inner: &mut StateInner) {
+        if inner.test_runs.compaction_revalidation_retry.is_empty() {
+            return;
+        }
+        let mut retries: Vec<(String, TestRunCompacted)> =
+            std::mem::take(&mut inner.test_runs.compaction_revalidation_retry)
+                .into_iter()
+                .filter_map(|id| {
+                    if !inner.test_runs.compactions_revalidating.contains(&id)
+                        || inner.test_runs.compaction_persistence.contains_key(&id)
+                    {
+                        return None;
+                    }
+                    let current = inner.test_run_compacted.get(&id)?;
+                    test_run_compact_is_installed(inner, current).then(|| (id, current.clone()))
+                })
+                .collect();
+        if retries.is_empty() {
+            return;
+        }
+        retries.sort_by(|a, b| a.0.cmp(&b.0));
+        match self.persist_internal_locked_with_dispatch(inner) {
+            Ok(PersistDispatch::Synchronous) => {
+                for (id, row) in retries {
+                    inner.test_runs.compactions_revalidating.remove(&id);
+                    inner.test_runs.compactions_durable.insert(id);
+                    self.publish_test_run_compact_risk_locked(inner, &row);
+                }
+            }
+            Ok(PersistDispatch::BackgroundQueued) => {
+                let mut unfenced = Vec::new();
+                for (id, row) in retries {
+                    if !self.queue_test_run_compaction_fence(inner, row.clone()) {
+                        unfenced.push((id, row));
+                    }
+                }
+                if !unfenced.is_empty() {
+                    if self.persist_synchronous_locked(inner).is_ok() {
+                        for (id, row) in unfenced {
+                            inner.test_runs.compactions_revalidating.remove(&id);
+                            inner.test_runs.compactions_durable.insert(id);
+                            self.publish_test_run_compact_risk_locked(inner, &row);
+                        }
+                    } else {
+                        for (id, _) in unfenced {
+                            inner.test_runs.compaction_revalidation_retry.insert(id);
+                        }
+                    }
+                }
+            }
+            Err(_) => {
+                for (id, _) in retries {
+                    inner.test_runs.compaction_revalidation_retry.insert(id);
+                }
+            }
         }
     }
 

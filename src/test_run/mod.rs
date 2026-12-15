@@ -109,7 +109,7 @@ pub(crate) use self::committed_input::{
     TestRunCommittedInput, TestRunCommittedInputOutcome, test_run_commit_id_valid,
 };
 pub(crate) use self::compaction::{
-    TestRunCompacted, TestRunCompactionPersistence, TestRunHistory,
+    TestRunCompacted, TestRunCompactionPersistence, TestRunHistory, mark_compaction_run_locked,
     test_run_compact_artifact_matches, test_run_compact_is_installed,
     test_run_compact_is_installed_with, test_run_compacted_summary, test_run_indexed_ids,
     test_run_minimal_summary, test_run_summary_ids,

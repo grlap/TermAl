@@ -1559,19 +1559,38 @@ pub(crate) struct TestRunIndex {
     pub(crate) transport_batch_pending: bool,
     pub(crate) transport_version: Arc<AtomicU64>,
     /// Scheduling hint only. Proof predicates are always recomputed when
-    /// selection runs. A writer that changes a selection input clears it; a
-    /// rescan selects only when it changed the index or this is cleared.
+    /// selection runs. Ordinary single-run events mark runs via
+    /// `mark_compaction_run_locked` (`pending_compaction_runs`) and preserve
+    /// this revision; writers without a run id or requiring full selection
+    /// (session removal, `DeferUnscoped` batches, failed/retry passes) clear it
+    /// to trigger an unscoped pass. Project-set changes trigger an unscoped
+    /// pass via `last_compaction_projects_stamp` mismatch.
     pub(crate) compaction_examined_revision: Option<u64>,
-    /// Projects queued for project-scoped compaction when an observation fence
-    /// settles on the background persistence path without clearing the global
-    /// `compaction_examined_revision` marker.
+    /// Projects queued for project-scoped compaction when an observation or
+    /// compaction fence settles on the background persistence path without
+    /// clearing the global `compaction_examined_revision` marker.
     pub(crate) pending_compaction_projects: HashSet<Option<String>>,
+    /// Run ids queued for run-scoped compaction without clearing the global
+    /// `compaction_examined_revision` marker.
+    pub(crate) pending_compaction_runs: HashSet<String>,
+    /// Eligible run ids retained within `TEST_RUN_TERMINAL_RUNS_PER_PROJECT`
+    /// per project by the last compaction pass. Only the compaction pass writes
+    /// this map.
+    pub(crate) compaction_kept_by_project: HashMap<Option<String>, BTreeSet<String>>,
+    /// Reverse index of `compaction_kept_by_project` (`run_id -> project_id`),
+    /// maintained in lockstep by the compaction pass only.
+    pub(crate) compaction_kept_project_by_run: HashMap<String, Option<String>>,
     /// `inner.projects.stamp()` at the last full compaction pass so project
     /// additions/removals fall back to examining all projects once.
     pub(crate) last_compaction_projects_stamp: Option<PersistMetadataStamp>,
     pub(crate) compactions_durable: TrackedStringSet,
     pub(crate) compactions_revalidating: TrackedStringSet,
     pub(crate) compaction_persistence: TestRunCompactionPersistence,
+    /// Run ids of installed revalidating compacted proofs whose durable save or
+    /// background fence failed or saw concurrent metadata drift; retried by
+    /// `step_test_run_compaction` against each run's current installed row
+    /// until confirmed.
+    pub(crate) compaction_revalidation_retry: HashSet<String>,
     pub(crate) compaction_stamps: HashMap<String, (TestRunFileStamp, TestRunFileStamp, bool)>,
     pub(crate) compacted_targets_cache: TestRunCompactedTargetsCache,
     pub(crate) registered_terminal_by_project_cache: RegisteredTerminalByProjectCache,
@@ -4121,32 +4140,18 @@ impl AppState {
                 let cards_stamp_before_tail = inner.test_run_cards.stamp();
                 let registrations_stamp_before_tail = inner.test_run_registrations.stamp();
                 let observations_stamp_before_tail = inner.test_run_observations.stamp();
-                let mut retained_projects = HashSet::new();
-                self.retain_test_command_artifact_terminals_for_projects_locked(
-                    &mut inner,
-                    &mut retained_projects,
-                );
+                self.retain_test_command_artifact_terminals_for_runs_locked(&mut inner);
                 work.persistence.unobserved_helpers += 1;
                 inner.test_run_scan_generation += 1;
-                if inner.test_runs.compaction_examined_revision.is_none() {
-                    inner.test_runs.pending_compaction_projects.clear();
-                    let compaction = self.compact_test_runs_traced_locked(&mut inner);
+                if let Some(compaction) = self.run_pending_test_run_compaction_locked(
+                    &mut inner,
+                    HashSet::new(),
+                    HashSet::new(),
+                ) {
                     work.compaction_population = compaction.population;
                     work.compaction_eligible = compaction.eligible;
                     work.persistence.merge(compaction.persistence);
                     compacted_or_retained = true;
-                } else {
-                    retained_projects.extend(inner.test_runs.pending_compaction_projects.drain());
-                    if !retained_projects.is_empty() {
-                        let compaction = self.compact_test_runs_for_projects_traced_locked(
-                            &mut inner,
-                            Some(&retained_projects),
-                        );
-                        work.compaction_population = compaction.population;
-                        work.compaction_eligible = compaction.eligible;
-                        work.persistence.merge(compaction.persistence);
-                        compacted_or_retained = true;
-                    }
                 }
                 {
                     let mut hot_session_cache =
@@ -4697,13 +4702,47 @@ impl AppState {
                 .filter_map(|id| inner.test_run_observations.get(id))
                 .map(|row| test_run_observation_summary(&inner, row))
                 .collect();
-            let mut compaction_affected_projects = HashSet::<Option<String>>::new();
-            for run in changed.iter().chain(restored.iter()) {
-                if matches!(run.state, TestRunState::Passed | TestRunState::Failed)
+            let mut compaction_affected_runs = HashSet::<String>::new();
+            let mut compaction_affected_kept_projects = HashSet::<Option<String>>::new();
+            fn is_terminal_summary(run: &TestRunSummary) -> bool {
+                matches!(run.state, TestRunState::Passed | TestRunState::Failed)
                     && run.ended_at.is_some()
-                {
-                    compaction_affected_projects.insert(run.project_id.clone());
+            }
+            fn record_compaction_affected(
+                run: &TestRunSummary,
+                old: Option<&TestRunEntry>,
+                kept_by_run: &HashMap<String, Option<String>>,
+                affected_runs: &mut HashSet<String>,
+                affected_kept_projects: &mut HashSet<Option<String>>,
+            ) {
+                let old_terminal = old.is_some_and(|entry| is_terminal_summary(&entry.summary));
+                let was_kept = kept_by_run.contains_key(&run.run_id);
+                if is_terminal_summary(run) || old_terminal || was_kept {
+                    affected_runs.insert(run.run_id.clone());
+                    if let Some(old_entry) = old
+                        && old_entry.summary.project_id != run.project_id
+                    {
+                        affected_kept_projects.insert(old_entry.summary.project_id.clone());
+                    }
                 }
+            }
+            for run in &changed {
+                record_compaction_affected(
+                    run,
+                    before.get(&run.run_id),
+                    &inner.test_runs.compaction_kept_project_by_run,
+                    &mut compaction_affected_runs,
+                    &mut compaction_affected_kept_projects,
+                );
+            }
+            for run in &restored {
+                record_compaction_affected(
+                    run,
+                    None,
+                    &inner.test_runs.compaction_kept_project_by_run,
+                    &mut compaction_affected_runs,
+                    &mut compaction_affected_kept_projects,
+                );
             }
             work.removed = removed.len();
             work.changed = changed.len();
@@ -4749,14 +4788,25 @@ impl AppState {
                     Ok(revision) => {
                         let event = match retained {
                             Some(run) => {
-                                if matches!(run.state, TestRunState::Passed | TestRunState::Failed)
-                                    && run.ended_at.is_some()
-                                {
-                                    compaction_affected_projects.insert(run.project_id.clone());
-                                }
+                                record_compaction_affected(
+                                    &run,
+                                    before.get(&run.run_id),
+                                    &inner.test_runs.compaction_kept_project_by_run,
+                                    &mut compaction_affected_runs,
+                                    &mut compaction_affected_kept_projects,
+                                );
                                 DeltaEvent::TestRunChanged { revision, run }
                             }
-                            None => DeltaEvent::TestRunRemoved { revision, run_id },
+                            None => {
+                                if inner
+                                    .test_runs
+                                    .compaction_kept_project_by_run
+                                    .contains_key(&run_id)
+                                {
+                                    compaction_affected_runs.insert(run_id.clone());
+                                }
+                                DeltaEvent::TestRunRemoved { revision, run_id }
+                            }
                         };
                         publish(&inner, &event);
                     }
@@ -4829,10 +4879,7 @@ impl AppState {
                 }
             }
             points.mark("index_installed");
-            self.retain_test_command_artifact_terminals_for_projects_locked(
-                &mut inner,
-                &mut compaction_affected_projects,
-            );
+            self.retain_test_command_artifact_terminals_for_runs_locked(&mut inner);
             work.persistence.unobserved_helpers += 1;
             points.mark("terminals_retained");
             // Run waits may settle from here on (`refresh_test_run_waits`).
@@ -4857,7 +4904,6 @@ impl AppState {
                     &settled_removed,
                     &published_changed,
                     &failures,
-                    &mut compaction_affected_projects,
                     publish,
                 )
             } else {
@@ -4872,28 +4918,18 @@ impl AppState {
             work.persistence.merge(card_persistence);
             points.mark("cards_done");
             // Select only when a writer cleared the examined revision after
-            // changing a selection input or when this pass produced a terminal
-            // run delta (`Passed`/`Failed` with `ended_at`). Non-terminal
-            // stage updates (`Running`/`Unknown`) and removals cannot make any
-            // run newly compaction-eligible.
-            if inner.test_runs.compaction_examined_revision.is_none() {
-                inner.test_runs.pending_compaction_projects.clear();
-                let compaction = self.compact_test_runs_traced_locked(&mut inner);
+            // changing a selection input or when this pass produced pending
+            // project/run compaction marks. Non-terminal stage updates
+            // (`Running`/`Unknown`) and unkept removals cannot make any run
+            // newly compaction-eligible.
+            if let Some(compaction) = self.run_pending_test_run_compaction_locked(
+                &mut inner,
+                compaction_affected_runs,
+                compaction_affected_kept_projects,
+            ) {
                 work.compaction_population = compaction.population;
                 work.compaction_eligible = compaction.eligible;
                 work.persistence.merge(compaction.persistence);
-            } else {
-                compaction_affected_projects
-                    .extend(inner.test_runs.pending_compaction_projects.drain());
-                if !compaction_affected_projects.is_empty() {
-                    let compaction = self.compact_test_runs_for_projects_traced_locked(
-                        &mut inner,
-                        Some(&compaction_affected_projects),
-                    );
-                    work.compaction_population = compaction.population;
-                    work.compaction_eligible = compaction.eligible;
-                    work.persistence.merge(compaction.persistence);
-                }
             }
             points.mark("compaction_done");
             inner.test_runs.transport_batch_pending = false;

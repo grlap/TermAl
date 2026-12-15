@@ -32,7 +32,7 @@ use crate::test_run::{
 };
 use crate::test_run::{
     TestRunEntry, TestRunPreset, TestRunStageState, TestRunStageSummary, TestRunState,
-    TestRunUnknownReason,
+    TestRunUnknownReason, mark_compaction_run_locked,
 };
 use crate::turns::{make_preview, stamp_now};
 use crate::wire::{Author, DeltaEvent, Message, SessionStatus};
@@ -1012,31 +1012,14 @@ pub(crate) fn update_test_run_card_locked(
     snapshot: TestRunCardSnapshot,
     failure_detail_version: Option<String>,
 ) -> Option<TestRunCardDelta> {
-    update_test_run_card_inner_locked(inner, run_id, snapshot, failure_detail_version, true).0
-}
-
-fn update_test_run_card_inner_locked(
-    inner: &mut StateInner,
-    run_id: &str,
-    snapshot: TestRunCardSnapshot,
-    failure_detail_version: Option<String>,
-    clear_global_compaction: bool,
-) -> (Option<TestRunCardDelta>, bool) {
-    let Some(card) = inner.test_run_cards.get(run_id).cloned() else {
-        return (None, false);
-    };
-    let Some(index) = inner.find_session_index(&card.session_id) else {
-        return (None, false);
-    };
+    let card = inner.test_run_cards.get(run_id)?.clone();
+    let index = inner.find_session_index(&card.session_id)?;
     // Compared before the record is marked mutated, so an unchanged card is
     // neither persisted nor published.
-    let Some(local_index) = message_index_on_record(&mut inner.sessions[index], &card.message_id)
-    else {
-        return (None, false);
-    };
+    let local_index = message_index_on_record(&mut inner.sessions[index], &card.message_id)?;
     let unchanged = match &inner.sessions[index].session.messages[local_index] {
         Message::TestRun { run, .. } => *run == snapshot,
-        _ => return (None, false),
+        _ => return None,
     };
     // Bookkeeping follows the check even when the card is unchanged, so an
     // excerpt read at a new version is not read again on every rescan. Avoid
@@ -1059,12 +1042,12 @@ fn update_test_run_card_inner_locked(
             next_terminal,
         );
     }
-    if became_terminal && clear_global_compaction {
+    if became_terminal {
         // A run whose card is no longer live can become compaction-eligible.
-        inner.test_runs.compaction_examined_revision = None;
+        mark_compaction_run_locked(inner, run_id);
     }
     if unchanged {
-        return (None, became_terminal);
+        return None;
     }
     let record = inner
         .session_mut_by_index(index)
@@ -1085,7 +1068,7 @@ fn update_test_run_card_inner_locked(
         session_seq,
         run: snapshot.clone(),
     };
-    (Some(delta), became_terminal)
+    Some(delta)
 }
 
 /// Enables card creation once the epoch is durable. Runs first published
@@ -1256,7 +1239,6 @@ fn sync_one_entry_card_locked(
     failures: &HashMap<String, TestRunCardFailureRead>,
     deltas: &mut Vec<TestRunCardDelta>,
     released_owners: &mut Vec<String>,
-    mut released_compaction_projects: Option<&mut HashSet<Option<String>>>,
 ) {
     #[cfg(test)]
     TEST_RUN_CARD_SYNC_ENTRIES_VISITED.with(|count| count.set(count.get() + 1));
@@ -1308,11 +1290,7 @@ fn sync_one_entry_card_locked(
                 released_owners.push(card.session_id.clone());
                 if !card.terminal {
                     // A live card no longer holds its run back.
-                    if let Some(projects) = released_compaction_projects.as_deref_mut() {
-                        projects.insert(entry.summary.project_id.clone());
-                    } else {
-                        inner.test_runs.compaction_examined_revision = None;
-                    }
+                    mark_compaction_run_locked(inner, run_id);
                 }
                 return;
             }
@@ -1329,17 +1307,12 @@ fn sync_one_entry_card_locked(
             }
         };
         if let Some(snapshot) = test_run_card_snapshot(entry, failure) {
-            let (delta, became_terminal) = update_test_run_card_inner_locked(
+            deltas.extend(update_test_run_card_locked(
                 inner,
                 run_id,
                 snapshot,
                 failure_version,
-                released_compaction_projects.is_none(),
-            );
-            deltas.extend(delta);
-            if became_terminal && let Some(projects) = released_compaction_projects.as_deref_mut() {
-                projects.insert(entry.summary.project_id.clone());
-            }
+            ));
         }
         track_card_excerpt_need(inner, entry);
         return;
@@ -1410,14 +1383,14 @@ fn sync_unindexed_cards_locked(
                 let stamp_before = inner.test_run_cards.stamp();
                 let updated = if let Some(entry) = inner.test_run_cards.get_mut(&run_id) {
                     entry.terminal = true;
-                    // The orphaned card was not terminal, so its run can
-                    // now become compaction-eligible.
-                    inner.test_runs.compaction_examined_revision = None;
                     true
                 } else {
                     false
                 };
                 if updated {
+                    // The orphaned card was not terminal, so its run can
+                    // now become compaction-eligible.
+                    mark_compaction_run_locked(inner, &run_id);
                     let stamp_after = inner.test_run_cards.stamp();
                     inner.test_runs.note_card_terminal_updated(
                         stamp_before,
@@ -1470,7 +1443,7 @@ fn sync_unindexed_cards_locked(
                 released_owners.push(card.session_id.clone());
                 // Orphans are never terminal: the removed card no
                 // longer holds its run back from compaction.
-                inner.test_runs.compaction_examined_revision = None;
+                mark_compaction_run_locked(inner, &run_id);
             }
         }
     }
@@ -1557,20 +1530,6 @@ impl AppState {
         failures: &HashMap<String, TestRunCardFailureRead>,
         publish: &dyn Fn(&StateInner, &DeltaEvent),
     ) -> TestRunTracePersistence {
-        self.sync_test_run_cards_full_traced_locked(
-            inner, entries, changed, failures, None, publish,
-        )
-    }
-
-    fn sync_test_run_cards_full_traced_locked(
-        &self,
-        inner: &mut StateInner,
-        entries: &[TestRunEntry],
-        changed: &HashSet<String>,
-        failures: &HashMap<String, TestRunCardFailureRead>,
-        mut released_compaction_projects: Option<&mut HashSet<Option<String>>>,
-        publish: &dyn Fn(&StateInner, &DeltaEvent),
-    ) -> TestRunTracePersistence {
         let now = chrono::Utc::now();
         let indexed: HashSet<&str> = entries
             .iter()
@@ -1594,7 +1553,6 @@ impl AppState {
                 failures,
                 &mut deltas,
                 &mut released_owners,
-                released_compaction_projects.as_deref_mut(),
             );
         }
         let unindexed: Vec<String> = inner
@@ -1627,7 +1585,6 @@ impl AppState {
         removed_ids: &[String],
         changed: &HashSet<String>,
         failures: &HashMap<String, TestRunCardFailureRead>,
-        released_compaction_projects: &mut HashSet<Option<String>>,
         publish: &dyn Fn(&StateInner, &DeltaEvent),
     ) -> TestRunTracePersistence {
         let needs_full = (inner.test_runs.cards_enabled && inner.test_runs.cards_reevaluate)
@@ -1635,14 +1592,8 @@ impl AppState {
             || inner.test_runs.card_sync_cards_stamp != Some(inner.test_run_cards.stamp());
         if needs_full {
             let entries: Vec<TestRunEntry> = inner.test_runs.entries.iter().cloned().collect();
-            return self.sync_test_run_cards_full_traced_locked(
-                inner,
-                &entries,
-                changed,
-                failures,
-                Some(released_compaction_projects),
-                publish,
-            );
+            return self
+                .sync_test_run_cards_traced_locked(inner, &entries, changed, failures, publish);
         }
         let now = chrono::Utc::now();
         // Capture settled-orphan and cold-excerpt wakeups BEFORE
@@ -1704,7 +1655,6 @@ impl AppState {
                         failures,
                         &mut deltas,
                         &mut released_owners,
-                        Some(released_compaction_projects),
                     );
                 }
             }

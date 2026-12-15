@@ -4532,13 +4532,24 @@ fn an_undelivered_settlement_is_told_once_after_a_host_restart() {
         .update_unindexed_fields(&fixture.run_id, |row| {
             row.settlement_notice_undelivered = true
         });
-    inner.test_runs.compaction_examined_revision = Some(inner.revision);
+    let examined_before = Some(inner.revision);
+    inner.test_runs.compaction_examined_revision = examined_before;
     assert!(AppState::note_settlement_notices_delivered_locked(
         &mut inner,
         &fixture.turn.session_id,
         &prompt
     ));
-    assert_eq!(inner.test_runs.compaction_examined_revision, None);
+    assert_eq!(
+        inner.test_runs.compaction_examined_revision, examined_before,
+        "delivering a settlement notice marks the released run without clearing global compaction_examined_revision"
+    );
+    assert!(
+        inner
+            .test_runs
+            .pending_compaction_runs
+            .contains(&fixture.run_id),
+        "delivering a settlement notice must queue the released run for scoped compaction"
+    );
 }
 
 #[test]

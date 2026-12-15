@@ -50,6 +50,7 @@ use crate::engram::turn_checks::EngramHost;
 use crate::engram::unadmitted::{
     engram_plan_terminal_closing_job_eviction, mark_closing_focus_row_refused,
 };
+use crate::engram::verification_record::TestRunVerificationAck;
 use crate::federation::mailbox::new_federation_native_creation_id;
 use crate::gemini::{GEMINI_PROVIDER_DEFAULT_EFFORT, GeminiReasoning};
 use crate::mailboxes::MailboxContinuationCoverage;
@@ -680,13 +681,16 @@ impl StateInner {
             });
             self.review_packet_retention_failures
                 .retain(|(parent, _, _), _| *parent != session_id);
-            // A gone owner releases its runs' settlement-notice hold on
-            // history compaction; a pass that already looked selects again.
-            if self
-                .test_run_registrations
-                .values()
-                .any(|run| run.settlement_notice_undelivered && run.owning_session_id == session_id)
-            {
+            // A gone owner releases its runs' settlement-notice hold on history
+            // compaction, and a gone initiating session releases any
+            // BindingRetry hold; a pass that already looked selects again.
+            if self.test_run_registrations.values().any(|run| {
+                (run.settlement_notice_undelivered && run.owning_session_id == session_id)
+                    || (matches!(
+                        run.verification_record,
+                        Some(TestRunVerificationAck::BindingRetry { .. })
+                    ) && run.initiating_session_id == session_id)
+            }) {
                 self.test_runs.compaction_examined_revision = None;
             }
             self.removed_session_ids.push(session_id);

@@ -26,7 +26,7 @@ use crate::host_reads::capture_lifetime::check_capture_cancellation;
 use crate::session::RuntimeToken;
 use crate::state::{AppState, StateInner};
 use crate::test_run::TestRunState;
-use crate::test_run::{TestRunDisk, test_run_path_key};
+use crate::test_run::{TestRunDisk, mark_compaction_run_locked, test_run_path_key};
 use crate::test_run::{TestRunRegistration, test_run_registered_disk_matches};
 use anyhow::Result;
 #[cfg(test)]
@@ -388,11 +388,9 @@ impl AppState {
             inner
                 .test_run_registrations
                 .update_unindexed_fields(run_id, |row| row.settlement_notice_undelivered = false);
-        }
-        if !told.is_empty() {
-            // The mark held these runs out of history compaction; a pass
-            // that already looked selects them again.
-            inner.test_runs.compaction_examined_revision = None;
+            // The mark held these runs out of history compaction; mark each
+            // released run so compaction selects it again.
+            mark_compaction_run_locked(inner, run_id);
         }
         // Safety net: a settlement still undelivered whose line has left the
         // pending lines without an accepted prompt is put back.

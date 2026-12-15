@@ -417,6 +417,13 @@ fn lifecycle_batch_failed_mixed_save_keeps_compacted_proof_revalidating_and_neve
             inner.test_runs.compactions_durable.contains(&compact_id),
             "the prior durable flag is kept"
         );
+        assert!(
+            inner
+                .test_runs
+                .compaction_revalidation_retry
+                .contains(&compact_id),
+            "failed initial batch save must queue the installed compacted proof for automatic step retry"
+        );
         let compacted = &inner.test_run_compacted[&compact_id];
         assert_eq!(
             compacted.observations[0].evidence[0]
@@ -432,17 +439,22 @@ fn lifecycle_batch_failed_mixed_save_keeps_compacted_proof_revalidating_and_neve
             "an unsaved proof is never reported as durably safe",
         );
     }
-    // Contrast: the same read saved durably clears the flag and the proof is
-    // then safe, so only the failed save withheld it above.
+    // Contrast: restoring storage and stepping compaction recovers the installed
+    // proof automatically without issuing a second lifecycle read, proving only
+    // the failed save withheld safe restart risk above.
     fixture.state.persistence_path = durable_path;
-    fixture
-        .state
-        .revalidate_test_run_lifecycle(&store, &binding, &read);
+    fixture.state.step_test_run_compaction();
     let inner = fixture.state.inner.lock().unwrap();
     assert!(
         !inner
             .test_runs
             .compactions_revalidating
+            .contains(&compact_id)
+    );
+    assert!(
+        !inner
+            .test_runs
+            .compaction_revalidation_retry
             .contains(&compact_id)
     );
     assert!(inner.test_runs.compactions_durable.contains(&compact_id));

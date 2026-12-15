@@ -39,7 +39,7 @@ use crate::test_run::causal_request::{
     TestRunCausalAdmission, test_run_causal_request, test_run_request_message_id,
     test_run_retained_registration,
 };
-use crate::test_run::compaction::test_run_compact_is_installed;
+use crate::test_run::compaction::{mark_compaction_run_locked, test_run_compact_is_installed};
 use crate::test_run::named_root::{
     TestRunCurrentNamedBinding, TestRunNamedRoot, test_run_request_is_committed_input,
     test_run_worktree_keys,
@@ -1653,7 +1653,10 @@ impl AppState {
                 }
             }
             // A published registration can make its run compaction-eligible.
-            inner.test_runs.compaction_examined_revision = None;
+            mark_compaction_run_locked(&mut inner, &expected.run_id);
+            if let Some(binding) = expected.causal_binding.as_ref() {
+                mark_compaction_run_locked(&mut inner, binding.execution_id());
+            }
             diagnostics.published = true;
             // This exact durable identity is acknowledged at publication.
             // A later unrelated holder must not delay it with another query.

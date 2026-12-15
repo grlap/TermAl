@@ -1195,3 +1195,33 @@ fn an_undelivered_settlement_notice_holds_its_run_out_of_compaction_while_its_ow
     inner.record_removed_session("session-removed".to_owned());
     assert_eq!(inner.test_runs.compaction_examined_revision, None);
 }
+
+#[test]
+fn removing_initiating_session_resets_compaction_for_binding_retry_hold() {
+    let fixture = registered_history(1);
+    let id = "test-history-0000";
+    let mut inner = fixture.state.inner.lock().unwrap();
+    let initiating = inner
+        .test_run_registrations
+        .get(id)
+        .unwrap()
+        .initiating_session_id
+        .clone();
+    inner.test_run_registrations.update(id, |row| {
+        row.verification_record = Some(TestRunVerificationAck::BindingRetry {
+            wait: None,
+            body_digest: "d".repeat(64),
+        });
+    });
+    let summary = test_run_compaction_summary(&inner, id).unwrap();
+    assert!(
+        !test_run_compaction_eligible(&inner, &summary),
+        "BindingRetry must hold the run while its initiating session exists"
+    );
+    inner.test_runs.compaction_examined_revision = Some(inner.revision);
+    inner.record_removed_session(initiating);
+    assert_eq!(
+        inner.test_runs.compaction_examined_revision, None,
+        "removing a BindingRetry run's initiating session must clear compaction_examined_revision"
+    );
+}
