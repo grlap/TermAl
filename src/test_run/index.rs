@@ -1652,7 +1652,9 @@ impl AppState {
             hot
         };
         let uninstalled_compacted_dirs = compacted_cache.uninstalled_dirs.clone();
-        let compacted_changed_parents = std::mem::take(&mut compacted_cache.changed_parent_dirs);
+        let compacted_reconcile_parents =
+            std::mem::take(&mut compacted_cache.reconcile_parent_dirs);
+        let compacted_prune_run_ids = std::mem::take(&mut compacted_cache.prune_run_ids);
         points.mark("roots_taken");
         work.roots = roots.len();
         trace.flush(&mut points, Some(&work));
@@ -1694,59 +1696,50 @@ impl AppState {
         let mut prior_scanned_by_dir = HashMap::<PathBuf, TestRunScanned>::new();
         let mut prior_unsupported_dirs = HashSet::<PathBuf>::new();
         if incremental_mode {
-            reconcile_review_dirs.extend(compacted_changed_parents.iter().cloned());
-            for dir in uninstalled_compacted_dirs
-                .symmetric_difference(&incremental.last_uninstalled_compacted_dirs)
+            reconcile_review_dirs.extend(compacted_reconcile_parents.iter().cloned());
+            for dir in
+                uninstalled_compacted_dirs.difference(&incremental.last_uninstalled_compacted_dirs)
             {
                 reconcile_review_dirs.insert(dir.clone());
             }
-            // If compacted membership changed, immediately prune any newly
-            // installed compacted runs from incremental state without scanning
-            // unaffected directories.
-            if incremental.compacted_membership_generation != compacted_cache.membership_generation
-                || !reconcile_review_dirs.is_empty()
-            {
-                let mut compacted_to_prune = Vec::new();
-                if !compacted_changed_parents.is_empty() {
-                    for parent in &compacted_changed_parents {
-                        if let Some(children) = incremental.dirs_by_parent.get(parent) {
-                            for run_dir in children {
-                                if let Some(entry) = incremental.entries_by_dir.get(run_dir) {
-                                    if compacted_cache
-                                        .targets
-                                        .get(entry.scanned.disk.run_dir_key())
-                                        .is_some_and(|target| compacted_cache.is_installed(target))
-                                    {
-                                        compacted_to_prune.push(run_dir.clone());
-                                    }
-                                }
-                            }
-                        }
-                    }
-                } else if incremental.compacted_membership_generation
-                    != compacted_cache.membership_generation
-                {
-                    for (run_dir, entry) in &incremental.entries_by_dir {
-                        if compacted_cache
-                            .targets
-                            .get(entry.scanned.disk.run_dir_key())
-                            .is_some_and(|target| compacted_cache.is_installed(target))
-                        {
-                            compacted_to_prune.push(run_dir.clone());
-                        }
+            // Prune newly compacted or newly re-installed runs directly by
+            // installed target `dir_key` without queueing their parent
+            // directory or evaluating unchanged siblings.
+            let mut compacted_to_prune = Vec::new();
+            if !compacted_prune_run_ids.is_empty() {
+                for run_id in &compacted_prune_run_ids {
+                    if let Some(dir_key) = compacted_cache.dir_key_by_run_id.get(run_id)
+                        && let Some(target) = compacted_cache.targets.get(dir_key)
+                        && compacted_cache.is_installed(target)
+                        && let Some(dirs) = incremental.dirs_by_dir_key.get(dir_key)
+                    {
+                        compacted_to_prune.extend(dirs.iter().cloned());
                     }
                 }
-                for run_dir in compacted_to_prune {
-                    inconclusive_retries.remove(&run_dir);
-                    recoverable_unknown_remove.push(run_dir.clone());
-                    let (winner_changed, promoted) = incremental.remove_dir(&run_dir);
-                    previous.remove(&run_dir);
-                    if winner_changed {
-                        scan_delta_changed = true;
+            } else if incremental.compacted_membership_generation
+                != compacted_cache.membership_generation
+                && compacted_reconcile_parents.is_empty()
+            {
+                for (run_dir, entry) in &incremental.entries_by_dir {
+                    if compacted_cache
+                        .targets
+                        .get(entry.scanned.disk.run_dir_key())
+                        .is_some_and(|target| compacted_cache.is_installed(target))
+                    {
+                        compacted_to_prune.push(run_dir.clone());
                     }
-                    if let Some(dir) = promoted {
-                        pending_promoted.insert(dir);
-                    }
+                }
+            }
+            for run_dir in compacted_to_prune {
+                inconclusive_retries.remove(&run_dir);
+                recoverable_unknown_remove.push(run_dir.clone());
+                let (winner_changed, promoted) = incremental.remove_dir(&run_dir);
+                previous.remove(&run_dir);
+                if winner_changed {
+                    scan_delta_changed = true;
+                }
+                if let Some(dir) = promoted {
+                    pending_promoted.insert(dir);
                 }
             }
         } else {

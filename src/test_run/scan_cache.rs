@@ -432,6 +432,10 @@ pub(crate) struct TestRunIncrementalScanState {
     /// Canonical duplicate-`run_id` priority keyed by `(common_key, run_dir)`
     /// matching full-scan `BTreeMap` repository + sorted-path ordering.
     pub(crate) dirs_by_run_id: HashMap<String, BTreeSet<(PathBuf, PathBuf)>>,
+    /// Reverse index `run_dir_key -> run_dir` so installed compacted targets
+    /// prune directly by directory key in O(1) even if the directory was
+    /// re-indexed under a different `run_id`.
+    pub(crate) dirs_by_dir_key: HashMap<String, HashSet<PathBuf>>,
     /// Incrementally maintained sorted set of settled uncompacted `run_dir`s
     /// for O(log N + budget) rotating revalidation without full vector rebuilds.
     pub(crate) settled_dirs: BTreeSet<PathBuf>,
@@ -450,6 +454,7 @@ impl TestRunIncrementalScanState {
         self.dirs_by_parent.clear();
         self.active_dirs.clear();
         self.dirs_by_run_id.clear();
+        self.dirs_by_dir_key.clear();
         self.settled_dirs.clear();
         self.unsupported_dirs.clear();
         self.unsupported_by_parent.clear();
@@ -522,6 +527,12 @@ impl TestRunIncrementalScanState {
                 }
             }
         }
+        if let Some(bucket) = self.dirs_by_dir_key.get_mut(old.scanned.disk.run_dir_key()) {
+            bucket.remove(run_dir);
+            if bucket.is_empty() {
+                self.dirs_by_dir_key.remove(old.scanned.disk.run_dir_key());
+            }
+        }
         let mut winner_changed = false;
         let mut promoted = None;
         if let Some(set) = self.dirs_by_run_id.get_mut(&old.scanned.disk.run_id) {
@@ -569,13 +580,17 @@ impl TestRunIncrementalScanState {
                 }
                 return (false, None);
             }
-            if old.common_key != common_key || old.scanned.disk.run_id != scanned.disk.run_id {
+            if old.common_key != common_key
+                || old.scanned.disk.run_id != scanned.disk.run_id
+                || old.scanned.disk.run_dir_key() != scanned.disk.run_dir_key()
+            {
                 let (changed, next_promoted) = self.remove_dir(&run_dir);
                 removed_winner = changed;
                 promoted = next_promoted;
             }
         }
         let run_id = scanned.disk.run_id.clone();
+        let run_dir_key = scanned.disk.run_dir_key().to_owned();
         if let Some(parent) = run_dir.parent() {
             self.dirs_by_parent
                 .entry(parent.to_path_buf())
@@ -605,6 +620,10 @@ impl TestRunIncrementalScanState {
                 settled,
             },
         );
+        self.dirs_by_dir_key
+            .entry(run_dir_key)
+            .or_default()
+            .insert(run_dir.clone());
         let set = self.dirs_by_run_id.entry(run_id).or_default();
         set.insert((common_key, run_dir.clone()));
         let is_winner = set.first().is_some_and(|(_, dir)| dir == &run_dir);
@@ -751,10 +770,15 @@ pub(crate) struct TestRunCompactedTargetsCache {
     pub(crate) by_observation_id: HashMap<String, Vec<String>>,
     pub(crate) audit_order: Vec<String>,
     pub(crate) audit_cursor: usize,
-    /// Parent `review-runs` directories whose compacted membership changed in a
-    /// rebuild (added or removed), drained by the scanner to reconcile
-    /// incremental state without full-repo walks.
-    pub(crate) changed_parent_dirs: HashSet<PathBuf>,
+    /// Parent `review-runs` directories whose compacted membership lost an
+    /// entry or had an installed compacted run become uninstalled, drained by
+    /// the scanner to reconcile incremental state so uncompacted artifacts
+    /// resurface.
+    pub(crate) reconcile_parent_dirs: HashSet<PathBuf>,
+    /// Run IDs newly compacted or newly re-installed since the last scan,
+    /// drained by the scanner to prune only those runs in O(1) without
+    /// queueing their parent directory or evaluating unchanged siblings.
+    pub(crate) prune_run_ids: HashSet<String>,
     /// Cached uninstalled compacted runs/dirs invalidated in O(1) by
     /// `entries`, `test_run_registrations`, and `test_run_observations` stamps.
     pub(crate) uninstalled_entries_stamp: Option<PersistMetadataStamp>,
@@ -794,7 +818,7 @@ impl TestRunCompactedTargetsCache {
         {
             return;
         }
-        self.uninstalled_run_ids.clear();
+        let previous_uninstalled_run_ids = std::mem::take(&mut self.uninstalled_run_ids);
         self.uninstalled_dirs.clear();
         if !self.targets.is_empty() {
             let mut mark_uninstalled = |run_id: &str| {
@@ -852,6 +876,24 @@ impl TestRunCompactedTargetsCache {
                 for id in obs_run_ids {
                     mark_uninstalled(&id);
                 }
+            }
+        }
+        for run_id in &self.uninstalled_run_ids {
+            if !previous_uninstalled_run_ids.contains(run_id)
+                && !self.prune_run_ids.contains(run_id)
+                && let Some(dir_key) = self.dir_key_by_run_id.get(run_id)
+                && let Some(target) = self.targets.get(dir_key)
+                && let Some(parent) = FsPath::new(&target.run_dir).parent()
+            {
+                self.reconcile_parent_dirs
+                    .insert(normalize_user_facing_path(parent));
+            }
+        }
+        for run_id in &previous_uninstalled_run_ids {
+            if !self.uninstalled_run_ids.contains(run_id)
+                && self.dir_key_by_run_id.contains_key(run_id)
+            {
+                self.prune_run_ids.insert(run_id.clone());
             }
         }
         self.uninstalled_entries_stamp = Some(entries_stamp);
@@ -923,7 +965,7 @@ impl TestRunCompactedTargetsCache {
                 if self.dir_key_by_run_id.get(run_id) != Some(old_key) {
                     if let Some(target) = previous_targets.get(old_key) {
                         if let Some(parent) = FsPath::new(&target.run_dir).parent() {
-                            self.changed_parent_dirs
+                            self.reconcile_parent_dirs
                                 .insert(normalize_user_facing_path(parent));
                         }
                     }
@@ -931,12 +973,7 @@ impl TestRunCompactedTargetsCache {
             }
             for (run_id, new_key) in &self.dir_key_by_run_id {
                 if previous_membership.get(run_id) != Some(new_key) {
-                    if let Some(target) = self.targets.get(new_key) {
-                        if let Some(parent) = FsPath::new(&target.run_dir).parent() {
-                            self.changed_parent_dirs
-                                .insert(normalize_user_facing_path(parent));
-                        }
-                    }
+                    self.prune_run_ids.insert(run_id.clone());
                 }
             }
             self.membership_generation = self.membership_generation.saturating_add(1).max(1);

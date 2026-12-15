@@ -1397,3 +1397,391 @@ fn repaired_unsupported_run_registered_in_place_is_indexed_on_next_hinted_tick()
         "ordinary active tick must not revalidate unchanged siblings"
     );
 }
+
+#[derive(Debug, PartialEq, Eq)]
+struct SingleCompactionRescanCounts {
+    dir_enumerations: usize,
+    evaluations: usize,
+}
+
+fn measure_single_compaction_rescan_work(
+    unchanged_sibling_count: usize,
+) -> SingleCompactionRescanCounts {
+    let _guard = new_same_stamp_guard();
+    TEST_RUN_TERMINAL_REVALIDATION_BATCH_OVERRIDE.with(|slot| slot.set(Some(0)));
+    let fixture = RunFixture::new(&format!(
+        "single-compaction-no-sibling-eval-{unchanged_sibling_count}"
+    ));
+    let owner = running_owner(
+        &fixture,
+        &format!("single-compaction-owner-{unchanged_sibling_count}"),
+    );
+    let runs_dir = fixture.runs_dir();
+    fs::create_dir_all(&runs_dir).unwrap();
+
+    // Seed one target run to compact plus `unchanged_sibling_count` (2 vs 6)
+    // unchanged settled terminal siblings in the exact same `review-runs`
+    // parent directory.
+    let target_id = format!("test-00-compact-target-{unchanged_sibling_count}");
+    let mut target_req = full_request(&fixture.root, "2026-12-14T08:00:00.000Z");
+    target_req["runId"] = json!(target_id);
+    target_req["owner"] = json!(owner);
+    let mut target_res = passed_results();
+    target_res["runId"] = json!(target_id);
+    target_res["ended"] = json!("2026-12-14T08:00:30.000Z");
+    let target_dir = write_run(&runs_dir, &target_id, target_req, Some(target_res));
+    let canonical_target_dir = normalize_user_facing_path(&fs::canonicalize(&target_dir).unwrap());
+    fixture
+        .state
+        .register_test_run(&owner, registration_request(&target_id, &target_dir))
+        .unwrap();
+
+    let mut sibling_ids = Vec::new();
+    for idx in 0..unchanged_sibling_count {
+        let sib_id = format!("test-sib-{unchanged_sibling_count}-{idx:02}");
+        let mut req = full_request(&fixture.root, &format!("2026-12-14T09:0{idx}:00.000Z"));
+        req["runId"] = json!(sib_id);
+        req["owner"] = json!(owner);
+        let mut res = passed_results();
+        res["runId"] = json!(sib_id);
+        res["ended"] = json!(format!("2026-12-14T09:0{idx}:30.000Z"));
+        write_run(&runs_dir, &sib_id, req, Some(res));
+        sibling_ids.push(sib_id);
+    }
+
+    let t0 = std::time::Instant::now();
+    fixture
+        .state
+        .refresh_test_runs_from_with_clock("initial", &|| t0);
+    fixture
+        .state
+        .refresh_test_runs_from_with_clock("active", &|| t0 + Duration::from_secs(2));
+    {
+        let inner = fixture.state.inner.lock().unwrap();
+        assert!(
+            inner
+                .test_runs
+                .incremental_scan
+                .entries_by_dir
+                .contains_key(&canonical_target_dir),
+            "target run must be in incremental state before compaction"
+        );
+    }
+
+    // Install a durable compacted record for `target_id` and retire its live
+    // registration and indexed entry (mirroring `finish_test_run_compaction_locked`).
+    let saved_registration = {
+        let mut inner = fixture.state.inner.lock().unwrap();
+        let entry = inner
+            .test_runs
+            .entries
+            .with_run_id(&target_id)
+            .next()
+            .expect("target entry indexed")
+            .clone();
+        let request_stamp = entry.disk.request_stamp;
+        let results_stamp = entry.disk.results_stamp;
+        let summary = entry.summary.clone();
+        let registration = inner
+            .test_run_registrations
+            .remove(&target_id)
+            .expect("target registration live before compaction");
+        inner.test_run_compacted.insert(
+            target_id.clone(),
+            TestRunCompacted {
+                compacted: true,
+                request_identity: None,
+                summary,
+                registration: Some(registration.clone()),
+                observations: Vec::new(),
+                request_stamp,
+                results_stamp,
+                reason: "Single compaction sibling isolation fixture.".to_owned(),
+                artifact_conflict: false,
+                artifact_unavailable: false,
+            },
+        );
+        inner
+            .test_runs
+            .compactions_durable
+            .insert(target_id.clone());
+        inner
+            .test_runs
+            .entries
+            .retain(|row| row.summary.run_id != target_id);
+        registration
+    };
+
+    TEST_RUN_DIR_ENUMERATIONS.with(|c| c.set(0));
+    TEST_RUN_SCANNED_EVALUATIONS.with(|c| c.set(0));
+    fixture
+        .state
+        .refresh_test_runs_from_with_clock("active", &|| t0 + Duration::from_secs(4));
+    let counts = SingleCompactionRescanCounts {
+        dir_enumerations: TEST_RUN_DIR_ENUMERATIONS.with(|c| c.get()),
+        evaluations: TEST_RUN_SCANNED_EVALUATIONS.with(|c| c.get()),
+    };
+
+    // Newly compacted target must be pruned from incremental state and parse
+    // cache while all unchanged siblings remain indexed.
+    {
+        let inner = fixture.state.inner.lock().unwrap();
+        assert!(
+            !inner
+                .test_runs
+                .incremental_scan
+                .entries_by_dir
+                .contains_key(&canonical_target_dir),
+            "newly compacted target must be pruned from incremental_scan.entries_by_dir"
+        );
+        assert!(
+            !inner.test_runs.parsed.contains_key(&canonical_target_dir),
+            "newly compacted target must be pruned from parsed cache"
+        );
+        for sib_id in &sibling_ids {
+            assert!(
+                inner.test_runs.entries.with_run_id(sib_id).next().is_some(),
+                "unchanged sibling {sib_id} must remain indexed"
+            );
+        }
+    }
+
+    // 1) Uninstalling the compacted run (by restoring a live registration
+    //    for its run_id) must reconcile its parent and resurface it.
+    {
+        let mut inner = fixture.state.inner.lock().unwrap();
+        inner
+            .test_run_registrations
+            .insert(target_id.clone(), saved_registration);
+    }
+    fixture
+        .state
+        .refresh_test_runs_from_with_clock("active", &|| t0 + Duration::from_secs(6));
+    assert!(
+        fixture
+            .state
+            .inner
+            .lock()
+            .unwrap()
+            .test_runs
+            .incremental_scan
+            .entries_by_dir
+            .contains_key(&canonical_target_dir),
+        "uninstalling a compacted run must reconcile its parent and resurface the run"
+    );
+
+    // 2) Re-installing the compacted run (by retiring its registration and
+    //    indexed entry again) must prune it again with zero sibling evaluations.
+    {
+        let mut inner = fixture.state.inner.lock().unwrap();
+        inner.test_run_registrations.remove(&target_id);
+        inner
+            .test_runs
+            .entries
+            .retain(|row| row.summary.run_id != target_id);
+    }
+    TEST_RUN_DIR_ENUMERATIONS.with(|c| c.set(0));
+    TEST_RUN_SCANNED_EVALUATIONS.with(|c| c.set(0));
+    fixture
+        .state
+        .refresh_test_runs_from_with_clock("active", &|| t0 + Duration::from_secs(8));
+    assert_eq!(
+        TEST_RUN_DIR_ENUMERATIONS.with(|c| c.get()),
+        0,
+        "re-installing a compacted run must not re-enumerate its parent directory"
+    );
+    assert_eq!(
+        TEST_RUN_SCANNED_EVALUATIONS.with(|c| c.get()),
+        0,
+        "re-installing a compacted run must not evaluate unchanged siblings"
+    );
+    assert!(
+        !fixture
+            .state
+            .inner
+            .lock()
+            .unwrap()
+            .test_runs
+            .incremental_scan
+            .entries_by_dir
+            .contains_key(&canonical_target_dir),
+        "re-installed compacted run must be pruned from incremental state"
+    );
+
+    // 3) Removing the compacted row from `test_run_compacted` must reconcile
+    //    its parent and resurface the uncompacted artifact.
+    {
+        let mut inner = fixture.state.inner.lock().unwrap();
+        inner.test_run_compacted.remove(&target_id);
+    }
+    fixture
+        .state
+        .refresh_test_runs_from_with_clock("active", &|| t0 + Duration::from_secs(10));
+    assert!(
+        fixture
+            .state
+            .inner
+            .lock()
+            .unwrap()
+            .test_runs
+            .incremental_scan
+            .entries_by_dir
+            .contains_key(&canonical_target_dir),
+        "removing a compacted row must reconcile its parent and resurface the artifact"
+    );
+
+    counts
+}
+
+#[test]
+fn single_compaction_prunes_without_reconciling_unchanged_siblings() {
+    let two = measure_single_compaction_rescan_work(2);
+    let six = measure_single_compaction_rescan_work(6);
+    assert_eq!(
+        two, six,
+        "compacting one run must stay invariant across unchanged sibling counts (2 vs 6)"
+    );
+    assert_eq!(
+        two.dir_enumerations, 0,
+        "compacting one run must not re-enumerate its settled parent review-runs directory"
+    );
+    assert_eq!(
+        two.evaluations, 0,
+        "compacting one run must not evaluate unchanged uncompacted siblings"
+    );
+}
+
+#[test]
+fn compacting_run_prunes_directory_even_when_cached_artifact_has_different_run_id() {
+    let _guard = new_same_stamp_guard();
+    TEST_RUN_TERMINAL_REVALIDATION_BATCH_OVERRIDE.with(|slot| slot.set(Some(0)));
+    let fixture = RunFixture::new("compact-prune-different-run-id-same-dir");
+    let owner = running_owner(&fixture, "compact-prune-diff-id-owner");
+    let runs_dir = fixture.runs_dir();
+    fs::create_dir_all(&runs_dir).unwrap();
+
+    // Index a directory under `replacement_id` alongside an unchanged sibling.
+    let original_id = "test-original-compacted-dir-owner";
+    let replacement_id = "test-replacement-dir-owner";
+    let mut rep_req = full_request(&fixture.root, "2026-12-14T08:00:00.000Z");
+    rep_req["runId"] = json!(replacement_id);
+    rep_req["owner"] = json!(owner);
+    let mut rep_res = passed_results();
+    rep_res["runId"] = json!(replacement_id);
+    rep_res["ended"] = json!("2026-12-14T08:00:30.000Z");
+    let target_dir = runs_dir.join(original_id);
+    fs::create_dir_all(&target_dir).unwrap();
+    fs::write(target_dir.join("request.json"), rep_req.to_string()).unwrap();
+    fs::write(target_dir.join("results.json"), rep_res.to_string()).unwrap();
+    let canonical_target_dir = normalize_user_facing_path(&fs::canonicalize(&target_dir).unwrap());
+
+    let sibling_id = "test-diff-id-unchanged-sib";
+    let mut sib_req = full_request(&fixture.root, "2026-12-14T09:00:00.000Z");
+    sib_req["runId"] = json!(sibling_id);
+    sib_req["owner"] = json!(owner);
+    let mut sib_res = passed_results();
+    sib_res["runId"] = json!(sibling_id);
+    sib_res["ended"] = json!("2026-12-14T09:00:30.000Z");
+    write_run(&runs_dir, sibling_id, sib_req, Some(sib_res));
+
+    let t0 = std::time::Instant::now();
+    fixture
+        .state
+        .refresh_test_runs_from_with_clock("initial", &|| t0);
+    fixture
+        .state
+        .refresh_test_runs_from_with_clock("active", &|| t0 + Duration::from_secs(2));
+    assert!(
+        fixture
+            .state
+            .inner
+            .lock()
+            .unwrap()
+            .test_runs
+            .incremental_scan
+            .entries_by_dir
+            .contains_key(&canonical_target_dir)
+    );
+
+    // Compact an earlier run (`original_id`) whose durable fallback points to
+    // the same `target_dir` while `incremental_scan` currently indexes that
+    // directory under `replacement_id`.
+    {
+        let mut inner = fixture.state.inner.lock().unwrap();
+        let entry = inner
+            .test_runs
+            .entries
+            .with_run_id(replacement_id)
+            .next()
+            .expect("replacement entry indexed")
+            .clone();
+        let mut summary = entry.summary.clone();
+        summary.run_id = original_id.to_owned();
+        inner.test_run_compacted.insert(
+            original_id.to_owned(),
+            TestRunCompacted {
+                compacted: true,
+                request_identity: None,
+                summary,
+                registration: None,
+                observations: Vec::new(),
+                request_stamp: entry.disk.request_stamp,
+                results_stamp: entry.disk.results_stamp,
+                reason: "Compacted fallback with replacement runId in same dir.".to_owned(),
+                artifact_conflict: false,
+                artifact_unavailable: false,
+            },
+        );
+        inner
+            .test_runs
+            .compactions_durable
+            .insert(original_id.to_owned());
+    }
+
+    TEST_RUN_DIR_ENUMERATIONS.with(|c| c.set(0));
+    TEST_RUN_SCANNED_EVALUATIONS.with(|c| c.set(0));
+    fixture
+        .state
+        .refresh_test_runs_from_with_clock("active", &|| t0 + Duration::from_secs(4));
+    assert_eq!(
+        TEST_RUN_DIR_ENUMERATIONS.with(|c| c.get()),
+        0,
+        "pruning by target dir_key must not re-enumerate the parent directory"
+    );
+    assert_eq!(
+        TEST_RUN_SCANNED_EVALUATIONS.with(|c| c.get()),
+        0,
+        "pruning by target dir_key must not evaluate unchanged siblings"
+    );
+    let inner = fixture.state.inner.lock().unwrap();
+    assert!(
+        !inner
+            .test_runs
+            .incremental_scan
+            .entries_by_dir
+            .contains_key(&canonical_target_dir),
+        "installed compacted target dir must be pruned even when indexed under a different runId"
+    );
+    assert!(
+        !inner.test_runs.parsed.contains_key(&canonical_target_dir),
+        "installed compacted target dir must be removed from parsed cache"
+    );
+    assert!(
+        inner
+            .test_runs
+            .entries
+            .with_run_id(replacement_id)
+            .next()
+            .is_none(),
+        "replacement runId occupying the compacted directory must be removed from live entries"
+    );
+    assert!(
+        inner
+            .test_runs
+            .entries
+            .with_run_id(sibling_id)
+            .next()
+            .is_some(),
+        "unchanged sibling must remain indexed"
+    );
+}
