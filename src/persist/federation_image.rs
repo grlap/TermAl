@@ -11,6 +11,12 @@ use anyhow::{Result, anyhow};
 use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_FEDERATION_IMAGE_READS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
 pub(crate) fn federation_persist_image(metadata: &PersistedState) -> Value {
     json!({"domain": metadata.federation, "settings": metadata.preferences.federation})
 }
@@ -18,6 +24,8 @@ pub(crate) fn federation_persist_image(metadata: &PersistedState) -> Value {
 pub(crate) fn read_federation_persist_image(
     connection: &rusqlite::Connection,
 ) -> Result<Option<Value>> {
+    #[cfg(test)]
+    TEST_FEDERATION_IMAGE_READS.with(|count| count.set(count.get() + 1));
     let Some(mut fields) =
         read_persisted_metadata_fields(connection, &["federation", "preferences"])?
     else {
@@ -76,6 +84,7 @@ pub(crate) fn normalize_federation_persist_image(raw: &Value) -> Result<Value> {
     Ok(json!({"domain":domain, "settings":settings}))
 }
 
+#[cfg(test)]
 pub(crate) fn verify_federation_write(
     connection: &rusqlite::Connection,
     metadata: &PersistedState,

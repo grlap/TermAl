@@ -40,14 +40,17 @@ mod wal_observation;
 pub(crate) use wal_observation::install as install_test_wal_observation;
 
 pub(crate) use federation::{
-    bind_loaded_federation, ensure_federation_host_identity, prepare_federation_boot,
-    read_federation_host_identity, seed_federation_host_identity,
+    FederationWriteCacheContext, bind_loaded_federation, ensure_federation_host_identity,
+    prepare_federation_boot, read_federation_host_identity, seed_federation_host_identity,
     validate_optional_federation_host_identity, write_federation_host_generation,
+    write_federation_host_generation_with_cache,
 };
+#[cfg(test)]
+pub(crate) use federation_image::{TEST_FEDERATION_IMAGE_READS, verify_federation_write};
 pub(crate) use federation_image::{
     federation_committed_image_matches, federation_meta_version, federation_persist_image,
     normalize_federation_persist_image, read_federation_persist_image,
-    verify_federation_image_marker, verify_federation_write,
+    verify_federation_image_marker,
 };
 pub(crate) use federation_reference_publication::{
     FederationReferencePublication, federation_reference_publication_busy,
@@ -2013,7 +2016,6 @@ fn persist_state_parts_via_connection(
         metadata.metadata_capture.adopt_own_committed(metadata);
     }
     persist_observe_metadata_commit();
-    verify_federation_write(connection, metadata).map_err(PersistCommitUnverified::annotate)?;
     drop(write_guard);
     // Keep post-commit redirection and owner-only permission verification
     // fatal. The chmod helper itself honors
@@ -2466,24 +2468,18 @@ fn persist_delta_via_cache_inner(
                     PersistMetadataWriteCache::Current(cached)
                 }
             });
-            let federation_cache_hit = !delta.metadata.metadata_collection_is_omitted("federation")
-                && !delta.metadata.metadata_collection_is_omitted("preferences")
-                && previous_federation.as_ref().is_some_and(|cached| {
-                    cached.data_version == tx_data_version
-                        && cached.schema_version == tx_schema_version
-                        && cached.total_changes == tx_total_changes
-                        && cached.metadata_generation == tx_metadata_generation
-                        && cached.federation == delta.metadata.federation
-                        && cached.preferences_federation == delta.metadata.preferences.federation
-                });
-            if federation_cache_hit {
-                #[cfg(test)]
-                record_test_metadata_write_stat(|stats| stats.federation_cache_hits += 1);
-            } else {
-                #[cfg(test)]
-                record_test_metadata_write_stat(|stats| stats.federation_full_checks += 1);
-                write_federation_host_generation(&tx, &delta.metadata)?;
-            }
+            let federation_cache_hit = write_federation_host_generation_with_cache(
+                &tx,
+                &delta.metadata,
+                FederationWriteCacheContext {
+                    metadata_units: previous_metadata_units
+                        .as_ref()
+                        .map(|cached| (cached, &metadata_units)),
+                    federation: previous_federation.as_ref(),
+                    tx_metadata_generation,
+                    tx_version: &metadata_version,
+                },
+            )?;
             let mut committed_metadata = write_metadata_units(
                 &tx,
                 metadata_units,
@@ -2590,8 +2586,7 @@ fn persist_delta_via_cache_inner(
             cached.metadata_generation = committed_metadata_generation;
             cached
         })
-    } else if delta.metadata.federation.local.is_some()
-        && !delta.metadata.metadata_collection_is_omitted("federation")
+    } else if !delta.metadata.metadata_collection_is_omitted("federation")
         && !delta.metadata.metadata_collection_is_omitted("preferences")
     {
         Some(PersistFederationCache {
