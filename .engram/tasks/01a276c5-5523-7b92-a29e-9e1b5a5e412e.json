@@ -1,0 +1,27 @@
+{
+  "id": "01a276c5-5523-7b92-a29e-9e1b5a5e412e",
+  "external_ref": null,
+  "title": "Keep cold worktree scan rotation fair when directory membership changes",
+  "outcome": "Preserve bounded cold-scan progress when removal before a positional cursor changes the sorted directory list.",
+  "acceptance": [
+    "A deterministic regression shows that removing a directory before the cursor does not skip the next eligible cold directory, and the per-pass probe budget remains unchanged."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "performance",
+    "test-runs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

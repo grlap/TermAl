@@ -21,12 +21,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "W3 shipped on origin/master at 9655f1d3ba0bb67b8a5fddf53d3e03e4d8fb5ac7. Recursive notifications include build, worktree, review-run and scratch traffic before application filtering. Indexed root ownership and generation-driven scope reuse bound redundant per-event work while retaining first writes, ignore rules, active-turn attribution and recovery after directory changes. Controlled operation counts, 198 focused passes with two opt-in diagnostics ignored, independent review and exact WinB FULL passed. Greg confirmed the Central release run. No live CPU reduction or Unix runtime result claimed.",
+    "completed_at": "2026-12-14T23:54:22.767831900Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }

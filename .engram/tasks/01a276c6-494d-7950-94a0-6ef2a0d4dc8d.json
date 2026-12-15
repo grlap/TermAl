@@ -1,0 +1,27 @@
+{
+  "id": "01a276c6-494d-7950-94a0-6ef2a0d4dc8d",
+  "external_ref": null,
+  "title": "Add warm naming-history cache invalidation regression test for definitive run retirement",
+  "outcome": "Add warm naming-history cache invalidation regression test for definitive run retirement",
+  "acceptance": [
+    "A focused regression test warms capture_for_tick before recording a definitive run refusal in engram_work_naming_history and verifies that the next tick removes the retired run from canonical planning and marks its unheld retained root due for disposition, matching the locked oracles."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "review-followup",
+    "test-coverage"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

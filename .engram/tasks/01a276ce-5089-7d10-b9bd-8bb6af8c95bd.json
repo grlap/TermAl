@@ -1,0 +1,28 @@
+{
+  "id": "01a276ce-5089-7d10-b9bd-8bb6af8c95bd",
+  "external_ref": null,
+  "title": "Avoid one redundant verification probe when a wait mark interleaves selection and look-start",
+  "outcome": "Verification-record backoff stores the wait follow-up mark observed at look-start so marks interleaved between selection and look-start do not trigger one redundant probe",
+  "acceptance": [
+    "Capture `test_run_record_wait_follow_up_after` under the existing look-start lock in `prepare_engram_verification_record` (or propagate it back to `cursor.back_off`) so a wait mark recorded between tick selection and look-start does not trigger a redundant post-mark filesystem probe on the following tick, while marks recorded after look-start still invalidate backoff promptly.",
+    "A deterministic scripted-clock regression test verifies zero redundant post-mark probes when a wait mark arrives between selection and look-start while preserving prompt invalidation for marks arriving after look-start."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "engram-host",
+    "review-followup"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

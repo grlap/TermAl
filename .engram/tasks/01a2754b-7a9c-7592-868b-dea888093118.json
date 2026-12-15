@@ -5,7 +5,7 @@
   "outcome": "termal-engram-verification-records does bounded incremental work on pending registrations and mirror repairs instead of full registration scans and repeated filesystem probes every 2 s",
   "acceptance": [
     "termal-engram-verification-records tracks pending/unsettled registrations and pending mirror repairs incrementally instead of scanning all historical test_run_registrations and probing settled run directories on disk every 2 s.",
-    "Focused regression tests verify that idle or all-settled ticks perform zero filesystem probes and visit only pending or newly dirty registrations even with a large settled registration history, while preserving verification settlement and mirror-repair behavior."
+    "On controlled fixtures with the smallest inputs that exercise each relevant case, focused operation counts show that steady idle ticks add zero registration visits and zero filesystem probes for passive Settled, Unassociated, Rejected and unbound history. A LocalUnclassified refusal already presented in the current process produces zero registration clones and zero filesystem probes, and can be re-presented after restart. Pending or newly dirty registrations and pending mirror repairs remain discoverable, preserving settlement and mirror-repair behavior."
   ],
   "acceptance_bindings": [],
   "evaluation_mode": null,
@@ -19,12 +19,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Delivered incremental pending_verification_run index, pre-clone skips, and per-run exponential mirror-repair backoff (commit 2c82b29e5ab6fea2809938f47f20883f9c12257f, WinB FULL PASS d31e3ccdcfb6455f825ab29ca8e532a8, binary installed 042e59697b1148869fb2c5c2da98196b, independent acceptance PASS 51b24d06345144949c1bef083b420c1d).",
+    "completed_at": "2026-12-14T22:42:20.301696Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

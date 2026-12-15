@@ -1,0 +1,28 @@
+{
+  "id": "01a276c9-d28c-7af1-ab3e-1c19915577bc",
+  "external_ref": null,
+  "title": "Prevent sorted-list index-cursor skips in cold worktree sweep and idle probe across removals",
+  "outcome": "Cold-sweep and idle-probe rotation cursors advance without skipping entries when worktrees sorted before the cursor are removed.",
+  "acceptance": [
+    "Removing a worktree sorted before the active cold-sweep or idle-probe cursor does not skip the worktree that shifts into the cursor slot on the next bounded rotation step.",
+    "Focused operation-count tests verify path-ordered (or equivalent shift-safe) cold-sweep and idle-probe cursor progression across worktree removals while preserving the bounded per-tick probe budgets."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "io",
+    "test-runs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

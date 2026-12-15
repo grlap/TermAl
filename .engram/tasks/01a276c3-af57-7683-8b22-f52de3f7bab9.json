@@ -1,0 +1,31 @@
+{
+  "id": "01a276c3-af57-7683-8b22-f52de3f7bab9",
+  "external_ref": null,
+  "title": "TermAl team roles — route architectural choices to the Architect and keep scheduling with the Coordinator",
+  "outcome": "Correct the shared Markdown role contract for TermAl after a Coordinator selected the design before consulting the Architect. Align the canonical team-roles directory, Architect and Coordinator references, coordination guidance and applicable Claude entry points. Preserve all existing execution and landing boundaries.",
+  "acceptance": [
+    "A reader following either role entry point finds the same division of decisions. Remove advisory-only wording for Architect. Keep Advisor and Consultant distinct. The Coordinator routes design questions with options, evidence and impact, and cannot select a design by writing it into the acceptance criteria, review resolution or assignment.",
+    "The Architect owns the scoped architectural decision, records its rationale and verification criteria, and returns it directly to the Coder and Coordinator. Keep one responsible Architect across projects and use the existing counterpart review. Preserve routine Coder choices, independent work, human decisions and recovery through the Coordinator when an Architect is unavailable.",
+    "Use the same portable wording in both repositories. This is a Markdown-only role clarification under the existing authority-text procedure. Keep roster, tracker, approval, review, acceptance, push, install and restart permissions unchanged. No new gate or automated prose checks."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "authority-text",
+    "coordination",
+    "cross-project",
+    "greg-directed"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

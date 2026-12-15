@@ -1,0 +1,29 @@
+{
+  "id": "01a276d3-6ae9-7aa3-b3fe-c8be557fed13",
+  "external_ref": null,
+  "title": "Skip live-session lookup in acknowledge_persisted_observations when deleted session has no baseline",
+  "outcome": "acknowledge_persisted_observations avoids O(deleted * surviving) live-session scans for removed sessions with no observation baseline",
+  "acceptance": [
+    "In `StateInner::acknowledge_persisted_observations`, skip deleted session IDs that are not present in `self.engram_observation_persist` before searching `self.sessions` so batched removals of sessions without observation baselines perform O(1) lookup per deleted ID under the state mutex.",
+    "A focused unit test confirms batched session removals without observation baselines skip live-session scans while still clearing baselines for removed sessions that had baselines."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "engram-host",
+    "performance",
+    "review-followup"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

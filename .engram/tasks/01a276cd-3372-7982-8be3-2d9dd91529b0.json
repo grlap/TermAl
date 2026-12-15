@@ -1,0 +1,26 @@
+{
+  "id": "01a276cd-3372-7982-8be3-2d9dd91529b0",
+  "external_ref": null,
+  "title": "Place cold same-name replacement beyond first 32-entry sweep batch in worktree stamp scan test",
+  "outcome": "Cold same-name worktree replacement regression explicitly asserts multi-tick cold-sweep cursor advancement across the 32-entry batch boundary.",
+  "acceptance": [
+    "In `same_name_worktree_replacement_converges_via_hot_path_and_bounded_cold_rotation`, at least one replaced cold worktree introducing a new run sits beyond the first `TEST_RUN_COLD_DIR_SWEEP_BATCH` (32) entries and is asserted undiscovered after periodic tick 1 and discovered after periodic tick 2."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "test-runs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

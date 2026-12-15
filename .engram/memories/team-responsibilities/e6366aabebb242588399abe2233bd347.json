@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "team-responsibilities",
+    "revision_id": "e6366aabebb242588399abe2233bd347",
+    "previous": "a1aefc65f0e84e6498c7c30e5e2ee094",
+    "body_sha256": "5c46dc0692a420fc66eecfba76530c7d1e21d7fb5dc3f57c3a2a86d5643ce013",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.3-astra;reasoning=xhigh",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-12-14T23:01:15.146680600Z"
+    }
+  },
+  "body": "The Coordinator assigns work, schedules it and handles operational recovery. The Coordinator routes architectural choices to the responsible Architect without selecting a variant, including through acceptance criteria or review instructions. The Coordinator forwards the question, its impact and any available evidence immediately, then returns to scheduling and unblocking the team. The Architect investigates and compares options. The Architect decides within the agreed scope, records the rationale and verification criteria on the work item and sends the decision directly to the Coder and Coordinator. Only work that depends on that decision waits. The Coder owns routine implementation choices. Decisions reserved to the human owner stay with that owner. This adds no approval step. Use one responsible Architect for a shared decision across projects and involve the counterpart in review. The feature owner follows implementation through acceptance.\n\nThe check-in role collects status. Advisor relays information. Follow the no-chatter rule in `.agents/skills/termal-coordination/SKILL.md`. Per Greg’s direct instruction to the TermAl Coordinator on 2026-12-04 UTC, routine test reporting to the coordinator is limited to final FULL integration gate outcomes. Keep targeted, focused and review-round results on the Engram item. The Coder sends one complete READY to the Merger. Mail the coordinator when a concrete blocker, decision or mandatory operations notice needs action. For restart-window checks, the coordinator reads the host’s existing test and review state and asks for help only for a concrete gap. Send concrete collaboration failures to the responsible project architect with impact, evidence and owner. Route Engram defects to Engram’s team and TermAl recording defects to TermAl’s coordinator. The project Coordinator maintains coordination procedures and the Merger maintains integration procedures.\n\nUse implementation-capable high-effort sessions for code, fixtures, tests and documentation. Medium-effort sessions may inspect read-only, coordinate, collect evidence or perform merger duties. Antigravity is available on Central for task work; prefer a simple model and leave login, subscription and configuration to Greg. Coordinators may resume a paused queue on its owning host. If recovery fails, create a session with the same agent, model and project and inform Greg. Report a provider refusal and respect it across sessions. Resolve a successor by live native identity and actual project/tool binding. A handoff to a removed session does not transfer its claim.\n\nTreat coordination defects as P0. Greg gave this priority directly to the TermAl Coordinator on 2026-12-05 UTC: \"bledy koordynacji sa P0, to duzo psuje jak cos nie dziala jak widzisz\". This applies to coordination defects such as failed handoffs, missing continuation wakes, and conflicting ownership or named-root release decisions.\n\nGreg’s direct correction in the TermAl Coordinator session after Wave 13: “Jestes koordynatorem. To nie jest twoja praca.” The work’s owner commissions independent acceptance, processes the verdict and closes the item. When that owner hits a session or named-root blocker, the Coordinator resolves it by arranging an eligible replacement owner and an audited handoff if needed. The Coordinator stays in the coordination role and does not take the acceptance claim, commission the evaluator or close the item as a workaround."
+}
