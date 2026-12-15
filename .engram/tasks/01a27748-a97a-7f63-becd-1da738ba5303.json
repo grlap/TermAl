@@ -1,0 +1,28 @@
+{
+  "id": "01a27748-a97a-7f63-becd-1da738ba5303",
+  "external_ref": null,
+  "title": "Refresh the SQLite cache-reuse test rationale after the bundled engine upgrade",
+  "outcome": "Describe the actual bundled SQLite cache configuration and keep subprocess isolation only if the cache-reuse test still needs it.",
+  "acceptance": [
+    "Update the cache-reuse test rationale to match the bundled build flags. If subprocess isolation changes, show that the existing cache-reuse assertions still pass."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "review-follow-up",
+    "sqlite",
+    "tests"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

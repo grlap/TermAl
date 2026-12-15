@@ -1,0 +1,28 @@
+{
+  "id": "01a2771d-e1bb-7240-bd44-20c4c6f32b73",
+  "external_ref": null,
+  "title": "Deduplicate local Git common-dir and linked-worktree validation between paths.rs and roots.rs",
+  "outcome": "Deduplicate local Git common-dir and linked-worktree registration validation between check path resolution and source-root validation.",
+  "acceptance": [
+    "Shared local Git common-dir and linked-worktree registration logic is consolidated between `src/engram/check/paths.rs` and `src/engram/source/roots.rs` with identical fail-closed link, network-path, and bounded-read invariants.",
+    "Focused unit tests for both check paths and named source roots pass on the exact input with zero regressions."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "engram-host",
+    "follow-up"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

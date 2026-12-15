@@ -1,0 +1,29 @@
+{
+  "id": "01a27745-a401-75d0-8ab9-f7410493ec7b",
+  "external_ref": null,
+  "title": "Diagnose Windows PowerShell process-owner CLR crash before detached FULL helper readiness",
+  "outcome": "Attribute the Windows process-owner crash and ensure failed detached startup reports terminal ownership or a concrete unresolved cleanup state without granting test credit.",
+  "acceptance": [
+    "Trace the process-owner failure boundary with the original launcher artifacts and matched Windows event, and distinguish the mock registration, worker readiness, inner cleanup state, and outer reaping.",
+    "A deterministic focused check proves fail-closed handling of process-owner startup death, including terminal cleanup reporting or an explicit unresolved cleanup state, without requiring a real Windows CLR crash."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "gate",
+    "test-launcher",
+    "windows"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

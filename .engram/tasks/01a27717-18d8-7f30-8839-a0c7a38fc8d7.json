@@ -1,0 +1,28 @@
+{
+  "id": "01a27717-18d8-7f30-8839-a0c7a38fc8d7",
+  "external_ref": null,
+  "title": "Exercise engram_other_writer_cause_cached in another_sessions_carried_codex_test_respects_owner_scope",
+  "outcome": "Point existing carried-Codex owner-scope test at production engram_other_writer_cause_cached so idle running-test invalidation stays covered on the shipped path.",
+  "acceptance": [
+    "another_sessions_carried_codex_test_respects_owner_scope in src/tests/engram_reported_ends.rs exercises engram_other_writer_cause_cached on the shipped path (including own-session exclusion, read-only owner delegation invalidation, and runtime exit)",
+    "Stale doc reference at src/engram/turn_checks/lifecycle.rs:3590 updated to cite engram_other_writer_cause_cached"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "review-followup",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,37 @@
+{
+  "id": "01a2775f-2e56-7f51-8a47-e3780a2b1c68",
+  "external_ref": null,
+  "title": "Let the focused claim owner resolve a retained Bound intent after reclaim and a new turn",
+  "outcome": "Recover a retained pending Bound through the supported host path when the focused current owner reopens a turn under the same claim. Preserve existing authority and custody protections. Track the live Engram acceptance block separately from the older superseded-authority race.",
+  "acceptance": [
+    "A deterministic regression using a retained Bound from an earlier claim fence, recovered ownership and a new focused turn shows the blocked retry and proves that the supported path resolves the intent without changing the active turn association.",
+    "The host uses the exact retained intent and original idempotency key only when the existing reporting identity and custody match. Resolution produces one effective bind and no duplicate event. If identity or key cannot be proven, use the supported authoritative read route where applicable or return an accurate refusal.",
+    "Negative controls preserve existing claim, focus, generation and custody guards. Refusals identify the real blocker and whether repeating the request could resolve it."
+  ],
+  "acceptance_bindings": [
+    {
+      "criterion": 1,
+      "requirement": {
+        "check_kind": "test"
+      }
+    }
+  ],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "autonomy-p0",
+    "host-recording",
+    "named-roots"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

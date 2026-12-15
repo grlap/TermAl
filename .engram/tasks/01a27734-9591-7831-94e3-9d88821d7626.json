@@ -1,0 +1,34 @@
+{
+  "id": "01a27734-9591-7831-94e3-9d88821d7626",
+  "external_ref": null,
+  "title": "Attribute the combined Windows checkpoint review-cut warm-ledger counter failure on 08e32ce10",
+  "outcome": "Narrowly distinguish a PersistFence, SQLite, or fixture effect on the original warm-ledger assertion and provide Merger-Central a reproducible cause or an explicit unresolved difference. No landing.",
+  "acceptance": [
+    "Compare the failing checkpoint watermark test on exact 08e32ce10 against 73ccb89a and a minimal distinguishing subset using controlled evidence. Preserve the assertion and the original failed gate, do not repeat FULL, and send Merger-Central concrete attribution or the specific unresolved difference with evidence."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "research",
+  "priority": 0,
+  "labels": [
+    "diagnosis",
+    "integration-support"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Isolated the checkpoint watermark regression in 08e32ce10 to PersistFence 8e26a21e. Clean parent 73ccb89a passed. Identical test with only that contribution and base SQLite reproduced (1,0) vs (0,0) at 1000. The fence-version filter discards the previous checkpoint index after a separate connection commits unrelated rows. One index rebuild, zero row probes. Original failed FULL preserved, no assertion edit or product change. Evidence 3dae405383f94b61b28261f1bd931990. Delivered to Merger #43 and returned to the implementation owner per 4336841924324a12918ff409872cf9cb.",
+    "completed_at": "2026-12-15T01:16:23.838127300Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
+}

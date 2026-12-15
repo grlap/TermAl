@@ -23,7 +23,9 @@
   "lifecycle": "open",
   "parent_id": null,
   "child_requirement": "required",
-  "prerequisites": [],
+  "prerequisites": [
+    "01a2768b-3fb5-76e1-bacd-cdb2cc84c8c1"
+  ],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,

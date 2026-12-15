@@ -1,0 +1,35 @@
+{
+  "id": "01a2770c-bf17-7e23-b434-90b03180d5ec",
+  "external_ref": null,
+  "title": "Central focused preflight of the six-package candidate 08e32ce10 for Merger",
+  "outcome": "Give Merger-Central exact committed-input compile and test evidence for the private combined candidate before integration. Verification only, no code change or landing.",
+  "acceptance": [
+    "Run the requested combined focused compile and tests at clean 08e32ce10dc40c67095d6b82a21e6ed5672eec0e on Central in an isolated own worktree, covering the six specified areas. Report the actual verdict, exact run, request, source identities and diagnostics or concrete blocker to Merger-Central. Preserve both existing frozen inputs and leave the FULL gate and publication to Merger."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "focused",
+    "integration-support",
+    "verification"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Completed Central independent preflight on isolated clean 08e32ce10dc40c67095d6b82a21e6ed5672eec0e tree d50e1032d73a2ce583c9f33308de79f81381a8ed, sole parent 73ccb89a6c609d5f7a92de4bc2dfde70407bce92. Fresh test-profile compilation and focused tests for six components passed, 677 successful, 0 failed, 3 optional diagnostics skipped. Original eligible run test-336f4d71-7851-4677-b311-7b0143599e80, request 3b830d56eee6b1c186c7a073b934bd3ce6b8d4eb940f4da88b7d39dcfb22caee, all three source IDs equal, settled Test 5e3208ce11134f2c886b905c27025773. Evidence c1061c903ea9492599fe7e056a11bfe6. Delivered exact report 9d057bc6f1554cd09af0d424fd523272 to Merger-Central #41, original result verified by Merger at bd5d6d2ffcfa45c1b1846156af2c16d4 on the watcher's integration item. No source changes, gate, ref or publication by this verification task.",
+    "completed_at": "2026-12-15T00:25:50.484065400Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
+}

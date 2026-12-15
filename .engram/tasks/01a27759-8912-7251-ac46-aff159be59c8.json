@@ -1,0 +1,35 @@
+{
+  "id": "01a27759-8912-7251-ac46-aff159be59c8",
+  "external_ref": null,
+  "title": "Verify the four-package candidate 9cc492ba on Central including both prior regressions and changed ledger",
+  "outcome": "Provide exact committed-input focused compile and test evidence to Merger-Central for the proposed four-package group. Verification only, no landing.",
+  "acceptance": [
+    "Use a private clean detached checkout and independent target on Central for 9cc492ba834ae08b69af7b362d016c0b61905902 with expected tree 58be33a5dc9ad8efa10c05765a9598291406cb61 and sole conditional parent ef6b2a1e. Compile and run focused tests covering Claude hazards, Part 4, SQLite and PersistFence. Inspect the actual log for both previous failures and the new same-generation changed-ledger case. Report exact source identity, compilation, run and outcomes or concrete blocker to Merger. No FULL, publication or live database access."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "focused",
+    "integration-support",
+    "verification"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Central Windows conditional preflight for detached 9cc492ba on sole projected parent ef6b2a1e passed. Compiled in a fresh target for all four changes. 295 passed, 0 failed, one optional measurement ignored. Verified all three required individual log results. Delivered exact source, run and evidence to Merger-Central via #45.",
+    "completed_at": "2026-12-15T01:49:23.690318400Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
+}

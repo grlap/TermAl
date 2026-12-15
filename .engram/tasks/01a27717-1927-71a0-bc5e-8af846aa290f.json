@@ -1,0 +1,27 @@
+{
+  "id": "01a27717-1927-71a0-bc5e-8af846aa290f",
+  "external_ref": null,
+  "title": "Document or unify affect/apply lockstep in claude_interference.rs",
+  "outcome": "Document or unify the affect/apply lockstep invariant in claude_interference.rs so non-detaching prechecks stay guaranteed equivalent to apply.",
+  "acceptance": [
+    "Document or unify the affect/apply lockstep invariant between engram_claude_hazards_affect_record and engram_apply_claude_hazards_to_record in src/engram/turn_checks/claude_interference.rs so future mutations cannot be silently skipped"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "maintainability",
+    "review-followup"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

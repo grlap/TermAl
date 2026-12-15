@@ -1,0 +1,28 @@
+{
+  "id": "01a27717-1790-7f92-ab4d-3a48768a3ccb",
+  "external_ref": null,
+  "title": "Avoid SharedSequence row detachment for non-matching carried checks during overlap marking",
+  "outcome": "Avoid avoidable SharedSequence copy-on-write row detachment when marking carried checks for overlap in carried.rs and lifecycle.rs.",
+  "acceptance": [
+    "engram_fence_carried_for_other_session and engram_mark_open_checks_in_worktrees verify an open unfenced carried check matches worktrees via immutable borrow before taking a mutable row borrow on SharedSequence",
+    "Unit tests verify peer rows with only non-matching or already-fenced/terminal carried checks are not detached or dirtied during overlap marking"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "performance",
+    "review-followup"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
