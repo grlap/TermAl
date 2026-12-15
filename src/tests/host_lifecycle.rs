@@ -748,6 +748,7 @@ async fn receive_shutdown_phase(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn host_lifecycle_bound_server_graceful_shutdown_records_all_phases_and_graceful_end() {
     let state = test_app_state();
+    let _temp_root = state.test_temp_root.clone();
     let instance_id = state.server_instance_id.clone();
     let directory = state.persistence_path.parent().unwrap().to_path_buf();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -818,6 +819,7 @@ async fn host_lifecycle_bound_server_held_http_drain_reports_interrupted_phase_t
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     let state = test_app_state();
+    let _temp_root = state.test_temp_root.clone();
     let instance_id = state.server_instance_id.clone();
     let directory = state.persistence_path.parent().unwrap().to_path_buf();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
