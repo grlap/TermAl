@@ -1,0 +1,27 @@
+{
+  "id": "01a27a76-f790-7f62-a2c9-3e9a7bb6d9ed",
+  "external_ref": null,
+  "title": "Preserve usable ColdNoSignal probe slot after a missed owed verification retry",
+  "outcome": "Preserve usable cold probe capacity after a non-settling owed verification retry",
+  "acceptance": [
+    "When an owed due retry misses in engram_verification_records_tick_from, ColdNoSignal still receives its usable shared probe capacity up to the combined per-tick limit without double-charging the missed owed retry against cold_limit, verified by a deterministic scripted-clock regression test."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "performance",
+    "verification"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

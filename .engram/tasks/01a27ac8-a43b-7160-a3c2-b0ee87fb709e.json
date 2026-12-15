@@ -1,0 +1,28 @@
+{
+  "id": "01a27ac8-a43b-7160-a3c2-b0ee87fb709e",
+  "external_ref": null,
+  "title": "Assert settled-cache fast path in pending_symlink_is_rejected_and_retired_with_settled_parent_cache",
+  "outcome": "Assert in pending_symlink_is_rejected_and_retired_with_settled_parent_cache (src/tests/test_run_rescan_compaction.rs) that the post-swap active tick takes the settled-parent-cache fast path without re-enumerating main review-runs, preventing silent coverage degradation if future changes bypass the settled cache. Filed from Claude R1 Low finding on w-73c5a565c756 (commit add02394d, delegation-6583651d-3d49-4c7e-b6bf-495cdf161273).",
+  "acceptance": [
+    "Add an operation-count or cache-state assertion (e.g. TEST_RUN_DIR_ENUMERATIONS delta == 0 for main review-runs) around the post-swap active tick in pending_symlink_is_rejected_and_retired_with_settled_parent_cache proving the settled-cache fast path was taken without re-enumerating main review-runs.",
+    "The updated test passes via the project test launcher on Windows without sleeps or elapsed-time assertions."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "rescan",
+    "test-discipline"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

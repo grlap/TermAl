@@ -1,0 +1,30 @@
+{
+  "id": "01a27aa4-9706-7421-8093-4b54b5f69878",
+  "external_ref": null,
+  "title": "Continue later FULL test stages after a completed test-stage failure",
+  "outcome": "Collect every applicable test-stage result in the same FULL run when an earlier test stage fails, without changing its failed verdict or publication eligibility.",
+  "acceptance": [
+    "A completed failure in node-helper-tests or rust-tests leaves subsequent test stages runnable within the same FULL, immutable input and record. Every stage keeps its actual outcome. A FULL with any failed stage remains FAIL and obtains no passing credit.",
+    "A failure in fmt, cargo-check or typescript stops later stages as before. Cancellation and interruption keep their existing semantics; no test suppression, rerun or stitching of separate results.",
+    "Deterministic launcher tests show Rust FAIL followed by Vitest PASS still yields overall FAIL, and cargo-check FAIL leaves subsequent stages unrun. Update the factual stage-order documentation to match."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "gate",
+    "greg-directed",
+    "test-runs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

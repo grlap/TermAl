@@ -1,0 +1,30 @@
+{
+  "id": "01a27a73-1458-7343-8b79-8d5eceb564cc",
+  "external_ref": null,
+  "title": "Preserve Rust user-temp root for direct Windows Node control-fixture launches when TEMP and TMP differ",
+  "outcome": "Direct Windows Cargo test launches of the Node control fixture agree with Rust's user-temp directory precedence even when TERMAL_TEST_USER_TEMP is unset and TMP and TEMP differ.",
+  "acceptance": [
+    "When TERMAL_TEST_USER_TEMP is unset and TMP and TEMP point to distinct directories on Windows, direct test-only .mjs control-fixture launches preserve Rust's user-temp root precedence without overriding an explicit caller TERMAL_TEST_USER_TEMP.",
+    "A deterministic Windows behavioral test verifies that engram_control_fixture_accepts_a_canonical_test_home (or sibling contract check) passes when TERMAL_TEST_USER_TEMP is unset and TMP != TEMP."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "engram-host",
+    "review-low",
+    "test-reliability",
+    "windows"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

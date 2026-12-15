@@ -1,0 +1,31 @@
+{
+  "id": "01a27aa0-bb68-77f3-899b-73c5a565c756",
+  "external_ref": null,
+  "title": "Resolve the missing pending entry before the symlink swap in the Windows rescan test",
+  "outcome": "Diagnose and fix the missing setup entry in pending_symlink_is_rejected_and_retired. Keep the assertions that the link target never enters the index and the old pending entry retires. Coordinate with the original Coder to avoid duplicate investigation. Attribution remains open.",
+  "acceptance": [
+    "Identify the failing precondition on the base and candidate using focused evidence or a deterministic trace, including the discovery path when parent directory mtime does not advance. Record whether the candidate caused or exposed a regression and route any uncertainty directly to the TermAl Architect.",
+    "Fix the demonstrated cause and demonstrate the pending entry before the swap and both post-swap outcomes on Windows. Preserve active refresh semantics and coverage. No sleeps, deadline assertions, weakened checks or unconditional extra scans.",
+    "Link the diagnosis, fix and Windows verification to the original returned package. Preserve its original failed FULL and the unrun Vitest stage as such."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "gate",
+    "greg-directed",
+    "test-discipline",
+    "windows"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

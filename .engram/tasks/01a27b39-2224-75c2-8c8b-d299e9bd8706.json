@@ -1,0 +1,33 @@
+{
+  "id": "01a27b39-2224-75c2-8c8b-d299e9bd8706",
+  "external_ref": null,
+  "title": "Coordination A1 — define how a package revision links to native waits, reviews and test attempts",
+  "outcome": "Ratify the first read-only Coordination contract against the published Waiting W1 and W2 producers. Show one project on Central and Windows B. Preserve field ownership, scope and original evidence. Identify missing producer fields for later milestones. This research item delivers a contract and worked examples only.",
+  "acceptance": [
+    "Map a project across two hosts using explicit membership, with a same-name unmapped project kept separate. Identify each native producer, field scope, identity, freshness, access boundary and any missing inputs. A replay after reconnect keeps the original attempt identity.",
+    "Show two revisions of one package and two packages sharing a single FULL. A late result stays with its original input. Reused reviews have an explicit carry record. Shared execution has one verdict and separate applicability and credit per requirement. Show the unbound WinB PASS case without inferring credit from a merged index.",
+    "Reconcile the examples with the published W1/W2 contract, including a queued resume, Stop and an ambiguous handoff after restart. Give equal results in UI, MCP and CLI for equivalent facts. State the sources required to report a real turn start, the next responsible actor and a missing fact. Keep reads free of dispatch, polling, new writes and history scans."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "research",
+  "priority": 1,
+  "labels": [
+    "coordination",
+    "cross-project",
+    "federated-board",
+    "greg-directed"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [
+    "01a27857-57e4-7732-89ea-fc0db90916b5"
+  ],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

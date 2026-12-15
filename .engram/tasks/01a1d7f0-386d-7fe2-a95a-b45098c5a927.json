@@ -19,12 +19,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Verified resolved on origin/master ea808b79b919cf84a19a7f244c5caa6967c361c6 (ancestors 7beacc4f8 from w-742933ba970a and 334e3775c from w-a7c1ca4afb6b). Committed-input focused run test-5db04e9e-5539-4283-8958-98543f475839 passed (86/0/1); independent acceptance evaluation 91c0cfdbb7c14138acb053c7e35534b9 passed 3/3.",
+    "completed_at": "2026-12-15T19:48:05.423736500Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

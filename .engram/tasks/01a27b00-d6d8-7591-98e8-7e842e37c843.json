@@ -1,0 +1,28 @@
+{
+  "id": "01a27b00-d6d8-7591-98e8-7e842e37c843",
+  "external_ref": null,
+  "title": "Keep relay diagnostic operation names in sync with the wire enum",
+  "outcome": "A new relay operation cannot silently lose its name in bounded home diagnostics. Keep metadata extraction payload-free and preserve the unavailable fallback for unknown input.",
+  "acceptance": [
+    "Every supported MailboxRelayOperation has a tested or mechanically shared diagnostic name. Failure diagnostics keep their bounded metadata-only decode and retain unavailable for malformed or unknown operations."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "diagnostics",
+    "federation",
+    "tests"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,28 @@
+{
+  "id": "01a27a98-8739-7173-b7df-08131c309840",
+  "external_ref": null,
+  "title": "Extract shared-worktree naming notice helpers from roots.rs and share identity sanitizer",
+  "outcome": "Move the shared-worktree naming notice helpers out of 3,860-line src/engram/source/roots.rs into a roots/ submodule and share one pub(crate) identity sanitizer helper with src/test_run/named_root.rs while keeping the registration 409 text byte-identical.",
+  "acceptance": [
+    "Shared-worktree naming notice helpers live in a submodule under src/engram/source/roots/ instead of src/engram/source/roots.rs, and src/test_run/named_root.rs shares the same pub(crate) 48-character identity sanitizer without changing registration 409 text."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "engram-host-adapter",
+    "named-root",
+    "refactor"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

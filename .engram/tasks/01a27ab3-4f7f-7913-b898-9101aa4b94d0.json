@@ -1,0 +1,27 @@
+{
+  "id": "01a27ab3-4f7f-7913-b898-9101aa4b94d0",
+  "external_ref": null,
+  "title": "Name the coordination SQLite fields in persistence diagnostics",
+  "outcome": "Make the operator documentation map each observed quantity to the JSON key already emitted by the endpoint.",
+  "acceptance": [
+    "The Coordination SQLite section names the existing connection counters, checkpoint sample fields and waiter fields, with the frame accumulation and sample-bound meanings."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "diagnostics",
+    "documentation"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

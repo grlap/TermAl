@@ -1,0 +1,28 @@
+{
+  "id": "01a27b6a-c585-7e70-a189-9a16ba43bf24",
+  "external_ref": null,
+  "title": "Add regression test for cross-store isolation in engram_sync_retired_session_named_roots_locked",
+  "outcome": "Unit test coverage pins cross-store isolation in `engram_sync_retired_session_named_roots_locked`.",
+  "acceptance": [
+    "A deterministic unit test in `src/tests/engram_named_root_handoff_done.rs` verifies that `engram_sync_retired_session_named_roots_locked` skips a session bound to the same `work_id` under a different `authority_store_key` and preserves its `Bound` cache."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "named-root",
+    "review-followup",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

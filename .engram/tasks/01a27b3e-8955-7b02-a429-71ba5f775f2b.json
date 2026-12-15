@@ -1,0 +1,28 @@
+{
+  "id": "01a27b3e-8955-7b02-a429-71ba5f775f2b",
+  "external_ref": null,
+  "title": "Release pending_compaction_runs peak allocation via std::mem::take in run_pending_test_run_compaction_locked",
+  "outcome": "pending_compaction_runs releases peak allocation via std::mem::take in run_pending_test_run_compaction_locked",
+  "acceptance": [
+    "run_pending_test_run_compaction_locked moves pending_compaction_runs out via std::mem::take instead of draining in place so peak wait-release allocation is released after backlog drains",
+    "Focused Rust test verifies pending_compaction_runs releases retained capacity after a multi-run burst drains"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "compaction",
+    "review-followup"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

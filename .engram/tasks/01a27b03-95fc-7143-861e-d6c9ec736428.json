@@ -1,0 +1,28 @@
+{
+  "id": "01a27b03-95fc-7143-861e-d6c9ec736428",
+  "external_ref": null,
+  "title": "Document that the coordination model covers ordinary passing landings",
+  "outcome": "The TLA+ model scope explicitly identifies its passing-gate landing invariant and the separate, documented TermAl check-in exception for an unrelated failed FULL.",
+  "acceptance": [
+    "The coordination model's scope note accurately distinguishes its ordinary passing-gate transitions from the policy's exception and cites the governing policy after it lands."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "coordination",
+    "documentation",
+    "model"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

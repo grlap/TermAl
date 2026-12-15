@@ -1,0 +1,27 @@
+{
+  "id": "01a27a76-f876-7413-b088-95304e92bc14",
+  "external_ref": null,
+  "title": "Clean up verification tick owed-retry comment and residual cursor.backoff assertions",
+  "outcome": "Clean up owed-retry comment and replace residual cursor.backoff test assertions with observable counter checks",
+  "acceptance": [
+    "Remove the stale 'or unsettled probe budget' phrase from the owed-retry comment at src/engram/verification_record/tick.rs:387 and replace the residual cursor.backoff.contains_key assertions in src/tests/engram_verification_bounded_tick.rs with observable follow-up-pass counter checks."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "tests",
+    "verification"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

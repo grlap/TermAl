@@ -1,0 +1,29 @@
+{
+  "id": "01a27ab3-3f2d-7ec2-8130-0854f07752d8",
+  "external_ref": null,
+  "title": "Cover board commits, board waiters and coordination checkpoint retention",
+  "outcome": "Close the deterministic coverage gaps in the existing coordination SQLite diagnostics without adding time-based or load assertions.",
+  "acceptance": [
+    "A board write publishes its commit to the board counter while the mailbox counter stays unchanged.",
+    "A board connection waiter is reported at its distinct call site in a checkpoint sample, with explicit synchronization.",
+    "A controlled sample beyond the retention bound evicts only the oldest checkpoint, in observed order without asserting elapsed time."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 2,
+  "labels": [
+    "diagnostics",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

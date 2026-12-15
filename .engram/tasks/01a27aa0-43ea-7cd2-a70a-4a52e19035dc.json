@@ -1,0 +1,35 @@
+{
+  "id": "01a27aa0-43ea-7cd2-a70a-4a52e19035dc",
+  "external_ref": null,
+  "title": "Include normalized Engram observation JSON in the persistence writer payload counters",
+  "outcome": "The persistence diagnostics and heartbeat persistedPayloadBytes cover the serialized payload of normalized session observations. An observation retry or migration counts its already prepared JSON without another pass over history.",
+  "acceptance": [
+    "Writer diagnostics and the heartbeat payload total include the serialized bytes of each prepared observation upsert exactly once for a delta and a full replacement. Unchanged history and removals with no upsert contribute zero observation JSON bytes.",
+    "An isolated deterministic regression checks the byte totals and preserves the zero-work path for unchanged observations without extra body cloning, encoding or SQLite reads."
+  ],
+  "acceptance_bindings": [
+    {
+      "criterion": 2,
+      "requirement": {
+        "check_kind": "test"
+      }
+    }
+  ],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "persistence",
+    "telemetry"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

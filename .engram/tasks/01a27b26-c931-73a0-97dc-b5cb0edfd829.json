@@ -1,0 +1,29 @@
+{
+  "id": "01a27b26-c931-73a0-97dc-b5cb0edfd829",
+  "external_ref": null,
+  "title": "Predecessor-release Human drain skips write-failure rollback and autonomous recovery on shared Codex",
+  "outcome": "Automatic Human follow-up drains after Engram named-predecessor or closing-focus hold release recover autonomously from transient persistence WriteFailed errors instead of stranding the queued prompt with an unknown-handoff marker.",
+  "acceptance": [
+    "When dispatch_after_named_predecessor_settlement promotes a queued Human prompt on a shared Codex session and hits a transient PersistFenceError::WriteFailed, the prompt is rolled back cleanly under exact ownership and autonomous recovery re-arms on the persistence writer's cadence so the prompt delivers once in order when writes recover.",
+    "Existing Stop, pause, runtime/owner change, and shutdown fences are preserved without resurrecting superseded promotions or blocking a shared Codex runtime reader."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "codex",
+    "human-prompts",
+    "persistence"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

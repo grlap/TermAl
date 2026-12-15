@@ -1,0 +1,29 @@
+{
+  "id": "01a27aad-435e-7ec1-9f96-9cd7f371d88f",
+  "external_ref": null,
+  "title": "Keep the test-run index from showing a work binding that registration did not admit",
+  "outcome": "Align the full test-run index projection with the authoritative binding and verification state for a typed remote FULL. Preserve original request and run facts without fabricating credit.",
+  "acceptance": [
+    "Account for the contradictory request, registration and index views on 3084a3a3 using the original retained artifacts. Identify whether the displayed work ID came from an earlier session focus, delayed projection or another source, or record the exact evidence gap.",
+    "An unbound run does not show an unrelated work ID as its admitted binding in the full index. A correctly admitted binding remains visible. A deterministic regression covers the stale or unrelated work item and preserves exact request identity, settlement and verification truth."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "check-credit",
+    "coordination",
+    "test-runs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

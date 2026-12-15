@@ -1,0 +1,27 @@
+{
+  "id": "01a27a76-f80d-73a1-90d6-f3bf0acaa4d1",
+  "external_ref": null,
+  "title": "Move ActionableFresh verification candidate ordering off StateInner lock",
+  "outcome": "Move ActionableFresh verification candidate ordering off the StateInner mutex and remove the duplicate registration lookup",
+  "acceptance": [
+    "ActionableFresh candidates in engram_verification_records_tick_from are cloned on their first registration lookup during the StateInner scan and ordered/rotated off-lock after releasing the StateInner mutex, eliminating the second lookup and sort/rotate under the lock."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "performance",
+    "verification"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

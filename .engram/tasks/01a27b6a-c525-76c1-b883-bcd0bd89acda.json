@@ -1,0 +1,28 @@
+{
+  "id": "01a27b6a-c525-76c1-b883-bcd0bd89acda",
+  "external_ref": null,
+  "title": "Use a valid open-run UnboundByRelease proof in cross-session active-run named-root test",
+  "outcome": "The active-run stale-cache regression test uses a valid open-run `UnboundByRelease` proof so removing the closed-run guard in `engram_bound_root_retired_by_proof` fails the test.",
+  "acceptance": [
+    "In `src/tests/engram_named_root_handoff_done.rs`, the active-run stale-cache regression case uses a valid open-run `UnboundByRelease` proof matching the claim journal so `proof.definitively_unbound()` is true and the assertions genuinely exercise the closed-run guard in `engram_bound_root_retired_by_proof`."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "named-root",
+    "review-followup",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

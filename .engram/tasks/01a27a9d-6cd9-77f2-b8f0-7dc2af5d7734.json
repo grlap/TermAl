@@ -1,0 +1,32 @@
+{
+  "id": "01a27a9d-6cd9-77f2-b8f0-7dc2af5d7734",
+  "external_ref": null,
+  "title": "Allow check-in after an evidenced unrelated test failure and start its P0 repair immediately",
+  "outcome": "Prepare TermAl's narrow exception for a pre-existing, independent test or fixture failure during FULL. Decide attribution once, keep the original result and carry only verified unrelated work forward. Cover the WinB incident without declaring its unresolved cause or waiving its missing stages.",
+  "acceptance": [
+    "Give the Coder responsibility for deciding causality from base and candidate evidence. Include an explicit direct escalation to the responsible Architect on uncertainty or disagreement, leaving the Coordinator to schedule and recover work. Retain the existing human escalation for unresolved disputes.",
+    "Require immediate ownership and repair of each confirmed unrelated test defect as an independent P0. Reuse a matching active item, link both directions, and let the original package proceed without waiting for repair. Preserve mandatory independent code reviews and permit compatible fixes to share one FULL.",
+    "Specify the exact check-in exception, handoff after a returned FAIL, per-input evidence and treatment of fail-fast gaps. Preserve raw FAIL, verification truth and all other required coverage. Show both an eligible case and a blocked case, including the unrun Vitest stage on Windows B. No synthetic pass, missing coverage, automatic retry, test suppression or bypass of an acceptance criterion.",
+    "Reconcile TermAl landing authority, integration queue, Coder, Merger, escalation and test guidance. Use the existing authority-text route with Greg's verbatim source, both projects' concurrence on the frozen wording, exact wording and consequence notice to Greg and the recorded exact-package comparison. Keep product changes outside this Markdown package."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "authority-text",
+    "gate",
+    "greg-directed",
+    "test-discipline"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

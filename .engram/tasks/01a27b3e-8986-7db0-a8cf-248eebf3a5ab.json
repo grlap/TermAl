@@ -1,0 +1,27 @@
+{
+  "id": "01a27b3e-8986-7db0-a8cf-248eebf3a5ab",
+  "external_ref": null,
+  "title": "Cover TestRunCompactionPersistence by_project capacity shrinking across distinct projects",
+  "outcome": "compaction_persistence_bounds_retained_capacity_after_burst_drains verifies shrinking of both by_run_id and by_project maps",
+  "acceptance": [
+    "compaction_persistence_bounds_retained_capacity_after_burst_drains uses distinct synthetic project IDs and asserts both by_run_id and by_project capacities shrink after draining to 1 and 0 live fences"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "compaction",
+    "review-followup"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

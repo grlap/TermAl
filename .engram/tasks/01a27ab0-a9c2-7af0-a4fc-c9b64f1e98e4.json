@@ -1,0 +1,29 @@
+{
+  "id": "01a27ab0-a9c2-7af0-a4fc-c9b64f1e98e4",
+  "external_ref": null,
+  "title": "Render visualize previews as usable artifacts in the TermAl transcript",
+  "outcome": "A visualize reference in a TermAl message opens the referenced visualization through the supported UI, with an actionable fallback when a preview is unavailable.",
+  "acceptance": [
+    "A supported visualize reference renders a usable preview or open action instead of exposing its control markers and JSON. Preserve the surrounding message text and the interactivity of the referenced visualization.",
+    "A missing, unsupported or inaccessible artifact shows an understandable fallback without attempting to open an unauthorized path. Existing ordinary transcript text still renders correctly."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "transcript",
+    "ui",
+    "visualize"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

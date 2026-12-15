@@ -1,0 +1,28 @@
+{
+  "id": "01a27b6a-c564-7653-93bb-1e9c3e7706da",
+  "external_ref": null,
+  "title": "Add regression test for confirmed Ended event with stale Bound cache on closed run",
+  "outcome": "Unit test coverage pins the confirmed `Ended` branch for stale `Bound` session caches on closed runs.",
+  "acceptance": [
+    "A deterministic unit test in `src/tests/engram_named_root_handoff_done.rs` verifies that when the journal's confirmed event is `Ended` on a closed run while the original author still caches `Bound`, `engram_root_capture_explained_locked` returns `Ok(EngramRootCapture::Recorded { state: EngramSourceRootState::Ended, .. })` instead of `BoundRootMismatch`."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "named-root",
+    "review-followup",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

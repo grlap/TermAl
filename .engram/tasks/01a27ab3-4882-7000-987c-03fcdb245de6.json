@@ -1,0 +1,27 @@
+{
+  "id": "01a27ab3-4882-7000-987c-03fcdb245de6",
+  "external_ref": null,
+  "title": "Document the coordination checkpoint waiters lock order",
+  "outcome": "Record the cross-module leaf-lock invariant alongside its implementation.",
+  "acceptance": [
+    "Document the per-path waiter map shared by mailbox and board, the acquisition under admission or connection guards and sampling inside the WAL callback, and the requirement to release pending before taking any of those guards."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 2,
+  "labels": [
+    "diagnostics",
+    "rust"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
