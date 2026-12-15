@@ -130,6 +130,43 @@ Cancellation is recorded as interruption. Recovery refuses while an owned setup
 process may still be cleaning up and imports its nonce-matched cleanup ledger
 after it exits. Focused commands retain their existing dependency requirements.
 
+### Check-in after an unrelated test failure
+
+Use the [TermAl check-in exception](../.agents/skills/termal-integration/references/landing-authority.md#unrelated-test-failures-during-full)
+only with one complete, exact committed-input FULL. Keep the original nonzero
+exit code, stage results and verification status. A failed test stage needs
+its runner's final summary, complete accounting for the required selection,
+and evidence for every failed test. A gap in required execution blocks the
+exception. Separate focused or category runs cannot fill a gap in that FULL.
+The launcher still reports the run as ineligible for landing-gate credit.
+The check-in decision uses the original `FAIL` and that recorded ineligibility.
+
+With the current fail-fast launcher, only a failure in the final test stage
+can meet the complete-run requirement. A separate launcher change is
+planned to continue later test stages after a completed test-stage failure.
+After that change, a Rust test failure will still produce `FAIL` and will
+also run Vitest, occupying the FULL slot longer. The added time on Windows B
+has not been measured. Eligibility also requires complete Rust test execution,
+including any test binaries that Cargo would leave unrun after a failure.
+
+- **Eligible.** Vitest, the final stage, reports one failed fixture test in its
+  final summary. Its original accounting covers every required project and
+  file, and every preceding stage passed on the same clean commit. The Coder
+  reproduces the same fixture failure on the base and shows that the
+  candidate neither changes nor relies on the affected behavior. The defect
+  leaves the acceptance criteria unaffected. The Coder links an active,
+  owned P0 and returns updated `READY` with the original run. The Merger can
+  check in that exact candidate with the recorded `FAIL` when the remaining
+  standing conditions hold.
+- **Blocked.** The Windows B run `test-ade38b89-bea3-445d-85d8-be01d9c87e42`
+  on `018d08b3` failed in `rust-tests`. The Coder traced a pre-existing
+  cache condition on both inputs that explains how the fixture could miss a
+  pending run. The directory modification time during the incident was
+  unavailable. Fail-fast left Vitest unrun, which alone blocks the exception.
+  Preserve the original FAIL and the unrun stage. When the repair and returned
+  package are ready and compatible, take them through one ordinary FULL on
+  the new combined input.
+
 ### Git prerequisite and remote runners
 
 To run the full gate on a satellite host and report it to the central

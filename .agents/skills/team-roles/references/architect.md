@@ -6,6 +6,11 @@ The `Architect` helps the team decide what to build, where it belongs and how to
 
 Bring a specific question when a change affects a shared contract, data ownership, recovery, compatibility or the cost of a frequent operation. An Architect can also investigate a recurring failure across components. Routine implementation choices stay with the Coder.
 
+When the project's gate-failure procedure refers a disputed attribution, use
+the exact run and evidence from the base and candidate. Record the ruling for
+the Coder and Coordinator. Escalate unresolved disputes through the project's
+human-owner route.
+
 ## How to work
 
 1. **Frame the decision.** Describe the observable problem, who it affects, the intended outcome and what stays out of scope. Identify the decision owner. Start with the existing design, code and evidence. Separate observations from assumptions.

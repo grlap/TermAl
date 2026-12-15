@@ -23,6 +23,7 @@
    - Keep the candidate worktree frozen and quiet until the Merger lands it or returns it.
 5. **Respond immediately to `returned` bounces (including stale-READY pre-check):**
    - If the Merger returns the package (`disposition: returned`) due to a stale-READY conflict or failed carry after a default-branch advance, a missing manifest field, or a gate failure, act immediately without waiting for the Merger's active `FULL` slot:
+     - On a returned gate, use the original evidence and follow the project's gate-failure procedure. Bring disputed attribution to the responsible Architect. Own any required repair through handoff and include the evidence required by the project's landing rules in the next `READY`.
      - On a conflict, failed carry, missing evidence, or gate failure against the new default-branch tip, commit a fresh candidate on the current live target tip in the owned worktree per the project's commit policy (on a new owned branch or detached HEAD, preserving prior candidates), run applicable focused checks and a new review round unless the project's scripted clean-carry rule adopts the completed review for the unchanged contribution (a carry guard tripped on the package's own delta leaves no adoption, even for an unchanged contribution), and send a fresh `READY` manifest.
    - Renew the Engram claim before expiry while awaiting integration so the package never stalls.
 6. **Post-landing acceptance, closure, and immediate cleanup:**

@@ -41,4 +41,13 @@ A failed gate is an investigation trigger, not permission to retry until green. 
 - **In-scope product defect:** Fix confirmed in-scope defects without changing agreed product behavior on the held item before closure.
 - **Pre-existing out-of-scope defect / late failure on completed work:** Record evidence and file an independent root with provenance; never reopen completed work or attach children to it.
 
+For a returned TermAl integration FULL, the Coder evaluates base and candidate
+evidence under the [check-in exception](../../termal-integration/references/landing-authority.md#unrelated-test-failures-during-full).
+Escalate uncertain or disputed attribution directly to the responsible
+Architect. Start repair as an independent, linked P0 for each confirmed
+unrelated test defect. An updated `READY` invoking the exception retains the
+original FAIL, accounts for every required stage, and quotes the final summary
+and counts for each failed stage. Fail-fast gaps block the exception. Keep
+ordinary required checks and acceptance evidence intact.
+
 A later pass is validation of the fix; it is not by itself a diagnosis or closure of the original failure. Never automate retry/repair/reviewer loops, weaken or ignore tests, inflate timeouts, or change product semantics to obtain green. Escalate to Greg when the evidence requires product behavior changes, destructive or external actions, missing authority, or a genuine blocker.

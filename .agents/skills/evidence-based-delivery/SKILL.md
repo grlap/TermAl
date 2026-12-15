@@ -18,6 +18,7 @@ Maintain one compact manifest in the existing Engram item note or handoff packag
 - For a package touching a link source, include both lists from the original reviews ([/review-changes Step 5](../../../.claude/commands/review-changes.md#step-5-verify-freeze-and-consolidate-results)): `link_targets` and `heading_anchor_edits`, separately, with `[]` for an empty list.
 - Compact review pointers (`delegationId`, `resultId`, `submissionAttempt`, clean status, reviewer attestations of `landing_surface`, `--no-renames` path list, and `authority_text`) and finding dispositions (never paste full review transcripts).
 - Outstanding actions, their owners, and any evidence gaps.
+- A `READY` that invokes the [TermAl check-in exception](../termal-integration/references/landing-authority.md#unrelated-test-failures-during-full) also includes the evidence that section specifies. Any other `READY` after a returned FULL keeps the ordinary manifest.
 
 Send `READY` through TermAl's mailbox handoff route with a pointer to the manifest. The Merger acts mechanically from the recorded manifest and tracker state (**never semantically inspecting product code or diff prose, never opening delegation review transcripts via `termal_get_session_result` to re-audit reviewers, and never editing code/tests/docs/config**) and records the package's disposition in the manifest. Recover the existing package from the work record or queue when a handoff is interrupted.
 

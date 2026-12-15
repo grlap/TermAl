@@ -15,10 +15,10 @@ Fast-forward `master` to the clean candidate commit validated below, push (`git 
 
 1. **Independent review pair:** The latest review round on that clean candidate commit (or an unchanged carried contribution adopted under [section 6a](review-special-cases.md#6a-adopt-a-completed-coder-review-after-a-clean-carry)) from two independent read-only `/review-code` leaves of different vendors — one Codex and one Claude (`writePolicy: { kind: "readOnly" }`; at most one Kimi stand-in replacing an unavailable Codex or Claude on recorded outage/usage-limit refusal, never both, per Greg 2026-09-28 21:20Z in `Termal::Opus2`, 2026-09-29 in `Engram::Opus`, and 2026-10-15 in TermAl mailbox `b9d13887` #805; or a recorded module family split per [review special cases](review-special-cases.md#module-family-split-and-optional-third-review)) — has **zero outstanding in-scope Medium+ findings** after [limited-impact Medium dispositions](#limited-impact-medium-findings) (all other in-scope Medium+ fixed and re-reviewed; unfixed Low filed as its own independent root; Note needs no action, per Greg 2026-09-30 in `Engram::Opus`), and every confirmed pre-existing out-of-scope finding has been filed as its own independent root with base-commit evidence and provenance before landing.
    - **In-scope vs pre-existing out-of-scope:** *In-scope* = a defect introduced or worsened by the changeset, an existing defect in the specific code or behavior the change modifies or relies on, or a defect directly breaking one of its items' acceptance criteria. A *pre-existing out-of-scope* defect = one evidenced against the base commit as already existing in an adjacent path, mode, or recovery flow outside the behavior changed or relied on by the patch, not worsened by it, and not directly breaking its acceptance criteria. Filing every confirmed pre-existing out-of-scope finding as an independent root with base-commit evidence and provenance — confirmed out-of-scope by the reviewer or project coordinator (never solely self-classified without evidence) — is a landing precondition; once filed and confirmed, it **does not block landing and needs no exception from Greg**. Any unfiled out-of-scope finding, outstanding *in-scope* Medium+ finding (even if rejected on evidence), or unresolved scope dispute escalates to Greg.
-2. **Required landing validation:** Determined by the same `landing_surface` classification in condition 3 below. Each required gate passes on the exact clean candidate commit being landed, with `request.sourceId`, `results.sourceIdBefore`, and `results.sourceIdAfter` all equal to the recorded complete `source_id`, and no input has changed since the run:
+2. **Required landing validation:** Determined by the same `landing_surface` classification in condition 3 below. Ordinary gate validation requires `exit=0` and `input.eligible: true` on the exact clean candidate commit being landed. TermAl also admits the [check-in exception for unrelated test failures during FULL](#unrelated-test-failures-during-full). For either disposition, `request.sourceId`, `results.sourceIdBefore`, and `results.sourceIdAfter` must all equal the recorded complete `source_id`, and the input must stay unchanged through check-in:
    - **`landing_surface: md_only`:** no automated gate is required, neither `FULL` nor the committed-input link check (Greg, 2026-12-13 UTC, TermAl `session-25654` `message-3165374`: `'zmiana MD nie wymaga FULL, to jest bez sensu... dobre review wystarczy'`). The independent review pair in condition 1 suffices. The Merger measures the clean complete `source_id` of the exact final commit (`engram source --root <clean candidate checkout> --json`) and compares it with the reviewed freeze or with the final identity bound by its [proven carry](review-special-cases.md#6a-adopt-a-completed-coder-review-after-a-clean-carry). That commit is the **verified final commit**: the reviewed commit itself when it lands unchanged on the current tip, otherwise the carried commit or, for an all-`md_only` batch, the combined final commit, bound to each reviewed freeze by its section 6a carry proof. Before fast-forwarding `master`, the Merger records that comparison on the item (each member's item for a batch): the verified final commit, its complete `source_id`, what it was compared with (the reviewed freeze or each carry proof), both review locators of each package and, for a batch, its complete member list. A batch counts as recorded only when every member's item holds that record for the same verified final commit; until then nothing of it is fast-forwarded or pushed. It keeps that input unchanged through the push. The exact commit, tree and complete `source_id` identity, the symlink and gitlink guards, the clean-carry proof and [Changes to authority text](#changes-to-authority-text) all still apply. No gate runs for such a candidate, so wherever this policy or a procedure under it names the gated commit, the gate's `source_id`, a gate `PASS` or the gate locator, read in the same order the verified final commit, its recorded complete `source_id`, that recorded identity comparison and its locator.
    - **Every other `landing_surface` (`no_install`, `ui_only`, `binary`, `binary_and_ui`):** `node scripts/test-launcher.mjs full --input commit`.
-   - **Final candidate combining several `READY` packages ([section 6a](review-special-cases.md#6a-adopt-a-completed-coder-review-after-a-clean-carry) clause 4):** one `full --input commit` when any package requires it, plus every required exact-input check it does not cover. Markdown adds no check: neither an `md_only` member nor Markdown from a member of another class establishes a link check or any other gate, and an all-`md_only` batch needs no gate (its combined final commit is verified and recorded as for `md_only` above). Each required check passes on that same exact final commit, including when that candidate is carried or gated again.
+   - **Final candidate combining several `READY` packages ([section 6a](review-special-cases.md#6a-adopt-a-completed-coder-review-after-a-clean-carry) clause 4):** one `full --input commit` when any package requires it, plus every required exact-input check it does not cover. Markdown adds no check: neither an `md_only` member nor Markdown from a member of another class establishes a link check or any other gate, and an all-`md_only` batch needs no gate (its combined final commit is verified and recorded as for `md_only` above). Apply condition 2 to that same exact final commit, including when the candidate is carried or gated again.
 3. **Readiness, scope, and landing surface:** Checked mechanically by the Merger from the recorded `READY` manifest and live state:
    - Every item in the candidate has **non-zero acceptance criteria**, no criterion known to be `needs_human`, disputed, or `cannot be met`, and all required Coder focused checks recorded in `READY` passed (no unresolved required focused failure).
    - The candidate's changed paths (`git diff --no-renames --name-only BASE CANDIDATE`) match the `READY` manifest's reviewer-attested `--no-renames` path list — or, for a multi-package integration tree under [section 6a](review-special-cases.md#6a-adopt-a-completed-coder-review-after-a-clean-carry), equal the exact disjoint union of the participating `READY` manifests' attested path lists while retaining each package's original attestation and scripted unchanged-contribution proof against its own paths.
@@ -41,6 +41,116 @@ Fast-forward `master` to the clean candidate commit validated below, push (`git 
   - **On missing proof, failed acceptance evaluation, or post-landing defects:** the item stays open — never revert or force-push `master`: escalate `needs_human`, disputed, or `cannot be met` criteria to Greg; attach missing non-code evidence (such as a receipt or live observation) and re-evaluate when no source change is needed; and ship a follow-up candidate commit only for a source defect.
 
 **Stop and ask Greg** if: `landing_surface` is `operator_required`, any item has `0` acceptance criteria, any criterion is known to be `needs_human`, disputed, or `cannot be met`, an in-scope Medium+ finding remains outstanding, a confirmed out-of-scope finding has not been filed as an independent root with base-commit evidence and provenance, a scope classification is disputed, the changeset exceeds its items' declared scope (`git diff --no-renames --name-only BASE CANDIDATE`), a rebase/force-push/history rewrite is needed, or a required review is unavailable without a valid stand-in (an unavailable review is not a clean review; under a family split, this rule applies per family pair with a stand-in counting only for its own family).
+
+### Unrelated test failures during FULL
+
+Greg, 2026-12-15 UTC, TermAl `session-25654` `message-3294067`:
+
+> zgadzam sie.. mozemy tworzyc lekki backlog testow, ale musi byc p0 i natychmiastowo fixowane
+> ale nie powinno blokowac check-in'u
+>
+> coder jest w stanie dobrze zrobic analize, czy ten blad dotyczy jego zmiany
+> + w notacje wyrazna eskalacja do architektow w razie watpliwosci
+
+Condition 2 may be satisfied by a failed `FULL` only for check-in under the
+conditions below. Check-in here is the fast-forward and push of the exact
+candidate under standing approval. A failed FULL supplies no authority to
+install a binary or rebuild the deployed UI. The review-finding disposition in
+condition 1 has its own confirmation rule. The Coder decides attribution for
+a test failure under this section using base and candidate evidence.
+
+1. **Diagnose.** Record the base, candidate, complete `source_id`, original
+   `runId`, artifacts, failed test identities and assertions, and the relevant
+   log lines. Reproduce the same defect on the base or trace the failure
+   deterministically through the base code. Compare the behavior and
+   dependencies with the candidate and its acceptance criteria. The defect
+   must already exist, be outside the behavior the candidate changes or relies
+   on, be neither introduced nor worsened by it, and leave its acceptance
+   criteria unaffected. A criterion is affected when a failed test checks
+   behaviour it requires, or when no registered check on this exact input can
+   satisfy its required scope, kind and any pinned check without running a
+   failed test. That includes a criterion that requires a passing FULL. The
+   exception is unavailable for that item, which follows the ordinary failure
+   route. A disjoint diff, a test name or a later pass alone provides
+   insufficient evidence. For a combined candidate, each member's
+   Coder records the decision for its own contribution on the complete combined
+   input, including any relevant interactions. All member decisions are required.
+2. **Escalate uncertainty or disagreement.** The Coder sends the evidence,
+   open question and exact input directly to the responsible Architect. The
+   Architect records and returns the ruling to the Coder and Coordinator.
+   Only the affected check-in waits. The Coordinator handles scheduling and
+   recovery, including finding an available Architect. Route an unresolved
+   dispute to Greg under the standing escalation rule.
+3. **Start the repair.** For each distinct proven independent test or fixture
+   defect, open an independent P0 immediately or reuse the matching active
+   item. Link the affected package and repair item in both directions, with the
+   original failure evidence. The diagnosing Coder owns the repair until an
+   attributed handoff. The Coordinator assigns any replacement and follows the
+   repair through closure. Check-in of the original package can proceed while
+   that repair is active. If the repair and returned package are both ready
+   and compatible, they can share one ordinary FULL on their new combined input
+   under [section 6a](review-special-cases.md#6a-adopt-a-completed-coder-review-after-a-clean-carry).
+4. **Account for the full run.** Use one exact committed-input FULL in which
+   every stage has its own terminal result and every failed test stage ran to
+   its runner's final summary and accounts for its entire required selection.
+   The test stages for this check-in procedure are `node-helper-tests`,
+   `rust-tests` and `vitest`. Registered verification keeps its
+   [existing stage classification](../../../../docs/test.md#which-stages-count-as-tests).
+   The Coder quotes each failing stage's final summary and counts and maps
+   each failed test identity to its decision and active P0. Identify failures by stage, runner project if reported, and full test
+   identity, so names repeated across projects are counted separately. For
+   Vitest, use the original stage's `accounting` in `results.json`. Require
+   all selected projects, no accounting problems, and a `passed` or `failed`
+   row for each project with `executedFiles == selectedFiles`, zero
+   `unrunFiles`, `malformedFiles` and `tests.pending`, and zero
+   `overlappingFiles` for serialized projects. Each failed project must be
+   accounted for by the documented test failures. Other stages of that same
+   FULL and other independently required validation must have passed on the
+   exact final input. Missing accounting, an unrun required stage, project,
+   file or test, interruption, missing final summary, regression, product
+   defect, unknown cause, build failure or infrastructure failure makes the
+   exception unavailable. Follow the ordinary failure procedure in those cases.
+   Require successful preflight, `input.kind: commit`, `input.cleanBefore: true`,
+   `input.outcome: clean`, and the three matching source identities in
+   condition 2. The launcher leaves `input.eligible` false on a failed run.
+   Keep that value and the original verification disposition.
+5. **Return and check in.** The Merger returns a failed run with its original
+   verdict, stage results and artifact locators. The Coder submits an updated
+   `READY` for the retained exact input with the original run and artifact
+   locators, stage summaries and selection accounting, one-to-one test
+   decisions, linked P0s and owners, the named post-landing check for each
+   criterion bound to verification, and still-valid independent review
+   pointers. The Merger checks input identity, membership, summaries, project
+   and file accounting, one-to-one coverage of failed test identities,
+   agreement with the summary counts, active linked P0 ownership, and the
+   presence of the named post-landing checks. The Merger verifies these records
+   mechanically and uses the Coder's attribution.
+   Record the exception separately alongside the original `FAIL` and landing
+   evidence on each affected item. The run remains `FAIL` with its original
+   exit code, stage results and verification status. It supplies no passing
+   gate or acceptance credit. The Merger records the push and, when installation
+   is due, records `held for lack of ordinary passing validation` in the landing
+   installation-evidence field. The Merger wakes the Coder with that disposition.
+   That wake settles the push. Wherever a procedure under this
+   policy names the installation-completion or superseded-install wake, treat
+   the exception check-in's held-install wake as it treats the superseded-install
+   wake. Installation-dependent criteria stay open, and only an installation
+   recorded at its own source identity can satisfy them. Criteria bound to
+   verification do not wait for the repair. The updated `READY` names, for
+   each such criterion, the qualifying registered check on this exact input.
+   After check-in, and after any failed record of that FULL on the item has
+   settled, the Coder obtains that check in the item's named root at
+   `landed_source_id`, even when a pass on the same commit preceded the failed
+   FULL, and records the settled result on the item. Criteria that
+   depend on installation wait as above. When the linked repair lands, the
+   Coordinator wakes the original Coder to reconcile them. Keep the original
+   item open wherever a required verification or installation record remains
+   missing. A run or build on a different `source_id` cannot supply this item's
+   bound verification.
+
+Preserve the original result and do not retry automatically, suppress tests,
+run until green, count an unrun stage as passed, or combine runs to construct
+a FULL. A change to the final input requires its own validation.
 
 ### Limited-impact Medium findings
 
@@ -77,6 +187,7 @@ Changes to this policy, or to any repository instruction, skill, or command file
   - `binary`: outside any gate window with no active restart hold, after confirming live `origin/master` and clean shared `master` still match the exact gated commit and tree, the integration owner builds and puts `target/release/termal.exe` in the master checkout from the exact gated tree (renaming the running binary aside as a backup), recording exact installation evidence (`landed_source_id`, actual installation result, and receipt locator, with any existing producer-reported build identity supplemental only — without hashing files or executables on disk).
   - `ui_only`: outside either project's gate window with no active restart hold, after confirming live `origin/master` and clean shared `master` still match the exact gated commit and tree, the integration owner rebuilds and verifies `ui/dist` from clean `master` per [landed UI assets](ui-assets.md), without rebuilding `termal.exe`.
   - `binary_and_ui`: performs both the `target/release/termal.exe` install and the `ui/dist` rebuild/verification under the same exact-tree check.
+  - For a package using the [TermAl check-in exception](#unrelated-test-failures-during-full), record the held-install disposition under that procedure.
   - If live `origin/master` has already advanced past a landed commit before its exact-tree installation runs, never install an obsolete build over the newer tip or attribute a newer commit's build to the earlier entry; follow the [FULL integration gate queue](../SKILL.md#full-integration-gate-queue) exact-evidence recovery and superseded-install record and wake procedure.
   - Nothing is installed outside the repository. Any deployment, any install outside these cases, and global configuration changes require Greg's explicit word.
 - **Restarts:** Installing is not deploying: the running host keeps its build until Greg restarts TermAl. Report whether running sessions need the new build (with commit/`landed_source_id` and reason). When running sessions need a landed fix, both coordinators agree a recoverable moment (Greg, 2026-10-02) and follow [Greg-operated restart coordination](../../termal-coordination/references/restart.md) through the designated Assistant and verified live Engram Advisor; Greg performs the restart, and no agent stops or starts the TermAl host.
