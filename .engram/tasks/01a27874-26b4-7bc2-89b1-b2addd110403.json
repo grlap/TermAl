@@ -1,0 +1,27 @@
+{
+  "id": "01a27874-26b4-7bc2-89b1-b2addd110403",
+  "external_ref": null,
+  "title": "Clear AcpTurnState tool_call_commands at prompt completion and terminal tool_call frames",
+  "outcome": "Release remembered ACP tool_call_commands at prompt completion boundaries and on both terminal tool_call and tool_call_update frames.",
+  "acceptance": [
+    "AcpTurnState.tool_call_commands clears at prompt completion (not only reader exit) and consumes matching entries on terminal tool_call frames as well as tool_call_update frames, with deterministic unit coverage."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "follow-up",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

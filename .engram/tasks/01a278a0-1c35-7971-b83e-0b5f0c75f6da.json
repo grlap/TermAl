@@ -1,0 +1,28 @@
+{
+  "id": "01a278a0-1c35-7971-b83e-0b5f0c75f6da",
+  "external_ref": null,
+  "title": "Use the stopped-workflow 409 response in the failed Pause UI test",
+  "outcome": "Exercise the API conflict a user sees when a workflow stops while a Pause action is outstanding.",
+  "acceptance": [
+    "The existing failed Pause case in ui/src/App.orchestrators.test.tsx uses the pause endpoint’s HTTP 409 body and verifies that the user sees the Workflow wording, while retaining its existing action and recovery checks."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "test-coverage",
+    "ui",
+    "workflow"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

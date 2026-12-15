@@ -1,0 +1,27 @@
+{
+  "id": "01a27874-273b-7de1-bb77-9783752c3724",
+  "external_ref": null,
+  "title": "Avoid repeating invalid absolute launcher scripts in non-PowerShell pushd remedies",
+  "outcome": "Prevent non-PowerShell one-call remedies from repeating a foreign or nested absolute launcher script inside a pushd template.",
+  "acceptance": [
+    "Non-PowerShell placement remedies for foreign or nested absolute launcher scripts do not repeat the invalid absolute script path inside pushd templates, verified by unit test."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "follow-up",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

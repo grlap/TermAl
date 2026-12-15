@@ -1,0 +1,29 @@
+{
+  "id": "01a27881-c56c-7660-b594-df72e0f25f4c",
+  "external_ref": null,
+  "title": "Measure coordination.sqlite checkpoint and waiter costs without changing durability",
+  "outcome": "Measure real checkpoint cadence, duration, frame counts and writer or connection waiters during ordinary coordination.sqlite operations, with the current SQLite checkpoint policy and guarantees intact.",
+  "acceptance": [
+    "Existing persistence diagnostics report coordination-store commit, frame and checkpoint attempt/result counts, frames checkpointed and measured checkpoint duration, plus counts of operations waiting for writer admission or connection at checkpoint completion.",
+    "Deterministic tests cross the existing checkpoint threshold and verify diagnostic counts and result. Checkpoint behavior, threshold, synchronization, acknowledgement timing and durability policy stay intact."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "diagnostics",
+    "io-hotspots",
+    "performance"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

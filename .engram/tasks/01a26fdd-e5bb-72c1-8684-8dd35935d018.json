@@ -11,8 +11,9 @@
   "acceptance_bindings": [],
   "evaluation_mode": null,
   "kind": "research",
-  "priority": 2,
+  "priority": 0,
   "labels": [
+    "Critical",
     "docs",
     "greg-directed",
     "sqlite",

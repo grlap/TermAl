@@ -1,0 +1,28 @@
+{
+  "id": "01a2787d-57ea-7cf2-9cb1-4e2924789a68",
+  "external_ref": null,
+  "title": "Extract TestRunEntries and TestRunOrderKey from src/test_run/index.rs into their own module",
+  "outcome": "Extract TestRunEntries and TestRunOrderKey from src/test_run/index.rs into their own module",
+  "acceptance": [
+    "TestRunEntries and TestRunOrderKey are extracted from src/test_run/index.rs into a dedicated module under src/test_run/ with explicit imports and unchanged behavior.",
+    "Focused test_run unit tests pass without regressions."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "refactor",
+    "test-runs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

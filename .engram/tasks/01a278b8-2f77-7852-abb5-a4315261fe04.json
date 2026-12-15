@@ -1,0 +1,29 @@
+{
+  "id": "01a278b8-2f77-7852-abb5-a4315261fe04",
+  "external_ref": null,
+  "title": "Limit Windows watch re-registration on unscoped backend errors and lost namespace hints",
+  "outcome": "Preserve coverage for same-identity moves and retired registrations while reducing work after a loss whose affected paths are unknown.",
+  "acceptance": [
+    "Establish which Windows loss signals identify affected watches reliably. Bound re-registration to proven affected paths when safe or document which signals still require a full rebuild and why.",
+    "For a changed recovery path use controlled failure signals and registration counts to demonstrate restored delivery and retained healthy watches without timing assertions."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "recovery",
+    "windows",
+    "workspace-watch"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

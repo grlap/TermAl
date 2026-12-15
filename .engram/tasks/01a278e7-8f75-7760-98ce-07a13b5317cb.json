@@ -1,0 +1,29 @@
+{
+  "id": "01a278e7-8f75-7760-98ce-07a13b5317cb",
+  "external_ref": null,
+  "title": "WinB real-process Engram control fixture sporadically fails with powershell.exe clr.dll 0xC0000005 startup APPCRASH",
+  "outcome": "Windows real-process Engram control fixture tests do not fail sporadically on Windows PowerShell 5.1 clr.dll 0xC0000005 startup crashes, and transport startup-EOF diagnostics surface child exit status and drained stderr accurately.",
+  "acceptance": [
+    "Startup-EOF diagnostics on real-process Engram control transport (`src/engram/control/transport.rs`) drain any available stderr and capture child exit status when the child exits before completing the startup handshake instead of reporting `running when the failure was seen` with `observedBytes=0` while the child is crashing.",
+    "`real_process_ordinary_remote_error_keeps_the_worker` (`src/tests/engram_control_startup_codes.rs`) and sibling real-process Engram control fixture tests reliably complete on Windows without sporadic Windows PowerShell 5.1 `clr.dll` `0xC0000005` startup crashes (e.g. by avoiding the fragile .NET CLR PowerShell startup dependency for the control fixture if appropriate, or recording the diagnosed root cause and fix)."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "engram-host",
+    "test-reliability",
+    "windows"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,30 @@
+{
+  "id": "01a27879-9f07-7070-8bb2-950c6aff0ce7",
+  "external_ref": null,
+  "title": "P0 CRITICAL: termal-state-broadcast linearly clones and memcmp-diffs all 21,200+ DelegationStateSummary rows on every broadcast (148.7 s User CPU)",
+  "outcome": "`termal-state-broadcast` and broadcast snapshot capture scale with changed delegations instead of linearly cloning and memcmp-diffing all 21,200+ historical DelegationStateSummary rows on every broadcast.",
+  "acceptance": [
+    "State broadcast snapshot capture (src/state/accessors.rs) and StateDiffProducer (src/state/broadcast_diff.rs) avoid cloning and linearly PartialEq-comparing unchanged historical DelegationStateSummary rows on unrelated broadcasts (using shared/cached projections or dirty-keyed diffing analogous to sessions Arc::ptr_eq).",
+    "Full StateResponse snapshots and incremental stateDiff payloads remain wire-compatible for added, updated, removed, and delta-touched delegations, verified by deterministic unit tests asserting exact diff payloads and that unrelated broadcasts do not linearly re-project or deep-compare unchanged historical delegation rows."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "Critical",
+    "greg-reported",
+    "io-hotspots",
+    "performance"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

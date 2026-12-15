@@ -1,0 +1,29 @@
+{
+  "id": "01a278c3-be16-7201-8c18-6b953029a2ee",
+  "external_ref": null,
+  "title": "Track absolute launcher paths for selected Codex focused checks",
+  "outcome": "Account for the base recognizer's relative-only boundary for selected Codex focused launcher invocations and make the supported form explicit to callers.",
+  "acceptance": [
+    "Document the original relative-only recognition boundary and its observed consequences separately from the causal FULL transport fix.",
+    "If this boundary is changed under an approved design, preserve original command identity, checkout containment, grammar and fail-closed verification semantics. Otherwise preserve the refusal and provide the supported invocation at the appropriate boundary."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "codex",
+    "review-follow-up",
+    "test-launcher"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

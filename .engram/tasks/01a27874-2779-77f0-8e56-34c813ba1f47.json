@@ -1,0 +1,27 @@
+{
+  "id": "01a27874-2779-77f0-8e56-34c813ba1f47",
+  "external_ref": null,
+  "title": "Replace dead detached if-let assertion in engram_verification_gemini_worktree.rs",
+  "outcome": "Replace the unreachable if-let engram_check_command detached assertion in engram_verification_gemini_worktree.rs with an explicit is_none() assertion.",
+  "acceptance": [
+    "Replace the dead if-let engram_check_command(&bash_escaped_detached) block in src/tests/engram_verification_gemini_worktree.rs with an explicit is_none() assertion and accurate comment."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 4,
+  "labels": [
+    "follow-up",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

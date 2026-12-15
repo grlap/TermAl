@@ -1,0 +1,30 @@
+{
+  "id": "01a27879-9f7c-7823-a431-89245894fb0e",
+  "external_ref": null,
+  "title": "P0 CRITICAL: coordination.sqlite inline WAL autocheckpoint (FlushFileBuffers) stalls MailboxStore appends under writer/recovery locks",
+  "outcome": "Routine `MailboxStore` appends on `coordination.sqlite` no longer stall foreground submission and writer locks behind inline synchronous `sqlite3_wal_checkpoint_v2` / `FlushFileBuffers` flushes.",
+  "acceptance": [
+    "Routine MailboxStore append commits on coordination.sqlite avoid running unbounded inline blocking WAL autocheckpoints while holding foreground submission/recovery locks, using bounded/coordinated checkpointing while keeping coordination.sqlite WAL growth bounded.",
+    "Deterministic SQLite tests verify mailbox append durability, idempotency, concurrent read/write correctness, and bounded checkpoint execution behavior (via deterministic page/checkpoint counts, not elapsed time)."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "Critical",
+    "greg-reported",
+    "io-hotspots",
+    "performance"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

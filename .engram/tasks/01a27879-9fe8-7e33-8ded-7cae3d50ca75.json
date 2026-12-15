@@ -1,0 +1,29 @@
+{
+  "id": "01a27879-9fe8-7e33-8ded-7cae3d50ca75",
+  "external_ref": null,
+  "title": "Configure Tokio blocking-pool thread_keep_alive above periodic cadences to stop OS thread churn (36.8% of process Kernel CPU in Dump 5)",
+  "outcome": "Tokio blocking-pool threads stay alive across routine 15s-60s server cadences instead of continuously exiting and respawning every 10 seconds.",
+  "acceptance": [
+    "src/main.rs builds the Tokio runtime explicitly with `thread_keep_alive` configured above the server's routine periodic blocking cadences (e.g. >= 120 seconds) instead of `#[tokio::main]`'s default 10-second keep-alive.",
+    "Existing startup behavior (Linux Codex keeper pre-runtime exit, process open-file limit setup, Unix SIGPIPE handling, and coordination CLI exit codes) is preserved and covered by focused unit tests."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "greg-reported",
+    "io-hotspots",
+    "performance"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -11,8 +11,9 @@
   "acceptance_bindings": [],
   "evaluation_mode": null,
   "kind": "task",
-  "priority": 2,
+  "priority": 0,
   "labels": [
+    "Critical",
     "greg-directed",
     "perf",
     "sqlite",

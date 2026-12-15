@@ -1,0 +1,29 @@
+{
+  "id": "01a27890-0b77-7580-a4af-29eeb6abbb96",
+  "external_ref": null,
+  "title": "Avoid rehashing stored executor payloads on journal reads",
+  "outcome": "Executor journal reads avoid selecting and recomputing the stored payload digest while preserving local operation validation, exact replay and remote identity checks.",
+  "acceptance": [
+    "Executor journal reads no longer select or recompute the stored payload digest. The journal schema, insert path, immutable identity, operation validation, exact equality and checks of remote evidence retain their behavior.",
+    "Deterministic checks cover valid insert, lost reply followed by exact replay after restart, rejection of a changed payload under the same key, and rejection of a mismatching remote receipt or outcome query."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "federation",
+    "perf",
+    "sqlite-audit"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

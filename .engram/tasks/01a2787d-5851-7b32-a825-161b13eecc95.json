@@ -1,0 +1,28 @@
+{
+  "id": "01a2787d-5851-7b32-a825-161b13eecc95",
+  "external_ref": null,
+  "title": "Reuse or instrument dirty compacted-row pre-check reads in TestRunCompactedTargetsCache::try_reconcile_dirty",
+  "outcome": "Reuse or instrument dirty compacted-row pre-check reads in TestRunCompactedTargetsCache::try_reconcile_dirty",
+  "acceptance": [
+    "TestRunCompactedTargetsCache::try_reconcile_dirty reuses prepared dirty compacted rows/keys across collision pre-check and application (or instruments pre-check reads in TEST_RUN_LOCK_COMPACTED_SCANS) without extra lock-held lookups.",
+    "Focused delta_bounds compacted-cache witnesses verify total compacted-row reads stay independent of unrelated history."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "io",
+    "test-runs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

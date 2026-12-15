@@ -1,0 +1,27 @@
+{
+  "id": "01a278bf-33bc-7e23-998e-2ab68031d430",
+  "external_ref": null,
+  "title": "Guard DelegationSummaryCache by_id fallback against duplicate IDs and scope cache doc comment",
+  "outcome": "Ensure DelegationSummaryCache preserves from-scratch equivalence when synthetic or corrupted state contains duplicate delegation IDs, and narrow the StateProjectionCache doc comment to session_summaries.",
+  "acceptance": [
+    "DelegationSummaryCache handles duplicate delegation IDs in inner.delegations identically to a from-scratch build without reusing a mismatched row Arc",
+    "StateProjectionCache doc comment in src/state/broadcast_worker.rs accurately scopes off-lock mutex guidance to session_summaries"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "review-follow-up"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

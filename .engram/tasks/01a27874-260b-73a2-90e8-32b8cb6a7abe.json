@@ -1,0 +1,27 @@
+{
+  "id": "01a27874-260b-73a2-90e8-32b8cb6a7abe",
+  "external_ref": null,
+  "title": "Report unresolved absolute launcher in pushd one-call invocation as placement refusal",
+  "outcome": "Report an unresolved absolute launcher in a one-call pushd invocation as a placement refusal instead of blaming stage arguments.",
+  "acceptance": [
+    "A supported pushd one-call invocation targeting the named root with an unresolvable absolute launcher under a subdirectory produces a placement refusal rather than an arguments refusal, with regression coverage."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "follow-up",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,28 @@
+{
+  "id": "01a2787c-3150-7111-8166-33c982eb6837",
+  "external_ref": null,
+  "title": "Derive persistence diagnostics updateCalls from sampled outcome counters to avoid torn totals",
+  "outcome": "GET /api/diagnostics/persistence never reports a torn collectionUpdates.updateCalls total smaller than keyMissing + rowUnchanged + rowChanged during concurrent updates.",
+  "acceptance": [
+    "CollectionUpdateCounters::snapshot derives updateCalls from the three sampled outcome counters (keyMissing + rowUnchanged + rowChanged) and removes the redundant fourth atomic increment per update.",
+    "A focused unit test verifies updateCalls always equals keyMissing + rowUnchanged + rowChanged on snapshots."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "diagnostics",
+    "persistence"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

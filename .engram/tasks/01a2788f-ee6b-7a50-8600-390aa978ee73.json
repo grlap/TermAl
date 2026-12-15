@@ -1,0 +1,30 @@
+{
+  "id": "01a2788f-ee6b-7a50-8600-390aa978ee73",
+  "external_ref": null,
+  "title": "P0 CRITICAL: delegation_inventory_http_guard synchronously locks StateMutex on async tokio-rt-worker threads on every guarded HTTP request after boot",
+  "outcome": "`delegation_inventory_http_guard` avoids acquiring `StateMutex<StateInner>` on async Tokio worker threads once startup delegation inventory loading reaches finalized `Ready` state.",
+  "acceptance": [
+    "After delegation inventory startup finishes and reaches finalized Ready state (post commit_locked in src/delegations/inventory.rs), delegation_inventory_http_guard does not acquire StateMutex<StateInner> on incoming HTTP requests (using a lock-free fast path while preserving Loading/Failed HTTP rejection behavior, rollback if recovery preparation fails, and test fixtures that override delegation_inventory).",
+    "Deterministic unit tests verify (1) Loading and Failed states still return the existing 503/Retry-After JSON errors with exact error codes, (2) Ready state serves guarded HTTP routes without acquiring StateMutex<StateInner> inside delegation_inventory_http_guard (verified while another holder holds StateMutex or via deterministic lock-acquisition counters, without timing assertions)."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "Critical",
+    "greg-reported",
+    "io-hotspots",
+    "performance"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

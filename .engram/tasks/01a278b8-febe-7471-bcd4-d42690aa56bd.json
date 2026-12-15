@@ -1,0 +1,29 @@
+{
+  "id": "01a278b8-febe-7471-bcd4-d42690aa56bd",
+  "external_ref": null,
+  "title": "Central loses the Windows B runner directory after federation control EOF",
+  "outcome": "Restore the existing authenticated native WinB runner route after a control-link interruption and keep undispatched FULL gates eligible for one start when the route recovers.",
+  "acceptance": [
+    "The original WinB runner directory and authenticated native route recover, or the concrete reason preventing recovery is established from supported host diagnostics.",
+    "A queued FULL preserves its original input and is dispatched once only through a qualified route after the outage."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "coordination",
+    "federation",
+    "winb"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

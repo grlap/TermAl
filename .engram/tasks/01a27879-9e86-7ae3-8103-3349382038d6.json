@@ -1,0 +1,30 @@
+{
+  "id": "01a27879-9e86-7ae3-8103-3349382038d6",
+  "external_ref": null,
+  "title": "P0 CRITICAL: notify-rs windows loop burns #1 Kernel CPU (62.1 s K / 147.4 s U) on recursive ReadDirectoryChangesW event storms in ignored build/VCS/scratch subtrees",
+  "outcome": "`notify-rs windows loop` no longer burns dominant Kernel/User CPU processing recursive ReadDirectoryChangesW event storms from ignored build, VCS, and scratch subtrees while preserving workspace file-change coverage and nested-root invariants.",
+  "acceptance": [
+    "Workspace file watching avoids delivering or per-event classifying recursive backend watch notifications from excluded build, VCS, and scratch subtrees (such as target/, .git/, .tmp/, .evidence/, node_modules/) while preserving live workspace file-change notifications for tracked/unignored files and watched roots nested below an excluded ancestor (preserving the covers_root invariant in src/workspace_watch/mod.rs).",
+    "Deterministic unit tests verify that writes under excluded build/scratch subtrees alongside an unignored workspace file edit deliver the unignored file notification while bounding watcher ingress work on excluded subtrees (asserted via deterministic event/lookup/classification counters, not elapsed time)."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "Critical",
+    "greg-reported",
+    "io-hotspots",
+    "performance"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

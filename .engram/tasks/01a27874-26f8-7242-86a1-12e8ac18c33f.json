@@ -1,0 +1,28 @@
+{
+  "id": "01a27874-26f8-7242-86a1-12e8ac18c33f",
+  "external_ref": null,
+  "title": "Document direct absolute launcher placement and Windows PowerShell invocation form",
+  "outcome": "Document direct verified absolute launcher placement, launcher-root stage argument resolution, and the Windows PowerShell direct invocation form in docs/features/engram-host-adapter.md.",
+  "acceptance": [
+    "docs/features/engram-host-adapter.md describes direct absolute launcher placement in a named worktree from a main-checkout session, root-based stage-argument resolution, and the Windows PowerShell direct launcher form."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "docs",
+    "follow-up",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

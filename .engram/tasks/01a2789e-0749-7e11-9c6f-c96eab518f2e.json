@@ -1,0 +1,28 @@
+{
+  "id": "01a2789e-0749-7e11-9c6f-c96eab518f2e",
+  "external_ref": null,
+  "title": "Classify post-reconcile orphan naming refusals from reconcile outcome instead of prior journal state",
+  "outcome": "Preserve exact OwnerChanged and withholding classification in post-reconcile orphan naming refusals instead of inferring from prior journal.reconciliation state.",
+  "acceptance": [
+    "Post-reconcile orphan naming refusal classifies OwnerChanged, UnknownProjection/UnverifiedStore, and unsettled canonical readback directly from the reconciliation outcome instead of inferring solely from journal.reconciliation, preserving 409 conflict and retained pending intent.",
+    "Deterministic regression tests verify OwnerChanged returns retryable guidance even when an earlier unsettled reconciliation exists on the same intent, and UnknownProjection/UnverifiedStore is not misreported as an ownership change."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "named-roots",
+    "review-followup"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

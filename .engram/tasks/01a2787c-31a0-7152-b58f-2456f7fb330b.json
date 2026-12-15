@@ -1,0 +1,28 @@
+{
+  "id": "01a2787c-31a0-7152-b58f-2456f7fb330b",
+  "external_ref": null,
+  "title": "Document writer.collectionUpdates counters in docs/features/persistence-diagnostics.md",
+  "outcome": "docs/features/persistence-diagnostics.md accurately documents writer.collectionUpdates semantics on GET /api/diagnostics/persistence.",
+  "acceptance": [
+    "docs/features/persistence-diagnostics.md documents writer.collectionUpdates (testRunObservations, testRunCompacted, testRunRegistrations and updateCalls/keyMissing/rowUnchanged/rowChanged), noting they cover update and update_unindexed_fields only, are process-lifetime, reset on restart, and are read lock-free via atomics."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "diagnostics",
+    "documentation",
+    "persistence"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

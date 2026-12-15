@@ -1,0 +1,27 @@
+{
+  "id": "01a278f7-9421-7142-9d72-20e417cd12d0",
+  "external_ref": null,
+  "title": "Document federation worker failedStage, failureStatus, and failureIoKind in satellite-onboarding.md",
+  "outcome": "Document worker failedStage, failureStatus, and failureIoKind diagnostics in docs/features/satellite-onboarding.md",
+  "acceptance": [
+    "docs/features/satellite-onboarding.md documents the federation worker failedStage, failureStatus, and failureIoKind fields (set only on failed attempt, cleared when next attempt begins, no message text, no effect on attestation lastStage/lastReason/consecutiveFailures or link history, and listenerBind+addrInUse indicates an occupied port without proving holder or inheritance)."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "docs",
+    "federation"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

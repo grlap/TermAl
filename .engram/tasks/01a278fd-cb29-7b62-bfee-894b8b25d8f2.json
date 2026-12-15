@@ -1,0 +1,29 @@
+{
+  "id": "01a278fd-cb29-7b62-bfee-894b8b25d8f2",
+  "external_ref": null,
+  "title": "Preserve unpaired UTF-16 units in Windows watch paths during prefix removal and registration checks",
+  "outcome": "A Windows watch and its namespace hints retain the same native directory key even when the name contains an unpaired UTF-16 surrogate.",
+  "acceptance": [
+    "Windows watch keys for drive and share paths preserve original OS name units through verbatim-prefix removal, including an unpaired surrogate distinct from a literal replacement character.",
+    "Rename reconciliation and physical prefix validation use the original logical key. Demonstrate this deterministically using constructed native names without relying on live notification order or elapsed time."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "file-watch",
+    "review-low",
+    "windows"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

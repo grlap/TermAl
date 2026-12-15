@@ -1,0 +1,28 @@
+{
+  "id": "01a278bf-32a3-7561-9e58-d3421b96ddd9",
+  "external_ref": null,
+  "title": "Exercise production delegation creation with warm cache in V4 projection test",
+  "outcome": "Strengthen V4 public delegation mutation coverage in src/tests/delegation_projection_cache.rs to drive production delegation creation on a warm cache.",
+  "acceptance": [
+    "V4 test exercises production delegation creation with a warm DelegationSummaryCache and asserts the projected client-visible row including evaluator capability",
+    "Audited delegation mutations that preserve DelegationStateSummary fields are documented in the test witness"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "review-follow-up",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
