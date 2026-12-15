@@ -19,6 +19,9 @@ pub(crate) struct FederationWorkerObservation {
     pub(crate) updated_at: String,
     pub(crate) stage: &'static str,
     retry_after_ms: Option<u64>,
+    pub(crate) failed_stage: Option<&'static str>,
+    pub(crate) failure_status: Option<u16>,
+    pub(crate) failure_io_kind: Option<&'static str>,
     pub(crate) ssh: Option<FederationSshDiagnostics>,
 }
 
@@ -30,6 +33,9 @@ impl FederationWorkerObservation {
             "currentBasis":self.enrollment == peer.enrollment_generation && self.transport == peer.transport_generation,
             "startedAt":self.started_at, "updatedAt":self.updated_at, "stage":self.stage,
             "retryAfterMs":self.retry_after_ms,
+            "failedStage":self.failed_stage,
+            "failureStatus":self.failure_status,
+            "failureIoKind":self.failure_io_kind,
             "quarantinedForRuntime":matches!(self.stage, "runtimeQuarantine" | "sshStartSettlement" | "sshCleanupPending" | "sshCleanupRetry"),
             "recoveryReason":match self.stage {
                 "runtimeQuarantine" | "sshStartSettlement" => Some("ownedSshOperationPending"),
@@ -74,6 +80,19 @@ impl FederationWorkerReporter {
         self.update(false, |worker, _| {
             worker.stage = "retryBackoff";
             worker.retry_after_ms = Some(delay.as_millis().min(u64::MAX as u128) as u64);
+        });
+    }
+
+    pub(crate) fn record_failure(
+        &self,
+        stage: Option<&'static str>,
+        status: u16,
+        io_kind: Option<&'static str>,
+    ) {
+        self.update(false, |worker, _| {
+            worker.failed_stage = Some(stage.unwrap_or(worker.stage));
+            worker.failure_status = Some(status);
+            worker.failure_io_kind = io_kind;
         });
     }
 
@@ -125,6 +144,9 @@ impl FederationWorkerReporter {
                 updated_at: now.clone(),
                 stage: "basisValidation",
                 retry_after_ms: None,
+                failed_stage: None,
+                failure_status: None,
+                failure_io_kind: None,
                 ssh: None,
             });
         }

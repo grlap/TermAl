@@ -3,6 +3,298 @@
 
 use super::*;
 
+#[cfg(windows)]
+struct TestChildGuard(Option<std::process::Child>);
+
+#[cfg(windows)]
+impl Drop for TestChildGuard {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn listener_bind_is_non_inheritable_immediately_after_bind() {
+    use std::os::windows::io::AsRawSocket as _;
+
+    unsafe extern "system" {
+        fn GetHandleInformation(handle: *mut std::ffi::c_void, flags: *mut u32) -> i32;
+    }
+    const HANDLE_FLAG_INHERIT: u32 = 0x0000_0001;
+
+    let listener = tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
+        .await
+        .expect("listener should bind");
+    let raw = listener.as_raw_socket() as *mut std::ffi::c_void;
+    let mut flags = 0u32;
+    let queried = unsafe { GetHandleInformation(raw, &mut flags) };
+    assert_ne!(
+        queried,
+        0,
+        "socket handle flags should be queryable: {}",
+        io::Error::last_os_error()
+    );
+    assert_eq!(
+        flags & HANDLE_FLAG_INHERIT,
+        0,
+        "listener socket must not have HANDLE_FLAG_INHERIT set immediately after bind"
+    );
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn listener_port_rebinds_while_concurrent_child_remains_alive() {
+    use std::io::BufRead as _;
+    use std::process::{Command, Stdio};
+
+    let listener = tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
+        .await
+        .expect("initial listener should bind");
+    let addr = listener.local_addr().expect("listener address");
+
+    let mut child = Command::new("cmd.exe")
+        .args(["/D", "/C", "echo READY& findstr .*"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("child process should spawn");
+    let stdin = child.stdin.take().expect("child stdin pipe");
+    let stdout = child.stdout.take().expect("child stdout pipe");
+    let mut child_guard = TestChildGuard(Some(child));
+
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        let mut line = String::new();
+        let mut stdout = std::io::BufReader::new(stdout);
+        let read = stdout.read_line(&mut line);
+        let _ = ready_tx.send(read.map(|_| line));
+    });
+    let ready = ready_rx
+        .recv_timeout(phase_sync::DEADLOCK_GUARD)
+        .expect("child should report readiness before deadlock guard")
+        .expect("child stdout read should succeed");
+    assert!(
+        ready.trim() == "READY",
+        "unexpected child readiness line: {ready:?}"
+    );
+    reader.join().expect("reader thread should join");
+
+    // Drop the listener while the child stays blocked on stdin.
+    drop(listener);
+    let rebound = tokio::net::TcpListener::bind(addr).await;
+    let child_exit = child_guard
+        .0
+        .as_mut()
+        .expect("child handle should remain owned by guard")
+        .try_wait()
+        .expect("child process status should be queryable");
+    assert!(
+        child_exit.is_none(),
+        "child process exited before rebind completed: {child_exit:?}"
+    );
+    drop(stdin);
+    assert!(
+        rebound.is_ok(),
+        "port {addr} remained occupied after dropping listener while child was alive: {:?}",
+        rebound.err()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn federation_worker_records_listener_bind_addr_in_use_clears_on_retry_and_leaves_success_clean()
+{
+    let mut fixture = Fixture::new().await;
+    let central_port = fixture
+        .app
+        .federation_peer_snapshot(&fixture.id)
+        .unwrap()
+        .endpoint
+        .central_federation_port;
+    let held_listener = Arc::new(Mutex::new(Some(
+        std::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], central_port)))
+            .expect("test should occupy peer central federation port"),
+    )));
+
+    let app_for_attempt = fixture.app.clone();
+    let id_for_attempt = fixture.id.clone();
+    let held_listener_for_attempt = held_listener.clone();
+    let (first_failed_tx, first_failed_rx) = tokio::sync::oneshot::channel();
+    let first_failed_tx = Arc::new(Mutex::new(Some(first_failed_tx)));
+    let prev_attempt = fixture.io.attempt_finished.clone();
+    fixture.io.attempt_finished = Arc::new(move |result| {
+        prev_attempt(result);
+        if let Some(tx) = first_failed_tx.lock().unwrap().take() {
+            let view = app_for_attempt.federation_registry_view().unwrap();
+            let peer = view["peers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|peer| peer["host"]["hostId"] == id_for_attempt)
+                .unwrap()
+                .clone();
+            let link_history_len = app_for_attempt
+                .inner
+                .lock()
+                .unwrap()
+                .federation_durability_diagnostics
+                .link_history
+                .lock()
+                .unwrap()
+                .records
+                .len();
+            // Release the occupied port synchronously inside attempt_finished so
+            // release happens-before the retry backoff sleep begins.
+            held_listener_for_attempt.lock().unwrap().take();
+            let _ = tx.send((peer, link_history_len));
+        }
+    });
+
+    let app_for_creds = fixture.app.clone();
+    let id_for_creds = fixture.id.clone();
+    let cred_calls = Arc::new(AtomicUsize::new(0));
+    let (second_started_tx, second_started_rx) = tokio::sync::oneshot::channel();
+    let second_started_tx = Arc::new(Mutex::new(Some(second_started_tx)));
+    let prev_creds = fixture.io.credentials.clone();
+    fixture.io.credentials = Arc::new(move |snapshot| {
+        let call = cred_calls.fetch_add(1, Ordering::SeqCst) + 1;
+        if call == 2 {
+            let view = app_for_creds.federation_registry_view().unwrap();
+            let peer = view["peers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|peer| peer["host"]["hostId"] == id_for_creds)
+                .unwrap()
+                .clone();
+            if let Some(tx) = second_started_tx.lock().unwrap().take() {
+                let _ = tx.send(peer);
+            }
+        }
+        prev_creds(snapshot)
+    });
+
+    let retry_gate = Arc::new(tokio::sync::Notify::new());
+    fixture.io.retry_gate = Some(retry_gate.clone());
+    let runtime = start_federation_runtime_with_io(fixture.app.clone(), fixture.io.clone());
+
+    // Attempt 1 fails at listenerBind with AddrInUse while port is occupied.
+    let (failed_peer, failed_link_history_len) =
+        tokio::time::timeout(phase_sync::DEADLOCK_GUARD, first_failed_rx)
+            .await
+            .expect("attempt 1 should finish before deadlock guard")
+            .unwrap();
+    let failed_att = &failed_peer["attestation"];
+    let failed_worker = &failed_att["worker"];
+    assert_eq!(failed_worker["attempt"], 1);
+    assert_eq!(failed_worker["stage"], "retryBackoff");
+    assert_eq!(failed_worker["failedStage"], "listenerBind");
+    assert_eq!(failed_worker["failureStatus"], 503);
+    assert_eq!(failed_worker["failureIoKind"], "addrInUse");
+    // D3: attestation terminal state, failure count, and link history remain untouched.
+    assert!(failed_att["lastStage"].is_null());
+    assert!(failed_att["lastReason"].is_null());
+    assert_eq!(failed_att["consecutiveFailures"], 0);
+    assert_eq!(
+        failed_link_history_len, 0,
+        "failed bind attempt must not append link events"
+    );
+
+    // Explicitly deliver retry backoff expiry so attempt 2 starts without relying
+    // on a wall-clock sleep timer (port was already dropped inside attempt_finished).
+    retry_gate.notify_one();
+    let started_second = tokio::time::timeout(phase_sync::DEADLOCK_GUARD, second_started_rx)
+        .await
+        .expect("attempt 2 should begin before deadlock guard")
+        .unwrap();
+    let second_worker = &started_second["attestation"]["worker"];
+    assert_eq!(second_worker["attempt"], 2);
+    assert!(second_worker["failedStage"].is_null());
+    assert!(second_worker["failureStatus"].is_null());
+    assert!(second_worker["failureIoKind"].is_null());
+
+    // Wait for attempt 2 to authenticate and complete its initial health probe.
+    tokio::time::timeout(phase_sync::DEADLOCK_GUARD, async {
+        loop {
+            match fixture.events.recv().await {
+                Some(Event::Response(path, status))
+                    if path == "/federation/v1/health" && status == StatusCode::OK =>
+                {
+                    break;
+                }
+                Some(_) => continue,
+                None => panic!("fixture event channel closed before authentication"),
+            }
+        }
+    })
+    .await
+    .expect("attempt 2 should authenticate before deadlock guard");
+
+    let healthy_view = fixture.app.federation_registry_view().unwrap();
+    let healthy_worker = &healthy_view["peers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|peer| peer["host"]["hostId"] == fixture.id)
+        .unwrap()["attestation"]["worker"];
+    assert_eq!(healthy_worker["attempt"], 2);
+    assert_eq!(healthy_worker["stage"], "authenticated");
+    assert!(healthy_worker["failedStage"].is_null());
+    assert!(healthy_worker["failureStatus"].is_null());
+    assert!(healthy_worker["failureIoKind"].is_null());
+
+    fixture.finish(runtime).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn federation_worker_does_not_attribute_post_bind_error_to_listener_bind() {
+    let mut fixture = Fixture::new().await;
+    let app_for_prepare = fixture.app.clone();
+    fixture.io.prepare_forward = Some(Arc::new(move |_| {
+        app_for_prepare.inner.lock().unwrap().federation_durable = false;
+        Ok(47004)
+    }));
+
+    let app_for_attempt = fixture.app.clone();
+    let id_for_attempt = fixture.id.clone();
+    let (failed_tx, failed_rx) = tokio::sync::oneshot::channel();
+    let failed_tx = Arc::new(Mutex::new(Some(failed_tx)));
+    let prev_attempt = fixture.io.attempt_finished.clone();
+    fixture.io.attempt_finished = Arc::new(move |result| {
+        prev_attempt(result);
+        if let Some(tx) = failed_tx.lock().unwrap().take() {
+            let view = app_for_attempt.federation_registry_view().unwrap();
+            let peer = view["peers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|peer| peer["host"]["hostId"] == id_for_attempt)
+                .unwrap()
+                .clone();
+            let _ = tx.send(peer);
+        }
+    });
+
+    fixture.io.retry_gate = Some(Arc::new(tokio::sync::Notify::new()));
+    let runtime = start_federation_runtime_with_io(fixture.app.clone(), fixture.io.clone());
+    let failed_peer = tokio::time::timeout(phase_sync::DEADLOCK_GUARD, failed_rx)
+        .await
+        .expect("post-bind failure attempt should finish before deadlock guard")
+        .unwrap();
+    let worker = &failed_peer["attestation"]["worker"];
+    assert_eq!(worker["attempt"], 1);
+    assert_eq!(worker["stage"], "retryBackoff");
+    assert_eq!(worker["failedStage"], "listenerSetup");
+    assert_eq!(worker["failureStatus"], 423);
+    assert!(worker["failureIoKind"].is_null());
+
+    fixture.finish(runtime).await;
+}
+
 struct ReleaseRead(Arc<(Mutex<bool>, std::sync::Condvar)>);
 impl Drop for ReleaseRead {
     fn drop(&mut self) {

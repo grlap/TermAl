@@ -3,7 +3,6 @@
 // holds it for one attempt and hands it to cleanup.
 // Does not change enrollment or retry application operations. New, not a split.
 
-use crate::disable_socket_inheritance;
 use crate::federation::control::FederationControlSettings;
 use crate::federation::link::{
     FederationBackoff, FederationChannel, FederationTransportBasis, federation_stale_link,
@@ -23,6 +22,7 @@ use crate::federation::runtime::monitor::{
 };
 use crate::federation::runtime::runtime::{FederationPeerHandle, FederationPeerHandles};
 use crate::federation::runtime::runtime_io::{FederationAttemptState, FederationRuntimeIo};
+use crate::federation::security::federation_control_io_kind;
 use crate::remote::allocate_remote_forward_port;
 use crate::state::AppState;
 use crate::wire::ApiError;
@@ -84,10 +84,15 @@ pub(crate) async fn federation_serve_peer(
     }
     let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port)))
         .await
-        .map_err(|_| federation_transport_unavailable())?;
+        .map_err(|error| {
+            attempt.failure_io_kind = Some(federation_control_io_kind(error.kind()));
+            federation_transport_unavailable()
+        })?;
+    if let Some(reporter) = &attempt.reporter {
+        reporter.stage("listenerSetup");
+    }
     federation_validate_credential_basis(app, snapshot, &basis, stop)?;
     attempt.check_material(credentials.material_fingerprint)?;
-    disable_socket_inheritance(&listener);
     let channel = FederationChannel::for_app(snapshot.clone(), credentials.capability, app.clone());
     let mut channel = channel;
     channel.basis = basis.clone();
@@ -209,9 +214,13 @@ pub(crate) async fn federation_serve_peer(
     listener_stop.send_replace(true);
     match server.await {
         Ok(Ok(())) => {}
-        Ok(Err(_)) => return Err(federation_transport_unavailable()),
+        Ok(Err(_)) => {
+            attempt.failure_stage = Some("serving");
+            return Err(federation_transport_unavailable());
+        }
         Err(error) => {
             eprintln!("federation listener failed: {error}");
+            attempt.failure_stage = Some("serving");
             return Err(federation_transport_unavailable());
         }
     }

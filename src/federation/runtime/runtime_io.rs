@@ -113,6 +113,8 @@ pub(crate) struct FederationRuntimeIo {
     pub(crate) control_observed: Arc<dyn Fn(&'static str, u64) + Send + Sync>,
     #[cfg(test)]
     pub(crate) credential_observed: Arc<dyn Fn(&'static str) + Send + Sync>,
+    #[cfg(test)]
+    pub(crate) retry_gate: Option<Arc<tokio::sync::Notify>>,
 }
 
 impl Default for FederationRuntimeIo {
@@ -151,6 +153,8 @@ impl Default for FederationRuntimeIo {
             control_observed: Arc::new(|_, _| {}),
             #[cfg(test)]
             credential_observed: Arc::new(|_| {}),
+            #[cfg(test)]
+            retry_gate: None,
         }
     }
 }
@@ -161,6 +165,8 @@ pub(crate) struct FederationAttemptState {
     pub(crate) material_changed: bool,
     pub(crate) os: Arc<FederationOsAccount>,
     pub(crate) reporter: Option<FederationWorkerReporter>,
+    pub(crate) failure_stage: Option<&'static str>,
+    pub(crate) failure_io_kind: Option<&'static str>,
 }
 
 impl FederationAttemptState {

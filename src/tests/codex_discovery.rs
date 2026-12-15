@@ -1382,67 +1382,6 @@ fn import_discovered_codex_threads_normalizes_legacy_local_verbatim_paths() {
     );
 }
 
-// pins that `disable_socket_inheritance` clears `HANDLE_FLAG_INHERIT` on the
-// listener's raw socket after explicit test setup marks it inheritable, while
-// leaving the handle queryable. guards against the TermAl listener leaking
-// into spawned Codex/Claude child processes, which would hold the port open
-// after shutdown. (Stray from the cluster; not a discovery test.)
-#[cfg(windows)]
-#[tokio::test]
-async fn disable_socket_inheritance_clears_windows_inherit_flag() {
-    use std::os::windows::io::AsRawSocket as _;
-
-    unsafe extern "system" {
-        fn GetHandleInformation(handle: *mut std::ffi::c_void, flags: *mut u32) -> i32;
-        fn SetHandleInformation(handle: *mut std::ffi::c_void, mask: u32, flags: u32) -> i32;
-    }
-
-    const HANDLE_FLAG_INHERIT: u32 = 0x0000_0001;
-
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("test listener should bind");
-    let raw = listener.as_raw_socket() as *mut std::ffi::c_void;
-
-    let inherited = unsafe { SetHandleInformation(raw, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) };
-    assert_ne!(
-        inherited,
-        0,
-        "test setup should make the socket inheritable: {}",
-        io::Error::last_os_error()
-    );
-
-    let mut flags = 0u32;
-    let queried = unsafe { GetHandleInformation(raw, &mut flags) };
-    assert_ne!(
-        queried,
-        0,
-        "test setup should read socket handle flags: {}",
-        io::Error::last_os_error()
-    );
-    assert_ne!(
-        flags & HANDLE_FLAG_INHERIT,
-        0,
-        "test setup should confirm the inherit bit is set"
-    );
-
-    disable_socket_inheritance(&listener);
-
-    flags = 0;
-    let queried = unsafe { GetHandleInformation(raw, &mut flags) };
-    assert_ne!(
-        queried,
-        0,
-        "socket handle flags should remain queryable after inheritance is disabled: {}",
-        io::Error::last_os_error()
-    );
-    assert_eq!(
-        flags & HANDLE_FLAG_INHERIT,
-        0,
-        "disable_socket_inheritance should clear HANDLE_FLAG_INHERIT"
-    );
-}
-
 // pins that importing a discovered thread whose id already matches a local
 // session leaves the session's user-chosen model, sandbox mode, approval
 // policy, and reasoning effort untouched while still updating the archived

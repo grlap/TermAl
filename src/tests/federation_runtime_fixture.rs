@@ -234,6 +234,7 @@ impl Fixture {
                 connection_published: Arc::new(|| {}),
                 control_observed: Arc::new(|_, _| {}),
                 credential_observed: Arc::new(|_| {}),
+                retry_gate: None,
             },
         }
     }

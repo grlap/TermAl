@@ -74,6 +74,7 @@ pub(crate) async fn federation_central_monitor(
         reporter.ssh(process.diagnostics());
         reporter.stage("controlStartup");
     }
+    let mut active_stage = "controlStartup";
     let outcome = async {
         let mut control = process.take_control_stream().map_err(|error| federation_attestation_error(
             &client.channel, None, "startup", "controlStreamUnavailable", error, false))?;
@@ -100,7 +101,8 @@ pub(crate) async fn federation_central_monitor(
                 },
             }
             let mut first_probe = true;
-            if let Some(reporter) = &attempt.reporter { reporter.stage("authenticated"); }
+            active_stage = "authenticated";
+            if let Some(reporter) = &attempt.reporter { reporter.stage(active_stage); }
             loop {
                 if !first_probe { tokio::select! {
                     _ = federation_wait_stop(stop) => return Ok(()),
@@ -147,12 +149,16 @@ pub(crate) async fn federation_central_monitor(
         outcome
     }.await;
     client.channel.invalidate();
+    if outcome.is_err() {
+        attempt.failure_stage = Some(active_stage);
+    }
     if let Some(reporter) = &attempt.reporter {
         reporter.stage("sshCleanup");
     }
     if let Err(error) =
         federation_os_cleanup(process, attempt.os.clone(), io.operation_timeout).await
     {
+        attempt.failure_stage = Some("sshCleanup");
         return Err(error);
     }
     outcome

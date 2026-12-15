@@ -146,7 +146,7 @@ pub(crate) struct FederationControlFrameFailure {
     pub(crate) io_kind: Option<&'static str>,
 }
 
-fn federation_control_io_kind(kind: std::io::ErrorKind) -> &'static str {
+pub(crate) fn federation_control_io_kind(kind: std::io::ErrorKind) -> &'static str {
     use std::io::ErrorKind;
     match kind {
         ErrorKind::UnexpectedEof => "unexpectedEof",

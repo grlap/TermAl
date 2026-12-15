@@ -120,6 +120,7 @@ async fn federation_disabled_and_standalone_start_without_os_effects() {
         connection_published: Arc::new(|| {}),
         control_observed: Arc::new(|_, _| {}),
         credential_observed: Arc::new(|_| {}),
+        retry_gate: None,
     };
     for state in [app, {
         let disabled = federation_registry::central();

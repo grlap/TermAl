@@ -69,6 +69,68 @@ fn agent_federation_status_preserves_peer_states_without_making_link_claims() {
 }
 
 #[test]
+fn agent_federation_status_projects_worker_failure_diagnostics() {
+    let mut fed = registry("central");
+    fed["peers"] = json!([
+        {
+            "host": identity("blocked"),
+            "state": "enrolled",
+            "verificationCurrent": false,
+            "attestation": {
+                "state": "authenticated",
+                "consecutiveFailures": 0,
+                "lastStage": "control",
+                "lastReason": "controlEof",
+                "worker": {
+                    "stage": "retryBackoff",
+                    "attempt": 13,
+                    "retryAfterMs": 1500,
+                    "failedStage": "listenerBind",
+                    "failureStatus": 503,
+                    "failureIoKind": "addrInUse",
+                    "ssh": null
+                }
+            }
+        },
+        {
+            "host": identity("healthy"),
+            "state": "active",
+            "verificationCurrent": true,
+            "attestation": {
+                "state": "authenticated",
+                "consecutiveFailures": 0,
+                "worker": {
+                    "stage": "authenticated",
+                    "attempt": 1,
+                    "retryAfterMs": null,
+                    "failedStage": null,
+                    "failureStatus": null,
+                    "failureIoKind": null
+                }
+            }
+        }
+    ]);
+    let out = agent_federation_status(&fed, &roster(), Some(200), None).unwrap();
+    let blocked_worker = &out["federation"]["peers"][0]["attestation"]["worker"];
+    assert_eq!(blocked_worker["stage"], "retryBackoff");
+    assert_eq!(blocked_worker["failedStage"], "listenerBind");
+    assert_eq!(blocked_worker["failureStatus"], 503);
+    assert_eq!(blocked_worker["failureIoKind"], "addrInUse");
+    assert_eq!(
+        out["federation"]["peers"][0]["attestation"]["lastStage"],
+        "control"
+    );
+    assert_eq!(
+        out["federation"]["peers"][0]["attestation"]["lastReason"],
+        "controlEof"
+    );
+    let healthy_worker = &out["federation"]["peers"][1]["attestation"]["worker"];
+    assert!(healthy_worker["failedStage"].is_null());
+    assert!(healthy_worker["failureStatus"].is_null());
+    assert!(healthy_worker["failureIoKind"].is_null());
+}
+
+#[test]
 fn agent_federation_status_preserves_metrics_freshness_and_partial_roster() {
     let mut util = roster();
     util["complete"] = json!(false);

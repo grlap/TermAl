@@ -436,6 +436,8 @@ async fn federation_run_peer(
             .read()
             .expect("federation basis lock poisoned")
             .clone();
+        attempt.failure_stage = None;
+        attempt.failure_io_kind = None;
         if let Some(reporter) = &mut attempt.reporter {
             reporter.begin();
         }
@@ -458,6 +460,13 @@ async fn federation_run_peer(
         #[cfg(test)]
         let mut reported = false;
         if let Err(ref error) = result {
+            if let Some(reporter) = &attempt.reporter {
+                reporter.record_failure(
+                    attempt.failure_stage.take(),
+                    error.status.as_u16(),
+                    attempt.failure_io_kind.take(),
+                );
+            }
             // Do not log request bodies, raw SSH stderr, secret references or
             // externally supplied error bodies. Typed status is sufficient.
             eprintln!(
@@ -534,6 +543,14 @@ async fn federation_run_peer(
         #[cfg(test)]
         if result.is_err() && !reported {
             (io.attempt_finished)(&result);
+        }
+        #[cfg(test)]
+        if let Some(gate) = &io.retry_gate {
+            tokio::select! {
+                _ = federation_wait_stop(&mut stop) => return,
+                _ = gate.notified() => {}
+            }
+            continue;
         }
         tokio::select! {
             _ = federation_wait_stop(&mut stop) => return,

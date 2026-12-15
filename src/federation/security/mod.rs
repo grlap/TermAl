@@ -49,9 +49,9 @@ pub(crate) use self::attestation_budget::{
 pub(crate) use self::context::FederationSecurityContext;
 pub(crate) use self::crypto::{
     FEDERATION_CONTROL_PREFACE, FEDERATION_FRAME_LIMIT, FEDERATION_MAC_HEADER,
-    FederationControlFrameFailure, federation_auth_refused, federation_control_read_frame,
-    federation_control_write_frame, federation_decode, federation_encode, federation_mac,
-    federation_random, federation_verify_mac,
+    FederationControlFrameFailure, federation_auth_refused, federation_control_io_kind,
+    federation_control_read_frame, federation_control_write_frame, federation_decode,
+    federation_encode, federation_mac, federation_random, federation_verify_mac,
 };
 pub(crate) use self::http_authenticate::federation_authenticate_message;
 pub(crate) use self::install::FederationControlGuard;
