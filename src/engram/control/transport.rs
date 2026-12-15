@@ -44,10 +44,6 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 const ENGRAM_CONTROL_IDLE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
-// Unmeasured diagnostic settle bound for child exit and stderr drain after
-// startup-handshake stdout EOF; change only from a recorded observation.
-#[cfg(test)]
-const ENGRAM_CONTROL_STARTUP_EOF_SETTLE_TIMEOUT: Duration = Duration::from_millis(250);
 
 /// The control process a terminal failure was observed on: its pid and its
 /// exit state at that moment, as observed, never inferred afterwards.
@@ -259,7 +255,7 @@ impl ProcessEngramControlTransport {
             startup_handshake: Some(EngramControlStartupHandshake {
                 expected_line,
                 timeout,
-                eof_settle_timeout: ENGRAM_CONTROL_STARTUP_EOF_SETTLE_TIMEOUT,
+                eof_settle_timeout: timeout,
             }),
             idle_timeout: ENGRAM_CONTROL_IDLE_TIMEOUT,
             start_gate: Mutex::new(None),
@@ -267,6 +263,7 @@ impl ProcessEngramControlTransport {
     }
 
     #[cfg(test)]
+    #[cfg_attr(windows, allow(dead_code))]
     pub(crate) fn with_startup_eof_settle_timeout(mut self, timeout: Duration) -> Self {
         if let Some(handshake) = self.startup_handshake.as_mut() {
             handshake.eof_settle_timeout = timeout;
@@ -288,7 +285,7 @@ impl ProcessEngramControlTransport {
             startup_handshake: Some(EngramControlStartupHandshake {
                 expected_line,
                 timeout: startup_timeout,
-                eof_settle_timeout: ENGRAM_CONTROL_STARTUP_EOF_SETTLE_TIMEOUT,
+                eof_settle_timeout: startup_timeout,
             }),
             idle_timeout,
             start_gate: Mutex::new(None),

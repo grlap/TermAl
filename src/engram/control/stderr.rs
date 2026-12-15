@@ -49,6 +49,14 @@ impl EngramControlStderr {
     }
 
     pub(crate) fn wait_until_finished(&self, deadline: std::time::Instant) {
+        self.wait_until_finished_inner(deadline, None);
+    }
+
+    fn wait_until_finished_inner(
+        &self,
+        deadline: std::time::Instant,
+        mut on_waiting: Option<std::sync::mpsc::Sender<()>>,
+    ) {
         let mut guard = self
             .0
             .observation
@@ -58,6 +66,9 @@ impl EngramControlStderr {
             let remaining = deadline.saturating_duration_since(std::time::Instant::now());
             if remaining.is_zero() {
                 break;
+            }
+            if let Some(signal) = on_waiting.take() {
+                let _ = signal.send(());
             }
             let (next_guard, timeout) = self
                 .0
@@ -269,15 +280,28 @@ mod engram_control_stderr_tests {
             .recv_timeout(TEST_PHASE_DEADLOCK_GUARD)
             .expect("stderr reader should start");
         let waiter_seen = seen.clone();
+        let (waiting_tx, waiting_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
         let waiter = std::thread::spawn(move || {
-            waiter_seen.wait_until_finished(std::time::Instant::now() + TEST_PHASE_DEADLOCK_GUARD);
-            waiter_seen.snapshot()
+            // Deadline well past the deadlock guard so missing notify_all fails
+            // on the outer guard instead of returning after a short timeout.
+            waiter_seen.wait_until_finished_inner(
+                std::time::Instant::now() + TEST_PHASE_DEADLOCK_GUARD * 4,
+                Some(waiting_tx),
+            );
+            let _ = done_tx.send(waiter_seen.snapshot());
         });
+        waiting_rx
+            .recv_timeout(TEST_PHASE_DEADLOCK_GUARD)
+            .expect("waiter should enter condvar wait before EOF");
         chunk_tx
             .send(b"thread 'child' panicked at late".to_vec())
             .unwrap();
         drop(chunk_tx);
-        let snapshot = waiter.join().expect("waiter should wake on EOF");
+        let snapshot = done_rx
+            .recv_timeout(TEST_PHASE_DEADLOCK_GUARD)
+            .expect("waiter must wake on EOF notification before deadlock guard");
+        waiter.join().expect("waiter thread should exit cleanly");
         reader.join().expect("reader should exit on EOF");
         assert!(snapshot.complete);
         assert_eq!(snapshot.class, "panic");

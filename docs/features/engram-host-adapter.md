@@ -3899,14 +3899,17 @@ request payloads are withheld. No raw stderr is persisted or inherited.
 A class is a pattern observed in stderr, not proof of the failure's cause.
 The last recognized class can survive later unclassified bytes.
 
-On a startup-handshake stdout EOF only, the worker waits up to the
-handshake's bounded settle limit (250 ms by default, clipped to the remaining
-handshake timeout from worker start) for the child process to exit; if exit
-is observed within that bound, it waits until the same bound for the stderr
-reader to finish (`complete` or `readFailed`) before taking the snapshot. A
-child still running at the bound skips the stderr wait and reports as running
-with the counts drained so far. Reply-path EOF and all other failures take
-an immediate single snapshot without waiting for child exit or stderr closure,
+On a startup-handshake stdout EOF on transports configured with a startup
+handshake (the test fixture transports; production
+`ProcessEngramControlTransport::new` configures no startup handshake), the
+worker waits up to the handshake's settle bound (by default the handshake
+timeout itself, clipped to what remains from worker start, or skipped when
+overridden to zero) for the child process to exit; if exit is observed within
+that bound, it waits until the same bound for the stderr reader to finish
+(`complete` or `readFailed`) before taking the snapshot. A child still running
+at the bound skips the stderr wait and reports as running with the counts
+drained so far. Production reply-path EOF and all other failures take an
+immediate single snapshot without waiting for child exit or stderr closure,
 since stdout EOF can occur while the child remains alive. Counts describe
 bytes drained at that point; zero bytes with incomplete capture do not prove
 silent stderr. Process-tree termination and reap keep their existing owner,

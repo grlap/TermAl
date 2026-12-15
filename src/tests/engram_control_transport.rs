@@ -1592,7 +1592,8 @@ fn real_process_control_eof_retains_bounded_private_stderr_from_live_child() {
         let root = TestTempRoot::create(mode);
         fs::write(root.path().join(".engram-project"), mode).unwrap();
         let connection = unsent_boundary_connection(&root, binary_path.clone(), mode);
-        let transport = real_process_fixture_transport(root.path());
+        let transport = real_process_fixture_transport(root.path())
+            .with_startup_eof_settle_timeout(Duration::ZERO);
         let error = transport
             .request(
                 &connection,
@@ -1645,8 +1646,7 @@ fn real_process_control_eof_retains_bounded_private_stderr_after_child_exit() {
         fs::write(root.path().join(".engram-project"), mode).unwrap();
         let connection =
             unsent_boundary_connection(&root, real_engram_control_fixture_path(), mode);
-        let transport = real_process_fixture_transport(root.path())
-            .with_startup_eof_settle_timeout(DEADLOCK_GUARD);
+        let transport = real_process_fixture_transport(root.path());
         let error = transport
             .request(
                 &connection,

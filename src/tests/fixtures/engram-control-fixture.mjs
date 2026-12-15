@@ -168,8 +168,8 @@ if (workIndex >= 0 && args.includes("next")) {
   ) {
     const gate = spawnSync(
       process.env.ComSpec || "cmd.exe",
-      ["/D", "/S", "/C", path.join(engramHome, "work-context-gate.cmd")],
-      { stdio: ["ignore", "ignore", "inherit"], windowsHide: true },
+      ["/D", "/S", "/C", "work-context-gate.cmd"],
+      { cwd: engramHome, stdio: ["ignore", "ignore", "inherit"], windowsHide: true },
     );
     if (gate.status !== 0) {
       throw new Error("work-context release helper failed");
@@ -211,10 +211,6 @@ if (isDoctor || isReadiness) {
   if (isReadiness && mode === "fixture-readiness-refusal") {
     writeAllSync(1, '{"ready":true}\n');
     process.exit(1);
-  }
-  if (isReadiness && mode === "fixture-report-temp") {
-    writeAllSync(1, `TEMP=${process.env.TEMP ?? ""}\nTMP=${process.env.TMP ?? ""}\n`);
-    process.exit(0);
   }
   const hash = crypto.createHash("sha256").update(mode, "utf8").digest("hex");
   const database = path.resolve(path.join(engramHome, "projects", hash, "engram.db"));
