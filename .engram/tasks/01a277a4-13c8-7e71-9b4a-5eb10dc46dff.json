@@ -1,0 +1,31 @@
+{
+  "id": "01a277a4-13c8-7e71-9b4a-5eb10dc46dff",
+  "external_ref": null,
+  "title": "P0 CRITICAL: Bound idle federation mailbox wake and executor drain work independently of historical rows",
+  "outcome": "Idle federation fallback work stays independent of settled mailbox history and avoids a full scan of executor operations, preserving pending delivery and reservation accounting.",
+  "acceptance": [
+    "An idle fallback pass of the native mailbox wake worker reads a number of rows and starts a number of blocking jobs that do not depend on the number of settled obligations.",
+    "An idle fallback drain of the executor wake queue runs no statement that scans all of federation_executor_operations.",
+    "Focused tests prove (1) and (2) by operation counts, and delivery of a pending obligation and reservation accounting are unchanged."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "Critical",
+    "greg-reported",
+    "io",
+    "performance"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

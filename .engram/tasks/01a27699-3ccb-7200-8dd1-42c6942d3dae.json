@@ -18,12 +18,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Qualified and landed bundled SQLite 3.55.0 for termal.sqlite and coordination.sqlite. The supported topology serializes same-store writers and inline checkpoints. Disposable production boot, writes, and both-store crash reopen passed before rollover. Fixed the exact partial-index plan assertion and preserved its no-sort check. Central FULL passed on the installed commit; owner landed focused passed 59/0/1 and settled d9f08e8d08464631a6811cbee26cda82. Independent evaluation 42a832843eee4510bbc9b3f48d985540 passed both criteria on the same clean landed source.",
+    "completed_at": "2026-12-15T03:10:52.540409200Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }

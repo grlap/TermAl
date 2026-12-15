@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Landed bounded keyed PersistFence proofs for Engram work authority, source sightings and observations, and named-root release. Current cache reads the targeted keys; foreign snapshots still validate fully and cannot mix cuts. Preserved checkpoint index only on an actually unchanged encoded ledger and verified both watermark regressions without editing the original assertion. Focused 199/0/1 with unchanged row/VM counts under unrelated history, settled 656327d73ad74ac286e8dab81b1545f8; exact Central FULL passed and published binary installed. Independent evaluation fb15edbfce8640e984580bd99f3af236 passed both criteria on the clean published input.",
+    "completed_at": "2026-12-15T03:23:44.806604800Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }

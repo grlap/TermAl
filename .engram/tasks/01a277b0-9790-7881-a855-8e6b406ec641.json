@@ -1,0 +1,32 @@
+{
+  "id": "01a277b0-9790-7881-a855-8e6b406ec641",
+  "external_ref": null,
+  "title": "Bound the native federation mailbox wake worker to pending obligations",
+  "outcome": "The native worker skips settled history on idle fallback and preserves pending wake delivery and remote ownership.",
+  "acceptance": [
+    "An idle fallback pass of the native mailbox wake worker reads a number of rows and starts a number of blocking jobs that do not depend on the number of settled obligations.",
+    "Focused operation counts distinguish an empty fallback from work proportional to settled history. A pending native obligation is still delivered and pending remote executor obligations retain their ownership."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "Critical",
+    "federation",
+    "greg-reported",
+    "io",
+    "mailbox",
+    "performance"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a277a4-13c8-7e71-9b4a-5eb10dc46dff",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

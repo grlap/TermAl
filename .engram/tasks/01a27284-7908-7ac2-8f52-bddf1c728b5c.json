@@ -21,12 +21,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Closed P0 w-bddf1c728b5c on landed & installed origin/master d095c3f3c09ed3c167bcadc3983310adb08f37f4 (tree 76e73e417941ee08e6879339480ea87c3166dce4): indexed Claude hazard session/delegation lookups under StateInner via EngramHazardIndexCache, preserved exact fencing semantics with 6 deterministic operation-count tests (58/58 focused PASS, Central FULL test-a5cf44c3 PASS 6/6 with 9,145 Rust / 6,149 Vitest tests, installed 2026-12-15T02:59:25.792Z, sync ad97e8594), clean Round 1 Codex+Claude reviews (0 Medium+, Lows filed as w-3a48768a3ccb, w-a0c7a38fc8d7, w-8af846aa290f), post-landing admission check test-01fce358 PASS 6/0/0 (record b45764e03d8a46b7904dad48bfa3710d), and fresh independent Claude acceptance evaluation e0d23caafaf24db8b33071872a69546f 3/3 PASS.",
+    "completed_at": "2026-12-15T03:29:04.672281300Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }
