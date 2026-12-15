@@ -102,7 +102,7 @@ use anyhow::{Context, Result, anyhow};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex, RwLock, mpsc};
 use std::time::Duration;
 use tokio::sync::broadcast;
@@ -844,6 +844,8 @@ impl AppState {
         // each tick to collect the diff; see
         // `collect_persist_delta_from_shared_state`.
         let server_instance_id = Uuid::new_v4().to_string();
+        let delegation_inventory_ready =
+            Arc::new(AtomicBool::new(inner.delegation_inventory_complete()));
         #[cfg(test)]
         let inner_mutex = TEST_BOOT_STATE_MUTEX.with(|hook| match hook.borrow_mut().take() {
             Some(make) => {
@@ -1242,6 +1244,7 @@ impl AppState {
             )),
             stopping_orchestrator_ids: Arc::new(Mutex::new(HashSet::new())),
             stopping_orchestrator_session_ids: Arc::new(Mutex::new(HashMap::new())),
+            delegation_inventory_ready,
             inner: inner_arc,
             // A test boot's guarded root is held from construction, so every
             // clone that boot hands to a worker below shares it.

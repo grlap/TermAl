@@ -171,6 +171,35 @@ impl AppState {
         self.load_delegation_inventory_observed(|_| {}).map(|_| ())
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_delegation_inventory_for_test(&self, state: DelegationInventoryState) {
+        let mut inner = self.inner.lock().expect("state mutex poisoned");
+        self.set_delegation_inventory_locked_for_test(&mut inner, state);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_delegation_inventory_locked_for_test(
+        &self,
+        inner: &mut StateInner,
+        state: DelegationInventoryState,
+    ) {
+        if !matches!(state, DelegationInventoryState::Ready) {
+            self.delegation_inventory_ready
+                .store(false, std::sync::atomic::Ordering::Release);
+        }
+        inner.delegation_inventory = state;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn replace_inner_for_test(&self, replacement: StateInner) {
+        let mut inner = self.inner.lock().expect("state mutex poisoned");
+        if !replacement.delegation_inventory_complete() {
+            self.delegation_inventory_ready
+                .store(false, std::sync::atomic::Ordering::Release);
+        }
+        *inner = replacement;
+    }
+
     pub(crate) fn load_delegation_inventory_observed(
         &self,
         mut observe: impl FnMut(&str),
@@ -336,6 +365,8 @@ impl AppState {
                     eprintln!("startup> inventory recovery preparation failed: {error:#}");
                     return Err(error);
                 }
+                self.delegation_inventory_ready
+                    .store(true, std::sync::atomic::Ordering::Release);
                 let count = inner.delegations.len();
                 drop(inner);
                 eprintln!(
@@ -366,6 +397,12 @@ pub(crate) async fn delegation_inventory_http_guard(
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
+    if state
+        .delegation_inventory_ready
+        .load(std::sync::atomic::Ordering::Acquire)
+    {
+        return next.run(request).await;
+    }
     let path = request.uri().path();
     let independent_io =
         path == "/api/file" || path.starts_with("/api/git/") || path.starts_with("/api/terminal/");

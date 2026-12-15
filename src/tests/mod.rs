@@ -1034,6 +1034,10 @@ pub(crate) fn test_app_state() -> AppState {
     let persist_observer = Arc::new(PersistObserver::default());
     persist_observer.attach_state_inner(&mut inner);
 
+    let delegation_inventory_ready = Arc::new(std::sync::atomic::AtomicBool::new(
+        inner.delegation_inventory_complete(),
+    ));
+
     AppState {
         server_instance_id: server_instance_id.clone(),
         default_workdir: default_workdir.clone(),
@@ -1112,6 +1116,7 @@ pub(crate) fn test_app_state() -> AppState {
         )),
         stopping_orchestrator_ids: Arc::new(Mutex::new(HashSet::new())),
         stopping_orchestrator_session_ids: Arc::new(Mutex::new(HashMap::new())),
+        delegation_inventory_ready,
         inner: Arc::new(timed_fixture_state_mutex(inner, &server_instance_id)),
         test_temp_root: Some(test_temp_root),
     }

@@ -1312,8 +1312,9 @@ fn committed_registration_rechecks_service_adapter_and_runtime_after_the_held_re
 fn an_unbound_committed_run_keeps_its_store_with_an_unavailable_inventory() {
     let fixture = RunFixture::new("registration-unbound-inventory");
     let (session, store) = engram_owner(&fixture);
-    fixture.state.inner.lock().unwrap().delegation_inventory =
-        DelegationInventoryState::Failed { reason: "fixture" };
+    fixture
+        .state
+        .set_delegation_inventory_for_test(DelegationInventoryState::Failed { reason: "fixture" });
     let registration = register_run(&fixture, &session, "test-unbound-inventory", true);
     assert_eq!(registration.authority_store, Some(store));
     assert_eq!(registration.work_binding, None);

@@ -59,6 +59,27 @@ fn delegation_startup_budget_does_not_materialize_unreferenced_completed_history
     );
 }
 
+struct ScopedSkipCodexDiscovery {
+    previous: bool,
+}
+
+impl ScopedSkipCodexDiscovery {
+    fn enter() -> Self {
+        let previous = TEST_BOOT_SKIP_CODEX_DISCOVERY.with(|skip| {
+            let previous = skip.get();
+            skip.set(true);
+            previous
+        });
+        Self { previous }
+    }
+}
+
+impl Drop for ScopedSkipCodexDiscovery {
+    fn drop(&mut self) {
+        TEST_BOOT_SKIP_CODEX_DISCOVERY.with(|skip| skip.set(self.previous));
+    }
+}
+
 struct PendingInventoryFixture {
     state: AppState,
     parent_id: String,
@@ -70,12 +91,15 @@ impl PendingInventoryFixture {
     fn new() -> Self {
         let root = TestTempRoot::create("delegation-startup-inventory");
         let path = root.path().join("termal.sqlite");
-        let mut state = AppState::new_with_paths(
-            root.path().to_string_lossy().into_owned(),
-            path.clone(),
-            root.path().join("orchestrators.json"),
-        )
-        .unwrap();
+        let mut state = {
+            let _skip_discovery = ScopedSkipCodexDiscovery::enter();
+            AppState::new_with_paths(
+                root.path().to_string_lossy().into_owned(),
+                path.clone(),
+                root.path().join("orchestrators.json"),
+            )
+            .unwrap()
+        };
         state.agent_runtime_spawning_enabled = false;
         let (parent_id, child_id) = {
             let mut inner = state.inner.lock().unwrap();
@@ -132,7 +156,7 @@ impl PendingInventoryFixture {
             )
             .unwrap();
         let (inner, connection) = load_state_for_boot(&path).unwrap();
-        *state.inner.lock().unwrap() = inner.unwrap();
+        state.replace_inner_for_test(inner.unwrap());
         drop(connection);
         Self {
             state,
@@ -450,10 +474,11 @@ fn delegation_startup_budget_write_guards_hold_unknown_scopes_without_file_effec
     fs::write(&target, "unchanged").unwrap();
     for failed in [false, true] {
         if failed {
-            fixture.state.inner.lock().unwrap().delegation_inventory =
-                DelegationInventoryState::Failed {
+            fixture
+                .state
+                .set_delegation_inventory_for_test(DelegationInventoryState::Failed {
                     reason: "loadFailed",
-                };
+                });
         }
         for session in [
             None,
@@ -1381,4 +1406,452 @@ fn delegation_startup_budget_pending_snapshot_and_delta_cannot_delete_unknown_an
         )
         .unwrap();
     assert_eq!(count, 1);
+}
+
+fn guard_only_router(state: AppState) -> Router {
+    Router::new()
+        .route(
+            "/api/sessions/probe/delegations",
+            get(|| async { StatusCode::OK }),
+        )
+        .route("/api/state", get(|| async { StatusCode::OK }))
+        .route("/api/events", get(|| async { StatusCode::OK }))
+        .route(
+            "/api/federation/mailbox/probe",
+            get(|| async { StatusCode::OK }),
+        )
+        .route("/api/custom-mutation", post(|| async { StatusCode::OK }))
+        .route("/api/file", axum::routing::put(|| async { StatusCode::OK }))
+        .route("/api/git/diff", post(|| async { StatusCode::OK }))
+        .route("/api/terminal/run", post(|| async { StatusCode::OK }))
+        .route("/api/health", get(|| async { StatusCode::OK }))
+        .layer(axum::middleware::from_fn_with_state(
+            state,
+            delegation_inventory_http_guard,
+        ))
+}
+
+const GUARDED_PROBE_ROUTES: &[(&str, &str)] = &[
+    ("GET", "/api/sessions/probe/delegations"),
+    ("GET", "/api/state"),
+    ("GET", "/api/events"),
+    ("GET", "/api/federation/mailbox/probe"),
+    ("POST", "/api/custom-mutation"),
+];
+
+const UNGUARDED_PROBE_ROUTES: &[(&str, &str)] = &[
+    ("PUT", "/api/file"),
+    ("POST", "/api/git/diff"),
+    ("POST", "/api/terminal/run"),
+    ("GET", "/api/health"),
+];
+
+async fn send_guard_probe(router: &Router, method: &str, uri: &str) -> axum::response::Response {
+    router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(method)
+                .uri(uri)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+}
+
+fn assert_guard_refuses(
+    runtime: &tokio::runtime::Runtime,
+    state: &AppState,
+    routes: &[(&str, &str)],
+    expected_code: &str,
+    expected_error: &str,
+) {
+    let router = guard_only_router(state.clone());
+    runtime.block_on(async {
+        for &(method, uri) in routes {
+            let response = send_guard_probe(&router, method, uri).await;
+            assert_eq!(
+                response.status(),
+                StatusCode::SERVICE_UNAVAILABLE,
+                "{method} {uri}"
+            );
+            assert_eq!(
+                response
+                    .headers()
+                    .get(axum::http::header::RETRY_AFTER)
+                    .and_then(|value| value.to_str().ok()),
+                Some("1"),
+                "{method} {uri} Retry-After"
+            );
+            let body: Value =
+                serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap())
+                    .unwrap();
+            assert_eq!(body["code"], expected_code, "{method} {uri}");
+            assert_eq!(body["error"], expected_error, "{method} {uri}");
+        }
+    });
+}
+
+fn guard_test_runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+}
+
+fn assert_guard_passes_with_zero_lock_acquisitions(
+    runtime: &tokio::runtime::Runtime,
+    state: &AppState,
+    routes: &[(&str, &str)],
+) {
+    let router = guard_only_router(state.clone());
+    let before = state
+        .inner
+        .lock_observer
+        .generation
+        .load(std::sync::atomic::Ordering::SeqCst);
+    runtime.block_on(async {
+        for &(method, uri) in routes {
+            let response = send_guard_probe(&router, method, uri).await;
+            assert_eq!(response.status(), StatusCode::OK, "{method} {uri}");
+        }
+    });
+    let after = state
+        .inner
+        .lock_observer
+        .generation
+        .load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(
+        after, before,
+        "delegation_inventory_http_guard must not acquire StateMutex"
+    );
+}
+
+#[test]
+fn delegation_inventory_http_guard_refuses_loading_and_failed_states_with_exact_responses() {
+    let runtime = guard_test_runtime();
+
+    // Loading state leaves the fast path clear and refuses guarded routes as starting.
+    let loading = PendingInventoryFixture::new();
+    assert!(
+        !loading
+            .state
+            .delegation_inventory_ready
+            .load(std::sync::atomic::Ordering::Acquire)
+    );
+    assert_guard_refuses(
+        &runtime,
+        &loading.state,
+        GUARDED_PROBE_ROUTES,
+        "delegation_inventory_starting",
+        "delegation inventory is starting up; retry when startup completes",
+    );
+
+    // Failed SQL load leaves the fast path clear and refuses guarded routes with loadFailed.
+    let load_failed = PendingInventoryFixture::new();
+    {
+        let connection =
+            rusqlite::Connection::open(load_failed.state.persistence_path.as_path()).unwrap();
+        connection.execute("DROP TABLE delegations", []).unwrap();
+    }
+    assert!(
+        load_failed
+            .state
+            .load_delegation_inventory_after_listen()
+            .is_err()
+    );
+    assert!(matches!(
+        load_failed.state.inner.lock().unwrap().delegation_inventory,
+        DelegationInventoryState::Failed {
+            reason: "loadFailed"
+        }
+    ));
+    assert!(
+        !load_failed
+            .state
+            .delegation_inventory_ready
+            .load(std::sync::atomic::Ordering::Acquire)
+    );
+    assert_guard_refuses(
+        &runtime,
+        &load_failed.state,
+        GUARDED_PROBE_ROUTES,
+        "delegation_inventory_unavailable",
+        "delegation inventory is unavailable (loadFailed); inspect the startup error",
+    );
+
+    // Failed commit_locked after recovery preparation leaves the fast path clear.
+    let commit_failed = PendingInventoryFixture::new();
+    {
+        let connection =
+            rusqlite::Connection::open(commit_failed.state.persistence_path.as_path()).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TRIGGER fail_recovery_commit BEFORE UPDATE ON meta \
+                 BEGIN SELECT RAISE(ABORT, 'injected recovery commit failure'); END;",
+            )
+            .unwrap();
+    }
+    assert!(
+        commit_failed
+            .state
+            .load_delegation_inventory_after_listen()
+            .is_err()
+    );
+    assert!(matches!(
+        commit_failed
+            .state
+            .inner
+            .lock()
+            .unwrap()
+            .delegation_inventory,
+        DelegationInventoryState::Failed {
+            reason: "recoveryPreparationFailed"
+        }
+    ));
+    assert!(
+        !commit_failed
+            .state
+            .delegation_inventory_ready
+            .load(std::sync::atomic::Ordering::Acquire)
+    );
+    assert_guard_refuses(
+        &runtime,
+        &commit_failed.state,
+        GUARDED_PROBE_ROUTES,
+        "delegation_inventory_unavailable",
+        "delegation inventory is unavailable (recoveryPreparationFailed); inspect the startup error",
+    );
+}
+
+#[test]
+fn delegation_inventory_http_guard_finalized_ready_skips_state_lock_across_clones() {
+    let runtime = guard_test_runtime();
+    let fixture = PendingInventoryFixture::new();
+    let cloned_before_load = fixture.state.clone();
+    assert!(
+        !fixture
+            .state
+            .delegation_inventory_ready
+            .load(std::sync::atomic::Ordering::Acquire)
+    );
+    assert!(
+        !cloned_before_load
+            .delegation_inventory_ready
+            .load(std::sync::atomic::Ordering::Acquire)
+    );
+    fixture
+        .state
+        .load_delegation_inventory_after_listen()
+        .unwrap();
+    fixture.state.shutdown_state_broadcast_blocking();
+    assert!(
+        fixture
+            .state
+            .delegation_inventory_ready
+            .load(std::sync::atomic::Ordering::Acquire)
+    );
+    assert!(
+        cloned_before_load
+            .delegation_inventory_ready
+            .load(std::sync::atomic::Ordering::Acquire)
+    );
+    assert_guard_passes_with_zero_lock_acquisitions(&runtime, &fixture.state, GUARDED_PROBE_ROUTES);
+    assert_guard_passes_with_zero_lock_acquisitions(
+        &runtime,
+        &cloned_before_load,
+        GUARDED_PROBE_ROUTES,
+    );
+}
+
+#[test]
+fn delegation_inventory_http_guard_ready_with_clear_flag_passes_via_locked_path() {
+    let runtime = guard_test_runtime();
+    let fixture = PendingInventoryFixture::new();
+    fixture.state.shutdown_state_broadcast_blocking();
+    fixture.state.inner.lock().unwrap().delegation_inventory = DelegationInventoryState::Ready;
+    assert!(
+        !fixture
+            .state
+            .delegation_inventory_ready
+            .load(std::sync::atomic::Ordering::Acquire)
+    );
+    let router = guard_only_router(fixture.state.clone());
+    let before = fixture
+        .state
+        .inner
+        .lock_observer
+        .generation
+        .load(std::sync::atomic::Ordering::SeqCst);
+    runtime.block_on(async {
+        for &(method, uri) in GUARDED_PROBE_ROUTES {
+            let response = send_guard_probe(&router, method, uri).await;
+            assert_eq!(response.status(), StatusCode::OK, "{method} {uri}");
+        }
+    });
+    let after = fixture
+        .state
+        .inner
+        .lock_observer
+        .generation
+        .load(std::sync::atomic::Ordering::SeqCst);
+    assert!(
+        after > before,
+        "Ready with clear flag must still verify through the locked fallback path"
+    );
+}
+
+#[test]
+fn delegation_inventory_http_guard_live_state_helper_clears_fast_path_for_non_ready() {
+    let runtime = guard_test_runtime();
+
+    // Direct finalized-Ready -> Loading transition clears the fast path.
+    let loading_fixture = PendingInventoryFixture::new();
+    loading_fixture
+        .state
+        .load_delegation_inventory_after_listen()
+        .unwrap();
+    assert!(
+        loading_fixture
+            .state
+            .delegation_inventory_ready
+            .load(std::sync::atomic::Ordering::Acquire)
+    );
+    loading_fixture
+        .state
+        .set_delegation_inventory_for_test(DelegationInventoryState::Loading {
+            token: "live-reset-loading".to_owned(),
+            source: delegation_inventory_file_identity(&loading_fixture.state.persistence_path)
+                .unwrap(),
+            worker_started: false,
+        });
+    assert!(
+        !loading_fixture
+            .state
+            .delegation_inventory_ready
+            .load(std::sync::atomic::Ordering::Acquire)
+    );
+    assert_guard_refuses(
+        &runtime,
+        &loading_fixture.state,
+        GUARDED_PROBE_ROUTES,
+        "delegation_inventory_starting",
+        "delegation inventory is starting up; retry when startup completes",
+    );
+
+    // Independent finalized-Ready -> Failed transition clears the fast path.
+    let failed_fixture = PendingInventoryFixture::new();
+    failed_fixture
+        .state
+        .load_delegation_inventory_after_listen()
+        .unwrap();
+    assert!(
+        failed_fixture
+            .state
+            .delegation_inventory_ready
+            .load(std::sync::atomic::Ordering::Acquire)
+    );
+    failed_fixture
+        .state
+        .set_delegation_inventory_for_test(DelegationInventoryState::Failed { reason: "fixture" });
+    assert!(
+        !failed_fixture
+            .state
+            .delegation_inventory_ready
+            .load(std::sync::atomic::Ordering::Acquire)
+    );
+    assert_guard_refuses(
+        &runtime,
+        &failed_fixture.state,
+        GUARDED_PROBE_ROUTES,
+        "delegation_inventory_unavailable",
+        "delegation inventory is unavailable (fixture); inspect the startup error",
+    );
+}
+
+#[test]
+fn delegation_inventory_http_guard_fresh_default_state_skips_state_lock() {
+    let runtime = guard_test_runtime();
+
+    // Fresh default test_app_state() starts Ready with no load pending.
+    let test_state = test_app_state();
+    assert!(
+        test_state
+            .delegation_inventory_ready
+            .load(std::sync::atomic::Ordering::Acquire)
+    );
+    assert_guard_passes_with_zero_lock_acquisitions(&runtime, &test_state, GUARDED_PROBE_ROUTES);
+
+    // Fresh production boot with no existing SQLite store starts Ready with no load pending.
+    let root = TestTempRoot::create("delegation-inventory-fresh-boot");
+    let fresh_state = {
+        let _skip_discovery = ScopedSkipCodexDiscovery::enter();
+        AppState::new_before_listen_with_paths(
+            root.path().to_string_lossy().into_owned(),
+            root.path().join("termal.sqlite"),
+            root.path().join("orchestrators.json"),
+        )
+        .unwrap()
+    };
+    assert!(
+        fresh_state
+            .delegation_inventory_ready
+            .load(std::sync::atomic::Ordering::Acquire)
+    );
+    fresh_state.shutdown_persist_blocking();
+    fresh_state.shutdown_state_broadcast_blocking();
+    assert_guard_passes_with_zero_lock_acquisitions(&runtime, &fresh_state, GUARDED_PROBE_ROUTES);
+}
+
+#[test]
+fn delegation_inventory_http_guard_preserves_unguarded_routes_in_every_state() {
+    let runtime = guard_test_runtime();
+
+    // Loading (flag clear)
+    let loading = PendingInventoryFixture::new();
+    loading.state.shutdown_state_broadcast_blocking();
+    assert!(
+        !loading
+            .state
+            .delegation_inventory_ready
+            .load(std::sync::atomic::Ordering::Acquire)
+    );
+    assert_guard_passes_with_zero_lock_acquisitions(
+        &runtime,
+        &loading.state,
+        UNGUARDED_PROBE_ROUTES,
+    );
+
+    // Failed (flag clear)
+    loading
+        .state
+        .set_delegation_inventory_for_test(DelegationInventoryState::Failed {
+            reason: "loadFailed",
+        });
+    assert!(
+        !loading
+            .state
+            .delegation_inventory_ready
+            .load(std::sync::atomic::Ordering::Acquire)
+    );
+    assert_guard_passes_with_zero_lock_acquisitions(
+        &runtime,
+        &loading.state,
+        UNGUARDED_PROBE_ROUTES,
+    );
+
+    // Finalized Ready (flag set)
+    let ready = PendingInventoryFixture::new();
+    ready
+        .state
+        .load_delegation_inventory_after_listen()
+        .unwrap();
+    ready.state.shutdown_state_broadcast_blocking();
+    assert!(
+        ready
+            .state
+            .delegation_inventory_ready
+            .load(std::sync::atomic::Ordering::Acquire)
+    );
+    assert_guard_passes_with_zero_lock_acquisitions(&runtime, &ready.state, UNGUARDED_PROBE_ROUTES);
 }

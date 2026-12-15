@@ -135,18 +135,23 @@ async fn retained_roots_and_incomplete_inventory_keep_notification_obligations()
                         .insert(fixture.native.clone());
                 }
                 "starting" => {
-                    inner.delegation_inventory = DelegationInventoryState::Loading {
-                        token: "fixture-loading".into(),
-                        source: delegation_inventory_file_identity(
-                            &fixture.central.mailbox_store.path,
-                        )
-                        .unwrap(),
-                        worker_started: false,
-                    };
+                    fixture.central.set_delegation_inventory_locked_for_test(
+                        &mut inner,
+                        DelegationInventoryState::Loading {
+                            token: "fixture-loading".into(),
+                            source: delegation_inventory_file_identity(
+                                &fixture.central.mailbox_store.path,
+                            )
+                            .unwrap(),
+                            worker_started: false,
+                        },
+                    );
                 }
                 "failed" => {
-                    inner.delegation_inventory =
-                        DelegationInventoryState::Failed { reason: "fixture" }
+                    fixture.central.set_delegation_inventory_locked_for_test(
+                        &mut inner,
+                        DelegationInventoryState::Failed { reason: "fixture" },
+                    );
                 }
                 _ => {}
             }

@@ -39,7 +39,7 @@ use std::collections::{HashMap, HashSet};
 #[cfg(test)]
 use std::path::Path as FsPath;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex, RwLock, mpsc};
 use tokio::sync::broadcast;
 
@@ -237,6 +237,18 @@ pub(crate) struct AppState {
     pub(crate) acceptance_evaluation_submit_permits: Arc<tokio::sync::Semaphore>,
     pub(crate) stopping_orchestrator_ids: Arc<Mutex<HashSet<String>>>,
     pub(crate) stopping_orchestrator_session_ids: Arc<Mutex<HashMap<String, HashSet<String>>>>,
+    /// Lock-free fast-path flag shared across all clones of this `AppState`
+    /// indicating that startup delegation inventory loading has reached
+    /// finalized `DelegationInventoryState::Ready`. Set once by production
+    /// startup (either built over a fresh `Ready` state with no load pending,
+    /// or after `commit_locked` succeeded in `load_delegation_inventory_observed`).
+    ///
+    /// Written only while holding `self.inner` and read without locking by
+    /// `delegation_inventory_http_guard`. When clear, the guard falls back to
+    /// locking `self.inner`. Any future production writer that writes a
+    /// non-`Ready` value to `StateInner::delegation_inventory` on a live state
+    /// must clear this flag in the same `self.inner` lock hold.
+    pub(crate) delegation_inventory_ready: Arc<AtomicBool>,
     pub(crate) inner: Arc<StateMutex<StateInner>>,
     /// Test directories live until the final AppState clone drops. This field
     /// stays last so every store, SQLite connection, and state handle above is

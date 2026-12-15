@@ -2022,6 +2022,9 @@ fn test_app_state_with_live_persist_channel() -> (AppState, mpsc::Receiver<Persi
     let persist_observer = Arc::new(PersistObserver::default());
     let mut inner = StateInner::new();
     persist_observer.attach_state_inner(&mut inner);
+    let delegation_inventory_ready = Arc::new(std::sync::atomic::AtomicBool::new(
+        inner.delegation_inventory_complete(),
+    ));
     let state = AppState {
         server_instance_id: Uuid::new_v4().to_string(),
         federation_peer_handles: FederationPeerHandles::default(),
@@ -2094,6 +2097,7 @@ fn test_app_state_with_live_persist_channel() -> (AppState, mpsc::Receiver<Persi
         )),
         stopping_orchestrator_ids: Arc::new(Mutex::new(HashSet::new())),
         stopping_orchestrator_session_ids: Arc::new(Mutex::new(HashMap::new())),
+        delegation_inventory_ready,
         inner: Arc::new(StateMutex::new(inner)),
         test_temp_root: Some(test_temp_root),
     };
