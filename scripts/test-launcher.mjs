@@ -1010,15 +1010,147 @@ function crashed(stage) {
 //   A build script's failure is not a test process ending.
 // - A command that runs the test binary directly: it crashed, and the run's
 //   journal shows the binary had the journal hook.
-function abnormalRustExit(stage, journalExists) {
+function abnormalRustExit(stage, journalExists, logText) {
   if (stage.state !== "failed") return false;
   const command = stage.command ?? [];
   const throughCargo = stage.name === "rust-tests" ||
     command.some((part) => /(^|[\\/])cargo(\.exe)?$/iu.test(String(part)));
   if (crashed(stage) && (throughCargo || journalExists)) return true;
-  if (!throughCargo || !stage.log || !existsSync(stage.log)) return false;
+  if (!throughCargo) return false;
+  let text = logText;
+  if (text === undefined) {
+    if (!stage.log || !existsSync(stage.log)) return false;
+    try {
+      text = readFileSync(stage.log, "utf8");
+    } catch {
+      return false;
+    }
+  }
   return /process didn't exit successfully: `[^`]*[\\/]deps[\\/][^`]*` \((?:exit (?:code|status): (?!101\))[^)]*|signal: [^)]*)\)/u
-    .test(readFileSync(stage.log, "utf8"));
+    .test(text);
+}
+
+// Reuses scripts/test-counts.mjs's focusedTestCounts on the final ANSI-stripped
+// `test result: ` summary line so rust-tests continues only on a completed
+// libtest FAILED summary (not compile errors or never-executed binaries).
+function rustStageHasFailedLibtestSummary(logText) {
+  let lastSummaryLine = null;
+  for (const raw of logText.split(/\r?\n/u)) {
+    // eslint-disable-next-line no-control-regex
+    const plain = raw.replace(/\u001b\[[0-9;?]*[A-Za-z]/gu, "").trim();
+    if (plain.startsWith("test result: ")) lastSummaryLine = plain;
+  }
+  if (!lastSummaryLine || !lastSummaryLine.startsWith("test result: FAILED.")) return false;
+  const counts = focusedTestCounts(lastSummaryLine);
+  return counts?.runner === "cargo-libtest" && counts.failed > 0;
+}
+
+function normalizeNodeReportFileKey(filePath, cwd) {
+  const resolved = resolve(cwd ?? ".", filePath);
+  let canonical = resolved;
+  try {
+    canonical = realpathSync.native ? realpathSync.native(resolved) : realpathSync(resolved);
+  } catch {
+    // Keep the resolved path when a mocked fixture path does not exist on disk.
+  }
+  return process.platform === "win32" ? canonical.toLowerCase() : canonical;
+}
+
+const NODE_TEST_VALUE_FLAGS = new Set([
+  "--test-reporter",
+  "--test-reporter-destination",
+  "--test-timeout",
+  "--test-name-pattern",
+  "--test-skip-pattern",
+  "--test-concurrency",
+  "--test-shard",
+  "--test-global-setup",
+  "--test-rerun-failures",
+  "--test-isolation",
+]);
+
+function nodeTestEntryFiles(entry) {
+  const args = Array.isArray(entry?.command) ? entry.command.slice(1) : [];
+  const testFlagIndex = args.indexOf("--test");
+  if (testFlagIndex < 0) return [];
+  const entryFiles = new Set();
+  let afterDoubleDash = false;
+  for (let index = testFlagIndex + 1; index < args.length; index += 1) {
+    const arg = args[index];
+    if (typeof arg !== "string" || arg.length === 0) continue;
+    if (!afterDoubleDash && arg === "--") {
+      afterDoubleDash = true;
+      continue;
+    }
+    if (!afterDoubleDash && arg.startsWith("-")) {
+      if (NODE_TEST_VALUE_FLAGS.has(arg)) index += 1;
+      continue;
+    }
+    entryFiles.add(normalizeNodeReportFileKey(arg, entry.cwd));
+  }
+  return [...entryFiles];
+}
+
+// Inspects the node-test-events JSONL artifact emitted by node-helper-tests so
+// worker crashes, signal terminations, load failures, mid-file crashes after an
+// earlier failing test, or truncated event streams hard-stop instead of
+// continuing to later FULL stages. Per-worker test:summary events report the
+// worker entry file (whereas test:start/pass/fail report the declaration module
+// when tests are registered from an imported helper), so coverage is verified
+// against the expected worker entry files from the stage command.
+function nodeHelperStageHasCompletedFailureOnly(entry, report) {
+  if (report?.kind !== "node-test-events" || !report.artifact) return false;
+  const expectedEntryFiles = nodeTestEntryFiles(entry);
+  if (expectedEntryFiles.length === 0) return false;
+  let text;
+  try {
+    text = readFileSync(report.artifact, "utf8");
+  } catch {
+    return false;
+  }
+  let sawFailure = false;
+  let sawAggregateSummary = false;
+  let openStarts = 0;
+  const filesSummarized = new Set();
+  for (const raw of text.split(/\r?\n/u)) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    let event;
+    try {
+      event = JSON.parse(trimmed);
+    } catch {
+      return false;
+    }
+    const file = typeof event?.file === "string" && event.file.length > 0 ? event.file : null;
+    if (event?.type === "test:start") {
+      openStarts += 1;
+    } else if (event?.type === "test:pass") {
+      openStarts -= 1;
+      if (openStarts < 0) return false;
+    } else if (event?.type === "test:fail") {
+      openStarts -= 1;
+      if (openStarts < 0) return false;
+      if (
+        Number.isInteger(event.exitCode)
+        || (typeof event.signal === "string" && event.signal.length > 0)
+      ) {
+        return false;
+      }
+      sawFailure = true;
+    } else if (event?.type === "test:summary") {
+      if (file) {
+        filesSummarized.add(normalizeNodeReportFileKey(file, entry.cwd));
+      } else if (event.file === null) {
+        sawAggregateSummary = true;
+      }
+    }
+  }
+  return (
+    sawFailure
+    && sawAggregateSummary
+    && openStarts === 0
+    && expectedEntryFiles.every((file) => filesSummarized.has(file))
+  );
 }
 
 // The journal's panics, oldest first, each with its thread. The hook writes a
@@ -1474,6 +1606,17 @@ function windowsFixtureBudgetMode(request) {
   return directMode;
 }
 
+const FULL_TEST_STAGES_CONTINUING_AFTER_FAILURE = new Set([
+  "node-helper-tests",
+  "rust-tests",
+]);
+
+function stageCanContinueAfterCompletedFailure(request, stage, index) {
+  return Boolean(request.full)
+    && FULL_TEST_STAGES_CONTINUING_AFTER_FAILURE.has(stage.name)
+    && index < request.stages.length - 1;
+}
+
 export async function executeRun(runDir, env = process.env, {
   onReady, diskSpace, signal, cancellationController, cancellationKey, progress, commandPhase, uiSetup,
   ownedCommand = runOwnedCommand, observeSource = captureCommitInputStatus,
@@ -1556,10 +1699,47 @@ export async function executeRun(runDir, env = process.env, {
   let cancellationCleanup;
   let unresolvedCleanup = false;
   let commandDecidedRun = false;
+  let stageFailureAllowsContinuation = false;
   let commandMayHaveUsedTemp = false;
   const markCommandStarted = () => { commandMayHaveUsedTemp = true; };
   const interrupted = () => signal?.aborted && !commandDecidedRun;
-  const runStageCommand = async (entry, command, args, settings, { required, lastStage } = {}) => {
+  // Computed once per stage from the final exit outcome and stage output, then
+  // reused at both runStageCommand and the stage loop without a second read.
+  const classifyStageFailureContinuation = (entry, outcome, report) => {
+    if (typeof outcome.code !== "number"
+      || outcome.code === 0
+      || crashed(outcome)
+      || Boolean(outcome.error)
+      || Boolean(outcome.interrupted)) {
+      return false;
+    }
+    if (entry.name === "node-helper-tests") {
+      return nodeHelperStageHasCompletedFailureOnly(entry, report);
+    }
+    if (entry.name !== "rust-tests") return true;
+    if (outcome.code !== 101 || !entry.log) return false;
+    let logText;
+    try {
+      logText = readFileSync(entry.log, "utf8");
+    } catch {
+      return false;
+    }
+    const failedEntry = {
+      ...entry,
+      state: "failed",
+      code: outcome.code,
+      signal: outcome.signal ?? null,
+    };
+    return !abnormalRustExit(failedEntry, existsSync(result.panicJournal), logText)
+      && rustStageHasFailedLibtestSummary(logText);
+  };
+  const runStageCommand = async (
+    entry,
+    command,
+    args,
+    settings,
+    { required, lastStage, continueOnCompletedFailure = false, report } = {},
+  ) => {
     let stopProgress;
     const notices = [];
     const releaseCommandPhase = commandPhase?.();
@@ -1597,9 +1777,15 @@ export async function executeRun(runDir, env = process.env, {
         },
       });
       cancellation?.settleCommand(outcome);
+      cancellation?.check();
       cancellationCleanup = outcome.cleanup?.state ?? "unresolved";
       unresolvedCleanup ||= cancellationCleanup === "unresolved";
-      const decidesRun = lastStage || (required && (outcome.code !== 0 || outcome.error));
+      const failedOutcome = outcome.code !== 0 || Boolean(outcome.error);
+      stageFailureAllowsContinuation = Boolean(continueOnCompletedFailure)
+        && failedOutcome
+        && classifyStageFailureContinuation(entry, outcome, report);
+      const decidesRun = lastStage
+        || (required && failedOutcome && (!continueOnCompletedFailure || !stageFailureAllowsContinuation));
       // An owner can finish the deciding command before a crossed stop
       // arrives. Preserve that outcome through accounting and finalization.
       if (decidesRun && outcome.interrupted === false) commandDecidedRun = true;
@@ -1978,10 +2164,15 @@ export async function executeRun(runDir, env = process.env, {
         dartBatch: stage.name === "focused" && !request.full && /\.bat$/iu.test(stage.command) &&
           isSdkBatchTest(stage.command, stage.args),
       };
+      const continueOnCompletedFailure = stageCanContinueAfterCompletedFailure(request, stage, index);
+      stageFailureAllowsContinuation = false;
       const outcome = owned
         ? await runStageCommand(entry, stage.command, args, settings,
-          { required: true, lastStage: index === request.stages.length - 1 })
+          { required: true, lastStage: index === request.stages.length - 1, continueOnCompletedFailure, report })
         : await runCommand(stage.command, args, settings);
+      if (!owned && continueOnCompletedFailure && (outcome.code !== 0 || Boolean(outcome.error))) {
+        stageFailureAllowsContinuation = classifyStageFailureContinuation(entry, outcome, report);
+      }
       Object.assign(entry, outcome, {
         ended: new Date().toISOString(),
         state: outcome.code === 0 && !outcome.error ? "passed" : "failed",
@@ -2024,12 +2215,20 @@ export async function executeRun(runDir, env = process.env, {
           entry.error = `UI project accounting ${entry.accounting.status}: ${entry.accounting.reason ?? "no reason recorded"}`;
         }
       }
-      if (entry.state === "failed") cancellation?.close();
+      cancellation?.check();
+      const stopRequested = Boolean(signal?.aborted || cancellation?.wasRequested());
+      const continuesAfterFailure = entry.state === "failed"
+        && stageFailureAllowsContinuation
+        && !entry.error
+        && cancellationCleanup !== "unresolved"
+        && !unresolvedCleanup
+        && !stopRequested;
+      if (entry.state === "failed" && !continuesAfterFailure) cancellation?.close();
       if (entry.error) entry.error = boundedRunError(entry.error, runDir);
       entry.diagnostics = await diagnostics(entry.log, entry.state === "failed");
       fitDurationReport(result, entry, runDir, request.sourceId);
       save(resultPath, result);
-      if (entry.state === "failed") break;
+      if (entry.state === "failed" && !continuesAfterFailure) break;
     }
     // The workload outcome is decided. A late command must not replace an
     // actual failure while the launcher captures its final source snapshot.
@@ -2520,9 +2719,10 @@ export async function recoverRun(runDir, env = process.env, {
             stage.error = `interrupted: ${interruption}; this command's outcome is unknown`;
           }
         }
+        const failedStage = result.stages?.find((stage) => stage.state === "failed");
         Object.assign(result, {
           state: "failed",
-          exitCode: 1,
+          exitCode: failedStage?.code || 1,
           interrupted: true,
           error: `interrupted: ${interruption}; no stage was rerun`,
           ended: new Date().toISOString(),

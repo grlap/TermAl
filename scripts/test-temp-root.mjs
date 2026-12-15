@@ -9,7 +9,7 @@ import {
   accessSync, constants, lstatSync, mkdirSync, mkdtempSync, readdirSync,
   readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { constants as osConstants, tmpdir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, resolve, win32 as win32Path } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn, spawnSync } from "node:child_process";
@@ -974,6 +974,7 @@ export function cleanupLauncherTestTemp(tempStorage, { removeRunRoot = false } =
 export async function runInTestTemp(command, args, {
   userTemp = process.env.TERMAL_TEST_USER_TEMP ?? tmpdir(),
   report = console.log,
+  spawnChild = spawn,
 } = {}) {
   const provisioned = productRootWithAudit(userTemp);
   const { userTemp: resolvedUserTemp, createdPaths, productDir, testsDir } = provisioned;
@@ -996,14 +997,15 @@ export async function runInTestTemp(command, args, {
     captureDirectoryIdentity(runRoot),
   ];
   report(`Test temp run: ${runRoot}`);
-  let exitCode;
+  let exitCode = null;
+  let signal = null;
   let spawnError;
   try {
-    exitCode = await new Promise((resolveExit, reject) => {
+    ({ exitCode, signal } = await new Promise((resolveExit, reject) => {
       const childEnv = applyTestTempEnvironment(isolatedGitEnvironment(), {
         userTemp: resolvedUserTemp, runRoot, compileCache,
       });
-      const child = spawn(command, args, {
+      const child = spawnChild(command, args, {
         stdio: "inherit",
         windowsHide: true,
         env: childEnv,
@@ -1012,13 +1014,16 @@ export async function runInTestTemp(command, args, {
       child.once("spawn", () => {
         writeFileSync(marker, JSON.stringify({ version: 1, pid: process.pid, childPid: child.pid }));
       });
-      child.once("close", (code) => resolveExit(code ?? 1));
-    });
+      child.once("close", (code, closeSignal) => resolveExit({
+        exitCode: closeSignal ? null : (code ?? 1),
+        signal: closeSignal ?? null,
+      }));
+    }));
   } catch (error) {
     spawnError = new Error(`Test executable ${command} failed; retained ${runRoot}: ${error.message}`, { cause: error });
     exitCode = 1;
   }
-  if (exitCode === 0) {
+  if (exitCode === 0 && !signal) {
     const cleanup = cleanupLauncherTestTemp(
       { runRoot, ownedRunRoot: true, verifiedPaths },
       { removeRunRoot: true },
@@ -1028,7 +1033,46 @@ export async function runInTestTemp(command, args, {
     report(`Retained failed test run: ${runRoot}`);
   }
   if (spawnError) throw spawnError;
-  return { exitCode, runRoot };
+  return { exitCode, signal, runRoot };
+}
+
+function reRaiseChildSignal(signal) {
+  try {
+    process.removeAllListeners(signal);
+    process.kill(process.pid, signal);
+    // Node ignores SIGPIPE by default; if the child's signal did not terminate
+    // this wrapper, fall back to SIGTERM so the POSIX parent still observes a
+    // signal termination rather than an ordinary numeric exit code.
+    if (signal !== "SIGTERM") {
+      process.removeAllListeners("SIGTERM");
+      process.kill(process.pid, "SIGTERM");
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export function applyChildExitOutcome(
+  { exitCode, signal },
+  {
+    platform = process.platform,
+    killSelf = reRaiseChildSignal,
+    setExitCode = (code) => { process.exitCode = code; },
+  } = {},
+) {
+  if (signal) {
+    if (platform !== "win32" && killSelf(signal)) {
+      return { exitCode: null, signal };
+    }
+    const signalNumber = osConstants.signals?.[signal];
+    const fallbackCode = typeof signalNumber === "number" ? 128 + signalNumber : 1;
+    setExitCode(fallbackCode);
+    return { exitCode: fallbackCode, signal };
+  }
+  const code = exitCode ?? 1;
+  setExitCode(code);
+  return { exitCode: code, signal: null };
 }
 
 // Node resolves this module's own path through links, while argv keeps the
@@ -1051,7 +1095,7 @@ if (invokedDirectly()) {
     process.exitCode = 2;
   } else {
     try {
-      process.exitCode = (await runInTestTemp(command, args)).exitCode;
+      applyChildExitOutcome(await runInTestTemp(command, args));
     } catch (error) {
       console.error(error.message);
       process.exitCode = 1;

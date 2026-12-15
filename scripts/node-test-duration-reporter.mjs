@@ -24,6 +24,8 @@ function line(event) {
     skipped: data.skip !== undefined && data.skip !== false,
     todo: data.todo !== undefined && data.todo !== false,
     timedOut: error?.failureType === "testTimeoutFailure",
+    ...(Number.isInteger(error?.exitCode) ? { exitCode: error.exitCode } : {}),
+    ...(typeof error?.signal === "string" && error.signal ? { signal: error.signal } : {}),
   })}\n`;
 }
 

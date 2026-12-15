@@ -5,12 +5,14 @@ import fs from "node:fs";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, existsSync, readdirSync, rmSync, writeFileSync, utimesSync, symlinkSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
-import { tmpdir } from "node:os";
+import { EventEmitter } from "node:events";
+import { constants as osConstants, tmpdir } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import test, { describe } from "node:test";
 import {
+  applyChildExitOutcome,
   applyTestTempEnvironment,
   cleanupLauncherTestTemp,
   prepareLauncherTestTemp,
@@ -1427,3 +1429,80 @@ test("prepareLauncherTestTemp enforces Windows 67-byte Rust fixture budget for W
   }));
   assert.equal(cleanupLauncherTestTemp(nativeLinuxDirect, { removeRunRoot: true }).removed, true);
 });
+
+test("runInTestTemp preserves child signal termination and retains the temp run root", async (t) => {
+  const userTemp = sandbox(t);
+  const messages = [];
+  const result = await runInTestTemp("cargo", ["test"], {
+    userTemp,
+    report: (message) => messages.push(message),
+    spawnChild: () => {
+      const fake = new EventEmitter();
+      fake.pid = 4242;
+      queueMicrotask(() => {
+        fake.emit("spawn");
+        fake.emit("close", null, "SIGTERM");
+      });
+      return fake;
+    },
+  });
+  assert.equal(result.exitCode, null);
+  assert.equal(result.signal, "SIGTERM");
+  assert.equal(existsSync(result.runRoot), true);
+  assert.match(messages.join("\n"), /Retained failed test run:/u);
+
+  const raised = [];
+  const codes = [];
+  const posixOutcome = applyChildExitOutcome(result, {
+    platform: "linux",
+    killSelf: (sig) => {
+      raised.push(sig);
+      return true;
+    },
+    setExitCode: (code) => codes.push(code),
+  });
+  assert.deepEqual(raised, ["SIGTERM"]);
+  assert.deepEqual(codes, []);
+  assert.deepEqual(posixOutcome, { exitCode: null, signal: "SIGTERM" });
+
+  const fallbackCodes = [];
+  const fallbackOutcome = applyChildExitOutcome(result, {
+    platform: "linux",
+    killSelf: () => false,
+    setExitCode: (code) => fallbackCodes.push(code),
+  });
+  const expectedSigtermCode = typeof osConstants.signals?.SIGTERM === "number"
+    ? 128 + osConstants.signals.SIGTERM
+    : 1;
+  assert.deepEqual(fallbackCodes, [expectedSigtermCode]);
+  assert.deepEqual(fallbackOutcome, { exitCode: expectedSigtermCode, signal: "SIGTERM" });
+
+  const windowsCrashCodes = [];
+  const windowsCrash = applyChildExitOutcome(
+    { exitCode: 0xC000013A, signal: null },
+    {
+      platform: "win32",
+      setExitCode: (code) => windowsCrashCodes.push(code),
+    },
+  );
+  assert.deepEqual(windowsCrashCodes, [0xC000013A]);
+  assert.deepEqual(windowsCrash, { exitCode: 0xC000013A, signal: null });
+});
+
+if (process.platform !== "win32") {
+  test("test-temp-root CLI propagates a child POSIX signal to its parent", (t) => {
+    const userTemp = sandbox(t);
+    const wrapper = join(repoScriptsDir, "test-temp-root.mjs");
+    const run = spawnSync(
+      process.execPath,
+      [wrapper, process.execPath, "-e", "process.kill(process.pid, 'SIGTERM')"],
+      {
+        env: { ...process.env, TERMAL_TEST_USER_TEMP: userTemp },
+        encoding: "utf8",
+      },
+    );
+    assert.equal(run.status, null);
+    assert.equal(run.signal, "SIGTERM");
+    assert.equal(readdirSync(join(userTemp, "termal", "tests")).length, 1);
+  });
+}

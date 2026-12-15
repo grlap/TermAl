@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import childProcess, { execFile, execFileSync, spawn } from "node:child_process";
 import { promisify } from "node:util";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { runOwnedCommand } from "./test-process-owner.mjs";
 import fs, {
@@ -1316,5 +1316,713 @@ test("an oversized optional duration summary keeps the complete raw artifact and
     assert.equal(sourceIdsEqual(result.sourceIdBefore, result.sourceIdAfter), true);
     assert.ok(statSync(join(runDir, "results.json")).size <= RUN_RECORD_JSON_BYTES);
   });
+});
+
+const LIBTEST_FAILED_LOG =
+  "test tests::sample_failure ... FAILED\n\n" +
+  "test result: FAILED. 10 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s\n\n" +
+  "error: test failed, to rerun pass `--bin termal`\n";
+
+// In-process UI setup stand-in for scripted full-launcher scenarios so stage
+// outcome tests do not spawn npm/owner subprocesses for unrelated preflight.
+const inProcessUiSetup = {
+  npmCli: () => "npm-standin.js",
+  run: async (_command, _args, options) => {
+    for (const rel of ["node_modules/typescript/bin/tsc", "node_modules/vitest/vitest.mjs"]) {
+      const target = join(options.cwd, rel);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, "// stand-in\n");
+    }
+    writeFileSync(options.log, "in-process ui setup\n");
+    return {
+      code: 0,
+      signal: null,
+      pid: null,
+      interrupted: false,
+      cleanup: { state: "reaped", trigger: "command-exit", pids: [] },
+    };
+  },
+};
+
+test("full gate continues after completed rust-tests failure through vitest and still ends FAIL without passing credit", async (t) => {
+  await repository(t, async (root, env) => {
+    const executed = [];
+    const stages = [
+      stage("fmt"),
+      stage("cargo-check"),
+      stage("typescript"),
+      stage("node-helper-tests"),
+      stage("rust-tests"),
+      stage("vitest"),
+    ];
+    const runDir = await createRun({ root, full: true, input: "commit", stages }, env);
+    const controller = new AbortController();
+    const key = randomBytes(32).toString("hex");
+    const result = await executeRun(runDir, env, {
+      cancellationController: controller,
+      cancellationKey: key,
+      uiSetup: inProcessUiSetup,
+      ownedCommand: async (_command, _args, options) => {
+        const name = basename(options.log, ".log");
+        executed.push(name);
+        writeFileSync(options.log, name === "rust-tests" ? LIBTEST_FAILED_LOG : `${name} output\n`);
+        const failed = name === "rust-tests";
+        return {
+          code: failed ? 101 : 0,
+          signal: null,
+          pid: 100 + executed.length,
+          interrupted: false,
+          cleanup: { state: "reaped", trigger: "command-exit", pids: [] },
+        };
+      },
+    });
+    assert.deepEqual(executed, [
+      "fmt", "cargo-check", "typescript", "node-helper-tests", "rust-tests", "vitest",
+    ], result.error);
+    assert.equal(result.state, "failed");
+    assert.equal(result.exitCode, 101);
+    assert.equal(result.input.eligible, false);
+    assert.equal(result.cancelled, undefined);
+    assert.equal(result.interrupted, undefined);
+    assert.deepEqual(
+      result.stages.map(({ name, state, code }) => ({ name, state, code })),
+      [
+        { name: "fmt", state: "passed", code: 0 },
+        { name: "cargo-check", state: "passed", code: 0 },
+        { name: "typescript", state: "passed", code: 0 },
+        { name: "node-helper-tests", state: "passed", code: 0 },
+        { name: "rust-tests", state: "failed", code: 101 },
+        { name: "vitest", state: "passed", code: 0 },
+      ],
+    );
+    const summary = await summarize(runDir);
+    assert.match(summary, /^FAIL /u);
+    assert.match(summary, /^rust-tests: failed exit=101 /mu);
+    assert.match(summary, /^vitest: passed exit=0 /mu);
+  });
+});
+
+test("full gate continues after completed node-helper-tests failure through rust-tests and vitest and still ends FAIL", async (t) => {
+  await repository(t, async (root, env) => {
+    const executed = [];
+    const stages = [
+      stage("fmt"),
+      stage("cargo-check"),
+      stage("typescript"),
+      { ...stage("node-helper-tests"), args: ["--test", "scripts/mock.test.mjs"], durationReport: "node-test-events" },
+      stage("rust-tests"),
+      stage("vitest"),
+    ];
+    const runDir = await createRun({ root, full: true, input: "commit", stages }, env);
+    const controller = new AbortController();
+    const key = randomBytes(32).toString("hex");
+    const result = await executeRun(runDir, env, {
+      cancellationController: controller,
+      cancellationKey: key,
+      uiSetup: inProcessUiSetup,
+      ownedCommand: async (_command, args, options) => {
+        const name = basename(options.log, ".log");
+        executed.push(name);
+        writeFileSync(options.log, `${name} output\n`);
+        const failed = name === "node-helper-tests";
+        if (failed) {
+          const destArg = args.find((arg) => arg.startsWith("--test-reporter-destination=") && arg.endsWith(".jsonl"));
+          assert.ok(destArg, "node-helper-tests stage should receive a JSONL reporter destination");
+          const artifact = destArg.slice("--test-reporter-destination=".length);
+          const file = join(root, "scripts", "mock.test.mjs");
+          writeFileSync(artifact, [
+            JSON.stringify({ type: "test:start", name: "fails", nesting: 0, file }),
+            JSON.stringify({ type: "test:fail", name: "fails", nesting: 0, file }),
+            JSON.stringify({ type: "test:summary", name: null, nesting: null, file }),
+            JSON.stringify({ type: "test:summary", name: null, nesting: null, file: null }),
+          ].join("\n") + "\n");
+        }
+        return {
+          code: failed ? 1 : 0,
+          signal: null,
+          pid: 200 + executed.length,
+          interrupted: false,
+          cleanup: { state: "reaped", trigger: "command-exit", pids: [] },
+        };
+      },
+    });
+    assert.deepEqual(executed, [
+      "fmt", "cargo-check", "typescript", "node-helper-tests", "rust-tests", "vitest",
+    ], result.error);
+    assert.equal(result.state, "failed");
+    assert.equal(result.exitCode, 1);
+    assert.equal(result.input.eligible, false);
+    assert.deepEqual(
+      result.stages.map(({ name, state }) => [name, state]),
+      [
+        ["fmt", "passed"],
+        ["cargo-check", "passed"],
+        ["typescript", "passed"],
+        ["node-helper-tests", "failed"],
+        ["rust-tests", "passed"],
+        ["vitest", "passed"],
+      ],
+    );
+  });
+});
+
+for (const failingStage of ["fmt", "cargo-check", "typescript"]) {
+  test(`full gate stops on ${failingStage} failure and leaves later stages unrun`, async (t) => {
+    await repository(t, async (root, env) => {
+      const executed = [];
+      const allStages = ["fmt", "cargo-check", "typescript", "node-helper-tests", "rust-tests", "vitest"];
+      const runDir = await createRun({
+        root, full: true, input: "commit", stages: allStages.map((name) => stage(name)),
+      }, env);
+      const controller = new AbortController();
+      const key = randomBytes(32).toString("hex");
+      const result = await executeRun(runDir, env, {
+        cancellationController: controller,
+        cancellationKey: key,
+        uiSetup: inProcessUiSetup,
+        ownedCommand: async (_command, _args, options) => {
+          const name = basename(options.log, ".log");
+          executed.push(name);
+          writeFileSync(options.log, `${name} output\n`);
+          const failed = name === failingStage;
+          return {
+            code: failed ? 1 : 0,
+            signal: null,
+            pid: 300 + executed.length,
+            interrupted: false,
+            cleanup: { state: "reaped", trigger: "command-exit", pids: [] },
+          };
+        },
+      });
+      const failIndex = allStages.indexOf(failingStage);
+      assert.deepEqual(executed, allStages.slice(0, failIndex + 1), result.error);
+      assert.equal(result.state, "failed");
+      assert.equal(result.exitCode, 1);
+      assert.equal(result.input.eligible, false);
+      assert.deepEqual(
+        result.stages.map(({ name, state }) => [name, state]),
+        allStages.map((name, index) => [
+          name,
+          index < failIndex ? "passed" : index === failIndex ? "failed" : "unrun",
+        ]),
+      );
+    });
+  });
+}
+
+test("controlled cancellation after a completed rust-tests failure leaves vitest unrun with rust-tests FAIL intact and interruption visible", async (t) => {
+  await repository(t, async (root, env) => {
+    const executed = [];
+    const stages = [
+      stage("fmt"),
+      stage("cargo-check"),
+      stage("typescript"),
+      stage("node-helper-tests"),
+      stage("rust-tests"),
+      stage("vitest"),
+    ];
+    const runDir = await createRun({ root, full: true, input: "commit", stages }, env);
+    const request = json(join(runDir, "request.json"));
+    const controller = new AbortController();
+    const key = randomBytes(32).toString("hex");
+    let activeStage = null;
+    const result = await executeRun(runDir, env, {
+      cancellationController: controller,
+      cancellationKey: key,
+      uiSetup: inProcessUiSetup,
+      commandPhase: () => () => {
+        if (activeStage === "rust-tests") {
+          activeStage = null;
+          requestRunCancellation(runDir, request, json(join(runDir, "results.json")), key, false);
+        }
+      },
+      ownedCommand: async (_command, _args, options) => {
+        const name = basename(options.log, ".log");
+        activeStage = name;
+        executed.push(name);
+        writeFileSync(options.log, name === "rust-tests" ? LIBTEST_FAILED_LOG : `${name} output\n`);
+        const failed = name === "rust-tests";
+        return {
+          code: failed ? 101 : 0,
+          signal: null,
+          pid: 400 + executed.length,
+          interrupted: false,
+          cleanup: { state: "reaped", trigger: "command-exit", pids: [] },
+        };
+      },
+    });
+    assert.deepEqual(executed, [
+      "fmt", "cargo-check", "typescript", "node-helper-tests", "rust-tests",
+    ], result.error);
+    assert.equal(result.state, "failed");
+    assert.equal(result.exitCode, 101);
+    assert.equal(result.input.eligible, false);
+    assert.equal(result.interrupted, true);
+    assert.equal(result.cancelled, true);
+    assert.equal(result.reason, "cancelled");
+    assert.match(result.error ?? "", /interrupted: operator cancelled the run/u);
+    assert.deepEqual(
+      result.stages.map(({ name, state, code, interrupted }) => ({ name, state, code, interrupted })),
+      [
+        { name: "fmt", state: "passed", code: 0, interrupted: false },
+        { name: "cargo-check", state: "passed", code: 0, interrupted: false },
+        { name: "typescript", state: "passed", code: 0, interrupted: false },
+        { name: "node-helper-tests", state: "passed", code: 0, interrupted: false },
+        { name: "rust-tests", state: "failed", code: 101, interrupted: false },
+        { name: "vitest", state: "unrun", code: undefined, interrupted: undefined },
+      ],
+    );
+    const summary = await summarize(runDir);
+    assert.match(summary, /^CANCELLED .+ exit=101$/mu);
+    assert.match(summary, /^rust-tests: failed exit=101 /mu);
+    assert.match(summary, /^vitest: unrun /mu);
+    assert.match(summary, /interrupted: operator cancelled the run/u);
+  });
+});
+
+for (const [label, rustOutcome] of [
+  ["owner error", { code: 1, error: "owner protocol failed", signal: null, pid: 501, interrupted: false, cleanup: { state: "reaped", trigger: "command-exit", pids: [] } }],
+  ["unresolved cleanup", { code: 101, signal: null, pid: 502, interrupted: false, cleanup: { state: "unresolved", trigger: "command-exit", pids: [502] } }],
+  ["POSIX signal termination", { code: null, signal: "SIGTERM", pid: 503, interrupted: false, cleanup: { state: "reaped", trigger: "command-exit", pids: [] } }],
+  ["Windows crash status", { code: 0xC000013A, signal: null, pid: 504, interrupted: false, cleanup: { state: "reaped", trigger: "command-exit", pids: [] } }],
+]) {
+  test(`full gate hard-stops after rust-tests ${label} and leaves vitest unrun`, async (t) => {
+    await repository(t, async (root, env) => {
+      const executed = [];
+      const stages = [
+        stage("fmt"),
+        stage("cargo-check"),
+        stage("typescript"),
+        stage("node-helper-tests"),
+        stage("rust-tests"),
+        stage("vitest"),
+      ];
+      const runDir = await createRun({ root, full: true, input: "commit", stages }, env);
+      const controller = new AbortController();
+      const key = randomBytes(32).toString("hex");
+      const result = await executeRun(runDir, env, {
+        cancellationController: controller,
+        cancellationKey: key,
+        uiSetup: inProcessUiSetup,
+        ownedCommand: async (_command, _args, options) => {
+          const name = basename(options.log, ".log");
+          executed.push(name);
+          writeFileSync(options.log, name === "rust-tests" ? LIBTEST_FAILED_LOG : `${name} output\n`);
+          if (name === "rust-tests") return rustOutcome;
+          return {
+            code: 0,
+            signal: null,
+            pid: 500 + executed.length,
+            interrupted: false,
+            cleanup: { state: "reaped", trigger: "command-exit", pids: [] },
+          };
+        },
+      });
+      assert.deepEqual(executed, [
+        "fmt", "cargo-check", "typescript", "node-helper-tests", "rust-tests",
+      ], result.error);
+      assert.equal(result.state, "failed");
+      assert.equal(result.stages[4].state, "failed");
+      assert.equal(result.stages[5].state, "unrun");
+    });
+  });
+}
+
+test("full gate preserves the first failing stage exit code when a continued later test stage also fails", async (t) => {
+  await repository(t, async (root, env) => {
+    const executed = [];
+    const stages = [
+      stage("fmt"),
+      stage("cargo-check"),
+      stage("typescript"),
+      stage("node-helper-tests"),
+      stage("rust-tests"),
+      stage("vitest"),
+    ];
+    const runDir = await createRun({ root, full: true, input: "commit", stages }, env);
+    const controller = new AbortController();
+    const key = randomBytes(32).toString("hex");
+    const result = await executeRun(runDir, env, {
+      cancellationController: controller,
+      cancellationKey: key,
+      uiSetup: inProcessUiSetup,
+      ownedCommand: async (_command, _args, options) => {
+        const name = basename(options.log, ".log");
+        executed.push(name);
+        writeFileSync(options.log, name === "rust-tests" ? LIBTEST_FAILED_LOG : `${name} output\n`);
+        const code = name === "rust-tests" ? 101 : name === "vitest" ? 1 : 0;
+        return {
+          code,
+          signal: null,
+          pid: 600 + executed.length,
+          interrupted: false,
+          cleanup: { state: "reaped", trigger: "command-exit", pids: [] },
+        };
+      },
+    });
+    assert.deepEqual(executed, [
+      "fmt", "cargo-check", "typescript", "node-helper-tests", "rust-tests", "vitest",
+    ], result.error);
+    assert.equal(result.state, "failed");
+    assert.equal(result.exitCode, 101);
+    assert.equal(result.input.eligible, false);
+    assert.deepEqual(
+      result.stages.map(({ name, state, code }) => ({ name, state, code })),
+      [
+        { name: "fmt", state: "passed", code: 0 },
+        { name: "cargo-check", state: "passed", code: 0 },
+        { name: "typescript", state: "passed", code: 0 },
+        { name: "node-helper-tests", state: "passed", code: 0 },
+        { name: "rust-tests", state: "failed", code: 101 },
+        { name: "vitest", state: "failed", code: 1 },
+      ],
+    );
+    const summary = await summarize(runDir);
+    assert.match(summary, /^FAIL .+ exit=101$/mu);
+    assert.match(summary, /^rust-tests: failed exit=101 /mu);
+    assert.match(summary, /^vitest: failed exit=1 /mu);
+  });
+});
+
+for (const [label, rustOutcome, rustLog] of [
+  [
+    "Cargo 101 with abnormal test-binary abort diagnostic",
+    { code: 101, signal: null, pid: 505, interrupted: false, cleanup: { state: "reaped", trigger: "command-exit", pids: [] } },
+    `${LIBTEST_FAILED_LOG}error: process didn't exit successfully: \`target/debug/deps/termal-deadbeef.exe\` (exit code: 0xc0000409, STATUS_STACK_BUFFER_OVERRUN)\n`,
+  ],
+  [
+    "non-101 Git Bash translated status 127",
+    { code: 127, signal: null, pid: 506, interrupted: false, cleanup: { state: "reaped", trigger: "command-exit", pids: [] } },
+    LIBTEST_FAILED_LOG,
+  ],
+  [
+    "non-101 Git Bash translated status 512",
+    { code: 512, signal: null, pid: 507, interrupted: false, cleanup: { state: "reaped", trigger: "command-exit", pids: [] } },
+    LIBTEST_FAILED_LOG,
+  ],
+  [
+    "Cargo 101 never-executed binary with no libtest summary",
+    { code: 101, signal: null, pid: 508, interrupted: false, cleanup: { state: "reaped", trigger: "command-exit", pids: [] } },
+    "error: could not execute process `target/debug/deps/termal-deadbeef.exe` (never executed)\n",
+  ],
+]) {
+  test(`full gate stops before vitest on rust-tests ${label}`, async (t) => {
+    await repository(t, async (root, env) => {
+      const executed = [];
+      const stages = [
+        stage("fmt"),
+        stage("cargo-check"),
+        stage("typescript"),
+        stage("node-helper-tests"),
+        stage("rust-tests"),
+        stage("vitest"),
+      ];
+      const runDir = await createRun({ root, full: true, input: "commit", stages }, env);
+      const controller = new AbortController();
+      const key = randomBytes(32).toString("hex");
+      const result = await executeRun(runDir, env, {
+        cancellationController: controller,
+        cancellationKey: key,
+        uiSetup: inProcessUiSetup,
+        ownedCommand: async (_command, _args, options) => {
+          const name = basename(options.log, ".log");
+          executed.push(name);
+          writeFileSync(options.log, name === "rust-tests" ? rustLog : `${name} output\n`);
+          if (name === "rust-tests") return rustOutcome;
+          return {
+            code: 0,
+            signal: null,
+            pid: 510 + executed.length,
+            interrupted: false,
+            cleanup: { state: "reaped", trigger: "command-exit", pids: [] },
+          };
+        },
+      });
+      assert.deepEqual(executed, [
+        "fmt", "cargo-check", "typescript", "node-helper-tests", "rust-tests",
+      ], result.error);
+      assert.equal(result.state, "failed");
+      assert.equal(result.exitCode, rustOutcome.code);
+      assert.equal(result.stages[4].state, "failed");
+      assert.equal(result.stages[5].state, "unrun");
+    });
+  });
+}
+
+test("full gate stops before vitest when real test-temp-root wrapper relays an abnormal child termination", async (t) => {
+  await repository(t, async (root, env) => {
+    const wrapperScript = join(dirname(fileURLToPath(import.meta.url)), "test-temp-root.mjs");
+    const childCode = process.platform === "win32"
+      ? "process.exit(0xC000013A)"
+      : "process.kill(process.pid, 'SIGTERM')";
+    const stages = [
+      stage("fmt"),
+      stage("cargo-check"),
+      stage("typescript"),
+      stage("node-helper-tests"),
+      {
+        ...stage("rust-tests"),
+        command: process.execPath,
+        args: [wrapperScript, process.execPath, "-e", childCode],
+      },
+      stage("vitest"),
+    ];
+    const runDir = await createRun({ root, full: true, input: "commit", stages }, env);
+    const controller = new AbortController();
+    const key = randomBytes(32).toString("hex");
+    const executed = [];
+    const result = await executeRun(runDir, env, {
+      cancellationController: controller,
+      cancellationKey: key,
+      uiSetup: inProcessUiSetup,
+      ownedCommand: async (command, args, options) => {
+        const name = basename(options.log, ".log");
+        executed.push(name);
+        if (name === "rust-tests") {
+          return runOwnedCommand(command, args, options);
+        }
+        writeFileSync(options.log, `${name} output\n`);
+        return {
+          code: 0,
+          signal: null,
+          pid: 750 + executed.length,
+          interrupted: false,
+          cleanup: { state: "reaped", trigger: "command-exit", pids: [] },
+        };
+      },
+    });
+    assert.deepEqual(executed, [
+      "fmt", "cargo-check", "typescript", "node-helper-tests", "rust-tests",
+    ], result.error);
+    assert.equal(result.state, "failed");
+    assert.equal(result.stages[4].state, "failed");
+    if (process.platform === "win32") {
+      assert.equal(result.stages[4].code, 0xC000013A);
+      assert.equal(result.stages[4].signal, null);
+    } else {
+      assert.equal(result.stages[4].code, null);
+      assert.equal(result.stages[4].signal, "SIGTERM");
+    }
+    assert.equal(result.stages[5].state, "unrun");
+  });
+});
+
+test("full gate preserves FAIL and investigation handoff when plain cancel crosses a hard-stopping rust-tests crash", async (t) => {
+  await repository(t, async (root, env) => {
+    const executed = [];
+    const stages = [
+      stage("fmt"),
+      stage("cargo-check"),
+      stage("typescript"),
+      stage("node-helper-tests"),
+      stage("rust-tests"),
+      stage("vitest"),
+    ];
+    const runDir = await createRun({ root, full: true, input: "commit", stages }, env);
+    const request = json(join(runDir, "request.json"));
+    const controller = new AbortController();
+    const key = randomBytes(32).toString("hex");
+    const result = await executeRun(runDir, env, {
+      cancellationController: controller,
+      cancellationKey: key,
+      uiSetup: inProcessUiSetup,
+      ownedCommand: async (_command, _args, options) => {
+        const name = basename(options.log, ".log");
+        executed.push(name);
+        writeFileSync(options.log, `${name} output\n`);
+        if (name === "rust-tests") {
+          requestRunCancellation(runDir, request, json(join(runDir, "results.json")), key, false);
+          return {
+            code: 0xC000013A,
+            signal: null,
+            pid: 509,
+            interrupted: false,
+            cleanup: { state: "reaped", trigger: "command-exit", pids: [] },
+          };
+        }
+        return {
+          code: 0,
+          signal: null,
+          pid: 510 + executed.length,
+          interrupted: false,
+          cleanup: { state: "reaped", trigger: "command-exit", pids: [] },
+        };
+      },
+    });
+    assert.deepEqual(executed, [
+      "fmt", "cargo-check", "typescript", "node-helper-tests", "rust-tests",
+    ], result.error);
+    assert.equal(result.state, "failed");
+    assert.equal(result.exitCode, 0xC000013A);
+    assert.equal(Boolean(result.cancelled), false);
+    assert.equal(Boolean(result.interrupted), false);
+    assert.equal(result.stages[4].state, "failed");
+    assert.equal(result.stages[5].state, "unrun");
+    assert.ok(result.failureInvestigation, "expected failure investigation handoff on hard-stop crash");
+    const summary = await summarize(runDir);
+    assert.match(summary, new RegExp(`^FAIL .+ exit=${0xC000013A}$`, "mu"));
+    assert.doesNotMatch(summary, /^CANCELLED /mu);
+    assert.match(summary, /^rust-tests: failed /mu);
+    assert.match(summary, /^vitest: unrun /mu);
+  });
+});
+
+test("full gate continues after a real node-helper-tests assertion failure but hard-stops on worker termination", async (t) => {
+  for (const [label, body, expectedExecuted, expectedLaterState, extraFiles] of [
+    [
+      "ordinary assertion failure from imported helper module",
+      'import { registerFailingCase } from "./helper-cases.mjs"; registerFailingCase();\n',
+      ["fmt", "cargo-check", "typescript", "node-helper-tests", "rust-tests", "vitest"],
+      "passed",
+      {
+        "helper-cases.mjs": 'import test from "node:test"; import assert from "node:assert/strict"; export function registerFailingCase() { test("fails cleanly", () => { assert.equal(1, 2); }); }\n',
+      },
+    ],
+    [
+      "worker termination by signal",
+      'import test from "node:test"; test("worker terminated", () => { process.kill(process.pid, "SIGTERM"); });\n',
+      ["fmt", "cargo-check", "typescript", "node-helper-tests"],
+      "unrun",
+    ],
+    [
+      "assertion failure followed by worker termination in same file",
+      'import test from "node:test"; import assert from "node:assert/strict"; test("fails first", async () => { await new Promise((resolve) => setImmediate(resolve)); assert.equal(1, 2); }); test("worker exits after earlier failure", async () => { await new Promise((resolve) => setImmediate(resolve)); process.exit(2); });\n',
+      ["fmt", "cargo-check", "typescript", "node-helper-tests"],
+      "unrun",
+    ],
+  ]) {
+    await t.test(label, async (subtest) => {
+      await repository(subtest, async (root, env) => {
+        const helperDir = mkdtempSync(join(testTempDirectory(), "node-helper-worker-"));
+        subtest.after(() => rmSync(helperDir, { recursive: true, force: true }));
+        const helperFile = join(helperDir, "sample.test.mjs");
+        for (const [fileName, contents] of Object.entries(extraFiles ?? {})) {
+          writeFileSync(join(helperDir, fileName), contents);
+        }
+        writeFileSync(helperFile, body);
+        const { NODE_TEST_CONTEXT: _parentRunner, ...runnerEnv } = env;
+        const executed = [];
+        const stages = [
+          stage("fmt"),
+          stage("cargo-check"),
+          stage("typescript"),
+          {
+            ...stage("node-helper-tests"),
+            command: process.execPath,
+            args: ["--test", helperFile],
+            durationReport: "node-test-events",
+          },
+          stage("rust-tests"),
+          stage("vitest"),
+        ];
+        const runDir = await createRun({ root, full: true, input: "commit", stages }, runnerEnv);
+        const controller = new AbortController();
+        const key = randomBytes(32).toString("hex");
+        const result = await executeRun(runDir, runnerEnv, {
+          cancellationController: controller,
+          cancellationKey: key,
+          uiSetup: inProcessUiSetup,
+          ownedCommand: async (command, args, options) => {
+            const name = basename(options.log, ".log");
+            executed.push(name);
+            if (name === "node-helper-tests") {
+              return runOwnedCommand(command, args, options);
+            }
+            writeFileSync(options.log, `${name} output\n`);
+            return {
+              code: 0,
+              signal: null,
+              pid: 800 + executed.length,
+              interrupted: false,
+              cleanup: { state: "reaped", trigger: "command-exit", pids: [] },
+            };
+          },
+        });
+        assert.deepEqual(executed, expectedExecuted, result.error);
+        assert.equal(result.state, "failed");
+        assert.equal(result.exitCode, 1);
+        assert.equal(result.stages[3].state, "failed");
+        assert.equal(result.stages[4].state, expectedLaterState);
+        assert.equal(result.stages[5].state, expectedLaterState);
+      });
+    });
+  }
+});
+
+test("full gate hard-stops when node-helper-tests emits an incomplete event report", async (t) => {
+  for (const [label, nodeArgs, buildLines] of [
+    [
+      "missing aggregate summary",
+      ["--test", "scripts/truncated.test.mjs"],
+      (root) => {
+        const file = join(root, "scripts", "truncated.test.mjs");
+        return [
+          JSON.stringify({ type: "test:start", name: "fails", nesting: 0, file }),
+          JSON.stringify({ type: "test:fail", name: "fails", nesting: 0, file }),
+          JSON.stringify({ type: "test:summary", name: null, nesting: null, file }),
+        ];
+      },
+    ],
+    [
+      "missing worker entry file summary",
+      ["--test", "scripts/first.test.mjs", "scripts/second.test.mjs"],
+      (root) => {
+        const file = join(root, "scripts", "first.test.mjs");
+        return [
+          JSON.stringify({ type: "test:start", name: "fails", nesting: 0, file }),
+          JSON.stringify({ type: "test:fail", name: "fails", nesting: 0, file }),
+          JSON.stringify({ type: "test:summary", name: null, nesting: null, file }),
+          JSON.stringify({ type: "test:summary", name: null, nesting: null, file: null }),
+        ];
+      },
+    ],
+  ]) {
+    await t.test(label, async (subtest) => {
+      await repository(subtest, async (root, env) => {
+        const executed = [];
+        const stages = [
+          stage("fmt"),
+          stage("cargo-check"),
+          stage("typescript"),
+          { ...stage("node-helper-tests"), args: nodeArgs, durationReport: "node-test-events" },
+          stage("rust-tests"),
+          stage("vitest"),
+        ];
+        const runDir = await createRun({ root, full: true, input: "commit", stages }, env);
+        const controller = new AbortController();
+        const key = randomBytes(32).toString("hex");
+        const result = await executeRun(runDir, env, {
+          cancellationController: controller,
+          cancellationKey: key,
+          uiSetup: inProcessUiSetup,
+          ownedCommand: async (_command, args, options) => {
+            const name = basename(options.log, ".log");
+            executed.push(name);
+            writeFileSync(options.log, `${name} output\n`);
+            const failed = name === "node-helper-tests";
+            if (failed) {
+              const destArg = args.find((arg) => arg.startsWith("--test-reporter-destination=") && arg.endsWith(".jsonl"));
+              assert.ok(destArg, "node-helper-tests stage should receive a JSONL reporter destination");
+              const artifact = destArg.slice("--test-reporter-destination=".length);
+              writeFileSync(artifact, buildLines(root).join("\n") + "\n");
+            }
+            return {
+              code: failed ? 1 : 0,
+              signal: null,
+              pid: 900 + executed.length,
+              interrupted: false,
+              cleanup: { state: "reaped", trigger: "command-exit", pids: [] },
+            };
+          },
+        });
+        assert.deepEqual(executed, ["fmt", "cargo-check", "typescript", "node-helper-tests"], result.error);
+        assert.equal(result.state, "failed");
+        assert.equal(result.exitCode, 1);
+        assert.equal(result.stages[3].state, "failed");
+        assert.equal(result.stages[4].state, "unrun");
+        assert.equal(result.stages[5].state, "unrun");
+      });
+    });
+  }
 });
 });

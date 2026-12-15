@@ -1607,4 +1607,31 @@ test("focused native Node launcher writes real TAP/spec success and failure coun
     }
   }
 });
+
+test("recoverRun preserves an earlier failed stage exit code when settling an interrupted later stage", async (t) => {
+  await repository(t, async (root, registrationFixtureEnv) => {
+    const runDir = await createRun({
+      root,
+      full: true,
+      stages: [stage("rust-tests"), stage("vitest")],
+    }, registrationFixtureEnv);
+    const resultPath = join(runDir, "results.json");
+    const running = json(resultPath);
+    running.pid = 4242;
+    Object.assign(running.stages[0], { state: "failed", code: 101 });
+    running.stages[1].state = "running";
+    writeFileSync(resultPath, `${JSON.stringify(running, null, 2)}\n`);
+    const outcome = await recoverRun(runDir, registrationFixtureEnv, { isAlive: () => false });
+    assert.deepEqual(outcome, { settled: true, notification: "not requested" });
+    const settled = json(resultPath);
+    assert.equal(settled.state, "failed");
+    assert.equal(settled.exitCode, 101);
+    assert.equal(settled.interrupted, true);
+    assert.equal(settled.stages[0].state, "failed");
+    assert.equal(settled.stages[0].code, 101);
+    assert.equal(settled.stages[1].state, "failed");
+    assert.equal(settled.stages[1].interrupted, true);
+    assert.match(await summarize(runDir), /^FAIL .+ exit=101$/mu);
+  });
+});
 });

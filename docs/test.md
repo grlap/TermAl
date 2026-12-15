@@ -70,16 +70,33 @@ The maintained full gate is one launcher invocation:
 node scripts/test-launcher.mjs full
 ```
 
-It runs six stages in fail-fast order. The stages run `cargo fmt --check`,
-`cargo check`, TypeScript `--noEmit`, the Node launcher and helper fixtures
-(`node-helper-tests`), the Rust wrapper (Git Bash on Windows), and the full
-Vitest suite. Before any stage starts, the launcher provisions isolated, short
-repository-local temporary storage (`<repo>/.tmp/t/termal/tests/run-*` when
-`.tmp/` is Git-ignored, otherwise `<git-common-dir>/t/termal/tests/run-*`) and
-redirects `TERMAL_TEST_USER_TEMP`, `TERMAL_TEST_RUN_ROOT`, `TEMP`, `TMP`,
-`TMPDIR`, and `NODE_COMPILE_CACHE` there — no manual environment-variable or
-`mkdir` setup is required for `full` or `focused` runs, and explicit
-`TERMAL_TEST_USER_TEMP` / `TERMAL_TEST_RUN_ROOT` overrides remain supported.
+It runs six stages in order: `cargo fmt --check`, `cargo check`, TypeScript
+`--noEmit`, the Node launcher and helper fixtures (`node-helper-tests`), the
+Rust wrapper (`rust-tests`, Git Bash on Windows), and the full Vitest suite
+(`vitest`). Failures in `fmt`, `cargo-check`, or `typescript` stop the run
+before later stages start; completed failures in `node-helper-tests` or
+`rust-tests` continue to the remaining test stages within the same run and
+immutable input, while still ending the run `FAIL` with no passing credit.
+After a failed `node-helper-tests` stage, later stages run only when its
+`node-test-events` JSONL report is complete (ordinary `test:fail` with no
+worker `exitCode` or `signal`, balanced start/result events, per-file summaries
+for every worker entry file, and the final aggregate `test:summary`); an
+incomplete, unreadable, or worker-terminated Node report stops the run
+immediately.
+After a failed `rust-tests` stage, later stages run only when Cargo exits `101`, no test
+process ended abnormally, and libtest reported failed tests in its final
+summary; every other failed ending of `rust-tests` (including a compile failure
+inside `rust-tests`, a test binary that never started, a crash or signal
+termination, or a missing/unreadable log) stops the run immediately.
+Cancellation, interruption, crashes or signal terminations, owner errors, and
+unresolved cleanup also stop later stages immediately. Before any stage starts,
+the launcher provisions isolated, short repository-local temporary storage
+(`<repo>/.tmp/t/termal/tests/run-*` when `.tmp/` is Git-ignored, otherwise
+`<git-common-dir>/t/termal/tests/run-*`) and redirects
+`TERMAL_TEST_USER_TEMP`, `TERMAL_TEST_RUN_ROOT`, `TEMP`, `TMP`, `TMPDIR`, and
+`NODE_COMPILE_CACHE` there — no manual environment-variable or `mkdir` setup is
+required for `full` or `focused` runs, and explicit `TERMAL_TEST_USER_TEMP` /
+`TERMAL_TEST_RUN_ROOT` overrides remain supported.
 The launcher records the measured `source_id` when available in
 `request.sourceId`, `results.sourceIdBefore` and `results.sourceIdAfter`.
 Cargo, the Node helper fixtures and the Rust wrapper run from the repository
