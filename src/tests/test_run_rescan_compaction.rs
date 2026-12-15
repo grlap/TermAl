@@ -5245,19 +5245,11 @@ fn fast_commit_persists_with_display_name_deleted_owners_orphan_cards_and_cold_c
 
 #[test]
 fn pending_symlink_is_rejected_and_retired() {
-    struct AdmAuditGuard;
-    impl Drop for AdmAuditGuard {
-        fn drop(&mut self) {
-            TEST_RUN_DIR_SETTLE_WINDOW_OVERRIDE.with(|slot| slot.set(None));
-            TEST_RUN_HOT_REVIEW_DIR_WINDOW_OVERRIDE.with(|slot| slot.set(None));
-        }
-    }
-    let _guard = AdmAuditGuard;
-    TEST_RUN_DIR_SETTLE_WINDOW_OVERRIDE.with(|slot| slot.set(Some(Duration::ZERO)));
-    TEST_RUN_HOT_REVIEW_DIR_WINDOW_OVERRIDE.with(|slot| slot.set(Some(Duration::ZERO)));
-
     // Pending run directory replaced by a directory symlink/junction is
     // rejected by admission (never follows the link) and retired from pending.
+    // Keep the production settle window so `initial` does not mark a freshly
+    // modified `review-runs` directory settled before `pending_dir` is created
+    // within the same coarse filesystem mtime tick.
     let fixture = RunFixture::new("pending-symlink-reject");
     let main_runs = fixture.runs_dir();
     let live_id = "test-pending-sym-live";
@@ -5339,6 +5331,119 @@ fn pending_symlink_is_rejected_and_retired() {
             .keys()
             .any(|path| path.file_name().and_then(|n| n.to_str()) == Some(pending_id)),
         "rejected symlink pending path must be retired from tracked_dirs.pending"
+    );
+    #[cfg(windows)]
+    fs::remove_dir(&pending_dir).unwrap();
+    #[cfg(unix)]
+    fs::remove_file(&pending_dir).unwrap();
+}
+
+#[test]
+fn pending_symlink_is_rejected_and_retired_with_settled_parent_cache() {
+    // Even when the parent `review-runs` directory is cached as settled with an
+    // unchanged mtime across the symlink swap (so `active` skips `read_dir`),
+    // direct tracked-pending admission still rejects and retires the link.
+    let fixture = RunFixture::new("pending-symlink-settled-parent");
+    let main_runs = fixture.runs_dir();
+    let live_id = "test-pending-sym-settled-live";
+    let mut live_res = running_results(Some(std::process::id()));
+    live_res["runId"] = json!(live_id);
+    write_run(
+        &main_runs,
+        live_id,
+        full_request(&fixture.root, &test_run_timestamp()),
+        Some(live_res),
+    );
+    let t0 = std::time::Instant::now();
+    assert!(
+        fixture
+            .state
+            .refresh_test_runs_from_with_clock("initial", &|| t0)
+    );
+
+    let pending_id = "test-pending-symlink-settled-target";
+    let pending_dir = main_runs.join(pending_id);
+    fs::create_dir_all(&pending_dir).unwrap();
+    assert!(
+        fixture
+            .state
+            .refresh_test_runs_from_with_clock("active", &|| t0 + Duration::from_secs(2))
+    );
+    assert!(
+        fixture
+            .state
+            .inner
+            .lock()
+            .unwrap()
+            .test_runs
+            .tracked_dirs
+            .pending
+            .keys()
+            .any(|path| path.file_name().and_then(|n| n.to_str()) == Some(pending_id)),
+        "empty test-* directory must be tracked as pending"
+    );
+
+    let external_parent = fixture
+        .root
+        .join(".tmp")
+        .join("external-symlink-settled-runs");
+    fs::create_dir_all(&external_parent).unwrap();
+    let mut ext_res = passed_results();
+    ext_res["runId"] = json!(pending_id);
+    let external_target = write_run(
+        &external_parent,
+        pending_id,
+        full_request(&fixture.root, &test_run_timestamp()),
+        Some(ext_res),
+    );
+    fs::remove_dir_all(&pending_dir).unwrap();
+    let native_main_runs = fs::canonicalize(&main_runs).unwrap();
+    let native_external_target = fs::canonicalize(&external_target).unwrap();
+    crate::tests::engram_child_temp::link_directory(
+        &native_main_runs.join(pending_id),
+        &native_external_target,
+    );
+
+    // Explicitly pin the parent directory as settled with its current stamp so
+    // the post-swap `active` tick takes the settled-cache fast path.
+    let main_runs_canonical = normalize_user_facing_path(&native_main_runs);
+    let preserved_stamp = test_run_dir_stamp(&main_runs_canonical);
+    {
+        let mut inner = fixture.state.inner.lock().unwrap();
+        let cached = inner
+            .test_runs
+            .dir_cache
+            .review_dirs
+            .get_mut(&main_runs_canonical)
+            .expect("main review-runs cached");
+        cached.stamp = preserved_stamp;
+        inner
+            .test_runs
+            .dir_cache
+            .mark_review_dir_settled_for_test(&main_runs_canonical);
+    }
+
+    assert!(
+        fixture
+            .state
+            .refresh_test_runs_from_with_clock("active", &|| t0 + Duration::from_secs(4))
+    );
+    assert!(
+        fixture.state.test_run_entry(pending_id).is_none(),
+        "symlink/junction replacing a pending run directory must never be indexed under a settled parent cache"
+    );
+    assert!(
+        !fixture
+            .state
+            .inner
+            .lock()
+            .unwrap()
+            .test_runs
+            .tracked_dirs
+            .pending
+            .keys()
+            .any(|path| path.file_name().and_then(|n| n.to_str()) == Some(pending_id)),
+        "rejected symlink pending path must be retired from tracked_dirs.pending under a settled parent cache"
     );
     #[cfg(windows)]
     fs::remove_dir(&pending_dir).unwrap();
