@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Landed and verified P0 fix streaming committed-input acceptance scans beyond the legacy 32-run bound on long-lived claims while preserving newest-first refusal semantics and reporting typed scan-incomplete causes with remaining candidate counts and non-destructive recovery steps (commit e2d63da3f37e38d669b646e0fa94e69047bb6bed, WinB FULL test-5121ba71 PASS, focused test-f255cbe7 PASS 163/0/0, independent acceptance 0ff2b348fa7f4c80889436278ec68636 3/3 PASS).",
+    "completed_at": "2026-12-15T05:15:27.396372600Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }
