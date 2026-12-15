@@ -51,7 +51,9 @@ pub(crate) use self::carried::{
     engram_launcher_words, engram_merge_credit_lines, engram_parse_time,
     engram_read_launcher_record,
 };
-pub(crate) use self::claude_interference::engram_reconcile_claude_consumer;
+pub(crate) use self::claude_interference::{
+    EngramHazardIndexCache, engram_reconcile_claude_consumer,
+};
 pub(crate) use self::host::{EngramHost, EngramRecorderObservation};
 pub(crate) use self::lifecycle::{
     ENGRAM_CHECK_REF_MAX_BYTES, ENGRAM_CHECK_SUMMARY_MAX_BYTES, ENGRAM_TURN_CHECK_LIMIT,

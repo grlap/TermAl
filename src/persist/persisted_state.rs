@@ -44,9 +44,9 @@ use crate::engram::source::{
     EngramSourceSightingOwner, EngramWorkSourceRoot, engram_end_orphaned_work_source_roots,
     source_observation_removal_blocker, source_observation_removal_set,
 };
-use crate::engram::turn_checks::EngramHost;
 use crate::engram::turn_checks::engram_batch_member_lost_line;
 use crate::engram::turn_checks::{EngramCarriedCheck, EngramCarriedLaunchMarker};
+use crate::engram::turn_checks::{EngramHazardIndexCache, EngramHost};
 use crate::engram::unadmitted::{
     EngramRuntimeCheckpointBasis, EngramRuntimeClosingJob, EngramRuntimeObservationReport,
     EngramRuntimeObservedTurn, engram_retained_closing_jobs,
@@ -832,6 +832,7 @@ impl PersistedState {
             last_mutation_stamp: 0,
             removed_session_ids: Vec::new(),
             claude_orphaned_work: Vec::new(),
+            engram_hazard_index: EngramHazardIndexCache::default(),
             settings_persist_dirty: false,
             remote_settings_persist_dirty: false,
             remote_delta_persist_dirty: false,

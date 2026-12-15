@@ -193,6 +193,7 @@ impl<E: Clone + 'static> SharedSequence<E> {
     }
     /// `matching_mut` whose predicate also sees the row index. Rows it
     /// rejects are never detached from another holder of the same row.
+    #[cfg(test)]
     pub(super) fn matching_indexed_mut(
         &mut self,
         mut predicate: impl FnMut(usize, &E) -> bool,

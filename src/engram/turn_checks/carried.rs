@@ -556,6 +556,7 @@ impl EngramWriterAct<'_> {
 pub(crate) fn engram_fence_carried_for_other_session(
     inner: &mut StateInner,
     writer: usize,
+    candidates: &[usize],
     writer_worktrees: &[Option<String>],
     act: EngramWriterAct<'_>,
 ) {
@@ -563,11 +564,9 @@ pub(crate) fn engram_fence_carried_for_other_session(
     // could still reach: nothing is read or formatted for them.
     let open = |carried: &EngramCarriedCheck| carried.fence.is_none() && !carried.ended();
     if matches!(act, EngramWriterAct::Presence)
-        || !inner
-            .sessions
-            .iter()
-            .enumerate()
-            .any(|(other, record)| other != writer && record.engram.carried_checks.iter().any(open))
+        || !candidates.iter().any(|&other| {
+            other != writer && inner.sessions[other].engram.carried_checks.iter().any(open)
+        })
     {
         return;
     }
@@ -615,11 +614,12 @@ pub(crate) fn engram_fence_carried_for_other_session(
             format!("{who} reported a file edit that TermAl could not place"),
         ),
     };
-    // Detach only rows with an open carried check (`matching_indexed_mut`).
-    for (_, record) in inner.sessions.matching_indexed_mut(|other, record| {
-        other != writer && record.engram.carried_checks.iter().any(open)
-    }) {
-        for carried in &mut record.engram.carried_checks {
+    // Detach only candidate rows with an open carried check.
+    for &other in candidates {
+        if other == writer || !inner.sessions[other].engram.carried_checks.iter().any(open) {
+            continue;
+        }
+        for carried in &mut inner.sessions[other].engram.carried_checks {
             if !open(carried) {
                 continue;
             }

@@ -106,6 +106,7 @@ mod engram_budget_clock_boundary;
 mod engram_budget_watchdog_unwind;
 mod engram_child_temp;
 pub(crate) use engram_child_temp::link_directory as fixture_link_directory;
+mod engram_claude_hazards_index;
 mod engram_claude_resume;
 mod engram_compaction;
 mod engram_gemini_resume;
