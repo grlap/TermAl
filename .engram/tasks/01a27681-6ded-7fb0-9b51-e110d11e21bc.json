@@ -1,12 +1,11 @@
 {
   "id": "01a27681-6ded-7fb0-9b51-e110d11e21bc",
   "external_ref": null,
-  "title": "P0 CRITICAL: termal-test-runs clones 21,215 delegations every 2 s for reclamation and hits 0/77 fast-commits on unrelated churn",
-  "outcome": "termal-test-runs stops cloning 21,215 delegations every 2 s for root reclamation and hits fast-commit on unchanged scans despite unrelated delegation/observation churn",
+  "title": "P0 CRITICAL: termal-test-runs clones 21,215 delegations every 2 s for named-root reclamation",
+  "outcome": "The recurring named-root reclamation tick stops cloning the full historical sessions and delegations tables every 2 s. The fast-commit half of the original report (0/77 fast-commits on unrelated churn) is not part of this item; it is carried by w-686680f042c9.",
   "acceptance": [
     "Steady-state schedule_engram_root_reclamation ticks do not clone the full historical inner.sessions and inner.delegations tables under StateInner every 2 s when no reclamation work is due or reader/reclamation inputs are unchanged.",
-    "Unchanged termal-test-runs scans hit the fast-commit path instead of rebuilding full TestRunProjectionCut on unrelated delegations or non-index-affecting observation churn (coordinated with active w-fe9a29f19d1b so scope is not duplicated).",
-    "Focused regression tests verify reclamation capture visit counts and termal-test-runs fast-commit hit behavior stay bounded as historical delegation, session, and run counts grow, preserving exact reclamation planning and test-run projection semantics."
+    "Focused regression tests verify by visit counts that reclamation capture stays bounded as historical delegation and session counts grow, and that reclamation planning is unchanged."
   ],
   "acceptance_bindings": [],
   "evaluation_mode": null,
@@ -20,12 +19,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Completed w-e110d11e21bc (acceptance rev 2, Part a named-root reclamation) on landed & installed origin/master ef6b2a1e382d7521c9580158212bc77a554f53f1 (tree e2521eb48fda00e747a0af5ac1bb26bca8158a15). WinB FULL test-7ea83401-4ce0-4208-9182-cee0094dfc5d PASS, Central install 02:30:27Z (422b0f174f884b7498c759014816825b), post-landing focused test-5e6c4512-00ae-494a-841c-144ddb916b42 PASS 62/0/0 (3cd419608b7f42fc9e9406ebb0a78c29), independent Claude acceptance evaluation 3c325795f4c34e05ab635cfaa6e93b6e (delegation-62bc0990-3667-4ccf-b22f-99b40513b893) 2/2 PASS. Part (b) fast-commit remains tracked on open P0 w-686680f042c9. Handing owned closed worktree C:\\github\\Personal\\TermAl\\.tmp\\wt-reclaim-snap-26662 to Codex cleanup immediately.",
+    "completed_at": "2026-12-15T02:48:49.697150500Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

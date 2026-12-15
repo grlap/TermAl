@@ -19,12 +19,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Landed Option A bounded partial worktree-scan fix on origin/master ef6b2a1e382d7521c9580158212bc77a554f53f1 (tree e2521eb48fda00e747a0af5ac1bb26bca8158a15, WinB FULL test-7ea83401 PASS, Central binary installed 2026-12-15T02:30:27Z, .engram-data sync 15d9caef6, independent acceptance 999c663b3be848be8b6bb8e11fd87490 2/2 PASS).",
+    "completed_at": "2026-12-15T02:52:02.614287700Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }
