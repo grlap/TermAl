@@ -1519,10 +1519,19 @@ fn a_committed_input_run_whose_results_show_neither_a_start_nor_none_is_refused(
             "committed_input_scan_incomplete",
             case,
         );
-        assert_eq!(
-            refused,
-            AcceptanceCommittedInputRefusal::ScanIncomplete,
-            "{case}"
+        assert!(
+            matches!(
+                refused,
+                AcceptanceCommittedInputRefusal::ScanIncomplete(
+                    AcceptanceCommittedInputScanIncomplete::UnreadableOrIncoherentResults {
+                        ref run_id,
+                        scanned: 1,
+                        total: 1,
+                        ..
+                    }
+                ) if run_id == &registration.run_id
+            ),
+            "{case}: {refused:?}"
         );
         let error = refusal(&state, request(&state, &parent), case);
         assert!(
@@ -1720,7 +1729,16 @@ fn more_matching_runs_than_the_bound_none_started_is_refused_as_an_incomplete_sc
         "committed_input_scan_incomplete",
         "more runs than the bound",
     );
-    assert_eq!(refusal, AcceptanceCommittedInputRefusal::ScanIncomplete);
+    assert_eq!(
+        refusal,
+        AcceptanceCommittedInputRefusal::ScanIncomplete(
+            AcceptanceCommittedInputScanIncomplete::CandidateLimitReached {
+                scanned: ACCEPTANCE_COMMITTED_INPUT_CANDIDATES_MAX,
+                total: ACCEPTANCE_COMMITTED_INPUT_CANDIDATES_MAX + 2,
+                commit: None,
+            }
+        )
+    );
     assert_eq!(
         take_results_reads(),
         ACCEPTANCE_COMMITTED_INPUT_CANDIDATES_MAX,
@@ -1747,7 +1765,15 @@ fn a_request_deadline_already_past_is_refused_without_reading_a_run_or_the_sight
         "committed_input_scan_incomplete",
         "deadline past",
     );
-    assert_eq!(refusal, AcceptanceCommittedInputRefusal::ScanIncomplete);
+    assert_eq!(
+        refusal,
+        AcceptanceCommittedInputRefusal::ScanIncomplete(
+            AcceptanceCommittedInputScanIncomplete::DeadlineExceeded {
+                phase: "candidate start scan",
+                candidates: Some((0, 1)),
+            }
+        )
+    );
     assert_eq!(
         take_results_reads(),
         0,

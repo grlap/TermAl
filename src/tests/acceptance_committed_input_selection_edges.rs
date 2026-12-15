@@ -173,7 +173,14 @@ fn pending_results_are_observed_again_before_an_older_pass_is_selected() {
         );
         let path = PathBuf::from(&newer.run_directory).join("results.json");
         let expected = match case {
-            "missing" => AcceptanceCommittedInputRefusal::ScanIncomplete,
+            "missing" => AcceptanceCommittedInputRefusal::ScanIncomplete(
+                AcceptanceCommittedInputScanIncomplete::UnreadableOrIncoherentResults {
+                    run_id: newer.run_id.clone(),
+                    detail: "results.json is missing, unreadable, malformed, or oversized",
+                    scanned: 2,
+                    total: 2,
+                },
+            ),
             "unacknowledged" => AcceptanceCommittedInputRefusal::RecordNotAcknowledged {
                 run_id: newer.run_id.clone(),
                 commit: head.clone(),
@@ -236,9 +243,18 @@ fn a_running_result_before_input_capture_does_not_supersede_a_terminal_pass() {
             running.to_string(),
         )
         .unwrap();
-        assert_eq!(
-            decide(&state, &parent),
-            Err(AcceptanceCommittedInputRefusal::ScanIncomplete),
+        assert!(
+            matches!(
+                decide(&state, &parent),
+                Err(AcceptanceCommittedInputRefusal::ScanIncomplete(
+                    AcceptanceCommittedInputScanIncomplete::UnreadableOrIncoherentResults {
+                        ref run_id,
+                        scanned: 1,
+                        total: 2,
+                        ..
+                    }
+                )) if run_id == &newer.run_id
+            ),
             "a present but incoherent input is never the initial pending window"
         );
     }
@@ -334,7 +350,14 @@ fn a_compacted_newer_failure_still_supersedes_an_older_pass() {
     fs::remove_file(path).unwrap();
     assert_eq!(
         decide(&state, &parent),
-        Err(AcceptanceCommittedInputRefusal::ScanIncomplete),
+        Err(AcceptanceCommittedInputRefusal::ScanIncomplete(
+            AcceptanceCommittedInputScanIncomplete::UnreadableOrIncoherentResults {
+                run_id: newer.run_id.clone(),
+                detail: "results.json is missing, unreadable, malformed, or oversized",
+                scanned: 1,
+                total: 2,
+            }
+        )),
         "an unreadable retained newer result cannot fall back to the older PASS"
     );
     state
@@ -443,6 +466,23 @@ fn add_scan_rows(
     }
 }
 
+struct SelectionLimitGuard(Option<usize>);
+
+impl SelectionLimitGuard {
+    fn set(limit: usize) -> Self {
+        let previous =
+            TEST_ACCEPTANCE_COMMITTED_INPUT_SELECTION_MAX.with(|slot| slot.replace(Some(limit)));
+        Self(previous)
+    }
+}
+
+impl Drop for SelectionLimitGuard {
+    fn drop(&mut self) {
+        let previous = self.0;
+        TEST_ACCEPTANCE_COMMITTED_INPUT_SELECTION_MAX.with(|slot| slot.set(previous));
+    }
+}
+
 #[test]
 fn a_truncated_scan_with_started_nonmatching_runs_is_incomplete() {
     let (state, parent, root, head, older) = passed_baseline();
@@ -454,16 +494,466 @@ fn a_truncated_scan_with_started_nonmatching_runs_is_incomplete() {
         ACCEPTANCE_COMMITTED_INPUT_CANDIDATES_MAX,
         true,
     );
+    let _limit = SelectionLimitGuard::set(ACCEPTANCE_COMMITTED_INPUT_CANDIDATES_MAX);
     take_results_reads();
+    let refusal = decide(&state, &parent).unwrap_err();
     assert_eq!(
-        decide(&state, &parent),
-        Err(AcceptanceCommittedInputRefusal::ScanIncomplete)
+        refusal,
+        AcceptanceCommittedInputRefusal::ScanIncomplete(
+            AcceptanceCommittedInputScanIncomplete::CandidateLimitReached {
+                scanned: ACCEPTANCE_COMMITTED_INPUT_CANDIDATES_MAX,
+                total: ACCEPTANCE_COMMITTED_INPUT_CANDIDATES_MAX + 1,
+                commit: Some(head.clone()),
+            }
+        )
     );
+    let api_error = refusal.into_api_error("w-task");
+    assert!(
+        api_error
+            .message
+            .starts_with("committed_input_scan_incomplete:")
+    );
+    assert!(
+        api_error.message.contains("32 of 33")
+            && api_error
+                .message
+                .contains("1 older candidate record(s) still need inspection")
+            && api_error.message.contains(&head)
+            && api_error
+                .message
+                .contains("without deleting historical run directories"),
+        "{}",
+        api_error.message
+    );
+    // 1 start read on the newest run + 1 outcome read per inspected candidate.
     assert_eq!(
         take_results_reads(),
-        ACCEPTANCE_COMMITTED_INPUT_CANDIDATES_MAX * 2
+        ACCEPTANCE_COMMITTED_INPUT_CANDIDATES_MAX + 1
     );
     assert_eq!(sighting_reads(&transport), 0);
+}
+
+#[test]
+fn long_claim_selects_qualifying_settled_record_beyond_the_legacy_per_request_bound() {
+    // 1. Qualifying settled PASS is newest with an older registration behind it:
+    //    only the deciding newest candidate is read; older history is never opened.
+    {
+        let (state, parent, root, head, newest) = passed_baseline();
+        let transport = install_sighting_transport(&state, &root, 1, present_sighting());
+        let mut older = newest.clone();
+        older.run_id = "test-older-history-unopened".to_owned();
+        older.run_directory = PathBuf::from(&newest.run_directory)
+            .with_file_name(&older.run_id)
+            .to_string_lossy()
+            .into_owned();
+        older.registered_at = "2026-10-30T09:59:57.000Z".to_owned();
+        older.verification_record = None;
+        {
+            let mut inner = state.inner.lock().unwrap();
+            inner.test_runs.registered.insert(older.run_id.clone());
+            inner
+                .test_run_registrations
+                .insert(older.run_id.clone(), older);
+        }
+        take_results_reads();
+        assert_eq!(
+            decide(&state, &parent),
+            Ok(AcceptanceCommittedInputDecision::Admitted(
+                AcceptanceCommittedInputAdmission {
+                    recorded_source: None,
+                    run_id: newest.run_id.clone(),
+                    commit: head.clone(),
+                }
+            ))
+        );
+        // 1 start read + 1 selection read on the deciding newest run; the older
+        // registration (without results.json) is never opened.
+        assert_eq!(take_results_reads(), 2);
+        assert!(matches!(
+            request(&state, &parent).unwrap_or_else(|error| panic!("{}", error.message)),
+            AcceptanceEvaluationRequestResponse::Spawned { .. }
+        ));
+        assert_eq!(sighting_reads(&transport), 0);
+    }
+
+    // 2. Qualifying settled PASS sits behind 32 newer non-matching started runs
+    //    (minimal crossing: 33 total, beyond the legacy 32-run cap covered by
+    //    a_truncated_scan_with_started_nonmatching_runs_is_incomplete).
+    {
+        let (state, parent, root, head, older) = passed_baseline();
+        let transport = install_sighting_transport(&state, &root, 1, present_sighting());
+        let newer_count = ACCEPTANCE_COMMITTED_INPUT_CANDIDATES_MAX;
+        add_scan_rows(&state, &older, &head, newer_count, true);
+        take_results_reads();
+        assert_eq!(
+            decide(&state, &parent),
+            Ok(AcceptanceCommittedInputDecision::Admitted(
+                AcceptanceCommittedInputAdmission {
+                    recorded_source: None,
+                    run_id: older.run_id.clone(),
+                    commit: head.clone(),
+                }
+            ))
+        );
+        // 1 start read on newest + 1 outcome read for each of the 33 candidates.
+        assert_eq!(take_results_reads(), newer_count + 2);
+        assert!(matches!(
+            request(&state, &parent).unwrap_or_else(|error| panic!("{}", error.message)),
+            AcceptanceEvaluationRequestResponse::Spawned { .. }
+        ));
+        assert_eq!(sighting_reads(&transport), 0);
+    }
+
+    // 3. Qualifying settled PASS sits behind 32 newer coherent never-started runs
+    //    (33 total): host registration metadata identifies the acknowledged
+    //    candidate so the start scan advances past 32 and admits it.
+    {
+        let (state, parent, root, head, older) = passed_baseline();
+        let transport = install_sighting_transport(&state, &root, 1, present_sighting());
+        let newer_count = ACCEPTANCE_COMMITTED_INPUT_CANDIDATES_MAX;
+        add_scan_rows(&state, &older, &head, newer_count, false);
+        take_results_reads();
+        assert_eq!(
+            decide(&state, &parent),
+            Ok(AcceptanceCommittedInputDecision::Admitted(
+                AcceptanceCommittedInputAdmission {
+                    recorded_source: None,
+                    run_id: older.run_id,
+                    commit: head,
+                }
+            ))
+        );
+        // Reads each never-started run once, plus start+selection on older.
+        assert_eq!(take_results_reads(), newer_count + 2);
+        assert_eq!(sighting_reads(&transport), 0);
+    }
+
+    // 4. Long-lived claim with >32 runs (33) all on other commits and none on
+    //    HEAD reports NoEligibleRun rather than ScanIncomplete.
+    {
+        let (state, parent, root, head, prototype) = passed_baseline();
+        let transport = install_sighting_transport(&state, &root, 1, present_sighting());
+        {
+            let mut inner = state.inner.lock().unwrap();
+            inner.test_run_registrations.remove(&prototype.run_id);
+            inner.test_runs.registered.remove(&prototype.run_id);
+        }
+        let other_commit_count = ACCEPTANCE_COMMITTED_INPUT_CANDIDATES_MAX + 1;
+        add_scan_rows(&state, &prototype, &head, other_commit_count, true);
+        take_results_reads();
+        assert_eq!(
+            decide(&state, &parent),
+            Err(AcceptanceCommittedInputRefusal::NoEligibleRun {
+                commit: head.clone()
+            })
+        );
+        assert_eq!(take_results_reads(), other_commit_count + 1);
+        assert_eq!(sighting_reads(&transport), 0);
+    }
+}
+
+#[test]
+fn long_claim_refuses_newer_missing_incoherent_pending_or_failed_evidence_beyond_32() {
+    // Minimal crossing: 33 newer runs + 1 older settled PASS = 34 total.
+    // Index 0 is the 33rd newest run (beyond 32, still newer than the older PASS).
+    let newer_count = ACCEPTANCE_COMMITTED_INPUT_CANDIDATES_MAX + 1;
+    let damaged_index = 0;
+
+    for case in [
+        "missing newer results",
+        "incoherent newer input",
+        "newer failure on HEAD",
+        "newer unacknowledged pass on HEAD",
+    ] {
+        let (state, parent, root, head, older) = passed_baseline();
+        let transport = install_sighting_transport(&state, &root, 1, present_sighting());
+        add_scan_rows(&state, &older, &head, newer_count, true);
+        let target_id = format!("test-scan-{damaged_index:02}");
+        let target_dir = PathBuf::from(
+            &state.inner.lock().unwrap().test_run_registrations[&target_id].run_directory,
+        );
+        let results_path = target_dir.join("results.json");
+        match case {
+            "missing newer results" => fs::remove_file(&results_path).unwrap(),
+            "incoherent newer input" => {
+                let mut input = input_record(&head, "clean");
+                input["after"]["commit"] = json!("a".repeat(40));
+                let mut results = committed_results("passed", input);
+                results["runId"] = json!(target_id);
+                fs::write(&results_path, results.to_string()).unwrap();
+            }
+            "newer failure on HEAD" => {
+                let mut results = committed_results("failed", input_record(&head, "clean"));
+                results["runId"] = json!(target_id);
+                fs::write(&results_path, results.to_string()).unwrap();
+            }
+            "newer unacknowledged pass on HEAD" => {
+                let mut results = committed_results("passed", input_record(&head, "clean"));
+                results["runId"] = json!(target_id);
+                fs::write(&results_path, results.to_string()).unwrap();
+            }
+            _ => unreachable!(),
+        }
+        let result = decide(&state, &parent);
+        assert_eq!(sighting_reads(&transport), 0, "{case}");
+        match case {
+            "missing newer results" | "incoherent newer input" => {
+                let refusal = result.unwrap_err();
+                assert!(
+                    matches!(
+                        &refusal,
+                        AcceptanceCommittedInputRefusal::ScanIncomplete(
+                            AcceptanceCommittedInputScanIncomplete::UnreadableOrIncoherentResults {
+                                run_id,
+                                scanned: 33,
+                                total: 34,
+                                ..
+                            }
+                        ) if run_id == &target_id
+                    ),
+                    "{case}: {refusal:?}"
+                );
+                let error = refusal.into_api_error("w-task");
+                assert!(
+                    error
+                        .message
+                        .starts_with("committed_input_scan_incomplete:")
+                        && error.message.contains(&target_id)
+                        && error.message.contains("inspected 33 of 34")
+                        && error
+                            .message
+                            .contains("1 older candidate record(s) remain uninspected behind it")
+                        && error
+                            .message
+                            .contains("without deleting historical run directories"),
+                    "{case}: {}",
+                    error.message
+                );
+            }
+            "newer failure on HEAD" => {
+                assert_eq!(
+                    result,
+                    Err(AcceptanceCommittedInputRefusal::NoEligibleRun {
+                        commit: head.clone()
+                    }),
+                    "{case}"
+                );
+            }
+            "newer unacknowledged pass on HEAD" => {
+                assert!(
+                    matches!(
+                        result,
+                        Err(AcceptanceCommittedInputRefusal::RecordNotAcknowledged {
+                            ref run_id,
+                            ref commit,
+                            ..
+                        }) if run_id == &target_id && commit == &head
+                    ),
+                    "{case}: {result:?}"
+                );
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    // Pending-only run blocks legacy fallback with exact condition and recovery step.
+    {
+        let (state, parent, root, head, prototype) = passed_baseline();
+        let transport = install_sighting_transport(&state, &root, 1, present_sighting());
+        {
+            let mut inner = state.inner.lock().unwrap();
+            inner.test_run_registrations.remove(&prototype.run_id);
+            inner.test_runs.registered.remove(&prototype.run_id);
+        }
+        let pending = register_newer(
+            &state,
+            &parent,
+            &root,
+            pending_results("test-only-pending", &head),
+        );
+        let refusal = decide(&state, &parent).unwrap_err();
+        assert_eq!(
+            refusal,
+            AcceptanceCommittedInputRefusal::ScanIncomplete(
+                AcceptanceCommittedInputScanIncomplete::PendingRunBlocksFlow {
+                    run_id: pending.run_id.clone(),
+                    scanned: 1,
+                    total: 1,
+                }
+            )
+        );
+        let error = refusal.into_api_error("w-task");
+        assert!(
+            error
+                .message
+                .starts_with("committed_input_scan_incomplete:")
+                && error.message.contains(&pending.run_id)
+                && error.message.contains("still unfinished")
+                && error
+                    .message
+                    .contains("no older candidate records need inspection before it finishes")
+                && error
+                    .message
+                    .contains("without deleting historical run directories"),
+            "{}",
+            error.message
+        );
+        assert_eq!(sighting_reads(&transport), 0);
+    }
+}
+
+#[test]
+fn deadline_expiry_on_final_start_read_reports_deadline_exceeded_not_legacy_or_cap() {
+    let (state, parent, root, head, prototype) = passed_baseline();
+    let transport = install_sighting_transport(&state, &root, 1, present_sighting());
+    {
+        let mut inner = state.inner.lock().unwrap();
+        inner.test_run_registrations.remove(&prototype.run_id);
+        inner.test_runs.registered.remove(&prototype.run_id);
+    }
+    add_scan_rows(&state, &prototype, &head, 1, false);
+    let (target, named_root) = {
+        let inner = state.inner.lock().unwrap();
+        (
+            acceptance_evaluation_host_target_locked(&inner, &parent).unwrap(),
+            AcceptanceEvaluationSourceRoot::from_entry(&inner.engram_work_source_roots[0]),
+        )
+    };
+    let task = task_under(current_claim(1, prototype.work_binding));
+    let before = std::time::Instant::now();
+    let deadline = before + Duration::from_secs(60);
+    take_results_reads();
+    let expired = state.acceptance_committed_input_decision(
+        &parent,
+        &target.connection,
+        &target.store,
+        &task,
+        Some(&named_root),
+        deadline,
+        &|| {
+            if TEST_ACCEPTANCE_COMMITTED_INPUT_RESULTS_READS.with(|reads| reads.get() >= 1) {
+                deadline
+            } else {
+                before
+            }
+        },
+    );
+    assert_eq!(
+        expired,
+        Err(AcceptanceCommittedInputRefusal::ScanIncomplete(
+            AcceptanceCommittedInputScanIncomplete::DeadlineExceeded {
+                phase: "candidate start scan",
+                candidates: Some((1, 1)),
+            }
+        ))
+    );
+    assert_eq!(take_results_reads(), 1);
+    assert_eq!(sighting_reads(&transport), 0);
+}
+
+#[test]
+fn scan_incomplete_refusal_messages_disclose_condition_remaining_records_and_recovery() {
+    let cases = [
+        (
+            AcceptanceCommittedInputScanIncomplete::CandidateLimitReached {
+                scanned: 32,
+                total: 87,
+                commit: Some("a".repeat(40)),
+            },
+            &[
+                "32 of 87",
+                "55 older candidate record(s) still need inspection",
+                "without deleting historical run directories",
+            ][..],
+        ),
+        (
+            AcceptanceCommittedInputScanIncomplete::CandidateLimitReached {
+                scanned: 32,
+                total: 33,
+                commit: None,
+            },
+            &[
+                "32 of 33",
+                "1 older candidate record(s) still need inspection",
+                "cannot fall back to legacy",
+                "without deleting historical run directories",
+            ][..],
+        ),
+        (
+            AcceptanceCommittedInputScanIncomplete::DeadlineExceeded {
+                phase: "candidate outcome selection",
+                candidates: Some((10, 45)),
+            },
+            &[
+                "candidate outcome selection",
+                "10 of 45",
+                "35 older candidate record(s) still need inspection",
+                "without deleting historical run directories",
+            ][..],
+        ),
+        (
+            AcceptanceCommittedInputScanIncomplete::DeadlineExceeded {
+                phase: "disposition check",
+                candidates: None,
+            },
+            &[
+                "disposition check",
+                "candidate inspection did not run before the deadline",
+                "without deleting historical run directories",
+            ][..],
+        ),
+        (
+            AcceptanceCommittedInputScanIncomplete::DeadlineExceeded {
+                phase: "source recheck",
+                candidates: Some((0, 0)),
+            },
+            &[
+                "source recheck",
+                "no additional candidate records need inspection",
+                "without deleting historical run directories",
+            ][..],
+        ),
+        (
+            AcceptanceCommittedInputScanIncomplete::UnreadableOrIncoherentResults {
+                run_id: "test-bad-1".to_owned(),
+                detail: "results.json is missing, unreadable, malformed, or oversized",
+                scanned: 3,
+                total: 3,
+            },
+            &[
+                "test-bad-1",
+                "inspected 3 of 3",
+                "no older candidate records remain uninspected",
+                "without deleting historical run directories",
+            ][..],
+        ),
+        (
+            AcceptanceCommittedInputScanIncomplete::SourceFormatChanged,
+            &[
+                "source-id format",
+                "no additional candidate records need inspection",
+                "without deleting historical run directories",
+            ][..],
+        ),
+    ];
+    for (reason, expected_substrings) in cases {
+        let error = AcceptanceCommittedInputRefusal::ScanIncomplete(reason.clone())
+            .into_api_error("w-task");
+        assert!(
+            error
+                .message
+                .starts_with("committed_input_scan_incomplete:"),
+            "{reason:?}: {}",
+            error.message
+        );
+        for needle in expected_substrings {
+            assert!(
+                error.message.contains(needle),
+                "{reason:?}: missing `{needle}` in `{}`",
+                error.message
+            );
+        }
+    }
 }
 
 #[test]

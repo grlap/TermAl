@@ -783,9 +783,13 @@ impl AppState {
         };
         for request in requests {
             if now() >= deadline {
-                return Err(
-                    AcceptanceCommittedInputRefusal::ScanIncomplete.into_api_error(&task.work_ref)
-                );
+                return Err(AcceptanceCommittedInputRefusal::ScanIncomplete(
+                    crate::acceptance::committed_input::AcceptanceCommittedInputScanIncomplete::DeadlineExceeded {
+                        phase: "disposition check",
+                        candidates: None,
+                    },
+                )
+                .into_api_error(&task.work_ref));
             }
             let registration = self.acceptance_check_disposition_registration(
                 parent,
@@ -843,7 +847,7 @@ impl AppState {
                                 .into_iter()
                                 .map(|(run_id, _)| run_id)
                                 .collect::<HashSet<_>>(),
-                            Err(refusal @ AcceptanceCommittedInputRefusal::ScanIncomplete) => {
+                            Err(refusal @ AcceptanceCommittedInputRefusal::ScanIncomplete(_)) => {
                                 return Err(refusal.into_api_error(&task.work_ref));
                             }
                             _ => HashSet::new(),

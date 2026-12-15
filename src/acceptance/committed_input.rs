@@ -86,11 +86,17 @@ use std::collections::HashSet;
 use std::path::Path as FsPath;
 
 /// The most matching registrations, newest first, whose results one request
-/// reads for a start: the work's own claim narrows them to a handful, and the
-/// bound keeps a request's reads bounded however many runs the host retains.
-/// A claim with more, none of the read ones started, is refused as an
-/// incomplete scan rather than taken as the legacy flow.
+/// reads when no run has started yet and no candidate carries an acknowledged
+/// verification record: keeps legacy-fallback scans bounded however many
+/// never-started runs the host retains. A claim with more, none of the read
+/// ones started, is refused as an incomplete scan rather than taken as legacy.
 pub(crate) const ACCEPTANCE_COMMITTED_INPUT_CANDIDATES_MAX: usize = 32;
+
+/// The most matching registrations, newest first, whose results one request
+/// reads while selecting a committed-input decision (or advancing past
+/// never-started runs toward an acknowledged committed-input candidate).
+/// Covers long-lived claims while keeping per-request disk reads bounded.
+pub(crate) const ACCEPTANCE_COMMITTED_INPUT_SELECTION_MAX: usize = 256;
 
 #[cfg(test)]
 thread_local! {
@@ -108,6 +114,18 @@ thread_local! {
     // A test changes a result between the start scan and terminal selection.
     pub(crate) static TEST_ACCEPTANCE_COMMITTED_INPUT_BEFORE_SELECTION: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         const { std::cell::RefCell::new(None) };
+    // Optional per-test cap on committed-flow candidate selection reads so
+    // truncation regressions stay small and deterministic.
+    pub(crate) static TEST_ACCEPTANCE_COMMITTED_INPUT_SELECTION_MAX: std::cell::Cell<Option<usize>> =
+        const { std::cell::Cell::new(None) };
+}
+
+fn acceptance_committed_input_selection_limit() -> usize {
+    #[cfg(test)]
+    if let Some(limit) = TEST_ACCEPTANCE_COMMITTED_INPUT_SELECTION_MAX.with(|slot| slot.get()) {
+        return limit;
+    }
+    ACCEPTANCE_COMMITTED_INPUT_SELECTION_MAX
 }
 
 /// The run that admitted an evaluation, and the commit it was judged on.
@@ -130,6 +148,46 @@ pub(crate) enum AcceptanceCommittedInputDecision {
     /// The clean committed flow admitted the request on this run. An unheld
     /// retained-root requester additionally needs the canonical sighting.
     Admitted(AcceptanceCommittedInputAdmission),
+}
+
+/// The specific unresolved condition that kept committed-input preflight from
+/// completing. Never collapses into legacy fallback.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum AcceptanceCommittedInputScanIncomplete {
+    /// The per-request candidate inspection bound was reached before a
+    /// deciding result was found; `total - scanned` older candidates remain
+    /// uninspected.
+    CandidateLimitReached {
+        scanned: usize,
+        total: usize,
+        commit: Option<String>,
+    },
+    /// The request's deadline passed before preflight finished. `candidates`
+    /// records `(scanned, total)` for candidate-scanning phases, or `None`
+    /// when the deadline expired before candidate scanning ran (for example
+    /// during disposition validation) or after selection already finished.
+    DeadlineExceeded {
+        phase: &'static str,
+        candidates: Option<(usize, usize)>,
+    },
+    /// A matching registration's results or frozen verification body could not
+    /// be read or classified coherently.
+    UnreadableOrIncoherentResults {
+        run_id: String,
+        detail: &'static str,
+        scanned: usize,
+        total: usize,
+    },
+    /// Every inspected candidate was either never-started or still pending,
+    /// so an unfinished committed-input run blocks legacy fallback.
+    PendingRunBlocksFlow {
+        run_id: String,
+        scanned: usize,
+        total: usize,
+    },
+    /// The source owner's source-id format changed between selection and
+    /// recheck.
+    SourceFormatChanged,
 }
 
 /// Why the committed flow refused an evaluation request. The sighting is
@@ -189,14 +247,32 @@ pub(crate) enum AcceptanceCommittedInputRefusal {
     Changed,
     /// A retired exclusion changed since this request bracketed its evidence.
     RetiredChecksChanged,
-    /// The check could not finish: the claim's registrations held more runs
-    /// than one request reads without finding a deciding result, a newer
-    /// run's results cannot be classified coherently, or the
-    /// request's deadline passed. Never taken as the legacy flow.
-    ScanIncomplete,
+    /// The check could not finish; carries the concrete unresolved condition
+    /// and candidate counts. Never taken as the legacy flow.
+    ScanIncomplete(AcceptanceCommittedInputScanIncomplete),
 }
 
 impl AcceptanceCommittedInputRefusal {
+    pub(crate) fn with_scan_counts(self, scanned: usize, total: usize) -> Self {
+        match self {
+            Self::ScanIncomplete(
+                AcceptanceCommittedInputScanIncomplete::UnreadableOrIncoherentResults {
+                    run_id,
+                    detail,
+                    ..
+                },
+            ) => Self::ScanIncomplete(
+                AcceptanceCommittedInputScanIncomplete::UnreadableOrIncoherentResults {
+                    run_id,
+                    detail,
+                    scanned,
+                    total,
+                },
+            ),
+            other => other,
+        }
+    }
+
     /// The refusal's stable code, which leads its message.
     pub(crate) fn code(&self) -> &'static str {
         match self {
@@ -214,7 +290,7 @@ impl AcceptanceCommittedInputRefusal {
             Self::UnclassifiedStages { .. } => "verification_record_unclassified_stages",
             Self::Changed => "committed_input_changed",
             Self::RetiredChecksChanged => "committed_input_retired_checks_changed",
-            Self::ScanIncomplete => "committed_input_scan_incomplete",
+            Self::ScanIncomplete(_) => "committed_input_scan_incomplete",
         }
     }
 
@@ -315,12 +391,114 @@ impl AcceptanceCommittedInputRefusal {
             Self::RetiredChecksChanged => format!(
                 "`{work_ref}`'s effective retired-check exclusions changed during evidence capture; request a fresh acceptance evaluation"
             ),
-            Self::ScanIncomplete => format!(
-                "the committed-input check of `{work_ref}` did not finish: its claim has more \
-                 registered runs than one request reads, a registered committed-input run's \
-                 results are missing, unreadable, unfinished or incoherent, or the request's \
-                 deadline passed; neither flow is chosen on an incomplete check"
-            ),
+            Self::ScanIncomplete(reason) => match reason {
+                AcceptanceCommittedInputScanIncomplete::CandidateLimitReached {
+                    scanned,
+                    total,
+                    commit: Some(commit),
+                } => {
+                    let remaining = total.saturating_sub(*scanned);
+                    format!(
+                        "the committed-input check of `{work_ref}` reached its per-request \
+                         candidate scan limit after inspecting {scanned} of {total} matching \
+                         registrations ({remaining} older candidate record(s) still need \
+                         inspection) without finding a deciding terminal result on HEAD {commit}; \
+                         neither flow is chosen on an incomplete check. Run a new registered \
+                         committed-input check on HEAD {commit} in the current named root and \
+                         request evaluation again without deleting historical run directories"
+                    )
+                }
+                AcceptanceCommittedInputScanIncomplete::CandidateLimitReached {
+                    scanned,
+                    total,
+                    commit: None,
+                } => {
+                    let remaining = total.saturating_sub(*scanned);
+                    format!(
+                        "the committed-input check of `{work_ref}` reached its per-request \
+                         candidate scan limit after inspecting {scanned} of {total} matching \
+                         registrations ({remaining} older candidate record(s) still need \
+                         inspection) without finding a started run; cannot fall back to legacy \
+                         on an incomplete check. Run a new registered committed-input check on \
+                         the current commit in the named root and request evaluation again \
+                         without deleting historical run directories"
+                    )
+                }
+                AcceptanceCommittedInputScanIncomplete::DeadlineExceeded { phase, candidates } => {
+                    let candidates_note = match candidates {
+                        Some((scanned, total)) if *total > *scanned => {
+                            let remaining = total.saturating_sub(*scanned);
+                            format!(
+                                "after inspecting {scanned} of {total} matching registrations \
+                                 ({remaining} older candidate record(s) still need inspection)"
+                            )
+                        }
+                        Some((scanned, total)) if *total > 0 => format!(
+                            "after inspecting {scanned} of {total} matching registrations \
+                             (no additional candidate records need inspection)"
+                        ),
+                        Some((0, 0)) => {
+                            "no additional candidate records need inspection".to_owned()
+                        }
+                        Some((scanned, total)) => format!(
+                            "after inspecting {scanned} of {total} matching registrations \
+                             (no additional candidate records need inspection)"
+                        ),
+                        None => "candidate inspection did not run before the deadline; candidate \
+                             records may still need inspection on retry"
+                            .to_owned(),
+                    };
+                    format!(
+                        "the request deadline passed during {phase} for `{work_ref}` \
+                         ({candidates_note}); neither flow is chosen on an incomplete check. \
+                         Retry evaluation once host load clears, or run a new registered \
+                         committed-input check on the current commit in the named root without \
+                         deleting historical run directories"
+                    )
+                }
+                AcceptanceCommittedInputScanIncomplete::UnreadableOrIncoherentResults {
+                    run_id,
+                    detail,
+                    scanned,
+                    total,
+                } => {
+                    let remaining = total.saturating_sub(*scanned);
+                    let remaining_clause = if remaining > 0 {
+                        format!(
+                            "{remaining} older candidate record(s) remain uninspected behind it"
+                        )
+                    } else {
+                        "no older candidate records remain uninspected".to_owned()
+                    };
+                    format!(
+                        "matching committed-input run {run_id} for `{work_ref}` could not be \
+                         classified ({detail}; inspected {scanned} of {total} matching \
+                         registrations, {remaining_clause}); neither flow is chosen on an \
+                         incomplete check. Wait if run {run_id} is still finishing, or run a new \
+                         registered committed-input check on the current commit in the named \
+                         root and request evaluation again without deleting historical run \
+                         directories"
+                    )
+                }
+                AcceptanceCommittedInputScanIncomplete::PendingRunBlocksFlow {
+                    run_id,
+                    scanned,
+                    total,
+                } => format!(
+                    "matching committed-input run {run_id} for `{work_ref}` is still unfinished \
+                     (inspected {scanned} of {total} matching registrations; no older candidate \
+                     records need inspection before it finishes); cannot fall back to legacy \
+                     while a committed-input run is pending. Wait for run {run_id} to reach a \
+                     terminal result and request evaluation again without deleting historical \
+                     run directories"
+                ),
+                AcceptanceCommittedInputScanIncomplete::SourceFormatChanged => format!(
+                    "the named source root's source-id format for `{work_ref}` changed during \
+                     recheck (no additional candidate records need inspection); neither flow is \
+                     chosen on an incomplete check. Request evaluation again on a clean checkout \
+                     without deleting historical run directories"
+                ),
+            },
         };
         ApiError::conflict(format!("{}: {detail}", self.code()))
     }
@@ -414,6 +592,7 @@ pub(crate) fn acceptance_committed_input_read_results(run_directory: &str) -> Te
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum AcceptanceRegisteredInputOutcome {
     Pending,
+    NotStarted,
     NotApplicable,
     Terminal(bool),
 }
@@ -425,26 +604,35 @@ pub(crate) fn acceptance_committed_input_run_outcome(
     run_directory: &str,
     current: &EngramSourceId,
 ) -> Result<AcceptanceRegisteredInputOutcome, AcceptanceCommittedInputRefusal> {
+    use AcceptanceCommittedInputScanIncomplete::UnreadableOrIncoherentResults;
     use AcceptanceRegisteredInputOutcome as Outcome;
+    let incoherent = |detail: &'static str| {
+        AcceptanceCommittedInputRefusal::ScanIncomplete(UnreadableOrIncoherentResults {
+            run_id: run_id.to_owned(),
+            detail,
+            scanned: 0,
+            total: 0,
+        })
+    };
     let TestRunJson::Parsed(results, _, _) = acceptance_committed_input_read_results(run_directory)
     else {
-        return Err(AcceptanceCommittedInputRefusal::ScanIncomplete);
+        return Err(incoherent(
+            "results.json is missing, unreadable, malformed, or oversized",
+        ));
     };
     match acceptance_committed_input_result_start(run_id, &results) {
-        AcceptanceCommittedInputRunStart::Unknown => {
-            return Err(AcceptanceCommittedInputRefusal::ScanIncomplete);
-        }
+        AcceptanceCommittedInputRunStart::Unknown(detail) => return Err(incoherent(detail)),
         AcceptanceCommittedInputRunStart::Pending => return Ok(Outcome::Pending),
-        AcceptanceCommittedInputRunStart::NotStarted => return Ok(Outcome::NotApplicable),
+        AcceptanceCommittedInputRunStart::NotStarted => return Ok(Outcome::NotStarted),
         AcceptanceCommittedInputRunStart::Started => {}
     }
     let input = TestRunCommittedInput::read(&results)
-        .ok_or(AcceptanceCommittedInputRefusal::ScanIncomplete)?;
+        .ok_or_else(|| incoherent("results.json has an incoherent committed-input record"))?;
     if results.get("state").and_then(Value::as_str) == Some("running") {
         return Ok(Outcome::Pending);
     }
-    let terminal =
-        test_run_terminal_state(&results).ok_or(AcceptanceCommittedInputRefusal::ScanIncomplete)?;
+    let terminal = test_run_terminal_state(&results)
+        .ok_or_else(|| incoherent("results.json is missing a terminal state"))?;
     if input.commit.as_deref() != Some(current.commit.as_str()) {
         return Ok(Outcome::NotApplicable);
     }
@@ -453,8 +641,9 @@ pub(crate) fn acceptance_committed_input_run_outcome(
     }
     let source_matches =
         if results.get("sourceIdBefore").is_some() || results.get("sourceIdAfter").is_some() {
-            let (before, after) = test_run_source_endpoints(&results)
-                .ok_or(AcceptanceCommittedInputRefusal::ScanIncomplete)?;
+            let (before, after) = test_run_source_endpoints(&results).ok_or_else(|| {
+                incoherent("results.json has incoherent sourceIdBefore/sourceIdAfter endpoints")
+            })?;
             before == *current && after == *current
         } else {
             // A genuine historical Commit record retains its original path.
@@ -491,7 +680,7 @@ pub(crate) enum AcceptanceCommittedInputRunStart {
     /// their committed-input record is missing or incoherent although the
     /// run was registered as one. Native registrations are classified from
     /// their own host reservation and terminal instead. Never `NotStarted`.
-    Unknown,
+    Unknown(&'static str),
 }
 
 /// Whether the results in `run_directory` show the run started on a clean
@@ -503,7 +692,7 @@ pub(crate) fn acceptance_committed_input_run_start(
     use AcceptanceCommittedInputRunStart as Start;
     let TestRunJson::Parsed(results, _, _) = acceptance_committed_input_read_results(run_directory)
     else {
-        return Start::Unknown;
+        return Start::Unknown("results.json is missing, unreadable, malformed, or oversized");
     };
     acceptance_committed_input_result_start(run_id, &results)
 }
@@ -514,7 +703,7 @@ fn acceptance_committed_input_result_start(
 ) -> AcceptanceCommittedInputRunStart {
     use AcceptanceCommittedInputRunStart as Start;
     if results.get("runId").and_then(Value::as_str) != Some(run_id) {
-        return Start::Unknown;
+        return Start::Unknown("results.json has a missing or mismatched runId");
     }
     // The launcher registers before capturing input. Only its coherent
     // initial running shape is pending; a malformed or null input is unknown.
@@ -561,7 +750,9 @@ fn acceptance_committed_input_result_start(
         return Start::NotStarted;
     }
     let Some(input) = TestRunCommittedInput::read(&results) else {
-        return Start::Unknown;
+        return Start::Unknown(
+            "results.json is missing or has an incoherent committed-input record",
+        );
     };
     let stage_started = results
         .get("stages")
@@ -584,7 +775,7 @@ fn acceptance_committed_input_result_start(
     {
         return Start::NotStarted;
     }
-    Start::Unknown
+    Start::Unknown("results.json does not establish a coherent start or terminal failure state")
 }
 
 /// Whether Engram acknowledged the verification record of `run_id` for
@@ -1091,16 +1282,24 @@ impl AppState {
     /// (with the acknowledgment the host keeps on it) are checked again under
     /// the lock.
     ///
-    /// At most [`ACCEPTANCE_COMMITTED_INPUT_CANDIDATES_MAX`] matching
-    /// registrations, newest first, are read for a start, each only before
-    /// `deadline` (as `now` tells the time); Git reads the root under the
-    /// same deadline. Selection re-reads started and pending candidates, so
-    /// a pending run that has since finished decides in the same order.
+    /// Scans matching registrations newest-first, reading only the results
+    /// needed to establish the committed flow and select the newest applicable
+    /// terminal result. Unstarted legacy-fallback scans stop at
+    /// [`ACCEPTANCE_COMMITTED_INPUT_CANDIDATES_MAX`] unless host-owned
+    /// registration metadata already records an acknowledged or explicitly
+    /// requested candidate; once in the committed flow, selection streams up to
+    /// [`ACCEPTANCE_COMMITTED_INPUT_SELECTION_MAX`] candidates before
+    /// `deadline` (as `now` tells the time), reading each older candidate's
+    /// results once and stopping as soon as a deciding terminal result is
+    /// found. Pending candidates seen before the first started run are re-read
+    /// during selection so a pending run that finished decides in order.
     /// If a commit-only predecessor already refused admission, the refused
     /// history can be read beyond the bound to enumerate disposition targets.
-    /// That census can never admit a run. Unknown results before the selected terminal result, an exhausted
-    /// truncated scan, or an expired deadline refuse as `ScanIncomplete`.
-    /// Only a complete scan of coherent never-started runs selects `Legacy`.
+    /// That census can never admit a run. Unknown results before the selected
+    /// terminal result, an exhausted truncated scan, a pending-only scan, or an
+    /// expired deadline refuse as `ScanIncomplete` with the concrete condition
+    /// and candidate counts. Only a complete scan of coherent never-started
+    /// runs selects `Legacy`.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn acceptance_committed_input_decision(
         &self,
@@ -1270,36 +1469,100 @@ impl AppState {
         };
         // Only a run that started on a clean checkout selects the committed
         // flow; a refused or never-started one leaves the task where it was.
-        // Read off the lock, newest first, at most the bound's results files
-        // in all, each only before the request's deadline.
+        // Stream off the lock, newest first, stopping the start scan as soon
+        // as the first started run establishes the committed flow so older
+        // registrations are never opened unless needed for selection.
         let rejected_candidates = rejected.map(|_| {
             candidates
                 .iter()
                 .map(|registration| registration.run_id.clone())
                 .collect::<HashSet<_>>()
         });
+        let selection_limit = acceptance_committed_input_selection_limit();
+        let has_known_committed_candidate = candidates.iter().any(|registration| {
+            registration
+                .verification_record
+                .as_ref()
+                .and_then(TestRunVerificationAck::body_digest)
+                .is_some()
+                || rejected
+                    .is_some_and(|requested| registration.matches_registration_snapshot(requested))
+        });
+        let start_scan_limit = if has_known_committed_candidate {
+            selection_limit
+        } else {
+            ACCEPTANCE_COMMITTED_INPUT_CANDIDATES_MAX.min(selection_limit)
+        };
         let total = candidates.len();
         let mut scanned = 0;
         let mut observed = Vec::new();
         let mut any_started = false;
         let mut candidates = candidates.into_iter();
-        while scanned < ACCEPTANCE_COMMITTED_INPUT_CANDIDATES_MAX && now() < deadline {
+        while scanned < start_scan_limit && scanned < total {
+            if now() >= deadline {
+                return Err(Refusal::ScanIncomplete(
+                    AcceptanceCommittedInputScanIncomplete::DeadlineExceeded {
+                        phase: "candidate start scan",
+                        candidates: Some((scanned, total)),
+                    },
+                ));
+            }
             let Some(registration) = candidates.next() else {
                 break;
             };
             scanned += 1;
             let start = acceptance_registered_input_start(&registration);
-            if start != AcceptanceCommittedInputRunStart::NotStarted {
-                any_started |= start == AcceptanceCommittedInputRunStart::Started;
-                observed.push((registration, start));
+            if now() >= deadline {
+                return Err(Refusal::ScanIncomplete(
+                    AcceptanceCommittedInputScanIncomplete::DeadlineExceeded {
+                        phase: "candidate start scan",
+                        candidates: Some((scanned, total)),
+                    },
+                ));
+            }
+            match start {
+                AcceptanceCommittedInputRunStart::NotStarted => {}
+                AcceptanceCommittedInputRunStart::Pending => {
+                    observed.push((registration, AcceptanceCommittedInputRunStart::Pending));
+                }
+                AcceptanceCommittedInputRunStart::Unknown(detail) => {
+                    return Err(Refusal::ScanIncomplete(
+                        AcceptanceCommittedInputScanIncomplete::UnreadableOrIncoherentResults {
+                            run_id: registration.run_id,
+                            detail,
+                            scanned,
+                            total,
+                        },
+                    ));
+                }
+                AcceptanceCommittedInputRunStart::Started => {
+                    any_started = true;
+                    observed.push((registration, AcceptanceCommittedInputRunStart::Started));
+                    break;
+                }
             }
         }
         if !any_started {
             // The legacy flow only when every matching run was read and each
-            // was shown never to have started; an incomplete scan, or a run
-            // whose results show neither, never decides it.
-            if scanned != total || !observed.is_empty() {
-                return Err(Refusal::ScanIncomplete);
+            // was shown never to have started; an incomplete scan or a pending
+            // run never decides legacy.
+            if scanned < total {
+                return Err(Refusal::ScanIncomplete(
+                    AcceptanceCommittedInputScanIncomplete::CandidateLimitReached {
+                        scanned,
+                        total,
+                        commit: None,
+                    },
+                ));
+            }
+            if let Some((pending, _)) = observed.first() {
+                return Err(Refusal::ScanIncomplete(
+                    AcceptanceCommittedInputScanIncomplete::PendingRunBlocksFlow {
+                        run_id: pending.run_id.clone(),
+                        scanned,
+                        total,
+                    },
+                ));
             }
             return if rebound.is_empty() {
                 Ok((Decision::Legacy, None))
@@ -1313,7 +1576,14 @@ impl AppState {
             deadline,
         ) {
             Some(source) => source,
-            None if now() >= deadline => return Err(Refusal::ScanIncomplete),
+            None if now() >= deadline => {
+                return Err(Refusal::ScanIncomplete(
+                    AcceptanceCommittedInputScanIncomplete::DeadlineExceeded {
+                        phase: "source capture",
+                        candidates: Some((scanned, total)),
+                    },
+                ));
+            }
             None => {
                 return Err(observed
                     .iter()
@@ -1332,19 +1602,48 @@ impl AppState {
         });
         let mut observed = observed.into_iter();
         let mut skipped_newer = false;
-        while let Some((registration, start)) = observed.next() {
-            if now() >= deadline {
-                return Err(Refusal::ScanIncomplete);
+        loop {
+            let (registration, from_observed) = if let Some((registration, _)) = observed.next() {
+                (registration, true)
+            } else {
+                if scanned >= selection_limit || scanned == total {
+                    break;
+                }
+                if now() >= deadline {
+                    return Err(Refusal::ScanIncomplete(
+                        AcceptanceCommittedInputScanIncomplete::DeadlineExceeded {
+                            phase: "candidate outcome selection",
+                            candidates: Some((scanned, total)),
+                        },
+                    ));
+                }
+                let Some(registration) = candidates.next() else {
+                    break;
+                };
+                scanned += 1;
+                (registration, false)
+            };
+            if from_observed && now() >= deadline {
+                return Err(Refusal::ScanIncomplete(
+                    AcceptanceCommittedInputScanIncomplete::DeadlineExceeded {
+                        phase: "candidate outcome selection",
+                        candidates: Some((scanned, total)),
+                    },
+                ));
             }
-            if start == AcceptanceCommittedInputRunStart::Unknown {
-                return Err(Refusal::ScanIncomplete);
-            }
-            let outcome = acceptance_registered_input_outcome(&registration, &source);
+            let outcome = acceptance_registered_input_outcome(&registration, &source)
+                .map_err(|refusal| refusal.with_scan_counts(scanned, total));
             if now() >= deadline {
-                return Err(Refusal::ScanIncomplete);
+                return Err(Refusal::ScanIncomplete(
+                    AcceptanceCommittedInputScanIncomplete::DeadlineExceeded {
+                        phase: "candidate outcome selection",
+                        candidates: Some((scanned, total)),
+                    },
+                ));
             }
             let admits = match outcome? {
                 Outcome::Terminal(admits) => admits,
+                Outcome::NotStarted => continue,
                 Outcome::Pending
                     if rejected.is_some_and(|requested| {
                         acceptance_committed_registration_order(&registration, requested).is_lt()
@@ -1376,7 +1675,16 @@ impl AppState {
                     FsPath::new(&registration.run_directory),
                     &registration.run_id,
                 )
-                .ok_or(Refusal::ScanIncomplete)?
+                .ok_or_else(|| {
+                    Refusal::ScanIncomplete(
+                        AcceptanceCommittedInputScanIncomplete::UnreadableOrIncoherentResults {
+                            run_id: registration.run_id.clone(),
+                            detail: "frozen verification record body is missing or unreadable",
+                            scanned,
+                            total,
+                        },
+                    )
+                })?
                 .body;
                 if body.run.outcome != EngramVerificationRecordRunOutcome::Passed
                     || body.input.clean_commit() != Some(commit.as_str())
@@ -1420,26 +1728,40 @@ impl AppState {
                 // limit, without admitting any run from this extended scan.
                 // A skipped newer candidate still prevents legacy fallback.
                 let mut remaining_started = skipped_newer;
-                let older_candidates = candidates.map(|older| {
-                    let start = if now() < deadline {
-                        acceptance_registered_input_start(&older)
-                    } else {
-                        AcceptanceCommittedInputRunStart::Unknown
-                    };
-                    (older, start)
-                });
-                for (older, start) in observed.chain(older_candidates) {
+                let mut census_scanned = scanned;
+                for (older, from_observed) in observed
+                    .map(|(older, _)| (older, true))
+                    .chain(candidates.map(|older| (older, false)))
+                {
                     if now() >= deadline {
-                        return Err(Refusal::ScanIncomplete);
+                        return Err(Refusal::ScanIncomplete(
+                            AcceptanceCommittedInputScanIncomplete::DeadlineExceeded {
+                                phase: "retired-check census",
+                                candidates: Some((census_scanned, total)),
+                            },
+                        ));
+                    }
+                    if !from_observed {
+                        census_scanned = census_scanned.saturating_add(1).min(total);
+                    }
+                    let start = acceptance_registered_input_start(&older);
+                    if now() >= deadline {
+                        return Err(Refusal::ScanIncomplete(
+                            AcceptanceCommittedInputScanIncomplete::DeadlineExceeded {
+                                phase: "retired-check census",
+                                candidates: Some((census_scanned, total)),
+                            },
+                        ));
                     }
                     if start == AcceptanceCommittedInputRunStart::NotStarted {
                         continue;
                     }
-                    if start == AcceptanceCommittedInputRunStart::Unknown {
+                    if matches!(start, AcceptanceCommittedInputRunStart::Unknown(_)) {
                         remaining_started = true;
                         break;
                     }
                     match acceptance_registered_input_outcome(&older, &source) {
+                        Ok(Outcome::NotStarted) => continue,
                         Ok(Outcome::Pending | Outcome::NotApplicable) => {
                             remaining_started = true;
                             continue;
@@ -1466,7 +1788,12 @@ impl AppState {
                         break;
                     };
                     if now() >= deadline {
-                        return Err(Refusal::ScanIncomplete);
+                        return Err(Refusal::ScanIncomplete(
+                            AcceptanceCommittedInputScanIncomplete::DeadlineExceeded {
+                                phase: "retired-check census",
+                                candidates: Some((census_scanned, total)),
+                            },
+                        ));
                     }
                     match acceptance_committed_input_record_acknowledged(&older, &commit) {
                         Ok(body)
@@ -1484,7 +1811,12 @@ impl AppState {
                     }
                 }
                 if now() >= deadline {
-                    return Err(Refusal::ScanIncomplete);
+                    return Err(Refusal::ScanIncomplete(
+                        AcceptanceCommittedInputScanIncomplete::DeadlineExceeded {
+                            phase: "retired-check census",
+                            candidates: Some((census_scanned, total)),
+                        },
+                    ));
                 }
                 if !remaining_started {
                     // With all of those predecessors excluded the legacy
@@ -1498,7 +1830,13 @@ impl AppState {
         }
         let Some(admitting) = admitting else {
             return Err(if scanned < total {
-                Refusal::ScanIncomplete
+                Refusal::ScanIncomplete(
+                    AcceptanceCommittedInputScanIncomplete::CandidateLimitReached {
+                        scanned,
+                        total,
+                        commit: Some(commit),
+                    },
+                )
             } else {
                 Refusal::NoEligibleRun { commit }
             });
@@ -1588,7 +1926,9 @@ impl AppState {
             .zip(recorded_source)
             .is_some_and(|(current, expected)| !current.same_format(expected))
         {
-            return Err(Refusal::ScanIncomplete);
+            return Err(Refusal::ScanIncomplete(
+                AcceptanceCommittedInputScanIncomplete::SourceFormatChanged,
+            ));
         }
         if rechecked.is_none_or(|current| {
             if let Some(expected) = recorded_source {
@@ -1598,7 +1938,10 @@ impl AppState {
             }
         }) {
             return Err(if now() >= deadline {
-                Refusal::ScanIncomplete
+                Refusal::ScanIncomplete(AcceptanceCommittedInputScanIncomplete::DeadlineExceeded {
+                    phase: "source recheck",
+                    candidates: Some((0, 0)),
+                })
             } else {
                 Refusal::Changed
             });

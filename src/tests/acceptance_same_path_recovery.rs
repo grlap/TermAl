@@ -79,8 +79,20 @@ fn recover_with_sighting(
 
 #[test]
 fn same_path_recovery_lists_and_disposes_more_than_the_admission_scan_limit() {
+    struct CensusLimitGuard(Option<usize>);
+    impl Drop for CensusLimitGuard {
+        fn drop(&mut self) {
+            let previous = self.0;
+            TEST_ACCEPTANCE_COMMITTED_INPUT_SELECTION_MAX.with(|slot| slot.set(previous));
+        }
+    }
+    let selection_limit = 4;
+    let _limit = CensusLimitGuard(
+        TEST_ACCEPTANCE_COMMITTED_INPUT_SELECTION_MAX
+            .with(|slot| slot.replace(Some(selection_limit))),
+    );
     let (state, parent, _, root, head) = named_root_parent_committed();
-    let runs: Vec<_> = (0..=ACCEPTANCE_COMMITTED_INPUT_CANDIDATES_MAX)
+    let runs: Vec<_> = (0..=selection_limit)
         .map(|index| {
             let run_id = format!("test-older-same-path-{index:04}");
             let mut results = committed_results("passed", input_record(&head, "clean"));
@@ -288,15 +300,50 @@ fn same_path_rebound_stops_reading_when_an_outcome_exhausts_the_deadline() {
                 before
             }
         });
-        assert_eq!(
-            expired,
-            Err(AcceptanceCommittedInputRefusal::ScanIncomplete)
+        assert!(
+            matches!(
+                expired,
+                Err(AcceptanceCommittedInputRefusal::ScanIncomplete(
+                    AcceptanceCommittedInputScanIncomplete::DeadlineExceeded {
+                        phase: "retired-check census",
+                        ..
+                    }
+                ))
+            ),
+            "{expired:?}"
         );
         assert_eq!(outcome_spent_budget.get(), expire_after_outcome);
         TEST_ACCEPTANCE_COMMITTED_INPUT_BODY_READS.with(|reads| {
             assert_eq!(reads.get(), expected_body_reads);
         });
     }
+
+    // Expire right after the census start read on the second predecessor:
+    // the census must stop before opening its outcome or body.
+    TEST_ACCEPTANCE_COMMITTED_INPUT_BODY_READS.with(|reads| reads.set(0));
+    TEST_ACCEPTANCE_COMMITTED_INPUT_RESULTS_READS.with(|reads| reads.set(0));
+    let expired_between_census_reads = decide(&|| {
+        // 1 start read + 1 selection read on newest (2), then 1 census start
+        // read on older (3). Expire before older's outcome read (which would be 4).
+        if TEST_ACCEPTANCE_COMMITTED_INPUT_BODY_READS.with(|reads| reads.get() >= 1)
+            && TEST_ACCEPTANCE_COMMITTED_INPUT_RESULTS_READS.with(|reads| reads.get() >= 3)
+        {
+            deadline
+        } else {
+            before
+        }
+    });
+    assert_eq!(
+        expired_between_census_reads,
+        Err(AcceptanceCommittedInputRefusal::ScanIncomplete(
+            AcceptanceCommittedInputScanIncomplete::DeadlineExceeded {
+                phase: "retired-check census",
+                candidates: Some((2, 2)),
+            }
+        ))
+    );
+    TEST_ACCEPTANCE_COMMITTED_INPUT_RESULTS_READS.with(|reads| assert_eq!(reads.get(), 3));
+    TEST_ACCEPTANCE_COMMITTED_INPUT_BODY_READS.with(|reads| assert_eq!(reads.get(), 1));
 
     // Arm the clock only after the start scan, then expire on the initial
     // selector's first outcome read. It must leave both bodies unopened.
@@ -319,9 +366,17 @@ fn same_path_rebound_stops_reading_when_an_outcome_exhausts_the_deadline() {
         }
     });
     assert!(selecting.get());
-    assert_eq!(
-        expired,
-        Err(AcceptanceCommittedInputRefusal::ScanIncomplete)
+    assert!(
+        matches!(
+            expired,
+            Err(AcceptanceCommittedInputRefusal::ScanIncomplete(
+                AcceptanceCommittedInputScanIncomplete::DeadlineExceeded {
+                    phase: "candidate outcome selection",
+                    ..
+                }
+            ))
+        ),
+        "{expired:?}"
     );
     TEST_ACCEPTANCE_COMMITTED_INPUT_BODY_READS.with(|reads| assert_eq!(reads.get(), 0));
 }

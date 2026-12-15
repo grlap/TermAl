@@ -5,8 +5,9 @@
 
 use crate::acceptance::committed_input::{
     AcceptanceCommittedInputRefusal, AcceptanceCommittedInputRunStart,
-    AcceptanceRegisteredInputOutcome, acceptance_committed_input_read_results,
-    acceptance_committed_input_run_outcome, acceptance_committed_input_run_start,
+    AcceptanceCommittedInputScanIncomplete, AcceptanceRegisteredInputOutcome,
+    acceptance_committed_input_read_results, acceptance_committed_input_run_outcome,
+    acceptance_committed_input_run_start,
 };
 use crate::engram::source::EngramSourceId;
 use crate::engram::verification_record::{
@@ -41,7 +42,9 @@ pub(crate) fn acceptance_registered_input_start(
     let TestRunJson::Parsed(results, _, _) =
         acceptance_committed_input_read_results(&registration.run_directory)
     else {
-        return Start::Unknown;
+        return Start::Unknown(
+            "native results.json is missing, unreadable, malformed, or oversized",
+        );
     };
     if engram_verification_record_results_are_terminal(registration, &results) {
         return Start::Started;
@@ -55,7 +58,7 @@ pub(crate) fn acceptance_registered_input_start(
     {
         Start::Pending
     } else {
-        Start::Unknown
+        Start::Unknown("native results.json does not match host terminal or running state")
     }
 }
 
@@ -77,19 +80,35 @@ pub(crate) fn acceptance_registered_input_outcome(
         test_run_read_json(&directory.join("request.json")),
         acceptance_committed_input_read_results(&registration.run_directory),
     ) else {
-        return Err(Refusal::ScanIncomplete);
+        return Err(Refusal::ScanIncomplete(
+            AcceptanceCommittedInputScanIncomplete::UnreadableOrIncoherentResults {
+                run_id: registration.run_id.clone(),
+                detail: "native request.json or results.json is missing, unreadable, malformed, or oversized",
+                scanned: 0,
+                total: 0,
+            },
+        ));
     };
     if registration.declared_terminal.is_none()
         && results.get("runId").and_then(Value::as_str) == Some(&registration.run_id)
         && results.get("state").and_then(Value::as_str) == Some("running")
+        && results.get("ended").is_none_or(Value::is_null)
     {
         return Ok(Outcome::Pending);
     }
     // Rebuilding checks the immutable request identity, before/after owner,
     // complete source equality, exact terminal digest and native eligibility.
     // An incoherent newer run never permits selection of an older PASS.
-    let body = engram_verification_record_body(registration, &request, &results)
-        .map_err(|_| Refusal::ScanIncomplete)?;
+    let body = engram_verification_record_body(registration, &request, &results).map_err(|_| {
+        Refusal::ScanIncomplete(
+            AcceptanceCommittedInputScanIncomplete::UnreadableOrIncoherentResults {
+                run_id: registration.run_id.clone(),
+                detail: "native run results or verification body are incoherent",
+                scanned: 0,
+                total: 0,
+            },
+        )
+    })?;
     if start.source.source_id.commit != current.commit {
         return Ok(Outcome::NotApplicable);
     }

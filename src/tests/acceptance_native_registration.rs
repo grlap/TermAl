@@ -270,7 +270,14 @@ fn native_admission_rejects_rewritten_results_body_and_receipt() {
             _ => Some("acknowledged for another body"),
         };
         match (&refusal, unacknowledged) {
-            (AcceptanceCommittedInputRefusal::ScanIncomplete, None) => {}
+            (
+                AcceptanceCommittedInputRefusal::ScanIncomplete(
+                    AcceptanceCommittedInputScanIncomplete::UnreadableOrIncoherentResults {
+                        ..
+                    },
+                ),
+                None,
+            ) => {}
             (AcceptanceCommittedInputRefusal::RecordNotAcknowledged { state, .. }, Some(why))
                 if state.contains(why) => {}
             _ => panic!("{damaged} was refused for another reason: {refusal:?}"),
@@ -387,7 +394,106 @@ fn native_pending_and_changed_terminal_authority_never_admit() {
     .unwrap();
     assert_eq!(
         decision(&native, &start),
-        Err(AcceptanceCommittedInputRefusal::ScanIncomplete),
+        Err(AcceptanceCommittedInputRefusal::ScanIncomplete(
+            AcceptanceCommittedInputScanIncomplete::PendingRunBlocksFlow {
+                run_id: start.run_id.clone(),
+                scanned: 1,
+                total: 1,
+            }
+        )),
         "an uncompleted native run selects neither admission nor legacy"
     );
+
+    // A streamed native run (after a newer started non-matching run) whose
+    // results claim state="running" with a non-null `ended` must refuse as
+    // UnreadableOrIncoherentResults rather than skipping to an older PASS.
+    {
+        let (native, older_start, older_reg, older_req, older_res) = completed_native(false, 0);
+        acknowledge(&native, &older_reg, &older_req, &older_res);
+        current_source(&native, older_start.source.source_id.clone());
+        let mut middle = older_reg.clone();
+        middle.run_id = "test-streamed-corrupt-native".to_owned();
+        middle.run_directory = PathBuf::from(&older_reg.run_directory)
+            .with_file_name(&middle.run_id)
+            .to_string_lossy()
+            .into_owned();
+        middle.registered_at = "2026-10-30T09:59:59.000Z".to_owned();
+        middle.declared_terminal = None;
+        middle.verification_record = None;
+        fs::create_dir_all(&middle.run_directory).unwrap();
+        fs::write(
+            PathBuf::from(&middle.run_directory).join("request.json"),
+            serde_json::to_vec_pretty(&older_req).unwrap(),
+        )
+        .unwrap();
+        fs::write(
+            PathBuf::from(&middle.run_directory).join("results.json"),
+            serde_json::to_vec_pretty(&json!({
+                "runId": middle.run_id,
+                "state": "running",
+                "ended": "2026-10-30T10:00:00Z",
+                "stages": [{"name": "focused", "state": "running", "started": older_start.registered_at}]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let mut newest = older_reg.clone();
+        newest.run_id = "test-newer-other-commit".to_owned();
+        newest.run_directory = PathBuf::from(&older_reg.run_directory)
+            .with_file_name(&newest.run_id)
+            .to_string_lossy()
+            .into_owned();
+        newest.registered_at = "2026-10-30T10:00:00.000Z".to_owned();
+        newest.declared_native = None;
+        newest.declared_terminal = None;
+        newest.verification_record = None;
+        fs::create_dir_all(&newest.run_directory).unwrap();
+        fs::write(
+            PathBuf::from(&newest.run_directory).join("results.json"),
+            serde_json::to_vec_pretty(&json!({
+                "runId": newest.run_id,
+                "state": "failed",
+                "ended": "2026-10-30T10:00:01Z",
+                "exitCode": 1,
+                "stages": [{"name": "focused", "state": "failed", "started": "2026-10-30T10:00:00Z", "ended": "2026-10-30T10:00:01Z"}],
+                "input": {
+                    "kind": "commit",
+                    "commit": "f".repeat(40),
+                    "cleanBefore": true,
+                    "after": {"commit": "f".repeat(40), "clean": true, "paths": []},
+                    "outcome": "clean",
+                    "eligible": false
+                }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        {
+            let mut inner = native.fixture.state.inner.lock().unwrap();
+            inner
+                .test_run_registrations
+                .get_mut(&older_reg.run_id)
+                .unwrap()
+                .registered_at = "2026-10-30T09:59:58.000Z".to_owned();
+            for row in [middle.clone(), newest] {
+                inner.test_runs.registered.insert(row.run_id.clone());
+                inner.test_run_registrations.insert(row.run_id.clone(), row);
+            }
+        }
+        assert!(
+            matches!(
+                decision(&native, &older_start),
+                Err(AcceptanceCommittedInputRefusal::ScanIncomplete(
+                    AcceptanceCommittedInputScanIncomplete::UnreadableOrIncoherentResults {
+                        ref run_id,
+                        scanned: 2,
+                        total: 3,
+                        ..
+                    }
+                )) if run_id == &middle.run_id
+            ),
+            "corrupted running-with-ended streamed native run must refuse rather than admitting older PASS"
+        );
+    }
 }
