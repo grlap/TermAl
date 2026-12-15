@@ -1432,14 +1432,11 @@ describe("AgentSessionPanel conversation caching", () => {
       onResumeSessionQueue,
     });
 
-    const pausedCard = screen
-      .getByText("Codex was stopped; the queue is paused")
-      .closest(".activity-card-queue-paused");
+    const heading = screen.getByText("Queue paused");
+    const pausedCard = heading.closest(".activity-card-queue-paused");
     expect(pausedCard).not.toBeNull();
-    expect(
-      screen.getByText("Codex was stopped; the queue is paused"),
-    ).toBeInTheDocument();
-    expect(screen.getByText(/1 prompt waiting/)).toBeInTheDocument();
+    expect(heading).toBeVisible();
+    expect(screen.getByText(/1 prompt waiting/)).not.toBeVisible();
     expect(
       screen.queryByText("Codex is starting the next turn"),
     ).not.toBeInTheDocument();
@@ -1815,35 +1812,51 @@ describe("AgentSessionPanel conversation caching", () => {
 
   describe("ordinary queue pause cause", () => {
     function renderPausedQueue(preview: string) {
+      const onResumeSessionQueue = vi.fn();
       renderSessionPanelWithDefaults({
         activeSession: makeSession("session-paused", {
           status: "idle", queuePaused: true, preview,
           pendingPrompts: [{ id: "paused-head", timestamp: "10:00", text: "Paused head prompt" }],
         }),
-        onResumeSessionQueue: vi.fn(), onCancelQueuedPrompt: vi.fn(),
+        onResumeSessionQueue, onCancelQueuedPrompt: vi.fn(),
       });
+      return onResumeSessionQueue;
     }
 
     it("keeps a real Stop actionable without an Engram retry owner", () => {
       renderPausedQueue("Turn stopped by user.");
-      expect(screen.getByText("Codex was stopped; the queue is paused")).toBeInTheDocument();
+      fireEvent.click(screen.getByText("Queue paused"));
+      expect(screen.getByText("Codex was stopped by the user.")).toBeVisible();
+      expect(screen.getByText(/1 prompt waiting/)).toBeVisible();
       expect(screen.getByRole("button", { name: "Resume queued prompts" })).toBeEnabled();
       expect(screen.getByText("Paused head prompt")).toBeInTheDocument();
     });
 
-    it("keeps an ordinary provider failure visible", () => {
-      const preview = "Codex reported an error: the provider is overloaded.";
-      renderPausedQueue(preview);
-      expect(screen.getByText("The queue is paused")).toBeInTheDocument();
-      expect(screen.getByText(preview)).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Resume queued prompts" })).toBeEnabled();
+    it("keeps a long provider explanation collapsed and lets Enter resume the queue", async () => {
+      const user = userEvent.setup();
+      const preview = "The provider is overloaded. The queued prompt was retained and can be resumed when capacity returns.";
+      const resume = renderPausedQueue(preview);
+      const heading = screen.getByText("Queue paused");
+      const action = screen.getByRole("button", { name: "Resume queued prompts" });
+      expect(heading).toBeVisible();
+      expect(action).toBeVisible();
+      expect(screen.getByText(preview)).not.toBeVisible();
+      await user.click(heading);
+      expect(screen.getByText(preview)).toBeVisible();
+      await user.click(heading);
+      expect(screen.getByText(preview)).not.toBeVisible();
+      expect(resume).not.toHaveBeenCalled();
+      act(() => action.focus());
+      expect(action).toHaveFocus();
+      await user.keyboard("{Enter}");
+      expect(resume).toHaveBeenCalledExactlyOnceWith("session-paused");
     });
 
     it("shows old retry prose only as text, without promising an automatic retry", () => {
       const preview = "Engram: Waiting/Unknown. Original prompt retained; resume to retry or cancel.";
       renderPausedQueue(preview);
-      expect(screen.getByText("The queue is paused")).toBeInTheDocument();
-      expect(screen.getByText(preview)).toBeInTheDocument();
+      fireEvent.click(screen.getByText("Queue paused"));
+      expect(screen.getByText(preview)).toBeVisible();
       expect(screen.queryByText("Retrying automatically; no action is needed")).not.toBeInTheDocument();
       expect(screen.getByText("1 prompt waiting. Send a new prompt or resume the queue to continue.")).toBeInTheDocument();
     });

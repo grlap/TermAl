@@ -19,10 +19,8 @@ export function queuePausedCardText(
 ): { heading: string; detail: string | null; waiting: string } {
   const waitingLabel = queuedCount === 1 ? "1 prompt waiting" : `${queuedCount} prompts waiting`;
   return {
-    heading: cause.kind === "stopped"
-      ? `${agent} was stopped; the queue is paused`
-      : "The queue is paused",
-    detail: cause.kind === "other" ? cause.preview || null : null,
+    heading: "Queue paused",
+    detail: cause.kind === "stopped" ? `${agent} was stopped by the user.` : cause.preview || null,
     waiting: `${waitingLabel}. Send a new prompt or resume the queue to continue.`,
   };
 }

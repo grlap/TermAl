@@ -4,8 +4,8 @@ import { queuePausedCardText, resolveQueuePauseCause } from "./queue-pause-cause
 describe("ordinary queue pause text", () => {
   it("names an explicit Stop and preserves the ordinary Resume guidance", () => {
     expect(queuePausedCardText(resolveQueuePauseCause("Turn stopped by user."), "Codex", 1)).toEqual({
-      heading: "Codex was stopped; the queue is paused",
-      detail: null,
+      heading: "Queue paused",
+      detail: "Codex was stopped by the user.",
       waiting: "1 prompt waiting. Send a new prompt or resume the queue to continue.",
     });
   });
@@ -13,7 +13,7 @@ describe("ordinary queue pause text", () => {
   it("keeps a provider error as descriptive text", () => {
     const preview = "The provider is overloaded.";
     expect(queuePausedCardText(resolveQueuePauseCause(preview), "Claude", 2)).toEqual({
-      heading: "The queue is paused",
+      heading: "Queue paused",
       detail: preview,
       waiting: "2 prompts waiting. Send a new prompt or resume the queue to continue.",
     });
@@ -23,7 +23,7 @@ describe("ordinary queue pause text", () => {
     const preview = "Engram: waiting for admission; retrying automatically, attempt 3, next at 2026-10-05T07:40:00Z.";
     expect(resolveQueuePauseCause(preview)).toEqual({ kind: "other", preview });
     const card = queuePausedCardText(resolveQueuePauseCause(preview), "Codex", 1);
-    expect(card.heading).toBe("The queue is paused");
+    expect(card.heading).toBe("Queue paused");
     expect(card.detail).toBe(preview);
     expect(card.waiting).toContain("resume the queue");
   });

@@ -47,12 +47,23 @@
 
 .queue-status-overlay .activity-card-queue-paused {
   max-width: none;
-  padding: 0.15rem 0.3rem;
+  gap: var(--space-sm);
+  padding: 0.125rem 0.35rem;
   border-radius: var(--control-radius-button);
+  background: var(--paper-strong);
   font-size: 0.8rem;
   align-items: start;
   max-height: 40vh;
   overflow: auto;
+}
+
+.queue-status-overlay .activity-card-queue-paused .queue-resume-button {
+  padding: 0.2rem 0.6rem;
+  color: var(--ink);
+}
+
+.queue-status-overlay .activity-card-queue-paused .queue-resume-button:hover {
+  border-color: currentColor;
 }
 
 .queue-pause-details {
@@ -65,6 +76,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
+  font-weight: 600;
   line-height: 1.55rem;
 }
 
