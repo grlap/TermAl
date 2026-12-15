@@ -6018,7 +6018,7 @@ fn focusing_another_named_claim_selects_its_next_ordinary_opening_and_check_fact
     let first_named = request_naming(&claimed, label, Some(&first), vec![held.clone()])
         .expect("first root named");
     claimed.transport.register_named_root_run(&second_binding);
-    claimed
+    let second_named = claimed
         .state
         .name_engram_source_root(
             &claimed.session_id,
@@ -6042,13 +6042,21 @@ fn focusing_another_named_claim_selects_its_next_ordinary_opening_and_check_fact
             "the first opening must confirm A, not accidentally retain B's tuple"
         )
     });
-    claimed
-        .state
-        .finish_turn_ok_if_runtime_matches(
-            &claimed.session_id,
-            &claimed.record_mut(|record| record.runtime.runtime_token().unwrap()),
-        )
-        .expect("first turn completes");
+    let first_ref = observed_turn_ref(&claimed);
+    // End A, but keep its worker before the closing focus read until the
+    // next ordinary prompt has arrived. Release it even on assertion failure.
+    let release = phase_sync::ReleaseGateOnDrop::new();
+    let gate = release.gate();
+    let (idle_tx, idle_rx) = mpsc::channel();
+    let hook = &claimed.state.runtime_observation_lifetime.install_hook;
+    *hook.lock().unwrap() = Some(Arc::new(move |phase| match phase {
+        "retry_inspected" => phase_sync::wait_for_gate(&gate, true),
+        "idle" => {
+            let _ = idle_tx.send(());
+        }
+        _ => {}
+    }));
+    claimed.end();
 
     held.items[0].focused = false;
     held.items[1].focused = true;
@@ -6064,39 +6072,59 @@ fn focusing_another_named_claim_selects_its_next_ordinary_opening_and_check_fact
         Some(second_binding.clone()),
         "focus wins over current binding"
     );
-    claimed.transport.set_current_work_binding(selected.clone());
+    claimed.transport.set_current_work_binding(selected);
+    claimed.transport.replace_held_claims([Ok(held)]);
+    let text = "A subsequent ordinary opening uses the explicitly selected association.";
+    let dispatch = claimed
+        .state
+        .dispatch_turn(
+            &claimed.session_id,
+            SendMessageRequest {
+                text: text.to_owned(),
+                expanded_text: None,
+                attachments: Vec::new(),
+                source_session_id: None,
+                source_mailbox: None,
+            },
+        )
+        .unwrap();
+    assert!(matches!(dispatch, DispatchTurnResult::Queued));
+    claimed.record(|record| {
+        assert_eq!(record.session.status, SessionStatus::Idle);
+        assert!(record.engram.unadmitted_active_turn.is_none());
+        assert_eq!(record.engram.work_binding.as_ref(), Some(&first_binding));
+        assert!(!engram_named_selection_capture_pending(record));
+        assert!(engram_closing_focus_pending(record));
+        assert_eq!(
+            record.engram.closing_focus_hold.as_ref().unwrap().turn_ref,
+            first_ref
+        );
+        assert_eq!(record.queued_prompts.len(), 1);
+    });
+
+    // Let A's close publish B and drain the queue through the ordinary path.
+    release.release();
+    assert!(delivered_naming_prompt(&claimed).contains(text));
+    let turn_ref = observed_turn_ref(&claimed);
+    assert_ne!(turn_ref, first_ref);
+    // The fixture producer accepts one binding at a time. Finish delivering
+    // A's observations before switching it to B.
+    receive(&idle_rx, "first observation worker drained");
+    *hook.lock().unwrap() = None;
+    assert_eq!(
+        claimed.observation_for(&first_ref)["binding"],
+        json!(first_binding)
+    );
     claimed
         .transport
         .enable_named_roots(&claimed.session_id, &second_binding);
-    claimed.record_mut(|record| record.engram.work_binding = selected);
-    claimed.transport.replace_held_claims([Ok(held)]);
-    // The fixture changed only the work association above. Apply the selected
-    // claim's canonical root through the fenced reader as ordinary binding does;
-    // a stale tuple left by the preceding naming is not proof of B's authority.
-    let selected_root = {
-        let inner = claimed.state.inner.lock().unwrap();
-        inner
-            .engram_work_source_roots
-            .iter()
-            .find(|root| root.claim_id == second_binding.claim_id)
-            .unwrap()
-            .clone()
-    };
-    claimed
-        .canonical_root_readback(
-            &claimed.session_id,
-            Some(&second_binding),
-            Some(EngramNamedRootState::Bound {
-                workspace_id: selected_root.root,
-                generation: selected_root.generation as i64,
-                named_at: selected_root.named_at,
-            }),
-            selected_root.generation,
-        )
-        .expect("the focused claim's canonical read is applied");
-    claimed.begin("A subsequent ordinary opening uses the explicitly selected association.");
-    claimed.record_mut(|record| {
-        assert_eq!(record.engram.work_binding, Some(second_binding.clone()));
+    claimed.record(|record| {
+        assert!(record.queued_prompts.is_empty());
+        assert_eq!(record.engram.work_binding.as_ref(), Some(&second_binding));
+        assert_eq!(
+            record.engram.observed_opening().unwrap().binding,
+            second_binding
+        );
         assert_eq!(
             record
                 .engram
@@ -6120,6 +6148,7 @@ fn focusing_another_named_claim_selects_its_next_ordinary_opening_and_check_fact
         panic!("the focused opening has an acknowledged named root");
     };
     assert_eq!(state, EngramSourceRootState::Named);
+    assert_eq!(generation, second_named.generation as i64);
     assert_eq!(workspace_id, expected_workspace);
     let wait = || {
         let captures = claimed.record_mut(|record| {
@@ -6173,15 +6202,6 @@ fn focusing_another_named_claim_selects_its_next_ordinary_opening_and_check_fact
             "{phase}: the check measured B"
         );
     }
-    let turn_ref = claimed.record(|record| {
-        record
-            .engram
-            .unadmitted_active_turn
-            .as_ref()
-            .unwrap()
-            .host_turn_ref
-            .clone()
-    });
     // Read both real producer occurrences without changing the shared helper ABI.
     let (notices_tx, notices_rx) = mpsc::channel();
     claimed
