@@ -1467,13 +1467,11 @@ fn an_index_entry_without_a_locator_is_not_taken_for_another_run() {
     // carries no locator. That is no evidence of another run.
     {
         let mut inner = fixture.state.inner.lock().unwrap();
-        for entry in inner.test_runs.entries.entries.iter_mut() {
-            if entry.summary.run_id == RUN {
-                let mut disk = (*entry.disk).clone();
-                disk.locator_identity = None;
-                entry.disk = std::sync::Arc::new(disk);
-            }
-        }
+        inner.test_runs.entries.update_by_run_id(RUN, |entry| {
+            let mut disk = (*entry.disk).clone();
+            disk.locator_identity = None;
+            entry.disk = std::sync::Arc::new(disk);
+        });
     }
     fixture.state.refresh_test_run_waits();
     assert!(

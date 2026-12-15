@@ -132,17 +132,17 @@ impl AppState {
             .index()
             .unfinished_artifact_runs()
             .chain(inner.test_run_registrations.index().pending_native_runs());
-        let positions = pending
-            .filter_map(|run| entries.positions.get(run))
-            .flatten()
-            .copied()
+        let keys = pending
+            .flat_map(|run| entries.keys_for_run_id(run))
             .collect::<BTreeSet<_>>();
         let mut terminal = Vec::new();
         let mut native_outcomes = Vec::new();
-        for position in positions {
+        for key in keys {
+            let Some(entry) = entries.get_by_key(key) else {
+                continue;
+            };
             #[cfg(test)]
             TEST_TEST_RUN_TERMINAL_RETENTION_ENTRIES.with(|count| count.set(count.get() + 1));
-            let entry = &entries[position];
             let run_id = &entry.summary.run_id;
             if entry.disk.run_id != *run_id
                 || !entry.disk.is_terminal()

@@ -3324,16 +3324,18 @@ fn passive_cold_worktree_deletion_and_compacted_audit_advance_in_bounded_batches
             .state
             .refresh_test_runs_from_with_clock("initial", &|| audit_t0)
     );
-    let (batch1_id, batch2_tamper_id, batch2_loss_id, batch3_tamper_id) = {
+    let (audit_keys, batch1_id, batch2_tamper_id, batch2_loss_id, batch3_tamper_id) = {
         let inner = audit_fixture.state.inner.lock().unwrap();
         let cache = &inner.test_runs.compacted_targets_cache;
-        assert_eq!(cache.audit_order.len(), total_compacted);
+        let keys: Vec<String> = cache.audit_order.iter().cloned().collect();
+        assert_eq!(keys.len(), total_compacted);
         assert_eq!(
-            cache.audit_cursor, 0,
-            "initial forced scan must leave periodic audit_cursor at 0"
+            cache.audit_cursor, None,
+            "initial forced scan must leave periodic audit_cursor unset"
         );
-        let id_at = |idx: usize| cache.targets[&cache.audit_order[idx]].run_id.clone();
+        let id_at = |idx: usize| cache.targets[&keys[idx]].run_id.clone();
         (
+            keys.clone(),
             id_at(0),
             id_at(TEST_RUN_COMPACTED_AUDIT_BATCH),
             id_at(TEST_RUN_COMPACTED_AUDIT_BATCH + 1),
@@ -3401,12 +3403,17 @@ fn passive_cold_worktree_deletion_and_compacted_audit_advance_in_bounded_batches
             "audit tick #1 must not audit batch 2 missing-file entry beyond the 64-run cap"
         );
         assert_eq!(
-            inner.test_runs.compacted_targets_cache.audit_cursor, TEST_RUN_COMPACTED_AUDIT_BATCH,
-            "audit_cursor must advance to 64 and persist across conflict metadata updates"
+            inner
+                .test_runs
+                .compacted_targets_cache
+                .audit_cursor
+                .as_deref(),
+            Some(audit_keys[TEST_RUN_COMPACTED_AUDIT_BATCH - 1].as_str()),
+            "audit_cursor must advance to key 63 and persist across conflict metadata updates"
         );
     }
 
-    // Ordinary non-audit tick (t0 + 62 s): 0 file stats, cursor stays at 64.
+    // Ordinary non-audit tick (t0 + 62 s): 0 file stats, cursor stays at key 63.
     TEST_RUN_FILE_STATS.with(|c| c.set(0));
     assert!(
         !audit_fixture
@@ -3424,8 +3431,9 @@ fn passive_cold_worktree_deletion_and_compacted_audit_advance_in_bounded_batches
             .unwrap()
             .test_runs
             .compacted_targets_cache
-            .audit_cursor,
-        TEST_RUN_COMPACTED_AUDIT_BATCH
+            .audit_cursor
+            .as_deref(),
+        Some(audit_keys[TEST_RUN_COMPACTED_AUDIT_BATCH - 1].as_str())
     );
 
     // Tamper index 63 after tick #1: tick #2 covers `[64, 65, 0..62)` and
@@ -3462,9 +3470,13 @@ fn passive_cold_worktree_deletion_and_compacted_audit_advance_in_bounded_batches
             "audit tick #2 must stop after 64 entries before reaching index 63"
         );
         assert_eq!(
-            inner.test_runs.compacted_targets_cache.audit_cursor,
-            (TEST_RUN_COMPACTED_AUDIT_BATCH * 2) % total_compacted,
-            "audit_cursor must wrap cleanly to 62 after tick #2"
+            inner
+                .test_runs
+                .compacted_targets_cache
+                .audit_cursor
+                .as_deref(),
+            Some(audit_keys[((TEST_RUN_COMPACTED_AUDIT_BATCH * 2) % total_compacted) - 1].as_str()),
+            "audit_cursor must wrap cleanly to key 61 after tick #2"
         );
     }
 
@@ -3490,9 +3502,13 @@ fn passive_cold_worktree_deletion_and_compacted_audit_advance_in_bounded_batches
             "audit tick #3 must detect wrapped tamper at index 63"
         );
         assert_eq!(
-            inner.test_runs.compacted_targets_cache.audit_cursor,
-            (TEST_RUN_COMPACTED_AUDIT_BATCH * 3) % total_compacted,
-            "audit_cursor must advance to 60 after tick #3"
+            inner
+                .test_runs
+                .compacted_targets_cache
+                .audit_cursor
+                .as_deref(),
+            Some(audit_keys[((TEST_RUN_COMPACTED_AUDIT_BATCH * 3) % total_compacted) - 1].as_str()),
+            "audit_cursor must advance to key 59 after tick #3"
         );
     }
 }

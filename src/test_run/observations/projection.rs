@@ -462,16 +462,12 @@ impl TestRunProjectionCut {
         let entries_vec: Vec<TestRunEntry> = if scope.complete {
             inner.test_runs.entries.iter().cloned().collect()
         } else {
-            let mut positions = Vec::new();
+            let mut keys = BTreeSet::new();
             for id in &scope.run_ids {
-                if let Some(run_positions) = inner.test_runs.entries.positions.get(id) {
-                    positions.extend(run_positions.iter().copied());
-                }
+                keys.extend(inner.test_runs.entries.keys_for_run_id(id));
             }
-            positions.sort_unstable();
-            positions
-                .into_iter()
-                .filter_map(|pos| inner.test_runs.entries.get(pos).cloned())
+            keys.into_iter()
+                .filter_map(|key| inner.test_runs.entries.get_by_key(key).cloned())
                 .collect()
         };
         if scope.complete {
@@ -886,20 +882,22 @@ impl TestRunProjectionCut {
         }
         if !entries_same {
             if !self.scope.complete {
-                let mut live_positions = BTreeSet::new();
+                let mut live_keys = BTreeSet::new();
                 for id in &self.scope.run_ids {
-                    if let Some(positions) = live.entries.positions.get(id) {
-                        live_positions.extend(positions.iter().copied());
-                    }
+                    live_keys.extend(live.entries.keys_for_run_id(id));
                 }
                 #[cfg(test)]
-                TEST_PROJECTION_CUT_ROW_CHECKS.with(|c| c.set(c.get() + live_positions.len()));
-                if self.index.entries.len() != live_positions.len()
+                TEST_PROJECTION_CUT_ROW_CHECKS.with(|c| c.set(c.get() + live_keys.len()));
+                if self.index.entries.len() != live_keys.len()
                     || !self
                         .index
                         .entries
                         .iter()
-                        .zip(live_positions.into_iter().map(|idx| &live.entries[idx]))
+                        .zip(
+                            live_keys.into_iter().map(|key| {
+                                live.entries.get_by_key(key).expect("indexed key present")
+                            }),
+                        )
                         .all(|(old, current)| {
                             old.summary == current.summary
                                 && old.discovered_project_id == current.discovered_project_id

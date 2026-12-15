@@ -178,11 +178,7 @@ fn assert_history_indexes_consistent(inner: &StateInner, label: &str) {
         &inner.test_run_registrations.rebuilt_index(),
         "registration index at {label}"
     );
-    assert_eq!(
-        inner.test_runs.entries.positions(),
-        &inner.test_runs.entries.rebuilt_positions(),
-        "entry positions at {label}"
-    );
+    inner.test_runs.entries.assert_matches_from_scratch(label);
     assert_buckets_equal_full_scan(inner, label);
 }
 

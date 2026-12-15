@@ -1437,10 +1437,11 @@ fn scoped_compaction_intersection_bounds_visits_when_project_a_has_more_registra
     );
 }
 
-fn measure_indexed_artifact_removal_work(unrelated_count: usize) -> (usize, usize, usize) {
-    let fixture = RunFixture::new(&format!(
+fn measure_indexed_artifact_removal_work(unrelated_count: usize) -> (usize, usize, usize, usize) {
+    let mut fixture = RunFixture::new(&format!(
         "delta-remove-terminal-fallback-compaction-{unrelated_count}"
     ));
+    fixture.state.state_broadcast_mailbox = Some(Arc::new(StateBroadcastMailbox::default()));
     let owner = running_owner(
         &fixture,
         &format!("delta-remove-fallback-owner-{unrelated_count}"),
@@ -1548,6 +1549,7 @@ fn measure_indexed_artifact_removal_work(unrelated_count: usize) -> (usize, usiz
     TEST_RUN_FALLBACK_OBSERVATION_VISITS.with(|c| c.set(0));
     TEST_RUN_ALIAS_RESTORE_ENTRY_VISITS.with(|c| c.set(0));
     TEST_RUN_COMPACTION_RETIRE_PARSED_VISITS.with(|c| c.set(0));
+    TEST_RUN_ENTRY_INSTALL_VISITS.with(|c| c.set(0));
     fixture
         .state
         .refresh_test_runs_from_with_clock("active", &|| t0 + Duration::from_secs(6));
@@ -1555,6 +1557,7 @@ fn measure_indexed_artifact_removal_work(unrelated_count: usize) -> (usize, usiz
     let fallback_obs_visits = TEST_RUN_FALLBACK_OBSERVATION_VISITS.with(|c| c.get());
     let alias_entry_visits = TEST_RUN_ALIAS_RESTORE_ENTRY_VISITS.with(|c| c.get());
     let retire_parsed_visits = TEST_RUN_COMPACTION_RETIRE_PARSED_VISITS.with(|c| c.get());
+    let entry_install_visits = TEST_RUN_ENTRY_INSTALL_VISITS.with(|c| c.get());
     let compacted = compacted_ids(&fixture);
     assert_eq!(
         compacted.len(),
@@ -1569,7 +1572,24 @@ fn measure_indexed_artifact_removal_work(unrelated_count: usize) -> (usize, usiz
         retire_parsed_visits, 0,
         "retiring a terminal registered fallback after its artifact directory disappeared must not visit unrelated parse-cache entries"
     );
-    (assoc_visits, fallback_obs_visits, alias_entry_visits)
+    assert!(
+        entry_install_visits > 0,
+        "removing indexed artifacts must record container entry visits"
+    );
+    fixture
+        .state
+        .inner
+        .lock()
+        .unwrap()
+        .test_runs
+        .entries
+        .assert_matches_from_scratch("after indexed artifact removal");
+    (
+        assoc_visits,
+        fallback_obs_visits,
+        alias_entry_visits,
+        entry_install_visits,
+    )
 }
 
 #[test]
@@ -2181,7 +2201,7 @@ fn background_compaction_fence_retires_registered_launcher_registration_and_obse
         "settling the proof fence must retire oldest_id's live merged observation"
     );
     assert!(
-        !inner.test_runs.entries.positions.contains_key(&oldest_id),
+        !inner.test_runs.entries.contains_run_id(&oldest_id),
         "settling the proof fence must remove oldest_id from TestRunEntries"
     );
     assert!(
@@ -2405,16 +2425,21 @@ fn observation_fence_settlement_skips_nonterminal_and_uses_canonical_project() {
     // while the durable registration owns canonical Project A.
     {
         let mut inner = fixture.state.inner.lock().unwrap();
-        let entry_idx = inner
+        assert!(
+            inner.test_runs.entries.contains_run_id(&run_id),
+            "indexed entry present"
+        );
+        inner.test_runs.entries.update_by_run_id(&run_id, |entry| {
+            entry.discovered_project_id = Some(project_b.clone());
+        });
+        let entry = inner
             .test_runs
             .entries
-            .positions
-            .get(&run_id)
-            .and_then(|pos| pos.first().copied())
+            .with_run_id(&run_id)
+            .next()
             .expect("indexed entry present");
-        inner.test_runs.entries.entries[entry_idx].discovered_project_id = Some(project_b.clone());
         assert_eq!(
-            test_run_effective_project_id(&inner, &inner.test_runs.entries.entries[entry_idx]),
+            test_run_effective_project_id(&inner, entry),
             Some(project_a.clone())
         );
     }
@@ -2870,10 +2895,7 @@ fn seed_durable_compacted_run(
         let mut inner = fixture.state.inner.lock().unwrap();
         let reg = inner.test_run_registrations.remove(&run_id).unwrap();
         let obs = inner.test_run_observations.remove(&obs_id).unwrap();
-        inner
-            .test_runs
-            .entries
-            .retain(|entry| entry.summary.run_id != run_id);
+        inner.test_runs.entries.remove_run_id(&run_id);
         let summary = TestRunSummary {
             registration: TestRunRegistrationView::default(),
             run_id: run_id.clone(),
@@ -2903,8 +2925,8 @@ fn seed_durable_compacted_run(
             TestRunCompacted {
                 compacted: true,
                 request_identity: None,
-                request_stamp: None,
-                results_stamp: None,
+                request_stamp: test_run_file_stamp(&dir.join("request.json")),
+                results_stamp: test_run_file_stamp(&dir.join("results.json")),
                 registration: Some(reg.clone()),
                 observations: vec![obs.clone()],
                 artifact_unavailable: false,
@@ -3163,13 +3185,12 @@ fn refresh_uninstalled_reflects_real_installed_state_transitions_incrementally()
     cache.reconcile_parent_dirs.clear();
     {
         let mut inner = fixture.state.inner.lock().unwrap();
-        let pushed_pos = inner.test_runs.entries.len();
         inner.test_runs.entries.push(c1_entry.clone());
         cache.refresh_uninstalled_if_needed(&inner);
         assert!(cache.uninstalled_run_ids.contains(&c1_id));
         assert!(cache.reconcile_parent_dirs.contains(&expected_parent));
 
-        inner.test_runs.entries.remove(pushed_pos);
+        assert!(inner.test_runs.entries.remove_run_id(&c1_id));
         cache.refresh_uninstalled_if_needed(&inner);
         assert!(!cache.uninstalled_run_ids.contains(&c1_id));
         assert!(cache.prune_run_ids.contains(&c1_id));
@@ -3181,4 +3202,908 @@ fn refresh_uninstalled_reflects_real_installed_state_transitions_incrementally()
         assert!(cache.uninstalled_run_ids.contains(&c1_id));
         assert!(cache.uninstalled_dirs.contains(&expected_parent));
     }
+}
+
+fn measure_single_compaction_cache_reconcile(
+    extra_population: usize,
+) -> ((usize, usize), (usize, usize)) {
+    let fixture = RunFixture::new(&format!("delta-f2-compacted-reconcile-{extra_population}"));
+    let owner = running_owner(&fixture, "f2-reconcile-owner");
+
+    // Seed 1 + extra_population durable compacted targets and unrelated live history.
+    let initial_compacted = 1 + extra_population;
+    for idx in 0..initial_compacted {
+        let _ = seed_durable_compacted_run(&fixture, &owner, &format!("f2-compacted-{idx}"));
+    }
+    for idx in 0..extra_population {
+        let _ = registered_alias(&fixture, &owner, &format!("f2-unrel-reg-{idx}"));
+        let settled_id = format!("test-f2-unrel-settled-{extra_population}-{idx}");
+        write_settled_passed_run(
+            &fixture.runs_dir(),
+            &fixture.root,
+            &settled_id,
+            &owner,
+            "2026-12-14T09:00:00.000Z",
+            "2026-12-14T09:01:00.000Z",
+        );
+    }
+
+    // Prepare one candidate run that will be compacted after initial warm-up.
+    let (candidate_id, candidate_obs_id, candidate_dir) =
+        registered_alias(&fixture, &owner, "f2-newly-compacted-candidate");
+
+    let t0 = std::time::Instant::now();
+    fixture
+        .state
+        .refresh_test_runs_from_with_clock("initial", &|| t0);
+    {
+        let inner = fixture.state.inner.lock().unwrap();
+        assert_eq!(
+            inner.test_runs.compacted_targets_cache.targets.len(),
+            initial_compacted
+        );
+    }
+
+    // 1. Artifact-free proof compaction (empty run_dir): must visit only the
+    // 1 dirty compacted key and 0 live entries/registrations/observations.
+    let proof_id = format!("test-f2-artifact-free-proof-{extra_population}");
+    {
+        let mut inner = fixture.state.inner.lock().unwrap();
+        let proof_summary = TestRunSummary {
+            registration: TestRunRegistrationView::default(),
+            run_id: proof_id.clone(),
+            project_id: Some(fixture.project_id.clone()),
+            worktree: test_run_display_path(&fixture.root),
+            run_dir: String::new(),
+            preset: TestRunPreset::Focused,
+            command: None,
+            command_truncated: false,
+            detached: Some(false),
+            state: TestRunState::Passed,
+            unknown_reason: None,
+            interrupted: false,
+            current_stage: None,
+            stages: Vec::new(),
+            owner_session_id: Some(owner.clone()),
+            notify_to: None,
+            notify_session_id: None,
+            started_at: Some("2026-12-14T09:30:00.000Z".to_owned()),
+            ended_at: Some("2026-12-14T09:31:00.000Z".to_owned()),
+            exit_code: Some(0),
+            error: None,
+            detail_version: None,
+        };
+        inner.test_run_compacted.insert(
+            proof_id.clone(),
+            TestRunCompacted {
+                compacted: true,
+                request_identity: None,
+                request_stamp: None,
+                results_stamp: None,
+                registration: None,
+                observations: Vec::new(),
+                artifact_unavailable: false,
+                artifact_conflict: false,
+                summary: test_run_minimal_summary(proof_summary),
+                reason: "artifact-free standalone proof".to_owned(),
+            },
+        );
+        inner.test_runs.compactions_durable.insert(proof_id.clone());
+    }
+    TEST_RUN_LOCK_COMPACTED_SCANS.with(|c| c.set(0));
+    TEST_RUN_COMPACTED_UNINSTALLED_VISITS.with(|c| c.set(0));
+    fixture
+        .state
+        .refresh_test_runs_from_with_clock("active", &|| t0 + Duration::from_secs(2));
+    let proof_scans = TEST_RUN_LOCK_COMPACTED_SCANS.with(|c| c.get());
+    let proof_uninstalled_visits = TEST_RUN_COMPACTED_UNINSTALLED_VISITS.with(|c| c.get());
+    {
+        let inner = fixture.state.inner.lock().unwrap();
+        assert_eq!(
+            inner.test_runs.compacted_targets_cache.targets.len(),
+            initial_compacted,
+            "artifact-free proof must not add a directory target"
+        );
+    }
+
+    // 2. Ordinary launcher-directory compaction of one run: must visit only
+    // that 1 compacted key and bounded O(1) uninstalled lookups (independent of
+    // live and compacted population size).
+    {
+        let mut inner = fixture.state.inner.lock().unwrap();
+        let reg = inner.test_run_registrations.remove(&candidate_id).unwrap();
+        let obs = inner
+            .test_run_observations
+            .remove(&candidate_obs_id)
+            .unwrap();
+        inner.test_runs.entries.remove_run_id(&candidate_id);
+        let summary = TestRunSummary {
+            registration: TestRunRegistrationView::default(),
+            run_id: candidate_id.clone(),
+            project_id: Some(fixture.project_id.clone()),
+            worktree: test_run_display_path(&fixture.root),
+            run_dir: test_run_display_path(&candidate_dir),
+            preset: TestRunPreset::Full,
+            command: None,
+            command_truncated: false,
+            detached: Some(false),
+            state: TestRunState::Passed,
+            unknown_reason: None,
+            interrupted: false,
+            current_stage: None,
+            stages: Vec::new(),
+            owner_session_id: Some(owner.clone()),
+            notify_to: None,
+            notify_session_id: None,
+            started_at: Some("2026-12-14T09:40:00.000Z".to_owned()),
+            ended_at: Some("2026-12-14T09:41:00.000Z".to_owned()),
+            exit_code: Some(0),
+            error: None,
+            detail_version: None,
+        };
+        inner.test_run_compacted.insert(
+            candidate_id.clone(),
+            TestRunCompacted {
+                compacted: true,
+                request_identity: None,
+                request_stamp: None,
+                results_stamp: None,
+                registration: Some(reg),
+                observations: vec![obs],
+                artifact_unavailable: false,
+                artifact_conflict: false,
+                summary: test_run_minimal_summary(summary),
+                reason: "ordinary launcher compaction".to_owned(),
+            },
+        );
+        inner
+            .test_runs
+            .compactions_durable
+            .insert(candidate_id.clone());
+    }
+    TEST_RUN_LOCK_COMPACTED_SCANS.with(|c| c.set(0));
+    TEST_RUN_COMPACTED_UNINSTALLED_VISITS.with(|c| c.set(0));
+    fixture
+        .state
+        .refresh_test_runs_from_with_clock("active", &|| t0 + Duration::from_secs(4));
+    let dir_scans = TEST_RUN_LOCK_COMPACTED_SCANS.with(|c| c.get());
+    let dir_uninstalled_visits = TEST_RUN_COMPACTED_UNINSTALLED_VISITS.with(|c| c.get());
+    {
+        let inner = fixture.state.inner.lock().unwrap();
+        let cache = &inner.test_runs.compacted_targets_cache;
+        assert_eq!(cache.targets.len(), initial_compacted + 1);
+        let dir_key = test_run_path_key(&test_run_display_path(&candidate_dir));
+        assert!(cache.is_installed(&cache.targets[&dir_key]));
+        assert!(cache.audit_order.contains(&dir_key));
+    }
+
+    (
+        (proof_scans, proof_uninstalled_visits),
+        (dir_scans, dir_uninstalled_visits),
+    )
+}
+
+#[test]
+fn single_compaction_reconciles_compacted_cache_incrementally_across_population_sizes() {
+    let small = measure_single_compaction_cache_reconcile(0);
+    let large = measure_single_compaction_cache_reconcile(3);
+    assert_eq!(small.0, (1, 0));
+    assert_eq!(large.0, (1, 0));
+    assert_eq!(small.1, large.1);
+    assert_eq!(small.1.0, 1);
+    assert!(
+        small.1.1 <= 6,
+        "expected O(1) uninstalled lookups for 1 newly compacted target, got {}",
+        small.1.1
+    );
+}
+
+#[test]
+fn compacted_cache_incremental_reconcile_handles_removal_durability_flip_and_store_replacement() {
+    let fixture = RunFixture::new("delta-f2-compacted-transitions");
+    let owner = running_owner(&fixture, "f2-trans-owner");
+    let (c1_id, _c1_obs_id, c1_dir, _c1_reg, _c1_obs) =
+        seed_durable_compacted_run(&fixture, &owner, "f2-trans-1");
+    let (c2_id, _c2_obs_id, c2_dir, _c2_reg, _c2_obs) =
+        seed_durable_compacted_run(&fixture, &owner, "f2-trans-2");
+    let expected_parent = normalize_user_facing_path(c1_dir.parent().unwrap());
+    let c1_key = test_run_path_key(&test_run_display_path(&c1_dir));
+    let c2_key = test_run_path_key(&test_run_display_path(&c2_dir));
+
+    let t0 = std::time::Instant::now();
+    fixture
+        .state
+        .refresh_test_runs_from_with_clock("initial", &|| t0);
+    let mut cache = {
+        let inner = fixture.state.inner.lock().unwrap();
+        inner.test_runs.compacted_targets_cache.clone()
+    };
+    cache.reconcile_parent_dirs.clear();
+    cache.prune_run_ids.clear();
+
+    // 1. Dropping durability for c1 removes only c1 in O(1) and queues parent reconcile.
+    {
+        let mut inner = fixture.state.inner.lock().unwrap();
+        inner.test_runs.compactions_durable.remove(&c1_id);
+        TEST_RUN_LOCK_COMPACTED_SCANS.with(|c| c.set(0));
+        cache.reconcile_or_rebuild(&inner);
+        assert_eq!(TEST_RUN_LOCK_COMPACTED_SCANS.with(|c| c.get()), 1);
+        assert!(!cache.targets.contains_key(&c1_key));
+        assert!(cache.targets.contains_key(&c2_key));
+        assert!(!cache.audit_order.contains(&c1_key));
+        assert!(cache.reconcile_parent_dirs.contains(&expected_parent));
+    }
+
+    // 2. Restoring durability for c1 re-adds c1 in O(1) and queues prune_run_ids.
+    cache.reconcile_parent_dirs.clear();
+    cache.prune_run_ids.clear();
+    {
+        let mut inner = fixture.state.inner.lock().unwrap();
+        inner.test_runs.compactions_durable.insert(c1_id.clone());
+        TEST_RUN_LOCK_COMPACTED_SCANS.with(|c| c.set(0));
+        cache.reconcile_or_rebuild(&inner);
+        assert_eq!(TEST_RUN_LOCK_COMPACTED_SCANS.with(|c| c.get()), 1);
+        assert!(cache.targets.contains_key(&c1_key));
+        assert!(cache.audit_order.contains(&c1_key));
+        assert!(cache.prune_run_ids.contains(&c1_id));
+    }
+
+    // 3. Removing c2 from test_run_compacted removes only c2 in O(1).
+    cache.reconcile_parent_dirs.clear();
+    {
+        let mut inner = fixture.state.inner.lock().unwrap();
+        let removed_c2 = inner.test_run_compacted.remove(&c2_id).unwrap();
+        TEST_RUN_LOCK_COMPACTED_SCANS.with(|c| c.set(0));
+        cache.reconcile_or_rebuild(&inner);
+        assert_eq!(TEST_RUN_LOCK_COMPACTED_SCANS.with(|c| c.get()), 1);
+        assert!(!cache.targets.contains_key(&c2_key));
+        assert!(cache.targets.contains_key(&c1_key));
+        assert!(cache.reconcile_parent_dirs.contains(&expected_parent));
+
+        // 4. Whole-store replacement (new DirtyKeyLog log_id) falls back cleanly to full rebuild.
+        let mut replacement = TestRunCompactedStore::default();
+        replacement.insert(c2_id.clone(), removed_c2);
+        inner.test_run_compacted = replacement;
+        cache.reconcile_or_rebuild(&inner);
+        assert!(!cache.targets.contains_key(&c1_key));
+        assert!(cache.targets.contains_key(&c2_key));
+        assert_eq!(cache.targets.len(), 1);
+    }
+}
+
+fn seed_f1_population(
+    name: &str,
+    population: usize,
+) -> (
+    RunFixture,
+    String,
+    std::time::Instant,
+    Vec<(String, PathBuf)>,
+) {
+    let mut fixture = RunFixture::new(name);
+    fixture.state.state_broadcast_mailbox = Some(Arc::new(StateBroadcastMailbox::default()));
+    let owner = running_owner(&fixture, &format!("{name}-owner"));
+    let mut runs = Vec::with_capacity(population);
+    for idx in 0..population {
+        let id = format!("test-f1-{population}-{idx:03}");
+        let started_at = format!("2026-12-14T08:{:02}:{:02}.000Z", idx / 60, idx % 60);
+        let ended_at = format!("2026-12-14T09:{:02}:{:02}.000Z", idx / 60, idx % 60);
+        let dir = write_settled_passed_run(
+            &fixture.runs_dir(),
+            &fixture.root,
+            &id,
+            &owner,
+            &started_at,
+            &ended_at,
+        );
+        runs.push((id, dir));
+    }
+    let t0 = std::time::Instant::now();
+    fixture
+        .state
+        .refresh_test_runs_from_with_clock("initial", &|| t0);
+    assert_eq!(
+        fixture.state.inner.lock().unwrap().test_runs.entries.len(),
+        population
+    );
+    (fixture, owner, t0, runs)
+}
+
+fn measure_f1_add_newest_visits(population: usize) -> usize {
+    let (fixture, owner, t0, _runs) =
+        seed_f1_population(&format!("f1-add-newest-{population}"), population);
+    let newest_id = format!("test-f1-newest-{population}");
+    write_settled_passed_run(
+        &fixture.runs_dir(),
+        &fixture.root,
+        &newest_id,
+        &owner,
+        "2026-12-14T23:59:59.000Z",
+        "2026-12-14T23:59:59.500Z",
+    );
+    TEST_RUN_ENTRY_INSTALL_VISITS.with(|c| c.set(0));
+    fixture
+        .state
+        .refresh_test_runs_from_with_clock("active", &|| t0 + Duration::from_secs(2));
+    let visits = TEST_RUN_ENTRY_INSTALL_VISITS.with(|c| c.get());
+    let inner = fixture.state.inner.lock().unwrap();
+    assert_eq!(inner.test_runs.entries.len(), population + 1);
+    assert_eq!(
+        inner
+            .test_runs
+            .entries
+            .iter()
+            .next()
+            .unwrap()
+            .summary
+            .run_id,
+        newest_id,
+        "newly added newest run must land at the front of canonical list order"
+    );
+    inner
+        .test_runs
+        .entries
+        .assert_matches_from_scratch("f1 add newest");
+    assert!(visits > 0);
+    visits
+}
+
+fn measure_f1_remove_one_visits(population: usize) -> usize {
+    let (fixture, _owner, t0, runs) =
+        seed_f1_population(&format!("f1-remove-one-{population}"), population);
+    let (removed_id, removed_dir) = &runs[0];
+    fs::remove_dir_all(removed_dir).unwrap();
+    TEST_RUN_ENTRY_INSTALL_VISITS.with(|c| c.set(0));
+    fixture
+        .state
+        .refresh_test_runs_from_with_clock("active", &|| t0 + Duration::from_secs(2));
+    let visits = TEST_RUN_ENTRY_INSTALL_VISITS.with(|c| c.get());
+    let inner = fixture.state.inner.lock().unwrap();
+    assert_eq!(inner.test_runs.entries.len(), population - 1);
+    assert!(!inner.test_runs.entries.contains_run_id(removed_id));
+    inner
+        .test_runs
+        .entries
+        .assert_matches_from_scratch("f1 remove one");
+    assert!(visits > 0);
+    visits
+}
+
+fn measure_f1_reorder_one_visits(population: usize) -> usize {
+    let (fixture, owner, t0, _runs) =
+        seed_f1_population(&format!("f1-reorder-one-{population}"), population);
+    let reordered_id = format!("test-f1-reorder-{population}");
+    let mut initial_request = full_request(&fixture.root, "2026-12-14T00:00:00.000Z");
+    initial_request["runId"] = json!(&reordered_id);
+    initial_request["owner"] = json!(&owner);
+    let mut initial_results = running_results(&reordered_id, "stage-1");
+    initial_results["started"] = json!("2026-12-14T00:00:00.000Z");
+    let reordered_dir = write_run(
+        &fixture.runs_dir(),
+        &reordered_id,
+        initial_request,
+        Some(initial_results),
+    );
+    fixture
+        .state
+        .refresh_test_runs_from_with_clock("active", &|| t0 + Duration::from_secs(2));
+    assert_ne!(
+        fixture
+            .state
+            .inner
+            .lock()
+            .unwrap()
+            .test_runs
+            .entries
+            .iter()
+            .next()
+            .unwrap()
+            .summary
+            .run_id,
+        reordered_id,
+        "oldest running run must start behind newer settled runs before reorder"
+    );
+
+    // Update the running run's started_at to the newest timestamp (with changed
+    // payload size so file_stamp changes deterministically on coarse clocks).
+    let mut updated_request = full_request(&fixture.root, "2026-12-14T23:59:59.000Z");
+    updated_request["runId"] = json!(&reordered_id);
+    updated_request["owner"] = json!(&owner);
+    updated_request["label"] = json!("reordered-request-payload");
+    let mut updated_results = running_results(&reordered_id, "stage-2-reordered");
+    updated_results["started"] = json!("2026-12-14T23:59:59.000Z");
+    fs::write(
+        reordered_dir.join("request.json"),
+        updated_request.to_string(),
+    )
+    .unwrap();
+    fs::write(
+        reordered_dir.join("results.json"),
+        updated_results.to_string(),
+    )
+    .unwrap();
+
+    TEST_RUN_ENTRY_INSTALL_VISITS.with(|c| c.set(0));
+    fixture
+        .state
+        .refresh_test_runs_from_with_clock("active", &|| t0 + Duration::from_secs(4));
+    let visits = TEST_RUN_ENTRY_INSTALL_VISITS.with(|c| c.get());
+    let inner = fixture.state.inner.lock().unwrap();
+    assert_eq!(inner.test_runs.entries.len(), population + 1);
+    assert_eq!(
+        inner
+            .test_runs
+            .entries
+            .iter()
+            .next()
+            .unwrap()
+            .summary
+            .run_id,
+        reordered_id,
+        "reordered run with newer started_at must move to the front of canonical list order"
+    );
+    inner
+        .test_runs
+        .entries
+        .assert_matches_from_scratch("f1 reorder one");
+    assert!(visits > 0);
+    visits
+}
+
+fn measure_f1_compact_one_visits(unrelated_project_b_runs: usize) -> usize {
+    let mut fixture = RunFixture::new(&format!("f1-compact-one-{unrelated_project_b_runs}"));
+    fixture.state.state_broadcast_mailbox = Some(Arc::new(StateBroadcastMailbox::default()));
+    let owner_a = running_owner(
+        &fixture,
+        &format!("f1-compact-a-{unrelated_project_b_runs}"),
+    );
+    let (project_b, root_b, runs_dir_b) = create_second_project(
+        &fixture,
+        &format!("f1-compact-b-{unrelated_project_b_runs}"),
+    );
+    let owner_b = create_test_project_session(&fixture.state, Agent::Codex, &project_b, &root_b);
+    for idx in 0..unrelated_project_b_runs {
+        write_settled_passed_run(
+            &runs_dir_b,
+            &root_b,
+            &format!("test-f1-b-{unrelated_project_b_runs}-{idx:03}"),
+            &owner_b,
+            &format!("2026-12-14T07:{:02}:{:02}.000Z", idx / 60, idx % 60),
+            &format!("2026-12-14T07:{:02}:{:02}.500Z", idx / 60, idx % 60),
+        );
+    }
+    // Seed 1 oldest durable unbound registered disk run in Project A (indexed
+    // in `entries`, `restart_would_void_evidence == Some(false)`) plus N - 1
+    // safe runs so Project A starts right at TEST_RUN_TERMINAL_RUNS_PER_PROJECT.
+    let (oldest_a_id, _, _) = registered_alias(
+        &fixture,
+        &owner_a,
+        &format!("f1-compact-oldest-{unrelated_project_b_runs}"),
+    );
+    fill_safe(&fixture, &owner_a, TEST_RUN_TERMINAL_RUNS_PER_PROJECT - 1);
+    let t0 = std::time::Instant::now();
+    fixture
+        .state
+        .refresh_test_runs_from_with_clock("initial", &|| t0);
+    // Guarantee deterministic oldest ordering against same-tick `fill_safe` runs.
+    fixture
+        .state
+        .inner
+        .lock()
+        .unwrap()
+        .test_runs
+        .entries
+        .update_by_run_id(&oldest_a_id, |entry| {
+            entry.summary.ended_at = Some("2026-01-01T00:00:10.000Z".to_owned());
+        });
+    assert_eq!(compacted_ids(&fixture).len(), 0);
+    assert!(
+        fixture
+            .state
+            .inner
+            .lock()
+            .unwrap()
+            .test_runs
+            .entries
+            .contains_run_id(&oldest_a_id),
+        "oldest Project A registered disk run must be indexed before compaction"
+    );
+
+    assert_eq!(
+        fixture
+            .summary(&oldest_a_id)
+            .registration
+            .restart_would_void_evidence,
+        Some(false),
+        "oldest Project A registered disk run must be compaction-eligible"
+    );
+
+    // Add 1 newer safe observation in Project A (no `entries` mutation) and
+    // run compaction directly through `step_test_run_compaction`, retiring
+    // `oldest_a_id` via compaction.rs:728 (`index.entries.remove_run_id(id)`).
+    let trigger_key = format!("f1-compact-trigger-{unrelated_project_b_runs}");
+    fixture.state.note_engram_command_started(
+        &owner_a,
+        &EngramObservationProvenance::Ambient,
+        &trigger_key,
+        Some("cargo test"),
+        Some(&fixture.root.to_string_lossy()),
+    );
+    TEST_RUN_ENTRY_INSTALL_VISITS.with(|c| c.set(0));
+    fixture.state.observe_test_command_end(
+        &owner_a,
+        &EngramObservationProvenance::Ambient,
+        &trigger_key,
+        Some(EngramCommandExit::Code(0)),
+    );
+    fixture.state.step_test_run_compaction();
+    let visits = TEST_RUN_ENTRY_INSTALL_VISITS.with(|c| c.get());
+    let compacted = compacted_ids(&fixture);
+    assert_eq!(compacted, vec![oldest_a_id.clone()]);
+    let inner = fixture.state.inner.lock().unwrap();
+    assert!(!inner.test_runs.entries.contains_run_id(&oldest_a_id));
+    assert_eq!(inner.test_runs.entries.len(), unrelated_project_b_runs);
+    inner
+        .test_runs
+        .entries
+        .assert_matches_from_scratch("f1 compact one");
+    assert_eq!(
+        visits, 1,
+        "retiring 1 compacted run via compaction.rs:728 must perform exactly 1 entry visit regardless of population size"
+    );
+    visits
+}
+
+#[test]
+fn test_run_entries_single_run_add_remove_reorder_and_compaction_stay_bounded_across_population_sizes()
+ {
+    assert_eq!(
+        measure_f1_add_newest_visits(4),
+        measure_f1_add_newest_visits(16),
+        "adding 1 newest run (front of list) must not scale with indexed population size"
+    );
+    assert_eq!(
+        measure_f1_remove_one_visits(4),
+        measure_f1_remove_one_visits(16),
+        "removing 1 indexed run must not scale with indexed population size"
+    );
+    assert_eq!(
+        measure_f1_reorder_one_visits(4),
+        measure_f1_reorder_one_visits(16),
+        "reordering 1 indexed run (started_at change) must not scale with indexed population size"
+    );
+    assert_eq!(
+        measure_f1_compact_one_visits(2),
+        measure_f1_compact_one_visits(12),
+        "compacting 1 run through compaction.rs:729 must not scale with indexed population size"
+    );
+}
+
+#[test]
+fn test_run_entries_batch_duplicates_overlap_order_separation_and_stamp_discipline() {
+    let fixture = RunFixture::new("f1-container-invariants");
+    let owner = running_owner(&fixture, "f1-inv-owner");
+    write_settled_passed_run(
+        &fixture.runs_dir(),
+        &fixture.root,
+        "test-inv-a",
+        &owner,
+        "2026-12-14T10:00:00.000Z",
+        "2026-12-14T10:00:10.000Z",
+    );
+    write_settled_passed_run(
+        &fixture.runs_dir(),
+        &fixture.root,
+        "test-inv-b",
+        &owner,
+        "2026-12-14T09:00:00.000Z",
+        "2026-12-14T09:00:10.000Z",
+    );
+    let t0 = std::time::Instant::now();
+    fixture
+        .state
+        .refresh_test_runs_from_with_clock("initial", &|| t0);
+
+    let mut entries = fixture
+        .state
+        .inner
+        .lock()
+        .unwrap()
+        .test_runs
+        .entries
+        .clone();
+    let entry_a = entries.with_run_id("test-inv-a").next().unwrap().clone();
+    let entry_b = entries.with_run_id("test-inv-b").next().unwrap().clone();
+    entries.assert_matches_from_scratch("initial");
+
+    // C5: unchanged early exit takes no mutable borrow and records no dirty key.
+    let stamp_before = entries.stamp();
+    let epoch_before = entries.dirty_epoch();
+    assert!(!entries.apply_delta_entries(vec![entry_a.clone()], &[]));
+    assert_eq!(entries.stamp(), stamp_before);
+    assert_eq!(entries.dirty_keys_since(epoch_before), Ok(None));
+
+    // C5: absent remove_run_id and absent removed in apply_delta_entries take no mutable borrow.
+    assert!(!entries.remove_run_id("test-inv-absent"));
+    assert!(!entries.apply_delta_entries(Vec::new(), &["test-inv-absent".to_owned()]));
+    assert_eq!(entries.stamp(), stamp_before);
+    assert_eq!(entries.dirty_keys_since(epoch_before), Ok(None));
+
+    // C4: id present in both updated (unchanged) and removed ends as the updated entry.
+    assert!(!entries.apply_delta_entries(vec![entry_a.clone()], &["test-inv-a".to_owned()]));
+    assert!(entries.contains_run_id("test-inv-a"));
+    assert_eq!(entries.stamp(), stamp_before);
+
+    // C4: id present in both updated (reordered) and removed ends as the updated entry.
+    let mut entry_b_newer = entry_b.clone();
+    let mut disk_b_newer = (*entry_b_newer.disk).clone();
+    disk_b_newer.started_at = Some("2026-12-14T11:00:00.000Z".to_owned());
+    entry_b_newer.disk = Arc::new(disk_b_newer);
+    entry_b_newer.summary.started_at = Some("2026-12-14T11:00:00.000Z".to_owned());
+    assert!(entries.apply_delta_entries(vec![entry_b_newer.clone()], &["test-inv-b".to_owned()],));
+    assert_eq!(entries.iter().next().unwrap().summary.run_id, "test-inv-b");
+    assert_ne!(entries.stamp(), stamp_before);
+    entries.assert_matches_from_scratch("overlap updated+removed");
+
+    // C4 + C3 + C2: two updated entries sharing summary.run_id are both kept
+    // in disk list order (never overwriting the first), with summary.run_id
+    // lookup kept separate from disk order fields.
+    let mut dup_older = entry_a.clone();
+    let mut dup_older_disk = (*dup_older.disk).clone();
+    dup_older_disk.started_at = Some("2026-12-14T08:00:00.000Z".to_owned());
+    dup_older_disk.run_id = "disk-order-z".to_owned();
+    dup_older.disk = Arc::new(dup_older_disk);
+    dup_older.summary.started_at = Some("2026-12-14T08:00:00.000Z".to_owned());
+
+    let mut dup_newer = entry_a.clone();
+    let mut dup_newer_disk = (*dup_newer.disk).clone();
+    dup_newer_disk.started_at = Some("2026-12-14T12:00:00.000Z".to_owned());
+    dup_newer_disk.run_id = "disk-order-a".to_owned();
+    dup_newer.disk = Arc::new(dup_newer_disk);
+    dup_newer.summary.started_at = Some("2026-12-14T12:00:00.000Z".to_owned());
+
+    // Pass older before newer in `updated` to verify C3 list-order iteration
+    // independent of insertion order.
+    assert!(entries.apply_delta_entries(vec![dup_older, dup_newer], &[]));
+    let dup_disk_ids: Vec<&str> = entries
+        .with_run_id("test-inv-a")
+        .map(|entry| entry.disk.run_id.as_str())
+        .collect();
+    assert_eq!(
+        dup_disk_ids,
+        vec!["disk-order-a", "disk-order-z"],
+        "with_run_id must preserve both duplicates in canonical disk list order"
+    );
+    assert!(!entries.has_unique_run_ids());
+    entries.assert_matches_from_scratch("duplicate updated batch");
+
+    // C7 canaries: whole-container replace_all, From<Vec>, and Clone all
+    // charge TEST_RUN_ENTRY_INSTALL_VISITS proportionally to entry count.
+    let current_vec = entries.to_vec();
+    let expected_replace_visits = entries.len() + current_vec.len();
+    TEST_RUN_ENTRY_INSTALL_VISITS.with(|c| c.set(0));
+    entries.replace_all(current_vec.clone());
+    assert_eq!(
+        TEST_RUN_ENTRY_INSTALL_VISITS.with(|c| c.get()),
+        expected_replace_visits,
+        "replace_all must count every dropped and inserted entry in TEST_RUN_ENTRY_INSTALL_VISITS"
+    );
+    TEST_RUN_ENTRY_INSTALL_VISITS.with(|c| c.set(0));
+    let built = TestRunEntries::from(current_vec);
+    assert_eq!(
+        TEST_RUN_ENTRY_INSTALL_VISITS.with(|c| c.get()),
+        built.len(),
+        "From<Vec<TestRunEntry>> must charge every constructed entry"
+    );
+    TEST_RUN_ENTRY_INSTALL_VISITS.with(|c| c.set(0));
+    let cloned = built.clone();
+    assert_eq!(
+        TEST_RUN_ENTRY_INSTALL_VISITS.with(|c| c.get()),
+        cloned.len(),
+        "Clone must charge every cloned entry"
+    );
+    entries.assert_matches_from_scratch("after replace_all");
+}
+
+fn assert_compacted_cache_matches_rebuild(
+    actual: &TestRunCompactedTargetsCache,
+    inner: &StateInner,
+    label: &str,
+) {
+    let mut expected = TestRunCompactedTargetsCache::default();
+    expected.rebuild(inner);
+    assert_eq!(
+        actual.targets.len(),
+        expected.targets.len(),
+        "targets.len mismatch at {label}"
+    );
+    for (key, expected_target) in &expected.targets {
+        let actual_target = actual
+            .targets
+            .get(key)
+            .unwrap_or_else(|| panic!("missing target key {key} at {label}"));
+        assert_eq!(
+            actual_target.run_id, expected_target.run_id,
+            "target run_id mismatch for {key} at {label}"
+        );
+        assert_eq!(
+            actual_target.run_dir, expected_target.run_dir,
+            "target run_dir mismatch for {key} at {label}"
+        );
+        assert_eq!(
+            actual_target.observation_ids, expected_target.observation_ids,
+            "target observation_ids mismatch for {key} at {label}"
+        );
+        assert_eq!(
+            actual_target.artifact_unavailable, expected_target.artifact_unavailable,
+            "target artifact_unavailable mismatch for {key} at {label}"
+        );
+        assert_eq!(
+            actual_target.artifact_conflict, expected_target.artifact_conflict,
+            "target artifact_conflict mismatch for {key} at {label}"
+        );
+    }
+    assert_eq!(
+        actual.dir_key_by_run_id, expected.dir_key_by_run_id,
+        "dir_key_by_run_id mismatch at {label}"
+    );
+    assert_eq!(
+        actual.audit_order, expected.audit_order,
+        "audit_order mismatch at {label}"
+    );
+    assert_eq!(
+        actual.by_parent, expected.by_parent,
+        "by_parent mismatch at {label}"
+    );
+    assert_eq!(
+        actual.by_observation_id, expected.by_observation_id,
+        "by_observation_id mismatch at {label}"
+    );
+    assert_eq!(
+        actual.uninstalled_run_ids, expected.uninstalled_run_ids,
+        "uninstalled_run_ids mismatch at {label}"
+    );
+}
+
+#[test]
+fn compacted_cache_collision_fallback_matches_rebuild_for_batch_and_existing_collisions() {
+    let fixture = RunFixture::new("delta-f2-collision-fallback");
+    let owner = running_owner(&fixture, "f2-collision-owner");
+    let (base_id, _base_obs, _base_dir, _base_reg, _base_obs_row) =
+        seed_durable_compacted_run(&fixture, &owner, "f2-col-base");
+    let t0 = std::time::Instant::now();
+    fixture
+        .state
+        .refresh_test_runs_from_with_clock("initial", &|| t0);
+
+    let mut cache = {
+        let inner = fixture.state.inner.lock().unwrap();
+        inner.test_runs.compacted_targets_cache.clone()
+    };
+    let shared_dir = fixture.runs_dir().join("test-f2-shared-collision-dir");
+    let shared_display = test_run_display_path(&shared_dir);
+    let shared_key = test_run_path_key(&shared_display);
+
+    // Shape 1: two dirty runs newly claiming the same normalized directory key
+    // in one batch must fall back to full rebuild (deterministic winner by
+    // BTreeMap run_id order, no stale loser observations).
+    {
+        let mut inner = fixture.state.inner.lock().unwrap();
+        let template = inner.test_run_compacted.get(&base_id).unwrap().clone();
+        for (run_id, obs_id) in [
+            ("test-f2-col-a", "obs-f2-col-a"),
+            ("test-f2-col-b", "obs-f2-col-b"),
+        ] {
+            let mut row = template.clone();
+            row.summary.run_id = run_id.to_owned();
+            row.summary.run_dir = shared_display.clone();
+            if let Some(obs) = row.observations.first_mut() {
+                obs.execution_id = obs_id.to_owned();
+                obs.summary.run_id = obs_id.to_owned();
+            }
+            inner.test_run_compacted.insert(run_id.to_owned(), row);
+            inner
+                .test_runs
+                .compactions_durable
+                .insert(run_id.to_owned());
+        }
+        cache.reconcile_or_rebuild(&inner);
+        assert_eq!(
+            cache.targets.get(&shared_key).map(|t| t.run_id.as_str()),
+            Some("test-f2-col-b"),
+            "batch collision must fall back to rebuild with deterministic BTreeMap winner"
+        );
+        assert_compacted_cache_matches_rebuild(&cache, &inner, "two dirty claimants in one batch");
+    }
+
+    // Shape 2: removing the winning run of an already-existing collision must
+    // fall back to full rebuild and restore the surviving run `test-f2-col-a`
+    // as the owner of `shared_key` in targets, audit_order, by_parent, and
+    // by_observation_id.
+    {
+        let mut inner = fixture.state.inner.lock().unwrap();
+        inner.test_runs.compactions_durable.remove("test-f2-col-b");
+        cache.reconcile_or_rebuild(&inner);
+        assert_eq!(
+            cache.targets.get(&shared_key).map(|t| t.run_id.as_str()),
+            Some("test-f2-col-a"),
+            "removing winner of existing collision must restore surviving run via rebuild"
+        );
+        assert_compacted_cache_matches_rebuild(&cache, &inner, "existing collision winner removed");
+    }
+}
+
+#[test]
+fn compacted_audit_flag_writeback_advances_dirty_epoch_without_replaying_on_next_compaction() {
+    let fixture = RunFixture::new("delta-f2-audit-writeback-epoch");
+    let owner = running_owner(&fixture, "f2-audit-epoch-owner");
+    let (c1_id, _c1_obs, c1_dir, _c1_reg, _c1_obs_row) =
+        seed_durable_compacted_run(&fixture, &owner, "f2-audit-c1");
+    let (_c2_id, _c2_obs, _c2_dir, _c2_reg, _c2_obs_row) =
+        seed_durable_compacted_run(&fixture, &owner, "f2-audit-c2");
+    let (cand_id, cand_obs_id, cand_dir) = registered_alias(&fixture, &owner, "f2-audit-cand");
+
+    let t0 = std::time::Instant::now();
+    fixture
+        .state
+        .refresh_test_runs_from_with_clock("initial", &|| t0);
+    assert!(
+        !fixture
+            .state
+            .inner
+            .lock()
+            .unwrap()
+            .test_run_compacted
+            .get(&c1_id)
+            .unwrap()
+            .artifact_unavailable
+    );
+
+    // Delete c1's directory on disk and run a forced audit scan so audit
+    // writeback flips `c1.artifact_unavailable` to true and advances both
+    // `compacted_stamp` and `compacted_dirty`.
+    fs::remove_dir_all(&c1_dir).unwrap();
+    fixture
+        .state
+        .refresh_test_runs_from_with_clock("direct", &|| t0 + Duration::from_secs(2));
+    assert!(
+        fixture
+            .state
+            .inner
+            .lock()
+            .unwrap()
+            .test_run_compacted
+            .get(&c1_id)
+            .unwrap()
+            .artifact_unavailable,
+        "audit scan must flip c1 artifact_unavailable to true"
+    );
+
+    // Now compact `cand_id` (1 new compacted run). Reconciling the cache must
+    // visit ONLY `cand_id` (1 scan), without replaying already-applied `c1_id`.
+    {
+        let mut inner = fixture.state.inner.lock().unwrap();
+        let reg = inner.test_run_registrations.remove(&cand_id).unwrap();
+        let obs = inner.test_run_observations.remove(&cand_obs_id).unwrap();
+        inner.test_runs.entries.remove_run_id(&cand_id);
+        let template = inner.test_run_compacted.get(&c1_id).unwrap().clone();
+        let mut row = template;
+        row.summary.run_id = cand_id.clone();
+        row.summary.run_dir = test_run_display_path(&cand_dir);
+        row.registration = Some(reg);
+        row.observations = vec![obs];
+        row.artifact_unavailable = false;
+        row.artifact_conflict = false;
+        inner.test_run_compacted.insert(cand_id.clone(), row);
+        inner.test_runs.compactions_durable.insert(cand_id.clone());
+    }
+    TEST_RUN_LOCK_COMPACTED_SCANS.with(|c| c.set(0));
+    fixture
+        .state
+        .refresh_test_runs_from_with_clock("active", &|| t0 + Duration::from_secs(4));
+    assert_eq!(
+        TEST_RUN_LOCK_COMPACTED_SCANS.with(|c| c.get()),
+        1,
+        "next compaction after audit writeback must reconcile only the 1 newly compacted run, not replay c1"
+    );
 }

@@ -967,7 +967,7 @@ impl TestRunCommitCutStamps {
         let mut dirty_runs = HashSet::<String>::new();
         let record_if_indexed =
             |run_id: String, dirty_runs: &mut HashSet<String>, check_transport: &mut bool| {
-                if live.entries.positions.contains_key(&run_id) {
+                if live.entries.contains_run_id(&run_id) {
                     dirty_runs.insert(run_id);
                 } else {
                     *check_transport = true;
@@ -1256,18 +1256,18 @@ pub(crate) struct CompactedDirTarget {
 pub(crate) struct TestRunCompactedTargetsCache {
     pub(crate) compacted_stamp: Option<PersistMetadataStamp>,
     pub(crate) compactions_durable_stamp: Option<PersistMetadataStamp>,
+    pub(crate) compacted_dirty: DirtyKeyEpoch,
+    pub(crate) compactions_durable_dirty: DirtyKeyEpoch,
     /// Incremented ONLY when the set of compacted `(run_id, run_dir_key)`
     /// memberships changes, never on status-only flag updates or uncompacted
     /// live-run identity inserts.
     pub(crate) membership_generation: u64,
-    pub(crate) durable_len: usize,
-    pub(crate) non_durable_ids: Vec<String>,
     pub(crate) targets: HashMap<String, CompactedDirTarget>,
     pub(crate) dir_key_by_run_id: HashMap<String, String>,
-    pub(crate) by_parent: HashMap<String, Vec<String>>,
-    pub(crate) by_observation_id: HashMap<String, Vec<String>>,
-    pub(crate) audit_order: Vec<String>,
-    pub(crate) audit_cursor: usize,
+    pub(crate) by_parent: HashMap<String, HashSet<String>>,
+    pub(crate) by_observation_id: HashMap<String, HashSet<String>>,
+    pub(crate) audit_order: BTreeSet<String>,
+    pub(crate) audit_cursor: Option<String>,
     /// Parent `review-runs` directories whose compacted membership lost an
     /// entry or had an installed compacted run become uninstalled, drained by
     /// the scanner to reconcile incremental state so uncompacted artifacts
@@ -1296,15 +1296,29 @@ impl TestRunCompactedTargetsCache {
         self.compacted_stamp
             .as_ref()
             .is_some_and(|stamp| *stamp == inner.test_run_compacted.stamp())
-            && (self
+            && self
                 .compactions_durable_stamp
                 .as_ref()
                 .is_some_and(|stamp| *stamp == inner.test_runs.compactions_durable.stamp())
-                || (self.durable_len == inner.test_runs.compactions_durable.len()
-                    && self
-                        .non_durable_ids
-                        .iter()
-                        .all(|id| !inner.test_runs.compactions_durable.contains(id))))
+    }
+
+    pub(crate) fn note_uncompacted_live_insert(
+        &mut self,
+        stamp_before: &PersistMetadataStamp,
+        stamp_after: PersistMetadataStamp,
+        dirty_after: DirtyKeyEpoch,
+        durable_stamp_before: &PersistMetadataStamp,
+        durable_stamp_after: PersistMetadataStamp,
+        durable_dirty_after: DirtyKeyEpoch,
+    ) {
+        if self.compacted_stamp.as_ref() == Some(stamp_before) {
+            self.compacted_stamp = Some(stamp_after);
+            self.compacted_dirty = dirty_after;
+        }
+        if self.compactions_durable_stamp.as_ref() == Some(durable_stamp_before) {
+            self.compactions_durable_stamp = Some(durable_stamp_after);
+            self.compactions_durable_dirty = durable_dirty_after;
+        }
     }
 
     pub(crate) fn is_installed(&self, target: &CompactedDirTarget) -> bool {
@@ -1337,6 +1351,312 @@ impl TestRunCompactedTargetsCache {
                 *count -= 1;
             }
         }
+    }
+
+    fn uninstalled_is_initialized(&self) -> bool {
+        self.uninstalled_entries_stamp.is_some()
+            && self.uninstalled_registrations_stamp.is_some()
+            && self.uninstalled_observations_stamp.is_some()
+    }
+
+    fn reconcile_single_target_uninstalled(&mut self, inner: &StateInner, run_id: &str) {
+        let Some(dir_key) = self.dir_key_by_run_id.get(run_id) else {
+            return;
+        };
+        let Some(target) = self.targets.get(dir_key) else {
+            return;
+        };
+        #[cfg(test)]
+        TEST_RUN_COMPACTED_UNINSTALLED_VISITS.with(|count| count.set(count.get() + 1));
+        let in_entries = inner.test_runs.entries.contains_run_id(run_id);
+        let in_registrations = if in_entries {
+            false
+        } else {
+            #[cfg(test)]
+            TEST_RUN_COMPACTED_UNINSTALLED_VISITS.with(|count| count.set(count.get() + 1));
+            inner.test_run_registrations.contains_key(run_id)
+        };
+        let in_observations = if in_entries || in_registrations {
+            false
+        } else if target.run_id == run_id {
+            target.observation_ids.iter().any(|obs_id| {
+                #[cfg(test)]
+                TEST_RUN_COMPACTED_UNINSTALLED_VISITS.with(|count| count.set(count.get() + 1));
+                inner.test_run_observations.contains_key(obs_id)
+            })
+        } else {
+            false
+        };
+        let now_uninstalled = in_entries || in_registrations || in_observations;
+        let was_uninstalled = self.uninstalled_run_ids.contains(run_id);
+        if !was_uninstalled && now_uninstalled {
+            let parent = Self::normalized_parent_dir(target);
+            self.uninstalled_run_ids.insert(run_id.to_owned());
+            if let Some(parent) = parent {
+                self.add_uninstalled_dir_ref(parent.clone());
+                if !self.prune_run_ids.contains(run_id) {
+                    self.reconcile_parent_dirs.insert(parent);
+                }
+            }
+        } else if was_uninstalled && !now_uninstalled {
+            let parent = Self::normalized_parent_dir(target);
+            self.uninstalled_run_ids.remove(run_id);
+            if let Some(parent) = parent {
+                self.remove_uninstalled_dir_ref(&parent);
+            }
+            self.prune_run_ids.insert(run_id.to_owned());
+        }
+    }
+
+    fn remove_target_for_dir_key(&mut self, dir_key: &str) -> Option<CompactedDirTarget> {
+        let old_target = self.targets.remove(dir_key)?;
+        self.audit_order.remove(dir_key);
+        if self.audit_order.is_empty() {
+            self.audit_cursor = None;
+        }
+        if let Some(parent_key) = FsPath::new(&old_target.run_dir)
+            .parent()
+            .map(|parent| test_run_path_key(&test_run_display_path(parent)))
+            && let Some(bucket) = self.by_parent.get_mut(&parent_key)
+        {
+            bucket.remove(dir_key);
+            if bucket.is_empty() {
+                self.by_parent.remove(&parent_key);
+            }
+        }
+        for obs_id in &old_target.observation_ids {
+            if let Some(bucket) = self.by_observation_id.get_mut(obs_id) {
+                bucket.remove(dir_key);
+                if bucket.is_empty() {
+                    self.by_observation_id.remove(obs_id);
+                }
+            }
+        }
+        Some(old_target)
+    }
+
+    fn insert_target_for_dir_key(&mut self, dir_key: String, target: CompactedDirTarget) {
+        if let Some(parent_key) = FsPath::new(&target.run_dir)
+            .parent()
+            .map(|parent| test_run_path_key(&test_run_display_path(parent)))
+        {
+            self.by_parent
+                .entry(parent_key)
+                .or_default()
+                .insert(dir_key.clone());
+        }
+        for obs_id in &target.observation_ids {
+            self.by_observation_id
+                .entry(obs_id.clone())
+                .or_default()
+                .insert(dir_key.clone());
+        }
+        self.audit_order.insert(dir_key.clone());
+        self.targets.insert(dir_key, target);
+    }
+
+    /// Reconciles `TestRunCompactedTargetsCache` incrementally from the
+    /// bounded dirty-key logs of `test_run_compacted` and `compactions_durable`,
+    /// falling back to a full `rebuild` only on first build, store replacement,
+    /// dirty-key ring overflow, or rare directory-key collisions.
+    pub(crate) fn reconcile_or_rebuild(&mut self, inner: &StateInner) {
+        if self.is_valid(inner) {
+            return;
+        }
+        if !self.try_reconcile_dirty(inner) {
+            self.rebuild(inner);
+        }
+    }
+
+    fn try_reconcile_dirty(&mut self, inner: &StateInner) -> bool {
+        if self.compacted_stamp.is_none() || self.compactions_durable_stamp.is_none() {
+            return false;
+        }
+        let compacted_stamp = inner.test_run_compacted.stamp();
+        let compactions_durable_stamp = inner.test_runs.compactions_durable.stamp();
+        let compacted_dirty = inner.test_run_compacted.dirty_epoch();
+        let compactions_durable_dirty = inner.test_runs.compactions_durable.dirty_epoch();
+
+        let mut dirty_run_ids = HashSet::new();
+        if self.compacted_stamp.as_ref() != Some(&compacted_stamp) {
+            match inner
+                .test_run_compacted
+                .dirty_keys_since(self.compacted_dirty)
+            {
+                Ok(Some(keys)) => dirty_run_ids.extend(keys),
+                Ok(None) => {}
+                Err(()) => return false,
+            }
+        }
+        if self.compactions_durable_stamp.as_ref() != Some(&compactions_durable_stamp) {
+            match inner
+                .test_runs
+                .compactions_durable
+                .dirty_keys_since(self.compactions_durable_dirty)
+            {
+                Ok(Some(keys)) => dirty_run_ids.extend(keys),
+                Ok(None) => {}
+                Err(()) => return false,
+            }
+        }
+
+        // Pre-check for rare normalized `run_dir` collisions between distinct
+        // compacted `run_id`s before mutating cache state so any existing or
+        // newly introduced collision falls back cleanly to a full rebuild
+        // without partial mutations or HashSet-order dependence.
+        if self.dir_key_by_run_id.len() != self.targets.len() {
+            return false;
+        }
+        let mut claimed_new_keys = HashSet::new();
+        for run_id in &dirty_run_ids {
+            if let Some(old_key) = self.dir_key_by_run_id.get(run_id)
+                && self
+                    .targets
+                    .get(old_key)
+                    .is_some_and(|existing| existing.run_id != *run_id)
+            {
+                return false;
+            }
+            if let Some(row) = inner.test_run_compacted.get(run_id)
+                && row.compacted
+                && !row.summary.run_dir.is_empty()
+                && inner.test_runs.compactions_durable.contains(run_id)
+            {
+                let new_key = test_run_path_key(&row.summary.run_dir);
+                if !claimed_new_keys.insert(new_key.clone()) {
+                    return false;
+                }
+                if self
+                    .targets
+                    .get(&new_key)
+                    .is_some_and(|existing| existing.run_id != *run_id)
+                {
+                    return false;
+                }
+            }
+        }
+
+        let uninstalled_initialized = self.uninstalled_is_initialized();
+        let mut membership_changed = false;
+        for run_id in dirty_run_ids {
+            let row = inner.test_run_compacted.get(&run_id);
+            let old_key = self.dir_key_by_run_id.get(&run_id).cloned();
+            if row.is_none() && old_key.is_none() {
+                continue;
+            }
+            #[cfg(test)]
+            TEST_RUN_LOCK_COMPACTED_SCANS.with(|count| count.set(count.get() + 1));
+
+            let desired = row
+                .filter(|row| {
+                    row.compacted
+                        && !row.summary.run_dir.is_empty()
+                        && inner.test_runs.compactions_durable.contains(&run_id)
+                })
+                .map(|row| {
+                    let key = test_run_path_key(&row.summary.run_dir);
+                    let observation_ids = row
+                        .observations
+                        .iter()
+                        .map(|obs| obs.execution_id.clone())
+                        .collect();
+                    (
+                        key,
+                        CompactedDirTarget {
+                            run_id: row.summary.run_id.clone(),
+                            run_dir: row.summary.run_dir.clone(),
+                            observation_ids,
+                            request_stamp: row.request_stamp,
+                            results_stamp: row.results_stamp,
+                            artifact_unavailable: row.artifact_unavailable,
+                            artifact_conflict: row.artifact_conflict,
+                        },
+                    )
+                });
+
+            match (old_key, desired) {
+                (None, None) => {
+                    // Artifact-free proof or uncompacted/non-durable row with no
+                    // cached directory target: zero target or uninstalled work.
+                }
+                (Some(old_key), None) => {
+                    self.dir_key_by_run_id.remove(&run_id);
+                    if let Some(old_target) = self.remove_target_for_dir_key(&old_key) {
+                        let old_parent = Self::normalized_parent_dir(&old_target);
+                        if self.uninstalled_run_ids.remove(&run_id)
+                            && let Some(parent) = old_parent.as_ref()
+                        {
+                            self.remove_uninstalled_dir_ref(parent);
+                        }
+                        if let Some(parent) = old_parent {
+                            self.reconcile_parent_dirs.insert(parent);
+                        }
+                    } else {
+                        self.uninstalled_run_ids.remove(&run_id);
+                    }
+                    self.prune_run_ids.remove(&run_id);
+                    membership_changed = true;
+                }
+                (Some(old_key), Some((new_key, new_target))) if old_key == new_key => {
+                    let obs_changed = self.targets.get(&old_key).is_none_or(|existing| {
+                        existing.observation_ids != new_target.observation_ids
+                    });
+                    if let Some(existing) = self.targets.get(&old_key) {
+                        if obs_changed {
+                            for obs_id in &existing.observation_ids {
+                                if let Some(bucket) = self.by_observation_id.get_mut(obs_id) {
+                                    bucket.remove(&old_key);
+                                    if bucket.is_empty() {
+                                        self.by_observation_id.remove(obs_id);
+                                    }
+                                }
+                            }
+                            for obs_id in &new_target.observation_ids {
+                                self.by_observation_id
+                                    .entry(obs_id.clone())
+                                    .or_default()
+                                    .insert(old_key.clone());
+                            }
+                        }
+                    }
+                    self.targets.insert(old_key, new_target);
+                    if obs_changed && uninstalled_initialized {
+                        self.reconcile_single_target_uninstalled(inner, &run_id);
+                    }
+                }
+                (old_key, Some((new_key, new_target))) => {
+                    if let Some(old_key) = old_key {
+                        if let Some(old_target) = self.remove_target_for_dir_key(&old_key) {
+                            let old_parent = Self::normalized_parent_dir(&old_target);
+                            if self.uninstalled_run_ids.remove(&run_id)
+                                && let Some(parent) = old_parent.as_ref()
+                            {
+                                self.remove_uninstalled_dir_ref(parent);
+                            }
+                            if let Some(parent) = old_parent {
+                                self.reconcile_parent_dirs.insert(parent);
+                            }
+                        }
+                    }
+                    self.dir_key_by_run_id
+                        .insert(run_id.clone(), new_key.clone());
+                    self.insert_target_for_dir_key(new_key, new_target);
+                    self.prune_run_ids.insert(run_id.clone());
+                    if uninstalled_initialized {
+                        self.reconcile_single_target_uninstalled(inner, &run_id);
+                    }
+                    membership_changed = true;
+                }
+            }
+        }
+        if membership_changed {
+            self.membership_generation = self.membership_generation.saturating_add(1).max(1);
+        }
+        self.compacted_stamp = Some(compacted_stamp);
+        self.compactions_durable_stamp = Some(compactions_durable_stamp);
+        self.compacted_dirty = compacted_dirty;
+        self.compactions_durable_dirty = compactions_durable_dirty;
+        true
     }
 
     pub(crate) fn refresh_uninstalled_if_needed(&mut self, inner: &StateInner) {
@@ -1436,54 +1756,7 @@ impl TestRunCompactedTargetsCache {
 
             if !need_full_rebuild {
                 for run_id in candidate_run_ids {
-                    let Some(dir_key) = self.dir_key_by_run_id.get(&run_id) else {
-                        continue;
-                    };
-                    let Some(target) = self.targets.get(dir_key) else {
-                        continue;
-                    };
-                    #[cfg(test)]
-                    TEST_RUN_COMPACTED_UNINSTALLED_VISITS.with(|count| count.set(count.get() + 1));
-                    let in_entries = inner.test_runs.entries.positions.contains_key(&run_id);
-                    let in_registrations = if in_entries {
-                        false
-                    } else {
-                        #[cfg(test)]
-                        TEST_RUN_COMPACTED_UNINSTALLED_VISITS
-                            .with(|count| count.set(count.get() + 1));
-                        inner.test_run_registrations.contains_key(&run_id)
-                    };
-                    let in_observations = if in_entries || in_registrations {
-                        false
-                    } else if target.run_id == run_id {
-                        target.observation_ids.iter().any(|obs_id| {
-                            #[cfg(test)]
-                            TEST_RUN_COMPACTED_UNINSTALLED_VISITS
-                                .with(|count| count.set(count.get() + 1));
-                            inner.test_run_observations.contains_key(obs_id)
-                        })
-                    } else {
-                        false
-                    };
-                    let now_uninstalled = in_entries || in_registrations || in_observations;
-                    let was_uninstalled = self.uninstalled_run_ids.contains(&run_id);
-                    if !was_uninstalled && now_uninstalled {
-                        let parent = Self::normalized_parent_dir(target);
-                        self.uninstalled_run_ids.insert(run_id.clone());
-                        if let Some(parent) = parent {
-                            self.add_uninstalled_dir_ref(parent.clone());
-                            if !self.prune_run_ids.contains(&run_id) {
-                                self.reconcile_parent_dirs.insert(parent);
-                            }
-                        }
-                    } else if was_uninstalled && !now_uninstalled {
-                        let parent = Self::normalized_parent_dir(target);
-                        self.uninstalled_run_ids.remove(&run_id);
-                        if let Some(parent) = parent {
-                            self.remove_uninstalled_dir_ref(&parent);
-                        }
-                        self.prune_run_ids.insert(run_id);
-                    }
+                    self.reconcile_single_target_uninstalled(inner, &run_id);
                 }
                 self.uninstalled_entries_stamp = Some(entries_stamp);
                 self.uninstalled_registrations_stamp = Some(registrations_stamp);
@@ -1610,7 +1883,6 @@ impl TestRunCompactedTargetsCache {
         self.by_parent.clear();
         self.by_observation_id.clear();
         self.audit_order.clear();
-        self.non_durable_ids.clear();
         for row in inner.test_run_compacted.values() {
             if !row.compacted || row.summary.run_dir.is_empty() {
                 continue;
@@ -1620,7 +1892,6 @@ impl TestRunCompactedTargetsCache {
                 .compactions_durable
                 .contains(&row.summary.run_id)
             {
-                self.non_durable_ids.push(row.summary.run_id.clone());
                 continue;
             }
             let key = test_run_path_key(&row.summary.run_dir);
@@ -1631,7 +1902,7 @@ impl TestRunCompactedTargetsCache {
                 self.by_parent
                     .entry(parent.clone())
                     .or_default()
-                    .push(key.clone());
+                    .insert(key.clone());
             }
             let observation_ids: Vec<String> = row
                 .observations
@@ -1640,7 +1911,7 @@ impl TestRunCompactedTargetsCache {
                 .collect();
             self.dir_key_by_run_id
                 .insert(row.summary.run_id.clone(), key.clone());
-            self.audit_order.push(key.clone());
+            self.audit_order.insert(key.clone());
             self.targets.insert(
                 key,
                 CompactedDirTarget {
@@ -1659,14 +1930,11 @@ impl TestRunCompactedTargetsCache {
                 self.by_observation_id
                     .entry(obs_id.clone())
                     .or_default()
-                    .push(dir_key.clone());
+                    .insert(dir_key.clone());
             }
         }
-        self.audit_order.sort();
         if self.audit_order.is_empty() {
-            self.audit_cursor = 0;
-        } else {
-            self.audit_cursor %= self.audit_order.len();
+            self.audit_cursor = None;
         }
         if self.membership_generation == 0 || previous_membership != self.dir_key_by_run_id {
             for (run_id, old_key) in &previous_membership {
@@ -1688,7 +1956,8 @@ impl TestRunCompactedTargetsCache {
         }
         self.compacted_stamp = Some(inner.test_run_compacted.stamp());
         self.compactions_durable_stamp = Some(inner.test_runs.compactions_durable.stamp());
-        self.durable_len = inner.test_runs.compactions_durable.len();
+        self.compacted_dirty = inner.test_run_compacted.dirty_epoch();
+        self.compactions_durable_dirty = inner.test_runs.compactions_durable.dirty_epoch();
         self.uninstalled_entries_stamp = None;
         self.uninstalled_registrations_stamp = None;
         self.uninstalled_observations_stamp = None;
@@ -1699,16 +1968,24 @@ impl TestRunCompactedTargetsCache {
         if total == 0 || budget == 0 {
             return Vec::new();
         }
-        if self.audit_cursor >= total {
-            self.audit_cursor = 0;
-        }
         let take = budget.min(total);
         let mut batch = Vec::with_capacity(take);
-        for offset in 0..take {
-            let idx = (self.audit_cursor + offset) % total;
-            batch.push(self.audit_order[idx].clone());
+        if let Some(cursor) = &self.audit_cursor {
+            for key in self
+                .audit_order
+                .range((Bound::Excluded(cursor.clone()), Bound::Unbounded))
+                .take(take)
+            {
+                batch.push(key.clone());
+            }
         }
-        self.audit_cursor = (self.audit_cursor + take) % total;
+        if batch.len() < take {
+            let remaining = take - batch.len();
+            for key in self.audit_order.iter().take(remaining) {
+                batch.push(key.clone());
+            }
+        }
+        self.audit_cursor = batch.last().cloned();
         batch
     }
 }

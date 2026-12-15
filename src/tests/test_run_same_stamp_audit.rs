@@ -229,9 +229,8 @@ fn same_stamp_periodic_audit_caps_enumerations_across_repos_and_rotates_all_clas
             .unwrap()
             .test_runs
             .entries
-            .positions
-            .keys()
-            .cloned()
+            .iter()
+            .map(|entry| entry.summary.run_id.clone())
             .collect();
         found_cold_a |= ids.contains(cold_a_id);
         found_hot_b |= ids.contains(hot_b_id);

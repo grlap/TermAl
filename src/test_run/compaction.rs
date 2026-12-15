@@ -725,9 +725,7 @@ impl AppState {
         }
         let has_card = inner.test_run_cards.contains_key(id);
         let index = &mut inner.test_runs;
-        if index.entries.positions.contains_key(id) {
-            index.entries.retain(|entry| &entry.summary.run_id != id);
-        }
+        index.entries.remove_run_id(id);
         index.parsed.remove_run_id(id);
         index.first_sight.remove(id);
         index.remove_excerpt_need(id);

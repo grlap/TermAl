@@ -83,6 +83,12 @@ thread_local! {
     pub(crate) static TEST_RUN_PROJECTION_FALLBACKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static TEST_RUN_CARD_MAP_FULL_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static TEST_RUN_ALIAS_RESTORE_ENTRY_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static TEST_RUN_ENTRY_INSTALL_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn note_entry_install_visit(count: usize) {
+    TEST_RUN_ENTRY_INSTALL_VISITS.with(|visits| visits.set(visits.get() + count));
 }
 
 /// The background thread's tick: it rescans on every tick while some indexed
@@ -289,13 +295,52 @@ pub(crate) struct TestRunEntry {
     pub(crate) discovered_project_id: Option<String>,
 }
 
-/// The indexed runs in list order, with a maintained run id -> positions
-/// lookup that keeps vector order and multiplicity. Reads see the vector;
-/// every change goes through a method that keeps the lookup equal to it.
+/// Canonical list-order key for [`TestRunEntries`], matching
+/// [`test_run_list_order`] with `slot` only as the final tie-breaker so
+/// duplicate entries keep deterministic order without scanning the container.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TestRunOrderKey {
+    started_at: Option<String>,
+    disk_run_id: String,
+    slot: u64,
+}
+
+impl TestRunOrderKey {
+    fn from_disk(disk: &TestRunDisk, slot: u64) -> Self {
+        Self {
+            started_at: disk.started_at.clone(),
+            disk_run_id: disk.run_id.clone(),
+            slot,
+        }
+    }
+}
+
+impl Ord for TestRunOrderKey {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        test_run_list_order_parts(
+            self.started_at.as_deref(),
+            &self.disk_run_id,
+            other.started_at.as_deref(),
+            &other.disk_run_id,
+        )
+        .then_with(|| self.slot.cmp(&other.slot))
+    }
+}
+
+impl PartialOrd for TestRunOrderKey {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// The indexed runs in canonical list order, keyed by [`TestRunOrderKey`] with
+/// a maintained `summary.run_id` -> ordered keys lookup. Every change goes
+/// through a method that keeps the lookup and counters equal to the map.
 #[derive(Debug, Default)]
 pub(crate) struct TestRunEntries {
-    pub(crate) entries: PersistTracked<Vec<TestRunEntry>>,
-    pub(crate) positions: HashMap<String, Vec<usize>>,
+    ordered: PersistTracked<BTreeMap<TestRunOrderKey, TestRunEntry>>,
+    keys_by_run_id: HashMap<String, BTreeSet<TestRunOrderKey>>,
+    next_slot: u64,
     pub(crate) running_count: usize,
     pub(crate) terminal_by_project: HashMap<Option<String>, BTreeSet<String>>,
     dirty_keys: DirtyKeyLog,
@@ -310,9 +355,14 @@ fn entry_is_terminal(entry: &TestRunEntry) -> bool {
 
 impl Clone for TestRunEntries {
     fn clone(&self) -> Self {
+        #[cfg(test)]
+        if !self.ordered.is_empty() {
+            note_entry_install_visit(self.ordered.len());
+        }
         Self {
-            entries: (*self.entries).clone().into(),
-            positions: self.positions.clone(),
+            ordered: (*self.ordered).clone().into(),
+            keys_by_run_id: self.keys_by_run_id.clone(),
+            next_slot: self.next_slot,
             running_count: self.running_count,
             terminal_by_project: self.terminal_by_project.clone(),
             dirty_keys: self.dirty_keys.clone(),
@@ -321,8 +371,44 @@ impl Clone for TestRunEntries {
 }
 
 impl TestRunEntries {
+    pub(crate) fn len(&self) -> usize {
+        self.ordered.len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.ordered.is_empty()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn to_vec(&self) -> Vec<TestRunEntry> {
+        self.ordered.values().cloned().collect()
+    }
+
+    pub(crate) fn iter(
+        &self,
+    ) -> std::collections::btree_map::Values<'_, TestRunOrderKey, TestRunEntry> {
+        self.ordered.values()
+    }
+
+    pub(crate) fn contains_run_id(&self, run_id: &str) -> bool {
+        self.keys_by_run_id.contains_key(run_id)
+    }
+
+    pub(crate) fn has_unique_run_ids(&self) -> bool {
+        self.keys_by_run_id.len() == self.ordered.len()
+    }
+
+    pub(crate) fn keys_for_run_id(&self, run_id: &str) -> impl Iterator<Item = &TestRunOrderKey> {
+        self.keys_by_run_id.get(run_id).into_iter().flatten()
+    }
+
+    pub(crate) fn get_by_key(&self, key: &TestRunOrderKey) -> Option<&TestRunEntry> {
+        self.ordered.get(key)
+    }
+
     pub(crate) fn stamp(&self) -> PersistMetadataStamp {
-        self.entries.stamp()
+        self.ordered.stamp()
     }
 
     pub(crate) fn dirty_epoch(&self) -> DirtyKeyEpoch {
@@ -359,219 +445,580 @@ impl TestRunEntries {
         }
     }
 
-    fn reposition(&mut self) {
-        self.positions.clear();
-        self.running_count = 0;
-        self.terminal_by_project.clear();
-        for (position, entry) in self.entries.iter().enumerate() {
-            if entry.summary.state == TestRunState::Running {
-                self.running_count += 1;
+    fn remove_terminal_membership(
+        terminal_by_project: &mut HashMap<Option<String>, BTreeSet<String>>,
+        project_id: &Option<String>,
+        run_id: &str,
+    ) {
+        if let Some(bucket) = terminal_by_project.get_mut(project_id) {
+            bucket.remove(run_id);
+            if bucket.is_empty() {
+                terminal_by_project.remove(project_id);
             }
-            Self::record_terminal_entry(&mut self.terminal_by_project, entry);
-            self.positions
-                .entry(entry.summary.run_id.clone())
-                .or_default()
-                .push(position);
         }
     }
 
-    /// Replaces the full entry vector while preserving the dirty-key log by
+    fn install_fresh_ordered(&mut self, entries: Vec<TestRunEntry>) {
+        #[cfg(test)]
+        {
+            let dropped = self.ordered.len();
+            if dropped > 0 {
+                note_entry_install_visit(dropped);
+            }
+        }
+        let mut ordered = BTreeMap::new();
+        self.keys_by_run_id.clear();
+        self.running_count = 0;
+        self.terminal_by_project.clear();
+        self.next_slot = 0;
+        for entry in entries {
+            #[cfg(test)]
+            note_entry_install_visit(1);
+            let slot = self.next_slot;
+            self.next_slot = self
+                .next_slot
+                .checked_add(1)
+                .expect("test run entry slot exhausted");
+            let key = TestRunOrderKey::from_disk(&entry.disk, slot);
+            if entry.summary.state == TestRunState::Running {
+                self.running_count += 1;
+            }
+            Self::record_terminal_entry(&mut self.terminal_by_project, &entry);
+            self.keys_by_run_id
+                .entry(entry.summary.run_id.clone())
+                .or_default()
+                .insert(key.clone());
+            ordered.insert(key, entry);
+        }
+        self.ordered = ordered.into();
+    }
+
+    /// Replaces the full entry map while preserving the dirty-key log by
     /// marking overflow so incremental consumers rebuild cleanly.
     pub(crate) fn replace_all(&mut self, entries: Vec<TestRunEntry>) {
-        self.entries = entries.into();
-        self.reposition();
+        self.install_fresh_ordered(entries);
         self.dirty_keys.mark_overflow();
     }
 
-    /// Applies localized single-run updates/removals in canonical list order,
-    /// updating existing unique entries in place in O(1) when their sort order
-    /// is unchanged so steady active ticks avoid O(N) cloning and repositioning.
+    /// Removes every entry keyed under `run_id` in O(k log N), without
+    /// mutating the stamp or dirty-key log when `run_id` is absent.
+    pub(crate) fn remove_run_id(&mut self, run_id: &str) -> bool {
+        let Some(keys) = self.keys_by_run_id.remove(run_id) else {
+            return false;
+        };
+        if keys.is_empty() {
+            return false;
+        }
+        let ordered = &mut *self.ordered;
+        for key in keys {
+            if let Some(removed) = ordered.remove(&key) {
+                #[cfg(test)]
+                note_entry_install_visit(1);
+                if removed.summary.state == TestRunState::Running {
+                    self.running_count = self.running_count.saturating_sub(1);
+                }
+                if entry_is_terminal(&removed) {
+                    Self::remove_terminal_membership(
+                        &mut self.terminal_by_project,
+                        &removed.summary.project_id,
+                        run_id,
+                    );
+                }
+            }
+        }
+        self.dirty_keys.record(run_id);
+        true
+    }
+
+    /// Applies localized single-run updates/removals in canonical list order
+    /// in O(k log N) without scanning unrelated entries. Unchanged batches
+    /// take no mutable borrow on the tracked map and record no dirty key; a
+    /// real change advances the tracked stamp once.
     pub(crate) fn apply_delta_entries(
         &mut self,
         updated: Vec<TestRunEntry>,
         removed: &[String],
     ) -> bool {
-        let mut mutated = false;
-        let mut needs_insert_or_reorder = Vec::new();
+        let mut updated_counts: HashMap<String, usize> = HashMap::with_capacity(updated.len());
+        for entry in &updated {
+            #[cfg(test)]
+            note_entry_install_visit(1);
+            *updated_counts
+                .entry(entry.summary.run_id.clone())
+                .or_insert(0) += 1;
+        }
+
+        let mut in_place_updates: Vec<(TestRunOrderKey, TestRunEntry)> = Vec::new();
+        let mut needs_insert_or_reorder: Vec<TestRunEntry> = Vec::new();
         for entry in updated {
-            let run_id = entry.summary.run_id.clone();
-            if let Some(positions) = self.positions.get(&run_id)
-                && positions.len() == 1
+            let unique_in_batch = updated_counts.get(&entry.summary.run_id).copied() == Some(1);
+            if unique_in_batch
+                && let Some(keys) = self.keys_by_run_id.get(&entry.summary.run_id)
+                && keys.len() == 1
             {
-                let pos = positions[0];
-                let old = &self.entries[pos];
-                if old.summary == entry.summary
-                    && old.discovered_project_id == entry.discovered_project_id
-                    && Arc::ptr_eq(&old.disk, &entry.disk)
-                {
-                    continue;
-                }
-                let order_unchanged =
-                    test_run_list_order(&old.disk, &entry.disk) == std::cmp::Ordering::Equal;
-                if order_unchanged {
-                    let was_running = old.summary.state == TestRunState::Running;
-                    let is_running = entry.summary.state == TestRunState::Running;
-                    let old_terminal = entry_is_terminal(old);
-                    let old_project = old.summary.project_id.clone();
-                    let new_terminal = entry_is_terminal(&entry);
-                    let new_project = entry.summary.project_id.clone();
-                    self.entries[pos] = entry;
-                    if was_running && !is_running {
-                        self.running_count = self.running_count.saturating_sub(1);
-                    } else if !was_running && is_running {
-                        self.running_count += 1;
+                let key = keys.iter().next().expect("non-empty key bucket");
+                if let Some(old) = self.ordered.get(key) {
+                    #[cfg(test)]
+                    note_entry_install_visit(1);
+                    if old.summary == entry.summary
+                        && old.discovered_project_id == entry.discovered_project_id
+                        && Arc::ptr_eq(&old.disk, &entry.disk)
+                    {
+                        continue;
                     }
-                    if old_terminal != new_terminal || old_project != new_project {
-                        if old_terminal
-                            && let Some(bucket) = self.terminal_by_project.get_mut(&old_project)
-                        {
-                            bucket.remove(&run_id);
-                            if bucket.is_empty() {
-                                self.terminal_by_project.remove(&old_project);
-                            }
-                        }
-                        if new_terminal {
-                            self.terminal_by_project
-                                .entry(new_project)
-                                .or_default()
-                                .insert(run_id.clone());
-                        }
+                    if test_run_list_order(&old.disk, &entry.disk) == std::cmp::Ordering::Equal {
+                        in_place_updates.push((key.clone(), entry));
+                        continue;
                     }
-                    self.dirty_keys.record(&run_id);
-                    mutated = true;
-                    continue;
                 }
             }
             needs_insert_or_reorder.push(entry);
         }
-        if !removed.is_empty() || !needs_insert_or_reorder.is_empty() {
-            let mut drop_ids: HashSet<String> = removed.iter().cloned().collect();
-            for entry in &needs_insert_or_reorder {
+
+        let mut drop_ids: HashSet<String> = HashSet::new();
+        for id in removed {
+            // An id present in both lists ends as the updated entry.
+            if !updated_counts.contains_key(id) && self.keys_by_run_id.contains_key(id) {
+                drop_ids.insert(id.clone());
+            }
+        }
+        for entry in &needs_insert_or_reorder {
+            if self.keys_by_run_id.contains_key(&entry.summary.run_id) {
                 drop_ids.insert(entry.summary.run_id.clone());
             }
-            for id in &drop_ids {
-                self.dirty_keys.record(id);
-            }
-            self.entries
-                .retain(|entry| !drop_ids.contains(&entry.summary.run_id));
-            for entry in needs_insert_or_reorder {
-                let insert_at = self
-                    .entries
-                    .binary_search_by(|existing| test_run_list_order(&existing.disk, &entry.disk))
-                    .unwrap_or_else(|pos| pos);
-                self.entries.insert(insert_at, entry);
-            }
-            self.reposition();
-            mutated = true;
         }
-        mutated
+
+        if in_place_updates.is_empty() && drop_ids.is_empty() && needs_insert_or_reorder.is_empty()
+        {
+            return false;
+        }
+
+        let ordered = &mut *self.ordered;
+        let mut dirty_recorded: HashSet<String> = HashSet::new();
+
+        for (key, entry) in in_place_updates {
+            let run_id = entry.summary.run_id.clone();
+            let slot_entry = ordered.get_mut(&key).expect("indexed key present");
+            #[cfg(test)]
+            note_entry_install_visit(1);
+            let was_running = slot_entry.summary.state == TestRunState::Running;
+            let is_running = entry.summary.state == TestRunState::Running;
+            let old_terminal = entry_is_terminal(slot_entry);
+            let old_project = slot_entry.summary.project_id.clone();
+            let new_terminal = entry_is_terminal(&entry);
+            let new_project = entry.summary.project_id.clone();
+            *slot_entry = entry;
+            if was_running && !is_running {
+                self.running_count = self.running_count.saturating_sub(1);
+            } else if !was_running && is_running {
+                self.running_count += 1;
+            }
+            if old_terminal != new_terminal || old_project != new_project {
+                if old_terminal {
+                    Self::remove_terminal_membership(
+                        &mut self.terminal_by_project,
+                        &old_project,
+                        &run_id,
+                    );
+                }
+                if new_terminal {
+                    self.terminal_by_project
+                        .entry(new_project)
+                        .or_default()
+                        .insert(run_id.clone());
+                }
+            }
+            if dirty_recorded.insert(run_id.clone()) {
+                self.dirty_keys.record(&run_id);
+            }
+        }
+
+        // Phase 1: drop every existing key for removed ids and for updated ids
+        // that are non-unique or changed list order.
+        for id in drop_ids {
+            if let Some(keys) = self.keys_by_run_id.remove(&id) {
+                for key in keys {
+                    if let Some(removed_entry) = ordered.remove(&key) {
+                        #[cfg(test)]
+                        note_entry_install_visit(1);
+                        if removed_entry.summary.state == TestRunState::Running {
+                            self.running_count = self.running_count.saturating_sub(1);
+                        }
+                        if entry_is_terminal(&removed_entry) {
+                            Self::remove_terminal_membership(
+                                &mut self.terminal_by_project,
+                                &removed_entry.summary.project_id,
+                                &id,
+                            );
+                        }
+                    }
+                }
+            }
+            if dirty_recorded.insert(id.clone()) {
+                self.dirty_keys.record(&id);
+            }
+        }
+
+        // Phase 2: insert all new, reordered, or non-unique updated entries.
+        for entry in needs_insert_or_reorder {
+            #[cfg(test)]
+            note_entry_install_visit(1);
+            let run_id = entry.summary.run_id.clone();
+            let slot = self.next_slot;
+            self.next_slot = self
+                .next_slot
+                .checked_add(1)
+                .expect("test run entry slot exhausted");
+            let key = TestRunOrderKey::from_disk(&entry.disk, slot);
+            if entry.summary.state == TestRunState::Running {
+                self.running_count += 1;
+            }
+            Self::record_terminal_entry(&mut self.terminal_by_project, &entry);
+            self.keys_by_run_id
+                .entry(run_id.clone())
+                .or_default()
+                .insert(key.clone());
+            ordered.insert(key, entry);
+            if dirty_recorded.insert(run_id.clone()) {
+                self.dirty_keys.record(&run_id);
+            }
+        }
+
+        true
     }
 
-    /// The entries with this run id, in vector order, duplicates included.
+    /// The entries with this run id, in canonical list order, duplicates included.
     pub(crate) fn with_run_id(&self, run_id: &str) -> impl Iterator<Item = &TestRunEntry> {
-        self.positions
+        self.keys_by_run_id
             .get(run_id)
             .into_iter()
             .flatten()
-            .map(|position| &self.entries[*position])
+            .filter_map(|key| self.ordered.get(key))
     }
 
     #[cfg(test)]
     pub(crate) fn push(&mut self, entry: TestRunEntry) {
+        note_entry_install_visit(1);
+        let run_id = entry.summary.run_id.clone();
+        let slot = self.next_slot;
+        self.next_slot = self
+            .next_slot
+            .checked_add(1)
+            .expect("test run entry slot exhausted");
+        let key = TestRunOrderKey::from_disk(&entry.disk, slot);
         if entry.summary.state == TestRunState::Running {
             self.running_count += 1;
         }
         Self::record_terminal_entry(&mut self.terminal_by_project, &entry);
-        self.dirty_keys.record(&entry.summary.run_id);
-        self.positions
-            .entry(entry.summary.run_id.clone())
+        self.dirty_keys.record(&run_id);
+        self.keys_by_run_id
+            .entry(run_id)
             .or_default()
-            .push(self.entries.len());
-        self.entries.push(entry);
+            .insert(key.clone());
+        self.ordered.insert(key, entry);
     }
 
-    /// Removes like Vec::remove; later positions shift, so the lookup is
-    /// rebuilt, at the same order of cost as the vector's own shift.
     #[cfg(test)]
     pub(crate) fn remove(&mut self, position: usize) -> TestRunEntry {
-        let removed = self.entries.remove(position);
-        self.dirty_keys.record(&removed.summary.run_id);
-        self.reposition();
+        let key = self
+            .ordered
+            .keys()
+            .nth(position)
+            .cloned()
+            .expect("entry position in bounds");
+        let removed = self.ordered.remove(&key).expect("entry present");
+        note_entry_install_visit(1);
+        let run_id = removed.summary.run_id.clone();
+        if let Some(bucket) = self.keys_by_run_id.get_mut(&run_id) {
+            bucket.remove(&key);
+            if bucket.is_empty() {
+                self.keys_by_run_id.remove(&run_id);
+            }
+        }
+        if removed.summary.state == TestRunState::Running {
+            self.running_count = self.running_count.saturating_sub(1);
+        }
+        if entry_is_terminal(&removed) {
+            let still_terminal = self.keys_by_run_id.get(&run_id).is_some_and(|keys| {
+                keys.iter().any(|other| {
+                    self.ordered.get(other).is_some_and(|e| {
+                        entry_is_terminal(e) && e.summary.project_id == removed.summary.project_id
+                    })
+                })
+            });
+            if !still_terminal {
+                Self::remove_terminal_membership(
+                    &mut self.terminal_by_project,
+                    &removed.summary.project_id,
+                    &run_id,
+                );
+            }
+        }
+        self.dirty_keys.record(&run_id);
         removed
     }
 
+    #[cfg(test)]
     pub(crate) fn retain(&mut self, mut keep: impl FnMut(&TestRunEntry) -> bool) {
-        let mut removed_ids = Vec::new();
-        self.entries.retain(|entry| {
-            let kept = keep(entry);
-            if !kept {
-                removed_ids.push(entry.summary.run_id.clone());
+        let mut removed_keys = Vec::new();
+        for (key, entry) in self.ordered.iter() {
+            note_entry_install_visit(1);
+            if !keep(entry) {
+                removed_keys.push((key.clone(), entry.summary.run_id.clone()));
             }
-            kept
-        });
-        for id in removed_ids {
-            self.dirty_keys.record(&id);
         }
-        self.reposition();
+        if removed_keys.is_empty() {
+            return;
+        }
+        let ordered = &mut *self.ordered;
+        for (key, run_id) in removed_keys {
+            if let Some(removed) = ordered.remove(&key) {
+                note_entry_install_visit(1);
+                if let Some(bucket) = self.keys_by_run_id.get_mut(&run_id) {
+                    bucket.remove(&key);
+                    if bucket.is_empty() {
+                        self.keys_by_run_id.remove(&run_id);
+                    }
+                }
+                if removed.summary.state == TestRunState::Running {
+                    self.running_count = self.running_count.saturating_sub(1);
+                }
+                if entry_is_terminal(&removed) {
+                    let still_terminal = self.keys_by_run_id.get(&run_id).is_some_and(|keys| {
+                        keys.iter().any(|other| {
+                            ordered.get(other).is_some_and(|e| {
+                                entry_is_terminal(e)
+                                    && e.summary.project_id == removed.summary.project_id
+                            })
+                        })
+                    });
+                    if !still_terminal {
+                        Self::remove_terminal_membership(
+                            &mut self.terminal_by_project,
+                            &removed.summary.project_id,
+                            &run_id,
+                        );
+                    }
+                }
+                self.dirty_keys.record(&run_id);
+            }
+        }
     }
 
     #[cfg(test)]
     pub(crate) fn clear(&mut self) {
-        self.entries.clear();
-        self.positions.clear();
+        let dropped = self.ordered.len();
+        if dropped > 0 {
+            note_entry_install_visit(dropped);
+        }
+        self.ordered.clear();
+        self.keys_by_run_id.clear();
         self.running_count = 0;
         self.terminal_by_project.clear();
+        self.next_slot = 0;
         self.dirty_keys.mark_overflow();
     }
 
-    /// Test-only change of one entry in place; the lookup follows its run id.
+    #[cfg(test)]
+    fn rebuild_indexes_from_ordered(&mut self) {
+        self.keys_by_run_id.clear();
+        self.running_count = 0;
+        self.terminal_by_project.clear();
+        for (key, entry) in self.ordered.iter() {
+            note_entry_install_visit(1);
+            if entry.summary.state == TestRunState::Running {
+                self.running_count += 1;
+            }
+            Self::record_terminal_entry(&mut self.terminal_by_project, entry);
+            self.keys_by_run_id
+                .entry(entry.summary.run_id.clone())
+                .or_default()
+                .insert(key.clone());
+        }
+    }
+
+    /// Test-only change of one entry by list ordinal; re-keys and resyncs the
+    /// lookup and counters so disk order changes never leave a stale map key.
     #[cfg(test)]
     pub(crate) fn update<R>(
         &mut self,
         position: usize,
         change: impl FnOnce(&mut TestRunEntry) -> R,
     ) -> R {
-        let old_id = self.entries[position].summary.run_id.clone();
-        let result = change(&mut self.entries[position]);
-        let new_id = self.entries[position].summary.run_id.clone();
+        let key = self
+            .ordered
+            .keys()
+            .nth(position)
+            .cloned()
+            .expect("entry position in bounds");
+        let mut entry = self.ordered.remove(&key).expect("entry present");
+        let old_id = entry.summary.run_id.clone();
+        let result = change(&mut entry);
+        let new_id = entry.summary.run_id.clone();
+        let new_key = TestRunOrderKey::from_disk(&entry.disk, key.slot);
+        self.ordered.insert(new_key, entry);
+        self.rebuild_indexes_from_ordered();
         self.dirty_keys.record(&old_id);
         if new_id != old_id {
             self.dirty_keys.record(&new_id);
         }
-        self.reposition();
         result
     }
 
-    /// The lookup rebuilt from scratch, for test-only consistency oracles.
+    /// Test-only change of every entry with `run_id`; re-keys and resyncs the
+    /// lookup and counters so disk order changes never leave a stale map key.
     #[cfg(test)]
-    pub(crate) fn rebuilt_positions(&self) -> HashMap<String, Vec<usize>> {
-        let mut rebuilt = Self {
-            entries: self.entries.clone().into(),
-            positions: HashMap::new(),
-            running_count: 0,
-            terminal_by_project: HashMap::new(),
-            dirty_keys: DirtyKeyLog::default(),
-        };
-        rebuilt.reposition();
-        rebuilt.positions
+    pub(crate) fn update_by_run_id(
+        &mut self,
+        run_id: &str,
+        mut change: impl FnMut(&mut TestRunEntry),
+    ) {
+        let keys: Vec<TestRunOrderKey> = self
+            .keys_by_run_id
+            .get(run_id)
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect();
+        if keys.is_empty() {
+            return;
+        }
+        let mut dirty_ids = BTreeSet::new();
+        {
+            let ordered = &mut *self.ordered;
+            for key in keys {
+                if let Some(mut entry) = ordered.remove(&key) {
+                    dirty_ids.insert(entry.summary.run_id.clone());
+                    change(&mut entry);
+                    dirty_ids.insert(entry.summary.run_id.clone());
+                    let new_key = TestRunOrderKey::from_disk(&entry.disk, key.slot);
+                    ordered.insert(new_key, entry);
+                }
+            }
+        }
+        self.rebuild_indexes_from_ordered();
+        for id in dirty_ids {
+            self.dirty_keys.record(&id);
+        }
     }
 
+    /// Maps each run id to the list ordinals of its keys in `keys_by_run_id`,
+    /// preserving the exact per-run-id key set order and asserting no stale
+    /// keys or empty buckets exist.
     #[cfg(test)]
-    pub(crate) fn positions(&self) -> &HashMap<String, Vec<usize>> {
-        &self.positions
+    pub(crate) fn keys_by_run_id_ordinals(&self) -> HashMap<String, Vec<usize>> {
+        let ordinal_by_key: BTreeMap<&TestRunOrderKey, usize> = self
+            .ordered
+            .keys()
+            .enumerate()
+            .map(|(ordinal, key)| (key, ordinal))
+            .collect();
+        self.keys_by_run_id
+            .iter()
+            .map(|(run_id, keys)| {
+                assert!(
+                    !keys.is_empty(),
+                    "keys_by_run_id bucket for {run_id} must not be empty"
+                );
+                let ordinals = keys
+                    .iter()
+                    .map(|key| {
+                        *ordinal_by_key.get(key).unwrap_or_else(|| {
+                            panic!("dangling key in keys_by_run_id for {run_id}")
+                        })
+                    })
+                    .collect();
+                (run_id.clone(), ordinals)
+            })
+            .collect()
+    }
+
+    /// Rebuilds an independent `TestRunEntries` from scratch from the same
+    /// entries, for test-only consistency oracles.
+    #[cfg(test)]
+    pub(crate) fn rebuilt_from_scratch(&self) -> Self {
+        Self::from(self.ordered.values().cloned().collect::<Vec<_>>())
+    }
+
+    /// Asserts that canonical order, per-run-id keys, `running_count`, and
+    /// `terminal_by_project` all match a fresh container built from scratch
+    /// from the same entries.
+    #[cfg(test)]
+    pub(crate) fn assert_matches_from_scratch(&self, label: &str) {
+        let rebuilt = self.rebuilt_from_scratch();
+        for (key, entry) in self.ordered.iter() {
+            assert_eq!(
+                key.started_at, entry.disk.started_at,
+                "order key started_at mismatch at {label}"
+            );
+            assert_eq!(
+                key.disk_run_id, entry.disk.run_id,
+                "order key disk_run_id mismatch at {label}"
+            );
+        }
+        assert!(
+            self.iter()
+                .zip(self.iter().skip(1))
+                .all(|(left, right)| test_run_list_order(&left.disk, &right.disk)
+                    != std::cmp::Ordering::Greater),
+            "entries out of test_run_list_order at {label}"
+        );
+        let actual_order: Vec<_> = self
+            .iter()
+            .map(|e| {
+                (
+                    e.summary.run_id.as_str(),
+                    e.disk.started_at.as_deref(),
+                    e.disk.run_id.as_str(),
+                    e.discovered_project_id.as_deref(),
+                    Arc::as_ptr(&e.disk),
+                )
+            })
+            .collect();
+        let expected_order: Vec<_> = rebuilt
+            .iter()
+            .map(|e| {
+                (
+                    e.summary.run_id.as_str(),
+                    e.disk.started_at.as_deref(),
+                    e.disk.run_id.as_str(),
+                    e.discovered_project_id.as_deref(),
+                    Arc::as_ptr(&e.disk),
+                )
+            })
+            .collect();
+        assert_eq!(
+            actual_order, expected_order,
+            "entry canonical order mismatch at {label}"
+        );
+        assert_eq!(
+            self.keys_by_run_id_ordinals(),
+            rebuilt.keys_by_run_id_ordinals(),
+            "per-run-id keys mismatch at {label}"
+        );
+        assert_eq!(
+            self.keys_by_run_id
+                .values()
+                .map(BTreeSet::len)
+                .sum::<usize>(),
+            self.ordered.len(),
+            "per-run-id key total count mismatch at {label}"
+        );
+        assert_eq!(
+            self.running_count, rebuilt.running_count,
+            "running_count mismatch at {label}"
+        );
+        assert_eq!(
+            self.terminal_by_project, rebuilt.terminal_by_project,
+            "terminal_by_project mismatch at {label}"
+        );
     }
 }
 
 impl From<Vec<TestRunEntry>> for TestRunEntries {
     fn from(entries: Vec<TestRunEntry>) -> Self {
-        let mut indexed = Self {
-            entries: entries.into(),
-            positions: HashMap::new(),
-            running_count: 0,
-            terminal_by_project: HashMap::new(),
-            dirty_keys: DirtyKeyLog::default(),
-        };
-        indexed.reposition();
+        let mut indexed = Self::default();
+        indexed.install_fresh_ordered(entries);
         indexed
     }
 }
@@ -582,18 +1029,11 @@ impl FromIterator<TestRunEntry> for TestRunEntries {
     }
 }
 
-impl std::ops::Deref for TestRunEntries {
-    type Target = Vec<TestRunEntry>;
-    fn deref(&self) -> &Vec<TestRunEntry> {
-        &self.entries
-    }
-}
-
 impl<'a> IntoIterator for &'a TestRunEntries {
     type Item = &'a TestRunEntry;
-    type IntoIter = std::slice::Iter<'a, TestRunEntry>;
+    type IntoIter = std::collections::btree_map::Values<'a, TestRunOrderKey, TestRunEntry>;
     fn into_iter(self) -> Self::IntoIter {
-        self.entries.iter()
+        self.ordered.values()
     }
 }
 
@@ -1668,12 +2108,26 @@ pub(crate) fn test_run_settle_entries(
     entries
 }
 
+/// Shared list-order comparison: newest first by start time, then by run id.
+pub(crate) fn test_run_list_order_parts(
+    left_started_at: Option<&str>,
+    left_run_id: &str,
+    right_started_at: Option<&str>,
+    right_run_id: &str,
+) -> std::cmp::Ordering {
+    right_started_at
+        .cmp(&left_started_at)
+        .then_with(|| left_run_id.cmp(right_run_id))
+}
+
 /// Newest first by start time, then by run id.
 pub(crate) fn test_run_list_order(left: &TestRunDisk, right: &TestRunDisk) -> std::cmp::Ordering {
-    right
-        .started_at
-        .cmp(&left.started_at)
-        .then_with(|| left.run_id.cmp(&right.run_id))
+    test_run_list_order_parts(
+        left.started_at.as_deref(),
+        &left.run_id,
+        right.started_at.as_deref(),
+        &right.run_id,
+    )
 }
 
 impl AppState {
@@ -1843,17 +2297,8 @@ impl AppState {
                 .filter(|project| project.remote_id == LOCAL_REMOTE_ID)
                 .map(|project| (project.id.clone(), project.root_path.clone()))
                 .collect();
-            if !inner.test_runs.compacted_targets_cache.is_valid(&inner) {
-                let mut rebuilt = std::mem::take(&mut inner.test_runs.compacted_targets_cache);
-                rebuilt.rebuild(&inner);
-                inner.test_runs.compacted_targets_cache = rebuilt;
-            } else {
-                inner
-                    .test_runs
-                    .compacted_targets_cache
-                    .compactions_durable_stamp = Some(inner.test_runs.compactions_durable.stamp());
-            }
             let mut compacted_cache = std::mem::take(&mut inner.test_runs.compacted_targets_cache);
+            compacted_cache.reconcile_or_rebuild(&inner);
             compacted_cache.refresh_uninstalled_if_needed(&inner);
             let pending_tracked_entries = inner.test_runs.tracked_dirs.pending_entries();
             let unknown_probe_entries = inner
@@ -3580,11 +4025,13 @@ impl AppState {
                     });
                     if let Some(dir_key) = compacted_cache.dir_key_by_run_id.get(&id).cloned() {
                         if let Some(target) = compacted_cache.targets.get_mut(&dir_key) {
-                            if let Some(flag) = unavailable_now {
-                                target.artifact_unavailable = flag;
-                            }
-                            if let Some(flag) = conflict_now {
-                                target.artifact_conflict = flag;
+                            if target.run_id == id {
+                                if let Some(flag) = unavailable_now {
+                                    target.artifact_unavailable = flag;
+                                }
+                                if let Some(flag) = conflict_now {
+                                    target.artifact_conflict = flag;
+                                }
                             }
                         }
                     }
@@ -3593,6 +4040,7 @@ impl AppState {
             }
             if compacted_cache.compacted_stamp.as_ref() == Some(&compacted_stamp_before_updates) {
                 compacted_cache.compacted_stamp = Some(inner.test_run_compacted.stamp());
+                compacted_cache.compacted_dirty = inner.test_run_compacted.dirty_epoch();
             }
             inner.test_runs.compacted_targets_cache = compacted_cache;
             // Each delta is published under the lock that allocated its
@@ -3654,7 +4102,7 @@ impl AppState {
                 .map(|saved| saved.classify_state_delta(&inner));
             let delta_entries_eligible = can_delta_project
                 && !compact_metadata_changed
-                && inner.test_runs.entries.positions.len() == inner.test_runs.entries.len();
+                && inner.test_runs.entries.has_unique_run_ids();
             if eligible_for_fast_commit
                 && !compact_metadata_changed
                 && let Some(TestRunCommitDelta::Unchanged { check_transport }) = state_delta
@@ -4129,6 +4577,7 @@ impl AppState {
                 }
                 if inner.test_run_compacted.get(&id) != Some(&retained) {
                     let stamp_before = inner.test_run_compacted.stamp();
+                    let durable_stamp_before = inner.test_runs.compactions_durable.stamp();
                     let was_cached_compacted = inner
                         .test_runs
                         .compacted_targets_cache
@@ -4141,21 +4590,24 @@ impl AppState {
                     let result = self.persist_test_run_compacted_locked(&mut inner, retained);
                     // Inserting or updating an uncompacted live run identity
                     // (`compacted == false`) does not change the installed
-                    // compacted-run set; advance the cache stamp/durable count
-                    // so steady active ticks do not rebuild the compacted index.
-                    if !retained_is_compacted
-                        && !was_cached_compacted
-                        && inner
+                    // compacted-run set; advance the cache stamps and dirty
+                    // epochs so steady active ticks do not re-inspect it.
+                    if !retained_is_compacted && !was_cached_compacted {
+                        let stamp_after = inner.test_run_compacted.stamp();
+                        let dirty_after = inner.test_run_compacted.dirty_epoch();
+                        let durable_stamp_after = inner.test_runs.compactions_durable.stamp();
+                        let durable_dirty_after = inner.test_runs.compactions_durable.dirty_epoch();
+                        inner
                             .test_runs
                             .compacted_targets_cache
-                            .compacted_stamp
-                            .as_ref()
-                            == Some(&stamp_before)
-                    {
-                        inner.test_runs.compacted_targets_cache.compacted_stamp =
-                            Some(inner.test_run_compacted.stamp());
-                        inner.test_runs.compacted_targets_cache.durable_len =
-                            inner.test_runs.compactions_durable.len();
+                            .note_uncompacted_live_insert(
+                                &stamp_before,
+                                stamp_after,
+                                dirty_after,
+                                &durable_stamp_before,
+                                durable_stamp_after,
+                                durable_dirty_after,
+                            );
                     }
                     work.persistence.observe_compaction(&result);
                 }

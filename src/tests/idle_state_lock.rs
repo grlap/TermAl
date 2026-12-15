@@ -379,12 +379,19 @@ fn terminal_retention_matches_only_the_unfinished_exact_association() {
             }
         });
         let before = inner.test_run_observations.clone();
-        let terminal = inner.test_runs.entries[0].summary.clone();
+        let terminal = inner
+            .test_runs
+            .entries
+            .iter()
+            .next()
+            .unwrap()
+            .summary
+            .clone();
         assert!(before[id].summary.ended_at.is_none());
         assert!(test_run_observation_matches_run(
             &inner,
             &terminal,
-            Some(&inner.test_runs.entries[0].disk),
+            Some(&inner.test_runs.entries.iter().next().unwrap().disk),
             &before[id]
         ));
         TEST_TEST_RUN_TERMINAL_RETENTION_VISITS.with(|count| count.set(0));
@@ -525,7 +532,15 @@ fn terminal_retention_failed_persistence_keeps_fact_for_explicit_writer_retry() 
 fn terminal_retention_keeps_a_missing_origin_diagnostic_without_revisiting_it() {
     let fixture = registered_history(1);
     let mut inner = fixture.state.inner.lock().unwrap();
-    let run_id = inner.test_runs.entries[0].summary.run_id.clone();
+    let run_id = inner
+        .test_runs
+        .entries
+        .iter()
+        .next()
+        .unwrap()
+        .summary
+        .run_id
+        .clone();
     assert!(
         inner.test_run_registrations[&run_id]
             .native_completion_refusal
@@ -681,7 +696,7 @@ fn idle_history_compaction_tick_does_not_reproject_unchanged_history() {
 fn compacted_history(count: usize) -> RunFixture {
     let fixture = populated_history(count);
     let mut inner = fixture.state.inner.lock().unwrap();
-    let template = inner.test_runs.entries[0].clone();
+    let template = inner.test_runs.entries.iter().next().unwrap().clone();
     for ordinal in 0..count * 3 {
         let mut summary = template.summary.clone();
         summary.run_id = format!("test-compacted-{ordinal:05}");

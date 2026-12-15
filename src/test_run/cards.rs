@@ -861,7 +861,7 @@ pub(crate) fn test_run_cards_pending_work(
             .cloned()
             .chain(dirty_settled_orphan_card_ids(inner))
         {
-            if inner.test_runs.entries.positions.contains_key(&run_id) {
+            if inner.test_runs.entries.contains_run_id(&run_id) {
                 continue;
             }
             let Some(card) = inner.test_run_cards.get(&run_id) else {
@@ -939,7 +939,7 @@ pub(crate) fn test_run_cards_pending_work(
         }
     }
     for (run_id, card) in inner.test_run_cards.iter() {
-        if inner.test_runs.entries.positions.contains_key(run_id) {
+        if inner.test_runs.entries.contains_run_id(run_id) {
             continue;
         }
         if !card.terminal {
@@ -1710,7 +1710,7 @@ impl AppState {
             }
         }
         for run_id in removed_ids {
-            if !inner.test_runs.entries.positions.contains_key(run_id) {
+            if !inner.test_runs.entries.contains_run_id(run_id) {
                 inner.test_runs.first_sight.remove(run_id);
                 inner.test_runs.remove_excerpt_need(run_id);
                 inner.test_runs.remove_settled_orphan_card(run_id);
@@ -1722,7 +1722,7 @@ impl AppState {
         let mut unindexed_set: BTreeSet<String> =
             inner.test_runs.unindexed_card_ids.iter().cloned().collect();
         for run_id in dirty_settled {
-            if !inner.test_runs.entries.positions.contains_key(&run_id) {
+            if !inner.test_runs.entries.contains_run_id(&run_id) {
                 unindexed_set.insert(run_id);
             }
         }
