@@ -1,0 +1,37 @@
+{
+  "id": "01a27bd0-5bbc-7550-920b-73ea27091a94",
+  "external_ref": null,
+  "title": "Verify approval mode for an ordinary new Gemini Neon root on Central",
+  "outcome": "Capture one actual Central creation receipt and one read-only shell action from a new Gemini 4 Neon diagnostic root using the ordinary saved/default approval flow.",
+  "acceptance": [
+    "Retain the original create POST status/body and verify session identity, model, requested/stored mode and whether effective runtime mode is known.",
+    "Dispatch one native read-only Git command, then record the observed output or exact blocking state, including any approval card identifier, with existing settings preserved."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 1,
+  "labels": [
+    "approval",
+    "diagnostics",
+    "gemini",
+    "greg-directed"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Central Neon diagnostic completed with independent evaluation 6147cd38d74e4881883e9ab9d77f6f3f, two criteria passed. Ordinary default root session-27759 stopped at MCP approval message-3315775 before Git. Explicit yolo High root session-27767 performed the single read-only Git command and returned dd72aef5088d with exit 0 and zero approval cards. Both HTTP 201 exact responses, requests, and observed outcomes durably preserved in d351536e67c74822ba8321cc2f244c61. No implementation or landing.",
+    "completed_at": "2026-12-15T22:43:39.024474900Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
+}

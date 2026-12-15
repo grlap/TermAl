@@ -1,0 +1,27 @@
+{
+  "id": "01a27bed-6b99-76a1-a503-c78660fb6a68",
+  "external_ref": null,
+  "title": "Replace stale scripts/test-launcher.mjs line citations in docs/features/test-runs.md with symbol names",
+  "outcome": "Code references in docs/features/test-runs.md point accurately to recoverRun and neighboring launcher symbols instead of stale line spans.",
+  "acceptance": [
+    "The stale scripts/test-launcher.mjs line-number citations in docs/features/test-runs.md (including the recoverRun reference around line 603 and adjacent Guarantees/Failure taxonomy spans) are replaced with symbol names or accurate current code references.",
+    "node scripts/check-doc-links.mjs passes with zero unresolved links."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "docs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

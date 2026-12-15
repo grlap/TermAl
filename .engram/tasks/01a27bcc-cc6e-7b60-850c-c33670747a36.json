@@ -1,0 +1,28 @@
+{
+  "id": "01a27bcc-cc6e-7b60-850c-c33670747a36",
+  "external_ref": null,
+  "title": "Describe an unverified legacy named-root holder accurately when a different session requests release",
+  "outcome": "For a retained legacy root without a canonical run association and a cached holder other than the caller, own release should explain why verification is unavailable and what allows a retry. Preserve the no-release guard, authority and operator behavior.",
+  "acceptance": [
+    "Describe an unverified legacy named-root holder accurately when a different session requests release is done"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "acceptance-needed",
+    "diagnostics",
+    "named-roots"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

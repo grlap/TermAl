@@ -1,0 +1,29 @@
+{
+  "id": "01a27bf3-97f9-7632-a848-0a23b48fc79b",
+  "external_ref": null,
+  "title": "Use source identity for the supervised-pilot TermAl build record",
+  "outcome": "Update docs/features/supervised-pilot-onboarding.md so the supervisor records the exact commit, clean checkout source_id, and supported build/version readback under the current non-hashing installation evidence procedure.",
+  "acceptance": [
+    "The supervised pilot build record uses the exact commit, the clean checkout's complete source_id and any existing supported build/version readback, consistent with the published landing and restart authority.",
+    "The pilot setup, install scope, and operator ownership stay as authorized. The fix adds no file or executable hashing, executable stamping, automated prose test, or new install procedure."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "authority-text",
+    "documentation",
+    "onboarding"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,28 @@
+{
+  "id": "01a27bed-6c2a-7a42-bbdc-6c84b26fdf02",
+  "external_ref": null,
+  "title": "Assert intermediate persisted running results.json during FULL stage continuation in test-launcher.test.mjs",
+  "outcome": "FULL continuation tests explicitly assert non-terminal persisted results.json state while later test stages execute after a completed stage failure.",
+  "acceptance": [
+    "In scripts/test-launcher.test.mjs, the FULL continuation test inspects results.json during the simulated vitest stage after a completed rust-tests failure and asserts state is running, ended is absent, rust-tests is failed with code 101, and vitest is running.",
+    "Focused Node helper suite passes with the new intermediate-persistence assertion and no elapsed-time or sleep assertions."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "gate",
+    "tests"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

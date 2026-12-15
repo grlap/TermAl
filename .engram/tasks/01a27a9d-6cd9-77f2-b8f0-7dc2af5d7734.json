@@ -21,12 +21,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Published TermAl's exact-input check-in procedure for independently evidenced unrelated test failures. Independent acceptance passed all four criteria on landed source dd72aef5088d2626133857feef55162e883bed27 (evaluation 0eab46a6579447cfae5b421e0c9a5d28). The original WinB FAIL remains ineligible with Vitest unrun.",
+    "completed_at": "2026-12-15T22:28:53.753956900Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }

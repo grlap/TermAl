@@ -1,0 +1,31 @@
+{
+  "id": "01a27bd9-04ae-7212-83d1-68f3f51751d8",
+  "external_ref": null,
+  "title": "Verify model, reasoning effort and automatic approvals when hiring autonomous Coders",
+  "outcome": "Update the canonical TermAl hiring skill in Markdown so the Coordinator requests and verifies the right three settings for each supported autonomous coding root. Keep current model eligibility, sandbox, operational authority and delegation rules intact. This works independently of the TermAl preferences fix.",
+  "acceptance": [
+    "The hiring checklist uses an exact live model and records the explicit per-provider root fields for verified High and the authorized automatic approval mode. Distinguish Codex reasoningEffort/approvalPolicy, Claude claudeEffort/claudeApprovalMode and Gemini geminiRequestedEffort/geminiApprovalMode. Use auto-approve for Codex and Claude and yolo for Gemini where authorized. Keep sandbox selection separate and unchanged.",
+    "The Coordinator checks the original creation response against the request and verifies existing or resumed sessions too. Before coding, confirm the runtime model and effort plus effective approval behavior from the first ordinary tool use. For Gemini distinguish geminiReasoning.requested/inherited from current. A mismatch or unexpected approval goes back for correction without manual acceptance on behalf of the user or starting duplicate sessions.",
+    "Distinguish coordinated roots, operator UI and delegated workers. Preserve the current eligibility, read-only review, claim, approval and publication boundaries. Align any affected new autonomous Coder request examples in docs/features/root-coding-sessions.md with the skill, preserving the distinction from historical receipts. No new gates or automated prose checks."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "cross-project",
+    "greg-directed",
+    "hiring",
+    "skills"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

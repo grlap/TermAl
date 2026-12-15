@@ -1,0 +1,36 @@
+{
+  "id": "01a27bce-5502-7270-9282-bea378cd1d09",
+  "external_ref": null,
+  "title": "Recover Central TermAl build-cache headroom for the next local check",
+  "outcome": "Restore usable space on Central C: by cleaning confirmed released and inactive TermAl build artifacts inside the repository. Report bytes before, after and removed, or the exact remaining blocker.",
+  "acceptance": [
+    "Record a current C: free-space reading, the actual bytes recovered and exact removed paths, or a concrete reason a checked candidate must be kept.",
+    "Limit deletion to positively released, verified inactive TermAl build outputs in the repository or its own worktrees. Keep live work, queued inputs, installed binaries, unique sources, required evidence and earlier denied targets."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 1,
+  "labels": [
+    "central",
+    "cleanup",
+    "disk"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Restored Central local TermAl build headroom by removing only the explicitly released m12/target and mb4/target. C: rose from 50,526,744,576 B to 60,731,207,680 B during the batch, with 60,515,987,456 B at independent readback. Verified both sources and exact full-run evidence present. Independent acceptance passed 2/2.",
+    "completed_at": "2026-12-15T22:33:42.194348600Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
+}

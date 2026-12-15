@@ -1,0 +1,27 @@
+{
+  "id": "01a27bdc-509a-7682-a7b2-7a7a8d3f1205",
+  "external_ref": null,
+  "title": "Fix broken anchor test-runs.md#rollout-ships-switched-on in docs/features/agent-delegation-sessions.md",
+  "outcome": "The broken relative anchor test-runs.md#rollout-ships-switched-on in docs/features/agent-delegation-sessions.md is retargeted to a valid existing anchor in docs/features/test-runs.md.",
+  "acceptance": [
+    "The link in docs/features/agent-delegation-sessions.md resolves to an existing heading or explicit anchor in docs/features/test-runs.md covering test-run wait server-identity and snapshot-ordering rules.",
+    "node scripts/check-doc-links.mjs passes with zero unresolved links."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "docs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

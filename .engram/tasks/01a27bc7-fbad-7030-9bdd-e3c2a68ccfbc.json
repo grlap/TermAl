@@ -1,0 +1,29 @@
+{
+  "id": "01a27bc7-fbad-7030-9bdd-e3c2a68ccfbc",
+  "external_ref": null,
+  "title": "Preserve native relay handler failures when capacity refusals fill diagnostics",
+  "outcome": "A run of home RPC capacity refusals remains visible without displacing all retained handler-failure examples.",
+  "acceptance": [
+    "A bounded diagnostic policy retains handler-stage evidence through repeated admission-stage 429 records while still exposing capacity refusals, request correlation and any lost-record counts.",
+    "A deterministic bounded-history check verifies the retention rule without generating real load or changing mailbox outcomes, admission capacity or retries."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "diagnostics",
+    "federation",
+    "mailbox"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

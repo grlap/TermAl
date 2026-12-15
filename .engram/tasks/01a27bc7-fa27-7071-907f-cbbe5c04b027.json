@@ -1,0 +1,29 @@
+{
+  "id": "01a27bc7-fa27-7071-907f-cbbe5c04b027",
+  "external_ref": null,
+  "title": "Document the signed no-write outcome for a native relay Send deadline",
+  "outcome": "The native relay guide explains the attempt-scoped signed no-write refusal and the existing recovery path for a send with unknown outcome.",
+  "acceptance": [
+    "The native relay feature guide describes how the signed no-write refusal establishes that this accepted Send attempt did not begin its append transaction, while a writing or unconfirmed attempt can still have an unknown outcome.",
+    "The same guide tells callers to reuse the original request and idempotency key in both cases, including when an earlier attempt may already have committed."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "docs",
+    "federation",
+    "mailbox"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

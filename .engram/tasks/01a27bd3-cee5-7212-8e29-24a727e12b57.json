@@ -1,0 +1,31 @@
+{
+  "id": "01a27bd3-cee5-7212-8e29-24a727e12b57",
+  "external_ref": null,
+  "title": "Persist the default Gemini approval mode for new TermAl root sessions",
+  "outcome": "An explicitly saved Default Gemini approvals preference survives reopening TermAl and supplies the default for new Gemini root sessions created through the UI or API.",
+  "acceptance": [
+    "An explicitly saved Gemini approval preference is returned by the host and restored by the UI after reopening.",
+    "A new Gemini root created via the normal UI or API without a per-session override uses the saved preference. An explicit per-session mode takes precedence, and an unset preference keeps the existing Default behavior.",
+    "Existing session modes and the separate delegated-worker approval policy are preserved."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "approval",
+    "gemini",
+    "preferences",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

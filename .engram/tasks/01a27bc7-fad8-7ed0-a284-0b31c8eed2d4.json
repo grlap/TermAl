@@ -1,0 +1,28 @@
+{
+  "id": "01a27bc7-fad8-7ed0-a284-0b31c8eed2d4",
+  "external_ref": null,
+  "title": "Describe the Send transaction boundary in the native relay error module",
+  "outcome": "The native relay error module's header describes its real responsibility for attempt cancellation and transaction entry.",
+  "acceptance": [
+    "The module header describes how request expiry and Send write entry share the attempt decision and how a cancelled attempt is refused before the transaction. This documentation correction leaves the signed refusal, authority, and retry contracts intact."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "federation",
+    "mailbox",
+    "maintenance"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
