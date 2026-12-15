@@ -1,0 +1,30 @@
+{
+  "id": "01a27845-3e58-76e0-b668-b42301fabd0c",
+  "external_ref": null,
+  "title": "Codex command stays Running with empty output after its WinB launcher process exits",
+  "outcome": "Keep the command card, turn check and provider observation consistent with reliable, identity-matched terminal evidence. Diagnose the missing terminal event boundary while preserving actual run results and custody.",
+  "acceptance": [
+    "The terminal evidence for the same Codex command is applied to its card and associated lifecycle records when available, using the original command identity.",
+    "Missing or ambiguous terminal evidence remains explicitly distinguishable from a live execution and does not create a terminal verdict, modify an unrelated command, or mint verification credit."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "codex",
+    "coordination",
+    "host-recording",
+    "winb"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

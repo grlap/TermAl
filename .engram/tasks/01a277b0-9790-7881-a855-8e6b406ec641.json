@@ -21,12 +21,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a277a4-13c8-7e71-9b4a-5eb10dc46dff",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "B1 landed and installed on Central. Indexed pending-only native wake pages skip settled history. Receipt settlement and bounded legacy retirement preserve pending native delivery and remote executor ownership.",
+    "completed_at": "2026-12-15T05:42:54.799066800Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }
