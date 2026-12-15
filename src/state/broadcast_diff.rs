@@ -39,14 +39,14 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// The last cut the broadcaster emitted. Holding the session Arcs keeps their
-/// identity comparable with later cuts: the projection cache mints a new Arc
-/// for any captured difference and never mutates one in place.
+/// The last cut the broadcaster emitted. Holding the session and delegation
+/// Arcs keeps their identity comparable with later cuts: the projection caches
+/// mint a new Arc for any captured difference and never mutate one in place.
 pub(crate) struct EmittedStateCut {
     pub(crate) revision: u64,
     pub(crate) server_instance_id: String,
     pub(crate) sessions: Vec<Arc<StateSessionSummary>>,
-    pub(crate) delegations: Vec<DelegationStateSummary>,
+    pub(crate) delegations: Arc<[Arc<DelegationStateSummary>]>,
 }
 
 impl EmittedStateCut {
@@ -55,7 +55,7 @@ impl EmittedStateCut {
             revision: snapshot.header.revision,
             server_instance_id: snapshot.header.server_instance_id.clone(),
             sessions: snapshot.sessions.clone(),
-            delegations: snapshot.header.delegations.clone(),
+            delegations: Arc::clone(&snapshot.delegations),
         }
     }
 }
@@ -188,8 +188,25 @@ pub(crate) struct StateDiffRows<'a, T> {
     pub(crate) removed: Vec<&'a str>,
 }
 
-fn delegation_row_key(row: &DelegationStateSummary) -> &str {
-    &row.id
+#[cfg(test)]
+thread_local! {
+    /// Runs each time `state_diff_delegations` performs a value comparison.
+    pub(crate) static TEST_BEFORE_DELEGATION_STATE_SUMMARY_COMPARE: std::cell::RefCell<
+        Option<Box<dyn FnMut()>>,
+    > = const { std::cell::RefCell::new(None) };
+}
+
+fn delegation_summaries_equal(
+    left: &DelegationStateSummary,
+    right: &DelegationStateSummary,
+) -> bool {
+    #[cfg(test)]
+    TEST_BEFORE_DELEGATION_STATE_SUMMARY_COMPARE.with(|hook| {
+        if let Some(hook) = hook.borrow_mut().as_mut() {
+            hook();
+        }
+    });
+    left == right
 }
 
 /// Base keys absent from the cut, then touched keys absent from both.
@@ -209,26 +226,82 @@ fn state_diff_removed_keys<'a>(
     removed
 }
 
-fn state_diff_rows<'a, T: PartialEq>(
-    base: &'a [T],
-    current: &'a [T],
+fn state_diff_delegations<'a>(
+    base: &'a Arc<[Arc<DelegationStateSummary>]>,
+    current: &'a Arc<[Arc<DelegationStateSummary>]>,
     touched: &'a BTreeSet<String>,
-    key: fn(&T) -> &str,
-) -> StateDiffRows<'a, T> {
-    let base_rows: HashMap<&'a str, &'a T> = base.iter().map(|row| (key(row), row)).collect();
+) -> StateDiffRows<'a, DelegationStateSummary> {
+    if touched.is_empty() && Arc::ptr_eq(base, current) {
+        return StateDiffRows {
+            changed: Vec::new(),
+            removed: Vec::new(),
+        };
+    }
+    if touched.is_empty()
+        && base.len() == current.len()
+        && base
+            .iter()
+            .zip(current.iter())
+            .all(|(base_row, row)| Arc::ptr_eq(base_row, row))
+    {
+        return StateDiffRows {
+            changed: Vec::new(),
+            removed: Vec::new(),
+        };
+    }
+    if Arc::ptr_eq(base, current)
+        || (base.len() == current.len()
+            && base
+                .iter()
+                .zip(current.iter())
+                .all(|(base_row, row)| Arc::ptr_eq(base_row, row) || base_row.id == row.id))
+    {
+        let mut changed = Vec::new();
+        let mut present_touched = if touched.is_empty() {
+            HashSet::new()
+        } else {
+            HashSet::with_capacity(touched.len())
+        };
+        for (base_row, row) in base.iter().zip(current.iter()) {
+            let is_touched = !touched.is_empty() && touched.contains(&row.id);
+            if is_touched {
+                present_touched.insert(row.id.as_str());
+                changed.push(&**row);
+            } else if !Arc::ptr_eq(base_row, row) && !delegation_summaries_equal(base_row, row) {
+                changed.push(&**row);
+            }
+        }
+        let removed = if touched.is_empty() {
+            Vec::new()
+        } else {
+            touched
+                .iter()
+                .map(String::as_str)
+                .filter(|key| !present_touched.contains(key))
+                .collect()
+        };
+        return StateDiffRows { changed, removed };
+    }
+    let base_rows: HashMap<&'a str, &'a Arc<DelegationStateSummary>> =
+        base.iter().map(|row| (row.id.as_str(), row)).collect();
     let changed = current
         .iter()
         .filter(|row| {
-            touched.contains(key(row))
-                || base_rows
-                    .get(key(row))
-                    .is_none_or(|base_row| *base_row != *row)
+            touched.contains(&row.id)
+                || base_rows.get(row.id.as_str()).is_none_or(|base_row| {
+                    !Arc::ptr_eq(*base_row, *row) && !delegation_summaries_equal(base_row, row)
+                })
         })
+        .map(|row| &**row)
         .collect();
-    let current_keys: HashSet<&'a str> = current.iter().map(key).collect();
+    let current_keys: HashSet<&'a str> = current.iter().map(|row| row.id.as_str()).collect();
     StateDiffRows {
         changed,
-        removed: state_diff_removed_keys(base.iter().map(key), touched, &current_keys),
+        removed: state_diff_removed_keys(
+            base.iter().map(|row| row.id.as_str()),
+            touched,
+            &current_keys,
+        ),
     }
 }
 
@@ -249,11 +322,12 @@ pub(crate) fn state_diff_payload<'a>(
         projects,
         orchestrators,
         workspaces,
-        // A cut's header lists no sessions; `cut.sessions` holds them.
+        // A cut's header lists no sessions or delegations; `cut.sessions` and
+        // `cut.delegations` hold them.
         sessions: _,
         mirrored_delegation_child_ids: _,
         queue_pause_reasons: _,
-        delegations,
+        delegations: _,
         delegation_waits,
         test_run_overview,
         test_run_waits,
@@ -323,11 +397,10 @@ pub(crate) fn state_diff_payload<'a>(
                     .collect()
             }),
         },
-        delegations: state_diff_rows(
+        delegations: state_diff_delegations(
             &base.delegations,
-            delegations,
+            &cut.delegations,
             &touched.delegations,
-            delegation_row_key,
         ),
     }
 }

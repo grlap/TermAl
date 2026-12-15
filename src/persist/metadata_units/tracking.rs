@@ -26,6 +26,12 @@ pub(crate) struct PersistMetadataStamp {
     generation: u64,
 }
 
+impl PersistMetadataStamp {
+    pub(crate) fn same_container(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.identity, &other.identity)
+    }
+}
+
 impl PartialEq for PersistMetadataStamp {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.identity, &other.identity) && self.generation == other.generation

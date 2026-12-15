@@ -34,7 +34,6 @@
 use crate::agent_readiness::collect_agent_readiness;
 #[cfg(test)]
 use crate::delegation_mcp::delegation_child_requires_structured_review_result;
-use crate::delegations::delegation_state_summary_from_record;
 #[cfg(test)]
 use crate::delegations::delegation_summary_from_record;
 use crate::engram::host_adapter::sha256_hex;
@@ -68,9 +67,9 @@ use crate::wire::{
     DelegationRecord, DelegationStatus, DelegationWritePolicy, DeltaEvent, FullStateSnapshot,
 };
 use crate::wire::{
-    AgentReadiness, ApiError, ApiErrorKind, ClaudeApprovalMode, Session, SessionHistoryResponse,
-    SessionLiveActivity, SessionResponse, SessionStatus, StateResponse, StateSessionSummary,
-    mirrored_delegation_child_ids,
+    AgentReadiness, ApiError, ApiErrorKind, ClaudeApprovalMode, DelegationStateSummary, Session,
+    SessionHistoryResponse, SessionLiveActivity, SessionResponse, SessionStatus, StateResponse,
+    StateSessionSummary, mirrored_delegation_child_ids,
 };
 #[cfg(not(test))]
 use crate::workspace_watch::run_workspace_file_watcher;
@@ -1449,8 +1448,17 @@ impl AppState {
         agent_readiness: Vec<AgentReadiness>,
         sessions: Vec<StateSessionSummary>,
     ) -> StateResponse {
-        let mut header =
-            self.snapshot_header_without_session_scans(inner, agent_readiness, sessions);
+        let delegations = self
+            .delegation_state_summaries_locked(inner)
+            .iter()
+            .map(|summary| (**summary).clone())
+            .collect();
+        let mut header = self.snapshot_header_without_session_scans(
+            inner,
+            agent_readiness,
+            sessions,
+            delegations,
+        );
         header.queue_pause_reasons = Self::queue_pause_reasons_from(inner.sessions.iter());
         header.pending_engram_mcp_revocation_session_ids =
             Self::pending_engram_mcp_revocation_session_ids_from(inner.sessions.iter());
@@ -1464,6 +1472,7 @@ impl AppState {
         inner: &StateInner,
         agent_readiness: Vec<AgentReadiness>,
         mut sessions: Vec<StateSessionSummary>,
+        delegations: Vec<DelegationStateSummary>,
     ) -> StateResponse {
         let projection = self.test_run_history_projection_locked(inner);
         for session in &mut sessions {
@@ -1493,11 +1502,7 @@ impl AppState {
             sessions,
             mirrored_delegation_child_ids,
             queue_pause_reasons: BTreeMap::new(),
-            delegations: inner
-                .delegations
-                .iter()
-                .map(delegation_state_summary_from_record)
-                .collect(),
+            delegations,
             delegation_waits: inner.delegation_waits.clone(),
             test_run_overview: TestRunOverviewSnapshot::captured(projection),
             test_run_waits: inner.test_run_waits.clone(),
@@ -1518,6 +1523,11 @@ impl AppState {
         inner: &StateInner,
         agent_readiness: Vec<AgentReadiness>,
     ) -> FullStateSnapshot {
+        let delegations = self
+            .delegation_state_summaries_locked(inner)
+            .iter()
+            .map(|summary| (**summary).clone())
+            .collect();
         FullStateSnapshot {
             revision: inner.revision,
             server_instance_id: self.server_instance_id.clone(),
@@ -1533,11 +1543,7 @@ impl AppState {
                 .filter(|record| !record.hidden)
                 .map(|record| Self::wire_session_from_record(&self.server_instance_id, record))
                 .collect(),
-            delegations: inner
-                .delegations
-                .iter()
-                .map(delegation_state_summary_from_record)
-                .collect(),
+            delegations,
             delegation_waits: inner.delegation_waits.clone(),
             pending_engram_mcp_revocation_session_ids:
                 Self::pending_engram_mcp_revocation_session_ids(inner),

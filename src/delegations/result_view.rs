@@ -438,9 +438,23 @@ pub(crate) fn delegation_summary_from_record(record: &DelegationRecord) -> Deleg
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Runs each time `delegation_state_summary_from_record` projects a row.
+    pub(crate) static TEST_BEFORE_DELEGATION_STATE_SUMMARY_PROJECT: std::cell::RefCell<
+        Option<Box<dyn FnMut()>>,
+    > = const { std::cell::RefCell::new(None) };
+}
+
 pub(crate) fn delegation_state_summary_from_record(
     record: &DelegationRecord,
 ) -> DelegationStateSummary {
+    #[cfg(test)]
+    TEST_BEFORE_DELEGATION_STATE_SUMMARY_PROJECT.with(|hook| {
+        if let Some(hook) = hook.borrow_mut().as_mut() {
+            hook();
+        }
+    });
     DelegationStateSummary {
         id: record.id.clone(),
         child_session_id: record.child_session_id.clone(),

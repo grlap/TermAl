@@ -1726,6 +1726,7 @@ fn state_diff_broadcaster_and_budget_isolation_keep_native_only_cuts_independent
         ImmutableStateSnapshot {
             header,
             sessions: sessions.into_iter().map(Arc::new).collect(),
+            delegations: Arc::from([]),
             pending_sessions: None,
             request_generation: 0,
             before_materialize: None,

@@ -12,6 +12,9 @@ mod state_diff_broadcast;
 #[path = "queue_projection_cache.rs"]
 mod queue_projection_cache;
 
+#[path = "delegation_projection_cache.rs"]
+mod delegation_projection_cache;
+
 struct ProjectionObserver;
 
 impl ProjectionObserver {

@@ -17,7 +17,9 @@
 // fallback.
 
 use crate::SessionSequence;
+use crate::delegations::delegation_state_summary_from_record;
 use crate::messages::session_message_count;
+use crate::persist::PersistMetadataStamp;
 use crate::session::projected_pending_prompt_identities;
 use crate::state::accessors::bounded_live_activity_summary;
 #[cfg(test)]
@@ -28,7 +30,8 @@ use crate::state::{
 };
 use crate::test_run::TestRunHistoryProjection;
 use crate::wire::{
-    SessionStatus, StateResponse, StateSessionSummary, mirrored_delegation_child_ids,
+    DelegationStateSummary, SessionStatus, StateResponse, StateSessionSummary,
+    mirrored_delegation_child_ids,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
@@ -65,12 +68,92 @@ impl StateProjectionKey {
     }
 }
 
+/// Process-local cache of shared `DelegationStateSummary` rows keyed by
+/// `StateInner::delegations` container stamp and per-id mutation stamps.
+/// Reads `delegation_mutation_stamps` and `removed_delegation_ids` against its
+/// own watermark without ever draining or mutating persistence state.
+#[derive(Default)]
+pub(crate) struct DelegationSummaryCache {
+    container_stamp: Option<PersistMetadataStamp>,
+    mutation_watermark: u64,
+    by_id: HashMap<String, Arc<DelegationStateSummary>>,
+    rows: Arc<[Arc<DelegationStateSummary>]>,
+}
+
+impl DelegationSummaryCache {
+    pub(crate) fn project(&mut self, inner: &StateInner) -> Arc<[Arc<DelegationStateSummary>]> {
+        let current_stamp = inner.delegations.stamp();
+        if self.container_stamp.as_ref() == Some(&current_stamp) {
+            return Arc::clone(&self.rows);
+        }
+        // Whole-container replacement cannot assume cached rows match the new
+        // container's identities.
+        if self
+            .container_stamp
+            .as_ref()
+            .is_some_and(|previous| !previous.same_container(&current_stamp))
+        {
+            self.by_id.clear();
+            self.rows = Arc::from([]);
+        }
+        let mut dirty_ids = HashSet::new();
+        let mut max_stamp = self.mutation_watermark.max(inner.last_mutation_stamp);
+        for (id, &stamp) in &inner.delegation_mutation_stamps {
+            if stamp > self.mutation_watermark {
+                dirty_ids.insert(id.as_str());
+                max_stamp = max_stamp.max(stamp);
+            }
+        }
+        for (id, &stamp) in &inner.removed_delegation_ids {
+            if stamp > self.mutation_watermark {
+                dirty_ids.insert(id.as_str());
+                max_stamp = max_stamp.max(stamp);
+            }
+        }
+        let mut next_rows = Vec::with_capacity(inner.delegations.len());
+        let mut any_row_changed = self.rows.len() != inner.delegations.len();
+        for (index, record) in inner.delegations.iter().enumerate() {
+            let row = if dirty_ids.contains(record.id.as_str()) {
+                let projected = Arc::new(delegation_state_summary_from_record(record));
+                self.by_id.insert(record.id.clone(), Arc::clone(&projected));
+                projected
+            } else if let Some(cached) = self
+                .rows
+                .get(index)
+                .filter(|cached| cached.id == record.id)
+                .or_else(|| self.by_id.get(&record.id))
+            {
+                Arc::clone(cached)
+            } else {
+                let projected = Arc::new(delegation_state_summary_from_record(record));
+                self.by_id.insert(record.id.clone(), Arc::clone(&projected));
+                projected
+            };
+            if !any_row_changed && !Arc::ptr_eq(&self.rows[index], &row) {
+                any_row_changed = true;
+            }
+            next_rows.push(row);
+        }
+        if self.by_id.len() > next_rows.len() {
+            let live: HashSet<&str> = next_rows.iter().map(|row| row.id.as_str()).collect();
+            self.by_id.retain(|id, _| live.contains(id.as_str()));
+        }
+        if any_row_changed {
+            self.rows = Arc::from(next_rows);
+        }
+        self.container_stamp = Some(current_stamp);
+        self.mutation_watermark = max_stamp;
+        Arc::clone(&self.rows)
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct StateProjectionCache {
     // A producer only enqueues a weak capture handle here; the cache mutex is
     // taken by cut consumers after StateInner is released, so a cold
     // projection never stalls StateInner.
     pub(crate) session_summaries: Arc<SessionSummaryProjector>,
+    pub(crate) delegation_summaries: DelegationSummaryCache,
     pub(crate) test_runs: Option<Arc<TestRunHistoryProjection>>,
     pub(crate) test_run_version: u64,
     #[cfg(test)]
@@ -218,6 +301,8 @@ pub(crate) struct ImmutableStateSnapshot {
     pub(crate) header: StateResponse,
     /// Empty until `project_pending_sessions` runs, after StateInner release.
     pub(crate) sessions: Vec<Arc<StateSessionSummary>>,
+    /// Shared immutable delegation summary rows captured from the projection cache.
+    pub(crate) delegations: Arc<[Arc<DelegationStateSummary>]>,
     pub(crate) pending_sessions: Option<PendingSessionProjection>,
     /// The full-state request generation read under StateInner when this cut
     /// was captured (`broadcast_diff.rs`).
@@ -259,6 +344,12 @@ impl ImmutableStateSnapshot {
             .sessions
             .into_iter()
             .map(|summary| (*summary).clone())
+            .collect();
+        debug_assert!(self.header.delegations.is_empty());
+        self.header.delegations = self
+            .delegations
+            .iter()
+            .map(|summary| (**summary).clone())
             .collect();
         self.header.mirrored_delegation_child_ids =
             mirrored_delegation_child_ids(&self.header.sessions)
@@ -424,6 +515,18 @@ impl AppState {
             }
     }
 
+    pub(crate) fn delegation_state_summaries_locked(
+        &self,
+        inner: &StateInner,
+    ) -> Arc<[Arc<DelegationStateSummary>]> {
+        inner
+            .state_projection_cache
+            .lock()
+            .expect("projection cache mutex poisoned")
+            .delegation_summaries
+            .project(inner)
+    }
+
     pub(crate) fn immutable_state_snapshot_locked(
         &self,
         inner: &StateInner,
@@ -432,13 +535,12 @@ impl AppState {
         let capture_started = std::time::Instant::now();
         #[cfg(test)]
         assert!(!self.inner.is_not_held_by_current_thread_for_test());
-        // Only the test hooks below take from the cache.
-        #[cfg_attr(not(test), allow(unused_mut))]
         let mut cache = inner
             .state_projection_cache
             .lock()
             .expect("projection cache mutex poisoned");
         let projector = cache.session_summaries.clone();
+        let delegations = cache.delegation_summaries.project(inner);
         #[cfg(test)]
         let before_materialize = cache.before_materialize.take();
         #[cfg(test)]
@@ -447,6 +549,7 @@ impl AppState {
         let header = self.snapshot_header_without_session_scans(
             inner,
             self.cached_agent_readiness(),
+            Vec::new(),
             Vec::new(),
         );
         // Only row handles are copied here; per-session validation and
@@ -461,6 +564,7 @@ impl AppState {
         let snapshot = ImmutableStateSnapshot {
             header,
             sessions: Vec::new(),
+            delegations,
             pending_sessions: Some(PendingSessionProjection {
                 captured,
                 projector,

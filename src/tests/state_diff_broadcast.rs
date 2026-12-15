@@ -42,6 +42,7 @@ fn cut(revision: u64, sessions: &[&Arc<StateSessionSummary>]) -> ImmutableStateS
             .iter()
             .map(|session| Arc::clone(*session))
             .collect(),
+        delegations: Arc::from([]),
         pending_sessions: None,
         request_generation: 0,
         before_materialize: None,
@@ -575,7 +576,10 @@ fn state_diff_sends_delta_touched_keys_absolutely_and_absent_ones_as_removed() {
     let (a, b) = (summary(&template, "a"), summary(&template, "b"));
     let with_rows = |revision| {
         let mut snapshot = cut(revision, &[&a, &b]);
-        snapshot.header.delegations = vec![delegation("d1", "b"), delegation("d2", "b")];
+        snapshot.delegations = Arc::from([
+            Arc::new(delegation("d1", "b")),
+            Arc::new(delegation("d2", "b")),
+        ]);
         snapshot.header.test_run_overview.wire = test_run_overview(
             &[test_run("r1", "running"), test_run("r2", "running")],
             true,
@@ -660,7 +664,10 @@ fn state_diff_rows_compare_values_and_report_keys_absent_from_the_cut() {
     let mut receiver = senders.stream_events.subscribe();
     let mut producer = StateDiffProducer::default();
     let mut base = cut(1, &[&a]);
-    base.header.delegations = vec![delegation("d1", "a"), delegation("d2", "a")];
+    base.delegations = Arc::from([
+        Arc::new(delegation("d1", "a")),
+        Arc::new(delegation("d2", "a")),
+    ]);
     base.header.test_run_overview.wire = test_run_overview(
         &[test_run("r1", "running"), test_run("r2", "running")],
         true,
@@ -674,7 +681,7 @@ fn state_diff_rows_compare_values_and_report_keys_absent_from_the_cut() {
     let mut next = cut(2, &[&a]);
     let mut d1 = delegation("d1", "a");
     d1.review_result_required = false;
-    next.header.delegations = vec![d1, delegation("d3", "a")];
+    next.delegations = Arc::from([Arc::new(d1), Arc::new(delegation("d3", "a"))]);
     next.header.test_run_overview.wire = test_run_overview(
         &[test_run("r1", "passed"), test_run("r2", "running")],
         true,
