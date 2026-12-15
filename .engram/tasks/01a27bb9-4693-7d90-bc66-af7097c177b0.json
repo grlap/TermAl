@@ -1,0 +1,28 @@
+{
+  "id": "01a27bb9-4693-7d90-bc66-af7097c177b0",
+  "external_ref": null,
+  "title": "Show the calendar date with Last response in the session tab status tooltip",
+  "outcome": "In the session tab STATUS tooltip, Last response displays the calendar date alongside its existing time when the host knows the full timestamp. Older replies with only a time keep that display. Preserve which assistant response the field refers to.",
+  "acceptance": [
+    "A session tab status tooltip with a full last-response timestamp shows its date and time with the app's existing date/time conventions. A response before midnight keeps its own date when the tooltip is opened on a later day.",
+    "When an older message has only a time, the tooltip keeps the existing time and does not assign today's date. A session without a response keeps the existing empty-state behavior."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "feature",
+  "priority": 2,
+  "labels": [
+    "session-summary",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

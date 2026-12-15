@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "host-restarts",
+    "revision_id": "a516c1ebdf9945e3ba22e069697d6896",
+    "previous": "9733bcb8db6248079a1f65f15fd58e7c",
+    "body_sha256": "d3d82a3c059bdc939e16e697d73bc9d5f617b660661d53d7b543786603da7e7e",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=medium",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-12-15T21:36:32.888948Z"
+    }
+  },
+  "body": "Greg owns Central TermAl activation and always starts it with cargo run from the latest published master (Greg, session-26640/message-3311586, “Ja robie zawsze cargo run na najnowszym master!!!”). The standard Central launch previously observed uses --release. Confirm the current clean published master at the actual operator window, and afterward record the revision Greg actually launched. Both coordinators choose a recoverable moment and send Greg the expected revision and reason. A routine activation handoff does not hold Git publication or the Merger queue. A request to plan a restart does not establish an active hold. Follow separately recorded active holds within their explicit scope and preserve any operator migration and cutover requirements. Keep independent work moving. Preserve settled gate and verification evidence and finish any required acceptance evaluation for work whose named-root generation the restart will invalidate. After restart renew claims, re-name roots and allow the binding to take effect.\n\nFor a joint cutover, pre-stage the verified Engram build, backup and rollback. Only install in the agreed near-term window under existing authority, with no launcher still consuming the installed binary on that host. The Engram coordinator releases installation to its Merger. Both coordinators receive confirmation of the installed path, identity, backup and window before sending Greg ‘restart now’. Until then, send HOLD. Greg’s cargo run builds the latest published master. Ask him to signal his start. Do not begin a drain on a sent request alone. Each coordinator arranges one wake at the agreed start plus 15 minutes. If the act has not started, release waiting work, notify Greg, withdraw the release and use the agreed rollback. Restore the wake after session recovery. Verify through federation authentication, the source commit and Greg’s or the runner’s confirmation. For the joint hold use host lifecycle serverInstanceId / previousInstance, the clean master source_id / commit, the Engram installation readback and backup/log locations, and Greg’s launch confirmation as specified in restart.md. Avoid process listings and timestamps. Verify stores and consumers before cutover. On Linux an install over a running executable can break MCP even in existing sessions; coordinate restart timing before scheduling work needing those tools."
+}

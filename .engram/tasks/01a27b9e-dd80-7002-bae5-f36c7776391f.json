@@ -1,0 +1,30 @@
+{
+  "id": "01a27b9e-dd80-7002-bae5-f36c7776391f",
+  "external_ref": null,
+  "title": "Separate Git queue settlement from operator activation of Central TermAl",
+  "outcome": "Align TermAl's landing and restart instructions with Greg's Central runtime boundary so the Merger can finish qualifying Git check-ins and continue the queue while Greg owns activation of the live TermAl process.",
+  "acceptance": [
+    "Terms governing binary landing, post-push recovery and restart distinguish Git publication, a durable operator handoff, and verified runtime activation; an ordinary handoff settles Merger custody without claiming installation or holding the slot merely because the published revision is not active.",
+    "Exact wording preserves separately active holds and their explicit scope, operator migration and cutover requirements, UI release requirements, install-dependent acceptance and Engram's existing separate-process installation procedure.",
+    "Before publication, the final frozen wording has both Coordinators' recorded exact concurrence, Greg notice and deterministic Git/source_id comparison under the existing authority-text policy, with any widening grounded in Greg's recorded word."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "authority-text",
+    "coordination",
+    "termal"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

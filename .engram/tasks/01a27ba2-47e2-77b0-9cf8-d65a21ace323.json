@@ -1,0 +1,30 @@
+{
+  "id": "01a27ba2-47e2-77b0-9cf8-d65a21ace323",
+  "external_ref": null,
+  "title": "Test-run observations and verification-record ACKs are acted on in memory before background SQLite persistence confirms",
+  "outcome": "Ensure test-run observations and verification-record acknowledgements only become effective for waits and views after background persistence confirms, with deterministic failure and recovery handling.",
+  "acceptance": [
+    "Test-run observation transitions and verification-record acknowledgements do not leak unconfirmed background writes into wait admission, wait consumption, or derived views before durable SQLite persistence confirms.",
+    "A failed background persistence write for a test-run observation or verification-record acknowledgement leaves wait state consistent and recovers cleanly once a later write confirms durably.",
+    "Deterministic unit tests cover live background persistence confirmation and failure for both observation admission and verification-record acknowledgement paths without elapsed-time assertions."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "persistence",
+    "test-runs",
+    "verification"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
