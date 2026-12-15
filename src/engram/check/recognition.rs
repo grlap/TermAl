@@ -173,12 +173,56 @@ pub(crate) fn engram_plain_check_command_in(
             .collect::<Vec<_>>()
     })
     .filter(|words| engram_pipe_argv_keeps_native_boundary(words));
-    let simple = (!has_pipe || pipe_words.is_some())
-        && !(line.contains(['&', ';', '<', '>', '`', '\n', '\r']) || line.contains("$("));
+    // A bare absolute launcher invocation (`node "<root>/scripts/test-launcher.mjs" ...`)
+    // may quote a valid worktree path containing shell operator characters such as `&`
+    // (e.g. `C:\repo\R&D`). Qualify it with the quote-aware shell scanner across the
+    // applicable dialect(s) so quoted path characters stay literal while any unquoted
+    // operator, pipe, expression, or expansion still fails closed.
+    let quoted_absolute_launcher_words = (!has_pipe
+        && !line.contains(['`', '\n', '\r', '$'])
+        && !(matches!(
+            dialect,
+            EngramShellDialect::Cmd | EngramShellDialect::Unknown
+        ) && line.contains(['%', '!']))
+        && line.contains(['&', ';', '<', '>']))
+    .then(|| {
+        let scan = engram_scan_shell_words(&line, dialect)?;
+        if scan.unquoted_pipe
+            || scan.unquoted_command_operator
+            || scan.ambiguous_quote_escape
+            || scan.unquoted_expression
+        {
+            return None;
+        }
+        if dialect == EngramShellDialect::Unknown {
+            let bash_scan = engram_scan_shell_words(&line, EngramShellDialect::Bash)?;
+            if bash_scan.unquoted_pipe
+                || bash_scan.unquoted_command_operator
+                || bash_scan.ambiguous_quote_escape
+                || bash_scan.unquoted_expression
+            {
+                return None;
+            }
+        }
+        let words: Vec<String> = scan.words.into_iter().map(|(_, word)| word).collect();
+        (engram_program_name(words.first()?) == "node"
+            && words
+                .get(1)
+                .is_some_and(|script| engram_is_absolute_launcher_script(script))
+            && matches!(
+                words.get(2).map(String::as_str),
+                Some("focused" | "full" | "live")
+            ))
+        .then_some(words)
+    })
+    .flatten();
+    let simple = quoted_absolute_launcher_words.is_some()
+        || ((!has_pipe || pipe_words.is_some())
+            && !(line.contains(['&', ';', '<', '>', '`', '\n', '\r']) || line.contains("$(")));
     let literal_pipe = has_pipe && simple;
     // Keep qualified text intact: the legacy whitespace normalizer has no
     // Bash escape model, while argv above was read from the original bytes.
-    let normalized = if literal_pipe {
+    let normalized = if literal_pipe || quoted_absolute_launcher_words.is_some() {
         line.trim().to_owned()
     } else {
         engram_collapse_whitespace(&line)
@@ -187,6 +231,8 @@ pub(crate) fn engram_plain_check_command_in(
     // follows it can only mask its exit status, which `simple` records.
     let words = if literal_pipe {
         pipe_words?
+    } else if let Some(words) = quoted_absolute_launcher_words {
+        words
     } else {
         // An explicit Bash wrapper may still be observed as a compound Test;
         // decoding its tokens supplies no eligible exit or pipe exemption.
@@ -750,6 +796,39 @@ pub(crate) fn engram_focused_launcher_words<'a>(
     }))
 }
 
+/// Whether `script` is a canonical local absolute path to `scripts/test-launcher.mjs`
+/// (with no variables, wildcards, `..`, or network prefixes). Filesystem canonicalization
+/// and worktree-root validation still gate placement in `paths.rs`.
+pub(crate) fn engram_is_absolute_launcher_script(script: &str) -> bool {
+    if script.is_empty()
+        || script.starts_with('~')
+        || script.contains(['$', '%', '!', '`', '"', '\'', '\r', '\n'])
+        || engram_network_path(script)
+    {
+        return false;
+    }
+    if cfg!(windows) {
+        let bytes = script.as_bytes();
+        if !(bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && matches!(bytes[2], b'\\' | b'/'))
+            || bytes[2..].contains(&b':')
+        {
+            return false;
+        }
+    } else if !script.starts_with('/') || script.contains('\\') {
+        return false;
+    }
+    let normalized = script.replace('\\', "/");
+    if !normalized.ends_with("/scripts/test-launcher.mjs") || normalized.contains("//") {
+        return false;
+    }
+    normalized
+        .split('/')
+        .all(|step| step != "." && step != "..")
+}
+
 pub(crate) fn engram_focused_launcher<'a>(
     program: &str,
     args: &'a [String],
@@ -758,10 +837,10 @@ pub(crate) fn engram_focused_launcher<'a>(
         return None;
     };
     if program != "node"
-        || !matches!(
+        || !(matches!(
             script.replace('\\', "/").as_str(),
             "scripts/test-launcher.mjs" | "./scripts/test-launcher.mjs"
-        )
+        ) || engram_is_absolute_launcher_script(script))
         || mode != "focused"
     {
         return None;
@@ -1006,6 +1085,15 @@ pub(crate) fn engram_acp_command_exit(agent: AcpAgent, update: &Value) -> Engram
     if let Some(code) = update
         .pointer("/rawOutput/exitCode")
         .and_then(Value::as_i64)
+        .or_else(|| {
+            (agent == AcpAgent::Gemini)
+                .then(|| {
+                    update
+                        .pointer("/rawOutput/exit_code")
+                        .and_then(Value::as_i64)
+                })
+                .flatten()
+        })
     {
         return EngramCommandExit::Code(code);
     }

@@ -46,6 +46,9 @@ mod bounded_tick;
 #[path = "engram_verification_detached_focused.rs"]
 mod detached_focused;
 
+#[path = "engram_verification_gemini_worktree.rs"]
+mod gemini_worktree;
+
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 const SESSION: &str = "session-record";
 const STARTED: &str = "2026-10-30T10:00:00.000Z";

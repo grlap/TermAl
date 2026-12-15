@@ -633,6 +633,10 @@ impl AcpCapabilities {
 pub(crate) struct AcpTurnState {
     pub(crate) current_agent_message_id: Option<String>,
     pub(crate) thinking_buffer: String,
+    /// Remembered ACP tool-call commands by `toolCallId` within the current turn,
+    /// so a terminal `tool_call_update` that omits `rawInput` / `title` keeps the
+    /// command reported when the tool call started.
+    pub(crate) tool_call_commands: HashMap<String, String>,
     /// Kimi tool calls observed by the reader, for the read-only gate.
     pub(crate) kimi_read_only: KimiReadOnlyObservations,
     #[cfg(test)]

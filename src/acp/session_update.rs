@@ -61,8 +61,8 @@ pub(crate) fn handle_acp_session_update(
         "tool_call" => {
             finish_acp_thinking(recorder, turn_state, agent)?;
             recorder.finish_streaming_text()?;
-            if let Some((key, command)) = acp_tool_identity(update) {
-                let (ran, cwd) = (acp_tool_command(update), acp_tool_cwd(update));
+            if let Some((key, command)) = acp_tool_identity(update, agent) {
+                let (ran, cwd) = (acp_tool_command(update, agent), acp_tool_cwd(update));
                 match update.get("status").and_then(Value::as_str) {
                     Some("completed" | "failed" | "error") => {
                         finish_acp_tool_call(
@@ -95,6 +95,11 @@ pub(crate) fn handle_acp_session_update(
                         // from the placeholder would begin a check before its first
                         // snapshot (`named_late` in the turn's checks).
                         if agent != AcpAgent::Kimi || status != Some("pending") {
+                            if let Some(ran_cmd) = ran {
+                                turn_state
+                                    .tool_call_commands
+                                    .insert(key.clone(), ran_cmd.to_owned());
+                            }
                             recorder.command_started_in(&key, &command, ran, cwd)?;
                         }
                     }
@@ -103,24 +108,38 @@ pub(crate) fn handle_acp_session_update(
         }
         "tool_call_update" => {
             finish_acp_thinking(recorder, turn_state, agent)?;
-            if let Some((key, command)) = acp_tool_identity(update) {
-                let (ran, cwd) = (acp_tool_command(update), acp_tool_cwd(update));
+            if let Some((key, command)) = acp_tool_identity(update, agent) {
+                let (ran, cwd) = (acp_tool_command(update, agent), acp_tool_cwd(update));
                 match update.get("status").and_then(Value::as_str) {
                     Some("pending") | Some("in_progress") => {
                         // Kimi streams the call's arguments as content-only
                         // updates before dispatch; one carrying the call's
                         // input is its start (or re-states it).
                         if agent != AcpAgent::Kimi || update.get("rawInput").is_some() {
-                            recorder.command_started_in(&key, &command, ran, cwd)?;
+                            if let Some(ran_cmd) = ran {
+                                turn_state
+                                    .tool_call_commands
+                                    .insert(key.clone(), ran_cmd.to_owned());
+                            }
+                            let display_command = ran
+                                .or_else(|| {
+                                    turn_state.tool_call_commands.get(&key).map(String::as_str)
+                                })
+                                .unwrap_or(command.as_str());
+                            recorder.command_started_in(&key, display_command, ran, cwd)?;
                         }
                     }
                     Some("completed" | "failed" | "error") => {
                         // What the call ran, or where, may be told only as
-                        // it ends.
+                        // it ends; when the terminal delta omits rawInput,
+                        // keep the command remembered from its start in this turn.
+                        let remembered = turn_state.tool_call_commands.remove(&key);
+                        let effective_command =
+                            ran.or(remembered.as_deref()).unwrap_or(command.as_str());
                         finish_acp_tool_call(
                             recorder,
                             &key,
-                            &command,
+                            effective_command,
                             ran,
                             cwd,
                             update,
@@ -129,10 +148,13 @@ pub(crate) fn handle_acp_session_update(
                         )?;
                     }
                     Some("cancelled" | "canceled") => {
+                        let remembered = turn_state.tool_call_commands.remove(&key);
+                        let effective_command =
+                            ran.or(remembered.as_deref()).unwrap_or(command.as_str());
                         finish_acp_tool_call(
                             recorder,
                             &key,
-                            &command,
+                            effective_command,
                             ran,
                             cwd,
                             update,
@@ -142,7 +164,14 @@ pub(crate) fn handle_acp_session_update(
                     }
                     // An update without a status may still say what the call
                     // runs, or where.
-                    _ => recorder.command_described(&key, ran, cwd)?,
+                    _ => {
+                        if let Some(ran_cmd) = ran {
+                            turn_state
+                                .tool_call_commands
+                                .insert(key.clone(), ran_cmd.to_owned());
+                        }
+                        recorder.command_described(&key, ran, cwd)?;
+                    }
                 }
             }
         }
@@ -199,6 +228,7 @@ pub(super) fn finish_acp_turn_state(
     turn_state: &mut AcpTurnState,
     agent: AcpAgent,
 ) -> Result<()> {
+    turn_state.tool_call_commands.clear();
     finish_acp_thinking(recorder, turn_state, agent)?;
     recorder.finish_streaming_text()
 }

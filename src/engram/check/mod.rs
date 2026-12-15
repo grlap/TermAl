@@ -54,18 +54,19 @@ pub(crate) use self::launcher_stages::{
 pub(crate) use self::one_call::{
     EngramNearMiss, EngramUncreditedLine, engram_check_command_outcome, engram_embedded_test,
     engram_one_call_offered_up_front, engram_one_call_prefix, engram_one_call_reads,
-    engram_uncredited_test_line,
+    engram_unassociated_launch_remedy, engram_uncredited_test_line_for_agent,
 };
 pub(crate) use self::paths::{
     ENGRAM_LOST_PLACES_LIMIT, EngramCheckTarget, EngramShellCommands, EngramShellDirectory,
-    EngramShellMove, engram_canonical_path, engram_canonical_path_key, engram_change_names_target,
-    engram_changes_directory, engram_check_worktree_from, engram_command_directories,
-    engram_dart_worktree_matches, engram_directory_shortcut, engram_exact_path_key,
-    engram_launcher_observation_worktree, engram_literal_directory, engram_local_project_root,
-    engram_msys_drive_path, engram_network_path, engram_note_shell_move, engram_path_key,
-    engram_path_within, engram_project_launcher_worktree, engram_resolve_shell_move,
-    engram_settle_shell_move, engram_shell_commands, engram_shell_move, engram_shell_position,
-    engram_word_changes_directory, engram_worktree_root, engram_worktree_root_path,
+    EngramShellMove, engram_absolute_launcher_script_root, engram_canonical_path,
+    engram_canonical_path_key, engram_change_names_target, engram_changes_directory,
+    engram_check_worktree_from, engram_command_directories, engram_dart_worktree_matches,
+    engram_directory_shortcut, engram_exact_path_key, engram_launcher_observation_worktree,
+    engram_literal_directory, engram_local_project_root, engram_msys_drive_path,
+    engram_network_path, engram_note_shell_move, engram_path_key, engram_path_within,
+    engram_project_launcher_worktree, engram_resolve_shell_move, engram_settle_shell_move,
+    engram_shell_commands, engram_shell_move, engram_shell_position, engram_word_changes_directory,
+    engram_worktree_root, engram_worktree_root_path,
 };
 #[cfg(test)]
 pub(crate) use self::paths::{

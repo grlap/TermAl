@@ -27,15 +27,15 @@ pub(super) fn finish_acp_tool_call(
         command,
         ran,
         &summarize_acp_tool_output(update, agent),
-        acp_tool_status(update),
+        acp_tool_status_for_agent(update, agent),
         exit,
     )
 }
 
 /// Handles ACP tool identity.
-pub(super) fn acp_tool_identity(update: &Value) -> Option<(String, String)> {
+pub(crate) fn acp_tool_identity(update: &Value, agent: AcpAgent) -> Option<(String, String)> {
     let key = update.get("toolCallId").and_then(Value::as_str)?.to_owned();
-    let command = acp_tool_command(update)
+    let command = acp_tool_command(update, agent)
         .map(str::to_owned)
         .or_else(|| {
             let title = update.get("title").and_then(Value::as_str)?;
@@ -50,9 +50,25 @@ pub(super) fn acp_tool_identity(update: &Value) -> Option<(String, String)> {
 }
 
 /// The command line an ACP tool call says it runs, when it says; its title
-/// only names the call.
-pub(super) fn acp_tool_command(update: &Value) -> Option<&str> {
-    update.pointer("/rawInput/command").and_then(Value::as_str)
+/// only names the call. Gemini's Windows/CLI `run_command` execute tool sends
+/// `rawInput.CommandLine` instead of `rawInput.command`.
+pub(crate) fn acp_tool_command(update: &Value, agent: AcpAgent) -> Option<&str> {
+    update
+        .pointer("/rawInput/command")
+        .and_then(Value::as_str)
+        .or_else(|| {
+            (agent == AcpAgent::Gemini
+                && update
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .is_none_or(|kind| kind == "execute"))
+            .then(|| {
+                update
+                    .pointer("/rawInput/CommandLine")
+                    .and_then(Value::as_str)
+            })
+            .flatten()
+        })
 }
 
 /// The directory an ACP tool call says its command runs in, when it says.
@@ -104,22 +120,42 @@ pub(crate) fn summarize_acp_tool_output(update: &Value, agent: AcpAgent) -> Stri
         }
         return format!("{stdout}\n{stderr}");
     }
+    if agent == AcpAgent::Gemini
+        && let Some(output) = raw_output.get("output").and_then(Value::as_str)
+    {
+        return output.to_owned();
+    }
 
     serde_json::to_string_pretty(raw_output).unwrap_or_else(|_| raw_output.to_string())
 }
 
 /// Handles ACP tool status.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn acp_tool_status(update: &Value) -> CommandStatus {
+    acp_tool_status_for_agent(update, AcpAgent::Cursor)
+}
+
+/// Handles ACP tool status with agent-specific rawOutput exit-code fields
+/// (Gemini emits `rawOutput.exit_code` rather than `rawOutput.exitCode`).
+pub(crate) fn acp_tool_status_for_agent(update: &Value, agent: AcpAgent) -> CommandStatus {
     match update.get("status").and_then(Value::as_str) {
         Some("completed") => {
             // ACP completion is successful even for tools with no shell exit
             // code. Keep the existing explicit nonzero-code failure signal;
             // other rawOutput fields are arbitrary tool data, not ACP status.
-            if update
+            let exit_code = update
                 .pointer("/rawOutput/exitCode")
                 .and_then(Value::as_i64)
-                .is_some_and(|code| code != 0)
-            {
+                .or_else(|| {
+                    (agent == AcpAgent::Gemini)
+                        .then(|| {
+                            update
+                                .pointer("/rawOutput/exit_code")
+                                .and_then(Value::as_i64)
+                        })
+                        .flatten()
+                });
+            if exit_code.is_some_and(|code| code != 0) {
                 CommandStatus::Error
             } else {
                 CommandStatus::Success

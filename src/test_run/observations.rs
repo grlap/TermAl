@@ -844,16 +844,25 @@ impl AppState {
                 )
             })
         } else {
-            engram_check_worktree_from(command, workdir, places.as_deref(), None)
-                .map(|target| target.root)
-                .or_else(|| {
-                    engram_project_launcher_worktree(
-                        command,
-                        workdir,
-                        local_project_root.as_deref().map(FsPath::new),
-                        places.as_deref(),
-                    )
-                })
+            engram_check_worktree_from(
+                command,
+                workdir,
+                places.as_deref(),
+                pending
+                    .origin
+                    .source_root
+                    .as_ref()
+                    .map(|root| (FsPath::new(&root.root), root.common_dir_key.as_str())),
+            )
+            .map(|target| target.root)
+            .or_else(|| {
+                engram_project_launcher_worktree(
+                    command,
+                    workdir,
+                    local_project_root.as_deref().map(FsPath::new),
+                    places.as_deref(),
+                )
+            })
         };
         let worktree = target
             .map(|root| test_run_display_path(&root))
