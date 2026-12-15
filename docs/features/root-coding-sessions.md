@@ -1,9 +1,10 @@
 # Root coding sessions
 
 `POST /api/sessions` is the supported API for coordinators to create ordinary
-root coding sessions. It creates an idle session; assignment and execution are
-separate steps. This page records the existing API and the coordinator procedure
-approved by Greg on 2026-10-13. It does not change repository authority rules.
+root coding sessions. It creates an idle session. Assignment and execution are
+separate steps. This page records the API, the Coordinator procedure approved by
+Greg on 2026-10-13, and the receipts from that day. Repository authority rules
+govern each use of the procedure and the examples.
 
 Related: [Agent delegation sessions](agent-delegation-sessions.md),
 [Architecture](../architecture.md) and
@@ -15,7 +16,7 @@ steps create a colleague's root session in a project.
 | Route | Use |
 | --- | --- |
 | TermAl UI, new-session dialog | Operator creation: select the agent and project, then create and open the session. The UI sends the same POST, including an explicitly configured model; the default-preference sentinel omits the model and uses the backend default. Ordinary Codex creation leaves prompt settings to the backend defaults. See `ui/src/app-workspace-actions.ts:382`, `ui/src/app-session-actions.ts:783`, `ui/src/app-session-model-requests.ts:40` and `ui/src/api.ts:954`. |
-| `POST /api/sessions` | Coordinator creation for a ready independent coding package, with an explicit model and a recorded receipt. The procedure below covers local project roots. |
+| `POST /api/sessions` | Coordinator creation for a ready independent coding package, with explicit model, effort and approval settings and a recorded receipt. The procedure below covers local project roots. |
 | `termal_spawn_session` | A parent creates a bounded child delegation: reviewer, explorer or coding worker. The parent integrates coding subwork; the child does not land independently. Use the delegation contract for write policies, isolated worktrees, result packets and waits. |
 
 The coordination CLI currently supports `sessions list` and mailbox operations;
@@ -40,12 +41,13 @@ On DL560 and Windows B, runners launch independent tests directly and run them
 in parallel as available resources and actual conflicts permit. Landing remains
 with the integration owner.
 
-For new coding assignments, coordinators explicitly select a Codex Sol model
-from the running host's Codex app-server `model/list` catalog
-(`src/codex/rpc.rs:208–215`). Record an exception when Sol is unavailable or
-moving already-started work would cost more than continuing it. The recorded
-initial exception was the existing Claude CSharpProof assignment. The existing
-Codex root already using Sol followed the usual selection.
+For a new autonomous Coder assignment, select an eligible exact model ID
+from the target host's live catalog and use the provider's explicit High and
+automatic approval settings in [Autonomous Coder settings](../../.agents/skills/hiring/SKILL.md#autonomous-coder-settings).
+For Codex, the catalog comes from app-server `model/list`
+(`src/codex/rpc.rs:212–231`). Follow the hiring skill for eligibility and
+recorded exceptions. The original 2026-10-13 record used Codex Sol and
+continued the existing Claude CSharpProof assignment under an exception.
 
 Use the agreed [team strategy](#team-strategy) to choose roots, bounded
 delegations and capacity. Ready package count alone is insufficient evidence of
@@ -63,9 +65,13 @@ item containing:
 
 Purpose, task and creator are coordination records, **not fields of
 `CreateSessionRequest`**. The API does not write this tracker note automatically.
-Check the receipt against the intended project, cwd and model before sending the
-assignment. The root then claims its item, creates its worktree and names its
-source root before its first edit, following the repository's turn-boundary rule.
+Check the original receipt against the requested project, cwd, model, effort,
+approval mode and sandbox where applicable. Check stored settings and role
+again on reuse or resumption. The root claims its item, creates its worktree
+and names it before editing. Follow the hiring skill's first-use procedure to
+confirm the runtime model and High and observe approval behavior during
+ordinary work before coding. Send mismatches to the Coordinator and leave
+pending approvals to the operator.
 
 ## Team strategy
 
@@ -102,7 +108,7 @@ Agent-specific fields, validated against `src/wire/agents.rs:150–368` and
 | Codex | `approvalPolicy`: `untrusted`, `on-failure`, `on-request`, `auto-approve`, `never`; `sandboxMode`: `read-only`, `workspace-write`, `danger-full-access`; `reasoningEffort`: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra`. Omitted settings use backend preferences. |
 | Claude | `claudeApprovalMode`: `ask`, `auto-approve`, `plan`, `read-only-auto-approve`; `claudeEffort`: `default`, `low`, `medium`, `high`, `xhigh`, `max`. Omitted settings use backend preferences. |
 | Cursor | `cursorMode`: `agent`, `plan`, `ask`; omitted mode uses the backend default. |
-| Gemini | `geminiApprovalMode`: `default`, `auto_edit`, `yolo`, `plan`; omitted mode uses the backend default. |
+| Gemini | `geminiApprovalMode`: `default`, `auto_edit`, `yolo`, `plan`; omitted mode uses the backend default. `geminiRequestedEffort` requests the effort for the selected model. `geminiEffort` is the session settings field. |
 | OpenCode | `opencodeApprovalMode`: `ask`, `auto-approve`; omitted policy uses backend preferences. Dynamic mode is selected after OpenCode reports its live options; it is not a creation field. |
 | Kimi | `kimiApprovalMode`: `ask`, `auto-approve`; `kimiMode`: `default`, `plan`, `yolo`, `auto`. Omitted policy uses backend preferences; omitted mode is `default`. |
 
@@ -178,10 +184,14 @@ establish a remote creation or capacity policy.
 3. Record the required provenance note before delivering the assignment.
 4. Send the bounded package assignment to the returned root through the supported
    UI/message or durable mailbox route. A successful creation alone leaves it idle.
-5. Follow the existing claim, worktree, test, review and integration workflow.
+5. Verify the live model, High and the effective approval mode on the actual
+   turn. Observe the first ordinary tool operation as described in the hiring
+   skill. Follow the existing claim, worktree, test, review and integration flow.
 
-In both examples, replace `<sol-model-id>` with the exact Sol model ID
-advertised by the target host's Codex app-server catalog.
+These templates are for new authorized autonomous Codex Coder roots. Replace
+`<sol-model-id>` with the exact Sol model ID advertised by the target host's
+Codex app-server catalog. Use the sandbox authorized for the assignment as
+`<approved-sandbox-mode>` and record that value in the creation provenance.
 
 ```json
 {
@@ -190,8 +200,8 @@ advertised by the target host's Codex app-server catalog.
   "projectId": "project-6",
   "workdir": "C:/github/Personal/TermAl",
   "model": "<sol-model-id>",
-  "approvalPolicy": "never",
-  "sandboxMode": "danger-full-access",
+  "approvalPolicy": "auto-approve",
+  "sandboxMode": "<approved-sandbox-mode>",
   "reasoningEffort": "high"
 }
 ```
@@ -199,8 +209,10 @@ advertised by the target host's Codex app-server catalog.
 For a project-root request, omit `workdir` and keep `projectId`; for the workdir
 form, omit `projectId` and verify the inferred project in the receipt. Project
 IDs are host-local: discover the correct ID instead of copying this example to
-another host. The approval/sandbox settings above describe the recorded example;
-they do not grant additional repository authority.
+another host. Codex applies `auto-approve` within the authorized sandbox.
+Restricted sandboxes disable native escalation. The hiring skill describes how
+to distinguish a sandbox refusal from an approval prompt. These templates grant
+no additional repository authority.
 
 PowerShell 7 can construct JSON without shell escape transformations and preserve
 both success and HTTP error responses with `-SkipHttpErrorCheck`:
@@ -212,8 +224,8 @@ $request = @{
     projectId = 'project-6'
     workdir = 'C:/github/Personal/TermAl'
     model = '<sol-model-id>'
-    approvalPolicy = 'never'
-    sandboxMode = 'danger-full-access'
+    approvalPolicy = 'auto-approve'
+    sandboxMode = '<approved-sandbox-mode>'
     reasoningEffort = 'high'
 } | ConvertTo-Json
 $receipt = Invoke-WebRequest -Method Post `
@@ -232,7 +244,8 @@ backslash in JSON must be escaped as `\\`, and shell quoting must preserve it.
 Three recorded TermAl creations returned sessions `session-12326`,
 `session-12327` and `session-12328`, revisions `19899818` through `19899820`;
 their creator, package mappings and receipts remain in their tracker notes.
-Those identifiers are examples of creation receipts, not targets to recreate.
+Those receipts document the sessions' original settings. The request
+templates above apply to new authorized assignments.
 
 The POST has no creation idempotency key (`src/wire/sessions.rs:406`). If transport fails
 after sending, do not blindly retry: a root may already exist. Reconcile the
