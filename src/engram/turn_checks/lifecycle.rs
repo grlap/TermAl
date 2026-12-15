@@ -13,11 +13,11 @@ use crate::engram::check::{
     EngramCheckCommand, EngramCheckTarget, EngramCommandExit, EngramShellDialect, EngramShellMove,
     engram_check_command, engram_check_command_in, engram_check_command_like,
     engram_check_fingerprint, engram_check_worktree_from, engram_command_directories,
-    engram_exact_path_key, engram_launcher_observation_worktree, engram_note_shell_move,
-    engram_observed_focused_launch, engram_path_key, engram_resolve_shell_move,
-    engram_settle_shell_move, engram_shell_move, engram_shell_position,
-    engram_unwrap_shell_command, engram_worktree_root, engram_worktree_root_path,
-    engram_wrapper_sets_directory,
+    engram_exact_path_key, engram_launcher_observation_worktree, engram_local_project_root,
+    engram_note_shell_move, engram_observed_focused_launch, engram_path_key,
+    engram_project_launcher_worktree, engram_resolve_shell_move, engram_settle_shell_move,
+    engram_shell_move, engram_shell_position, engram_unwrap_shell_command, engram_worktree_root,
+    engram_worktree_root_path, engram_wrapper_sets_directory,
 };
 use crate::engram::check::{
     EngramNearMiss, EngramUncreditedLine, engram_check_command_outcome, engram_embedded_test,
@@ -1657,6 +1657,7 @@ impl AppState {
         // the file system off it.
         let (
             workdir,
+            local_project_root,
             credit_root,
             bound_work,
             other_roots_read,
@@ -1678,6 +1679,7 @@ impl AppState {
             };
             let (
                 workdir,
+                local_project_root,
                 named_root,
                 work_ref,
                 other_root_read,
@@ -1702,8 +1704,13 @@ impl AppState {
                     && runtime_observation_check_owner(record).is_some()
                     && claude_observation_disposition(record, provenance)
                         == ClaudeObservationDisposition::Current;
+                let local_project_root = engram_local_project_root(
+                    &inner.projects,
+                    record.session.project_id.as_deref(),
+                );
                 (
                     record.session.workdir.clone(),
+                    local_project_root,
                     // A turn whose claim names a source root credits tests there.
                     engram.observed_source_root().map(|turn_root| {
                         (
@@ -1747,6 +1754,7 @@ impl AppState {
             };
             (
                 workdir,
+                local_project_root,
                 named_root,
                 work_ref,
                 other_root_read,
@@ -1886,14 +1894,32 @@ impl AppState {
                     places.as_deref(),
                     test_run_origin.source_root.as_ref(),
                 )
-                .map(|target| test_run_display_path(&target.root)),
+                .map(|target| target.root)
+                .or_else(|| {
+                    engram_project_launcher_worktree(
+                        command,
+                        FsPath::new(&workdir),
+                        local_project_root.as_deref().map(FsPath::new),
+                        places.as_deref(),
+                    )
+                })
+                .map(|root| test_run_display_path(&root)),
                 None => engram_check_worktree_from(
                     command,
                     FsPath::new(&workdir),
                     places.as_deref(),
                     None,
                 )
-                .map(|target| test_run_display_path(&target.root)),
+                .map(|target| target.root)
+                .or_else(|| {
+                    engram_project_launcher_worktree(
+                        command,
+                        FsPath::new(&workdir),
+                        local_project_root.as_deref().map(FsPath::new),
+                        places.as_deref(),
+                    )
+                })
+                .map(|root| test_run_display_path(&root)),
             }
             .unwrap_or_default();
             let declared_binding = declared

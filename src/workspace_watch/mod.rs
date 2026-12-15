@@ -869,7 +869,7 @@ fn windows_reparse_tag_is_name_surrogate(path: &FsPath) -> bool {
     tag == 0 || (tag & IO_REPARSE_TAG_IS_NAME_SURROGATE) != 0
 }
 
-fn workspace_path_is_link_or_reparse(path: &FsPath, metadata: &fs::Metadata) -> bool {
+pub(crate) fn workspace_path_is_link_or_reparse(path: &FsPath, metadata: &fs::Metadata) -> bool {
     if metadata.file_type().is_symlink() {
         return true;
     }

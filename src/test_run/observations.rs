@@ -11,7 +11,7 @@ use crate::declared_run::DeclaredRunReservation;
 use crate::engram::check::{
     EngramCheckCommand, EngramCommandExit, engram_check_worktree_from,
     engram_is_launch_only_focused_command, engram_launcher_observation_worktree,
-    engram_observed_focused_launch,
+    engram_local_project_root, engram_observed_focused_launch, engram_project_launcher_worktree,
 };
 use crate::engram::declared_tests::{EngramDeclaredBinding, engram_declared_start};
 use crate::engram::host_adapter::{
@@ -697,7 +697,7 @@ impl AppState {
         let Some(ran) = ran else {
             return TestCommandOriginalStart::None;
         };
-        let pending = {
+        let (pending, local_project_root) = {
             let inner = self.inner.lock().expect("state mutex poisoned");
             let Some(index) = inner.find_session_index(session_id) else {
                 return TestCommandOriginalStart::None;
@@ -769,7 +769,9 @@ impl AppState {
                 // Ambiguous original starts cannot acquire the current owner.
                 return TestCommandOriginalStart::ThisTurn;
             }
-            pending
+            let local_project_root =
+                engram_local_project_root(&inner.projects, pending.origin.project_id.as_deref());
+            (pending, local_project_root)
         };
         let places = cwd
             .map(|directory| vec![Some(directory.to_owned())])
@@ -821,11 +823,29 @@ impl AppState {
                 directories,
                 pending.origin.source_root.as_ref(),
             )
+            .map(|target| target.root)
+            .or_else(|| {
+                engram_project_launcher_worktree(
+                    command,
+                    workdir,
+                    local_project_root.as_deref().map(FsPath::new),
+                    directories,
+                )
+            })
         } else {
             engram_check_worktree_from(command, workdir, places.as_deref(), None)
+                .map(|target| target.root)
+                .or_else(|| {
+                    engram_project_launcher_worktree(
+                        command,
+                        workdir,
+                        local_project_root.as_deref().map(FsPath::new),
+                        places.as_deref(),
+                    )
+                })
         };
         let worktree = target
-            .map(|target| test_run_display_path(&target.root))
+            .map(|root| test_run_display_path(&root))
             .unwrap_or_default();
         let id = pending.origin.execution_id();
         self.observe_test_command_start(

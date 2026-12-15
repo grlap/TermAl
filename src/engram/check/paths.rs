@@ -9,16 +9,21 @@
 
 use crate::engram::check::recognition::{
     EngramCheckCommand, EngramCommandExit, EngramShellDialect, engram_check_line,
-    engram_program_name, engram_shell_words_as,
+    engram_is_launch_only_focused_command, engram_program_name, engram_shell_words_as,
 };
 use crate::engram::source::{EngramBasisPlace, EngramWorkSourceRoot};
-use crate::engram::turn_checks::{EngramLostMove, engram_command_position};
+use crate::engram::turn_checks::{EngramHost, EngramLostMove, engram_command_position};
+use crate::host_reads::bounded_file_read::read_bounded_file_versioned;
+use crate::mailbox_test_request::mailbox_test_message_selector_valid;
 use crate::session::RuntimeToken;
 use crate::state::SessionRecord;
-use crate::wire::Agent;
-use std::collections::HashMap;
+use crate::turns::LOCAL_REMOTE_ID;
+use crate::wire::{Agent, Project};
+use crate::workspace_watch::workspace_path_is_link_or_reparse;
+use std::collections::{HashMap, VecDeque};
+use std::ffi::OsString;
 use std::fs;
-use std::path::{Path as FsPath, PathBuf};
+use std::path::{Component, Path as FsPath, PathBuf, Prefix};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -1047,4 +1052,1100 @@ fn engram_attached_option_value(word: &str) -> Option<&str> {
         .filter(char::is_ascii_alphabetic)
         .map(|_| chars.as_str())
         .filter(|value| !value.is_empty())
+}
+
+// ---------------------------------------------------------------------------
+// Additive, self-contained linked-worktree observation fallback for typed
+// causal launcher requests (`--request-message-id`). Never supplies local
+// Engram verification targets or credit, and never alters the shared
+// recognition/credit helpers above.
+// ---------------------------------------------------------------------------
+
+/// Maximum size in bytes of a Git metadata pointer file (`.git`, `commondir`,
+/// `gitdir`) read by the linked-worktree observation fallback.
+const ENGRAM_GIT_METADATA_MAX_BYTES: usize = 4096;
+
+/// Maximum number of local symlink/reparse hops followed while validating a
+/// local path before touching remote destinations (network shares, mapped
+/// network drives, or device namespaces).
+const ENGRAM_LOCAL_LINK_MAX_HOPS: usize = 16;
+
+/// Classifies a Windows drive letter using the local kernel drive table
+/// (`GetDriveTypeW`) without contacting remote servers, refusing mapped
+/// network drives (`DRIVE_REMOTE`), `DRIVE_UNKNOWN`, and `DRIVE_NO_ROOT_DIR`
+/// before any filesystem probe runs.
+#[cfg(windows)]
+fn engram_windows_drive_is_local(drive: u8) -> bool {
+    const DRIVE_REMOVABLE: u32 = 2;
+    const DRIVE_FIXED: u32 = 3;
+    const DRIVE_CDROM: u32 = 5;
+    const DRIVE_RAMDISK: u32 = 6;
+    let letter = drive.to_ascii_uppercase();
+    if !letter.is_ascii_uppercase() {
+        return false;
+    }
+    let root: [u16; 4] = [u16::from(letter), u16::from(b':'), u16::from(b'\\'), 0];
+    let drive_type =
+        unsafe { windows_sys::Win32::Storage::FileSystem::GetDriveTypeW(root.as_ptr()) };
+    matches!(
+        drive_type,
+        DRIVE_REMOVABLE | DRIVE_FIXED | DRIVE_CDROM | DRIVE_RAMDISK
+    )
+}
+
+#[cfg(not(windows))]
+fn engram_windows_drive_is_local(_drive: u8) -> bool {
+    true
+}
+
+fn engram_path_drive_is_local(path: &FsPath, drive_is_local: &mut impl FnMut(u8) -> bool) -> bool {
+    match path.components().next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            Prefix::Disk(drive) | Prefix::VerbatimDisk(drive) => drive_is_local(drive),
+            _ => false,
+        },
+        _ => true,
+    }
+}
+
+/// Returns the root path of the configured local project named by `project_id`,
+/// or `None` for remote-proxy or unassigned sessions.
+pub(crate) fn engram_local_project_root(
+    projects: &[Project],
+    project_id: Option<&str>,
+) -> Option<String> {
+    project_id
+        .and_then(|id| projects.iter().find(|project| project.id == id))
+        .filter(|project| project.remote_id == LOCAL_REMOTE_ID)
+        .map(|project| project.root_path.clone())
+}
+
+/// Pending owned path step used while walking a path component-by-component so
+/// every drive prefix and link/reparse target is validated before probing the
+/// filesystem or calling `canonicalize`.
+enum LocalPathStep {
+    Prefix { raw: OsString, drive: u8 },
+    Root,
+    Cur,
+    Parent,
+    Normal(OsString),
+}
+
+/// Whether `target` names a network share, device namespace, or non-local NT
+/// prefix (`\??\UNC\...`, `\??\Volume{...}\...`) that must be rejected before
+/// touching the filesystem.
+pub(crate) fn engram_is_untrusted_link_target(target: &FsPath) -> bool {
+    let text = target.to_string_lossy();
+    if engram_network_path(&text) {
+        return true;
+    }
+    let slash = text.replace('\\', "/");
+    if let Some(nt) = slash.strip_prefix("/??/") {
+        let bytes = nt.as_bytes();
+        return !(bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && bytes[2] == b'/');
+    }
+    false
+}
+
+/// Normalizes a local Windows NT object-manager drive target (`\??\C:\...`)
+/// returned by `fs::read_link` on a junction into a verbatim drive path
+/// (`\\?\C:\...`). Network or non-drive `\??\` targets are rejected earlier.
+fn engram_normalize_local_link_target(target: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(text) = target.to_str()
+            && let Some(rest) = text.strip_prefix(r"\??\")
+            && rest.as_bytes().len() >= 3
+            && rest.as_bytes()[0].is_ascii_alphabetic()
+            && rest.as_bytes()[1] == b':'
+            && rest.as_bytes()[2] == b'\\'
+        {
+            return PathBuf::from(format!(r"\\?\{rest}"));
+        }
+    }
+    target
+}
+
+fn engram_local_path_steps(path: &FsPath) -> Option<Vec<LocalPathStep>> {
+    let mut steps = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::Prefix(prefix) => {
+                let drive = match prefix.kind() {
+                    Prefix::Disk(drive) | Prefix::VerbatimDisk(drive) => drive,
+                    _ => return None,
+                };
+                steps.push(LocalPathStep::Prefix {
+                    raw: prefix.as_os_str().to_os_string(),
+                    drive,
+                });
+            }
+            Component::RootDir => steps.push(LocalPathStep::Root),
+            Component::CurDir => steps.push(LocalPathStep::Cur),
+            Component::ParentDir => steps.push(LocalPathStep::Parent),
+            Component::Normal(segment) => {
+                // On Windows, `PathBuf::join` reparses a segment as an
+                // independent path, so a drive-prefix-shaped interior segment
+                // like `Z:bar` would replace `resolved` and probe an
+                // unclassified drive. Reject any segment that does not reparse
+                // as a single `Component::Normal`.
+                let mut reparsed = FsPath::new(segment).components();
+                if !matches!(reparsed.next(), Some(Component::Normal(_)))
+                    || reparsed.next().is_some()
+                {
+                    return None;
+                }
+                steps.push(LocalPathStep::Normal(segment.to_os_string()));
+            }
+        }
+    }
+    Some(steps)
+}
+
+#[derive(Clone, Copy)]
+enum LocalPathMode {
+    RequireExisting { follow_final_link: bool },
+    AllowMissingSuffix,
+}
+
+/// Anchors `path` against `base` (or the current directory when `base` is
+/// `None`) into component steps without touching the filesystem. On Windows,
+/// drive-root-relative paths (`\foo\bar`) inherit the trusted `base`'s disk
+/// prefix while drive-relative paths (`C:foo`) fail closed.
+fn engram_anchor_local_steps(base: Option<&FsPath>, path: &FsPath) -> Option<Vec<LocalPathStep>> {
+    if engram_is_untrusted_link_target(path) {
+        return None;
+    }
+    let path_steps = engram_local_path_steps(path)?;
+    if path_steps.is_empty() {
+        return None;
+    }
+    if path.is_absolute() {
+        return Some(path_steps);
+    }
+    if path_steps
+        .iter()
+        .any(|step| matches!(step, LocalPathStep::Prefix { .. }))
+    {
+        // Reject drive-relative Windows spellings (`C:foo`) without a root.
+        return None;
+    }
+    let base_owned;
+    let base_path = match base {
+        Some(base) => base,
+        None => {
+            base_owned = std::env::current_dir().ok()?;
+            base_owned.as_path()
+        }
+    };
+    if engram_is_untrusted_link_target(base_path) || !base_path.is_absolute() {
+        return None;
+    }
+    let base_steps = engram_local_path_steps(base_path)?;
+    let mut combined = Vec::new();
+    if matches!(path_steps.first(), Some(LocalPathStep::Root)) {
+        // Drive-root-relative Windows path (`\foo\bar`): anchor to the trusted
+        // base's disk prefix while discarding its subdirectories.
+        if !cfg!(windows) {
+            return None;
+        }
+        let Some(LocalPathStep::Prefix { raw, drive }) = base_steps.into_iter().next() else {
+            return None;
+        };
+        combined.push(LocalPathStep::Prefix { raw, drive });
+        combined.extend(path_steps);
+    } else {
+        if path_steps
+            .iter()
+            .any(|step| matches!(step, LocalPathStep::Root))
+        {
+            return None;
+        }
+        combined.extend(base_steps);
+        combined.extend(path_steps);
+    }
+    Some(combined)
+}
+
+/// Joins `base` (when `path` is relative or drive-root-relative) and `path` by
+/// component and collapses `.` and `..` lexically without touching the
+/// filesystem, even when `base` carries a Windows verbatim `\\?\` prefix and
+/// `path` uses forward slashes.
+fn engram_lexical_join_steps(base: Option<&FsPath>, path: &FsPath) -> Option<PathBuf> {
+    let combined = engram_anchor_local_steps(base, path)?;
+    let mut lexical = PathBuf::new();
+    for step in combined {
+        match step {
+            LocalPathStep::Prefix { raw, .. } => lexical = PathBuf::from(raw),
+            LocalPathStep::Root => lexical.push(Component::RootDir),
+            LocalPathStep::Cur => {}
+            LocalPathStep::Parent => {
+                lexical.pop();
+            }
+            LocalPathStep::Normal(segment) => lexical.push(segment),
+        }
+    }
+    (!lexical.as_os_str().is_empty() && !engram_is_untrusted_link_target(&lexical))
+        .then_some(lexical)
+}
+
+/// Guarded component-by-component local path walk for the linked-worktree
+/// fallback. Windows drive prefixes are classified locally via `drive_is_local`
+/// before any filesystem probe so mapped network drives fail closed without
+/// touching remote servers. Name-surrogate reparse points (symlinks and Windows
+/// mount points/junctions) are validated locally against network/device
+/// prefixes and non-local drive letters with an `ENGRAM_LOCAL_LINK_MAX_HOPS`
+/// cap before `canonicalize` runs; non-redirecting Windows reparse points (such
+/// as OneDrive cloud placeholders) are treated as ordinary local entries via
+/// `workspace_path_is_link_or_reparse`. Non-local destinations (network shares,
+/// mapped network drives, devices) return `None`.
+fn engram_walk_local_path_with(
+    base: Option<&FsPath>,
+    path: &FsPath,
+    mode: LocalPathMode,
+    mut drive_is_local: impl FnMut(u8) -> bool,
+    mut inspect: impl FnMut(&FsPath) -> Option<bool>,
+    mut read_link: impl FnMut(&FsPath) -> Option<PathBuf>,
+    mut canonicalize: impl FnMut(&FsPath) -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    let mut pending = VecDeque::from(engram_anchor_local_steps(base, path)?);
+    let mut resolved = PathBuf::new();
+    let mut existing_seen = false;
+    let mut hops = 0usize;
+    while let Some(step) = pending.pop_front() {
+        match step {
+            LocalPathStep::Prefix { raw, drive } => {
+                if !drive_is_local(drive) {
+                    return None;
+                }
+                resolved = PathBuf::from(raw);
+            }
+            LocalPathStep::Root => {
+                resolved.push(Component::RootDir);
+            }
+            LocalPathStep::Cur => {}
+            LocalPathStep::Parent => {
+                resolved.pop();
+            }
+            LocalPathStep::Normal(segment) => {
+                let candidate = resolved.join(&segment);
+                let Some(is_link) = inspect(&candidate) else {
+                    match mode {
+                        LocalPathMode::RequireExisting { .. } => return None,
+                        LocalPathMode::AllowMissingSuffix => {
+                            if existing_seen {
+                                let canonical = canonicalize(&resolved)?;
+                                if engram_is_untrusted_link_target(&canonical)
+                                    || !engram_path_drive_is_local(&canonical, &mut drive_is_local)
+                                {
+                                    return None;
+                                }
+                                resolved = canonical;
+                            } else if !resolved.as_os_str().is_empty()
+                                && let Some(canonical) = canonicalize(&resolved)
+                            {
+                                if engram_is_untrusted_link_target(&canonical)
+                                    || !engram_path_drive_is_local(&canonical, &mut drive_is_local)
+                                {
+                                    return None;
+                                }
+                                resolved = canonical;
+                            }
+                            resolved.push(&segment);
+                            while let Some(rest) = pending.pop_front() {
+                                match rest {
+                                    LocalPathStep::Parent => {
+                                        resolved.pop();
+                                    }
+                                    LocalPathStep::Cur => {}
+                                    LocalPathStep::Normal(part) => resolved.push(part),
+                                    LocalPathStep::Prefix { .. } | LocalPathStep::Root => {
+                                        return None;
+                                    }
+                                }
+                            }
+                            return (!resolved.as_os_str().is_empty()
+                                && !engram_is_untrusted_link_target(&resolved)
+                                && engram_path_drive_is_local(&resolved, &mut drive_is_local))
+                            .then_some(resolved);
+                        }
+                    }
+                };
+                if is_link {
+                    if let LocalPathMode::RequireExisting {
+                        follow_final_link: false,
+                    } = mode
+                        && pending
+                            .iter()
+                            .all(|remaining| matches!(remaining, LocalPathStep::Cur))
+                    {
+                        return None;
+                    }
+                    hops += 1;
+                    if hops > ENGRAM_LOCAL_LINK_MAX_HOPS {
+                        return None;
+                    }
+                    let raw_target = read_link(&candidate)?;
+                    if engram_is_untrusted_link_target(&raw_target) {
+                        return None;
+                    }
+                    let target = engram_normalize_local_link_target(raw_target);
+                    let target_steps = engram_local_path_steps(&target)?;
+                    if target_steps.is_empty() {
+                        return None;
+                    }
+                    match target_steps.first() {
+                        Some(LocalPathStep::Prefix { .. }) => {
+                            // Drive-relative link targets (`C:foo`) without a root are rejected.
+                            if !matches!(target_steps.get(1), Some(LocalPathStep::Root)) {
+                                return None;
+                            }
+                            resolved.clear();
+                            existing_seen = false;
+                        }
+                        Some(LocalPathStep::Root) => {
+                            if cfg!(windows) {
+                                let prefix = match resolved.components().next() {
+                                    Some(Component::Prefix(prefix)) => {
+                                        PathBuf::from(prefix.as_os_str())
+                                    }
+                                    _ => return None,
+                                };
+                                resolved = prefix;
+                            } else {
+                                resolved.clear();
+                            }
+                            existing_seen = false;
+                        }
+                        _ => {}
+                    }
+                    for target_step in target_steps.into_iter().rev() {
+                        pending.push_front(target_step);
+                    }
+                } else {
+                    resolved = candidate;
+                    existing_seen = true;
+                }
+            }
+        }
+    }
+
+    if resolved.as_os_str().is_empty()
+        || engram_is_untrusted_link_target(&resolved)
+        || !engram_path_drive_is_local(&resolved, &mut drive_is_local)
+    {
+        return None;
+    }
+    let canonical = match mode {
+        LocalPathMode::RequireExisting { .. } => canonicalize(&resolved)?,
+        LocalPathMode::AllowMissingSuffix => {
+            if existing_seen {
+                canonicalize(&resolved)?
+            } else {
+                canonicalize(&resolved).unwrap_or(resolved)
+            }
+        }
+    };
+    (!engram_is_untrusted_link_target(&canonical)
+        && engram_path_drive_is_local(&canonical, &mut drive_is_local))
+    .then_some(canonical)
+}
+
+fn engram_guarded_local_path_with(
+    base: Option<&FsPath>,
+    path: &FsPath,
+    mode: LocalPathMode,
+    mut drive_is_local: impl FnMut(u8) -> bool,
+    mut inspect: impl FnMut(&FsPath) -> Option<bool>,
+    mut read_link: impl FnMut(&FsPath) -> Option<PathBuf>,
+    mut canonicalize: impl FnMut(&FsPath) -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    let physical = engram_walk_local_path_with(
+        base,
+        path,
+        mode,
+        &mut drive_is_local,
+        &mut inspect,
+        &mut read_link,
+        &mut canonicalize,
+    )?;
+    let is_verbatim_path = matches!(
+        path.components().next(),
+        Some(Component::Prefix(prefix)) if prefix.kind().is_verbatim()
+    );
+    let has_parent = path
+        .components()
+        .any(|component| matches!(component, Component::ParentDir))
+        || base.is_some_and(|base| {
+            base.components()
+                .any(|component| matches!(component, Component::ParentDir))
+        });
+    if cfg!(windows) && !is_verbatim_path && has_parent {
+        let lexical_target = engram_lexical_join_steps(base, path)?;
+        let lexical = engram_walk_local_path_with(
+            None,
+            &lexical_target,
+            mode,
+            &mut drive_is_local,
+            &mut inspect,
+            &mut read_link,
+            &mut canonicalize,
+        )?;
+        if lexical != physical {
+            return None;
+        }
+    }
+    Some(physical)
+}
+
+/// Testable guarded local path resolver requiring an existing entry.
+pub(crate) fn engram_resolve_local_path_with(
+    base: Option<&FsPath>,
+    path: &FsPath,
+    follow_final_link: bool,
+    drive_is_local: impl FnMut(u8) -> bool,
+    inspect: impl FnMut(&FsPath) -> Option<bool>,
+    read_link: impl FnMut(&FsPath) -> Option<PathBuf>,
+    canonicalize: impl FnMut(&FsPath) -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    engram_guarded_local_path_with(
+        base,
+        path,
+        LocalPathMode::RequireExisting { follow_final_link },
+        drive_is_local,
+        inspect,
+        read_link,
+        canonicalize,
+    )
+}
+
+/// Like [`engram_resolve_local_path_with`], but preserves trailing absent
+/// path components (such as test selectors or globs) after canonicalizing the
+/// validated link-free existing prefix. Any mapped network drive or
+/// symlink/reparse component whose target names a network share, mapped drive,
+/// or device is rejected before probing it or calling `canonicalize`. On
+/// Windows, non-verbatim DOS paths with `..` are also checked under lexical
+/// `..` collapse and rejected if the two interpretations disagree.
+pub(crate) fn engram_canonical_local_path_with(
+    base: Option<&FsPath>,
+    path: &FsPath,
+    drive_is_local: impl FnMut(u8) -> bool,
+    inspect: impl FnMut(&FsPath) -> Option<bool>,
+    read_link: impl FnMut(&FsPath) -> Option<PathBuf>,
+    canonicalize: impl FnMut(&FsPath) -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    engram_guarded_local_path_with(
+        base,
+        path,
+        LocalPathMode::AllowMissingSuffix,
+        drive_is_local,
+        inspect,
+        read_link,
+        canonicalize,
+    )
+}
+
+fn engram_resolve_local_path(
+    base: Option<&FsPath>,
+    path: &FsPath,
+    follow_final_link: bool,
+) -> Option<PathBuf> {
+    engram_resolve_local_path_with(
+        base,
+        path,
+        follow_final_link,
+        engram_windows_drive_is_local,
+        |candidate| {
+            fs::symlink_metadata(candidate)
+                .ok()
+                .map(|metadata| workspace_path_is_link_or_reparse(candidate, &metadata))
+        },
+        |candidate| fs::read_link(candidate).ok(),
+        |candidate| fs::canonicalize(candidate).ok(),
+    )
+}
+
+fn engram_canonical_local_path(base: Option<&FsPath>, path: &FsPath) -> Option<PathBuf> {
+    engram_canonical_local_path_with(
+        base,
+        path,
+        engram_windows_drive_is_local,
+        |candidate| {
+            fs::symlink_metadata(candidate)
+                .ok()
+                .map(|metadata| workspace_path_is_link_or_reparse(candidate, &metadata))
+        },
+        |candidate| fs::read_link(candidate).ok(),
+        |candidate| fs::canonicalize(candidate).ok(),
+    )
+}
+
+fn engram_is_local_regular_dir(path: &FsPath) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|metadata| {
+        !workspace_path_is_link_or_reparse(path, &metadata) && metadata.is_dir()
+    })
+}
+
+fn engram_is_local_regular_file(path: &FsPath) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|metadata| {
+        !workspace_path_is_link_or_reparse(path, &metadata) && metadata.is_file()
+    })
+}
+
+fn engram_read_bounded_git_metadata(path: &FsPath) -> Option<String> {
+    if !engram_is_local_regular_file(path) {
+        return None;
+    }
+    let (bytes, metadata) =
+        read_bounded_file_versioned(path, ENGRAM_GIT_METADATA_MAX_BYTES).ok()?;
+    if workspace_path_is_link_or_reparse(path, &metadata) {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
+}
+
+fn engram_local_worktree_root(canonical_directory: &FsPath) -> Option<PathBuf> {
+    canonical_directory
+        .ancestors()
+        .find(|ancestor| fs::symlink_metadata(ancestor.join(".git")).is_ok())
+        .map(FsPath::to_path_buf)
+}
+
+/// Verifies all three linked-worktree admin invariants against `expected_common`:
+/// 1. `own` sits directly under `<expected_common>/worktrees/<name>`,
+/// 2. `own/commondir` is a readable non-link file (<= 4096 bytes) resolving
+///    link-safely to `expected_common`, and
+/// 3. `own/gitdir` is a readable non-link file (<= 4096 bytes) resolving
+///    link-safely (with a non-link leaf) back to `canonical_dot_git`.
+fn engram_linked_worktree_admin_valid(
+    canonical_dot_git: &FsPath,
+    own: &FsPath,
+    expected_common: &FsPath,
+) -> bool {
+    let under_worktrees = own.parent().is_some_and(|parent| {
+        parent.file_name().is_some_and(|name| name == "worktrees")
+            && parent.parent() == Some(expected_common)
+    });
+    if !under_worktrees {
+        return false;
+    }
+    let Some(commondir_file) = engram_resolve_local_path(None, &own.join("commondir"), false)
+    else {
+        return false;
+    };
+    let Some(raw_common) = engram_read_bounded_git_metadata(&commondir_file) else {
+        return false;
+    };
+    let raw_common = raw_common.trim();
+    if raw_common.is_empty() || engram_is_untrusted_link_target(FsPath::new(raw_common)) {
+        return false;
+    }
+    let Some(canonical_common) =
+        engram_resolve_local_path(Some(own), FsPath::new(raw_common), true)
+    else {
+        return false;
+    };
+    if canonical_common != expected_common || !engram_is_local_regular_dir(&canonical_common) {
+        return false;
+    }
+    let Some(back_file) = engram_resolve_local_path(None, &own.join("gitdir"), false) else {
+        return false;
+    };
+    let Some(back) = engram_read_bounded_git_metadata(&back_file) else {
+        return false;
+    };
+    let raw_back = back.trim();
+    if raw_back.is_empty() || engram_is_untrusted_link_target(FsPath::new(raw_back)) {
+        return false;
+    }
+    engram_resolve_local_path(Some(own), FsPath::new(raw_back), false)
+        .is_some_and(|canonical_back| canonical_back == canonical_dot_git)
+}
+
+/// Resolves the canonical local Git common directory of `root` without
+/// following network links, symlinked metadata files, or unregistered linked
+/// `.git` pointers. Linked worktrees require a readable matching `commondir`
+/// and reciprocal `gitdir` backlink; real standalone separate-git-dir checkouts
+/// (regular `HEAD`, no `commondir`, no `gitdir` backlink, not under another
+/// repo's `worktrees/`) remain supported.
+fn engram_local_git_common_dir(root: &FsPath) -> Option<PathBuf> {
+    let canonical_start = engram_resolve_local_path(None, root, true)?;
+    if !engram_is_local_regular_dir(&canonical_start) {
+        return None;
+    }
+    for directory in canonical_start.ancestors() {
+        let dot_git = directory.join(".git");
+        match fs::symlink_metadata(&dot_git) {
+            Ok(metadata) if workspace_path_is_link_or_reparse(&dot_git, &metadata) => return None,
+            Ok(metadata) if metadata.is_dir() => {
+                return engram_resolve_local_path(None, &dot_git, false);
+            }
+            Ok(metadata) if metadata.is_file() => {
+                let canonical_dot_git = engram_resolve_local_path(None, &dot_git, false)?;
+                let text = engram_read_bounded_git_metadata(&canonical_dot_git)?;
+                let raw_gitdir = text.trim().strip_prefix("gitdir:")?.trim();
+                if raw_gitdir.is_empty() || engram_is_untrusted_link_target(FsPath::new(raw_gitdir))
+                {
+                    return None;
+                }
+                let canonical_gitdir =
+                    engram_resolve_local_path(Some(directory), FsPath::new(raw_gitdir), true)?;
+                if !engram_is_local_regular_dir(&canonical_gitdir) {
+                    return None;
+                }
+                let commondir_file = canonical_gitdir.join("commondir");
+                match fs::symlink_metadata(&commondir_file) {
+                    Ok(meta) if workspace_path_is_link_or_reparse(&commondir_file, &meta) => {
+                        return None;
+                    }
+                    Ok(meta) if meta.is_file() => {
+                        let raw_common = engram_read_bounded_git_metadata(&commondir_file)?;
+                        let raw_common = raw_common.trim();
+                        if raw_common.is_empty()
+                            || engram_is_untrusted_link_target(FsPath::new(raw_common))
+                        {
+                            return None;
+                        }
+                        let canonical_common = engram_resolve_local_path(
+                            Some(&canonical_gitdir),
+                            FsPath::new(raw_common),
+                            true,
+                        )?;
+                        if !engram_is_local_regular_dir(&canonical_common) {
+                            return None;
+                        }
+                        return engram_linked_worktree_admin_valid(
+                            &canonical_dot_git,
+                            &canonical_gitdir,
+                            &canonical_common,
+                        )
+                        .then_some(canonical_common);
+                    }
+                    Ok(_) => return None,
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                        let has_head = engram_is_local_regular_file(&canonical_gitdir.join("HEAD"));
+                        let has_no_gitdir_backlink = matches!(
+                            fs::symlink_metadata(canonical_gitdir.join("gitdir")),
+                            Err(back_err) if back_err.kind() == std::io::ErrorKind::NotFound
+                        );
+                        let under_other_worktrees =
+                            canonical_gitdir.parent().is_some_and(|parent| {
+                                parent.file_name().is_some_and(|name| name == "worktrees")
+                                    && parent.parent().is_some_and(|common| {
+                                        engram_is_local_regular_file(&common.join("HEAD"))
+                                    })
+                            });
+                        return (has_head && has_no_gitdir_backlink && !under_other_worktrees)
+                            .then_some(canonical_gitdir);
+                    }
+                    Err(_) => return None,
+                }
+            }
+            Ok(_) => return None,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
+/// Verifies that `root` is either the main checkout of `expected_common` or a
+/// genuine linked worktree registered under `<expected_common>/worktrees/<name>`
+/// with a readable matching `commondir` and reciprocal `gitdir` backlink,
+/// rejecting copied `.git` files, symlinks, oversized metadata, and network
+/// Git indirection.
+fn engram_linked_worktree_registered(root: &FsPath, expected_common: &FsPath) -> bool {
+    let Some(canonical_root) = engram_resolve_local_path(None, root, true) else {
+        return false;
+    };
+    let dot_git = canonical_root.join(".git");
+    let Ok(metadata) = fs::symlink_metadata(&dot_git) else {
+        return false;
+    };
+    if workspace_path_is_link_or_reparse(&dot_git, &metadata) {
+        return false;
+    }
+    if metadata.is_dir() {
+        return engram_resolve_local_path(None, &dot_git, false)
+            .is_some_and(|canonical| canonical == expected_common);
+    }
+    if !metadata.is_file() {
+        return false;
+    }
+    let Some(canonical_dot_git) = engram_resolve_local_path(None, &dot_git, false) else {
+        return false;
+    };
+    let Some(text) = engram_read_bounded_git_metadata(&canonical_dot_git) else {
+        return false;
+    };
+    let Some(raw_gitdir) = text.trim().strip_prefix("gitdir:").map(str::trim) else {
+        return false;
+    };
+    if raw_gitdir.is_empty() || engram_is_untrusted_link_target(FsPath::new(raw_gitdir)) {
+        return false;
+    }
+    let Some(own) = engram_resolve_local_path(Some(&canonical_root), FsPath::new(raw_gitdir), true)
+    else {
+        return false;
+    };
+    if !engram_is_local_regular_dir(&own) {
+        return false;
+    }
+    engram_linked_worktree_admin_valid(&canonical_dot_git, &own, expected_common)
+}
+
+/// Whether the outer launcher argv of a `full` or `focused` invocation carries
+/// one valid `--request-message-id <selector>` before `--`, gating the
+/// linked-worktree observation fallback strictly to typed causal test requests
+/// so ordinary local unbound linked-worktree launches never widen location or
+/// credit observations.
+fn engram_launcher_has_request_message_id(words: &[String]) -> bool {
+    if !matches!(words.get(2).map(String::as_str), Some("full" | "focused")) {
+        return false;
+    }
+    let mut index = 3usize;
+    let mut seen_selector = false;
+    while let Some(flag) = words.get(index).map(String::as_str) {
+        if flag == "--" {
+            break;
+        }
+        if flag == "--detach" {
+            index += 1;
+            continue;
+        }
+        if !matches!(
+            flag,
+            "--input"
+                | "--notify"
+                | "--item"
+                | "--next-owner"
+                | "--next-action"
+                | "--require-binary-env"
+                | "--request-message-id"
+        ) {
+            return false;
+        }
+        let Some(value) = words.get(index + 1).map(String::as_str) else {
+            return false;
+        };
+        if flag == "--request-message-id" {
+            if seen_selector || !mailbox_test_message_selector_valid(value) {
+                return false;
+            }
+            seen_selector = true;
+        }
+        index += 2;
+    }
+    seen_selector
+}
+
+/// Resolves an explicit one-call `pushd` directory strictly through the
+/// fallback's guarded local walker (never calling `engram_resolve_shell_move`),
+/// rejecting network/device redirects and any climbing path whose logical
+/// (lexical) and physical targets disagree.
+pub(crate) fn engram_resolve_fallback_pushd_dir_with(
+    directory: &str,
+    mut resolve_local: impl FnMut(Option<&FsPath>, &FsPath) -> Option<PathBuf>,
+    mut is_dir: impl FnMut(&FsPath) -> bool,
+) -> Option<PathBuf> {
+    let to = engram_msys_drive_path(directory);
+    let to = FsPath::new(to.as_ref());
+    if !to.is_absolute() || engram_is_untrusted_link_target(to) {
+        return None;
+    }
+    let climbs = to
+        .components()
+        .any(|component| matches!(component, Component::ParentDir));
+    let physical = resolve_local(None, to)?;
+    if climbs {
+        let lexical_target = engram_lexical_join_steps(None, to)?;
+        if resolve_local(None, &lexical_target)? != physical {
+            return None;
+        }
+    }
+    is_dir(&physical).then_some(physical)
+}
+
+fn engram_resolve_fallback_pushd_dir(directory: &str) -> Option<PathBuf> {
+    engram_resolve_fallback_pushd_dir_with(
+        directory,
+        |base, path| engram_resolve_local_path(base, path, true),
+        engram_is_local_regular_dir,
+    )
+}
+
+fn engram_fallback_same_root(candidate: &FsPath, actual_root: &FsPath) -> bool {
+    #[cfg(unix)]
+    {
+        candidate == actual_root
+    }
+    #[cfg(not(unix))]
+    {
+        engram_exact_path_key(candidate) == engram_exact_path_key(actual_root)
+    }
+}
+
+/// Interprets a script or argument path for the fallback's guarded local walk.
+/// On Windows Bash readings (`bash_msys`), converts explicit MSYS drive
+/// spellings (`/<drive>/...` -> `<DRIVE>:/...`) and refuses unmapped POSIX
+/// absolute spellings (such as `/usr/...` or `/tmp/...`) whose MSYS mount
+/// target differs from Windows drive-root-relative resolution. PowerShell and
+/// cmd readings retain native Windows drive-root-relative handling.
+fn engram_fallback_argument_path(
+    value: &str,
+    bash_msys: bool,
+) -> Option<std::borrow::Cow<'_, str>> {
+    if bash_msys && cfg!(windows) && value.starts_with('/') {
+        if !engram_is_msys_drive_path(value) {
+            return None;
+        }
+        return Some(engram_msys_drive_path(value));
+    }
+    Some(std::borrow::Cow::Borrowed(value))
+}
+
+/// Validates that the launcher script (`argv[1]`) resolves as a single path
+/// whose derived launcher repository root (`dirname(dirname(script))` under
+/// `<actual_root>/scripts/...`) matches `actual_root` exactly. On Windows Bash
+/// readings (`bash_msys`), applies Git Bash's MSYS drive translation (`/c/...`
+/// -> `C:/...`) and refuses unmapped POSIX absolute paths before the guarded
+/// local walk.
+fn engram_fallback_script_matches_root(
+    script: &str,
+    canonical_directory: &FsPath,
+    actual_root: &FsPath,
+    bash_msys: bool,
+    resolve_arg_path: &impl Fn(Option<&FsPath>, &FsPath) -> Option<PathBuf>,
+) -> bool {
+    if script.is_empty()
+        || script.starts_with('~')
+        || script.contains(['$', '%', '!'])
+        || engram_network_path(script)
+    {
+        return false;
+    }
+    let Some(script_path) = engram_fallback_argument_path(script, bash_msys) else {
+        return false;
+    };
+    let Some(resolved_script) =
+        resolve_arg_path(Some(canonical_directory), FsPath::new(script_path.as_ref()))
+    else {
+        return false;
+    };
+    let Some(scripts_dir) = resolved_script.parent() else {
+        return false;
+    };
+    let Some(script_repo_root) = scripts_dir.parent() else {
+        return false;
+    };
+    scripts_dir
+        .file_name()
+        .is_some_and(|name| name == "scripts")
+        && engram_fallback_same_root(script_repo_root, actual_root)
+}
+
+/// Self-contained argument containment check for the linked-worktree
+/// observation fallback: validates `argv[1]` (launcher script) as a single path
+/// whose derived launcher root equals `actual_root`, validates single-path
+/// `--manifest-path` values directly without whitespace/comma/`::` splitting,
+/// and validates all remaining arguments against `actual_root` using the
+/// guarded local path resolver.
+fn engram_fallback_arguments_within(
+    check: &EngramCheckCommand,
+    actual_root: &FsPath,
+    canonical_directory: &FsPath,
+    resolve_arg_path: &impl Fn(Option<&FsPath>, &FsPath) -> Option<PathBuf>,
+) -> bool {
+    #[cfg(not(unix))]
+    let root_key = engram_exact_path_key(actual_root);
+    let line = engram_check_line(&check.normalized, check.simple);
+    if !check.literal_pipe && engram_has_unquoted_expression(line) {
+        return false;
+    }
+    let readings: Vec<(bool, Vec<String>)> = if check.literal_pipe {
+        vec![(
+            check.dialect == EngramShellDialect::Bash,
+            check.argv.clone(),
+        )]
+    } else {
+        match check.dialect {
+            EngramShellDialect::Bash => {
+                // Detached focused launches parsed by `engram_parse_focused_launch`
+                // already scanned `line` with Bash rules and stripped validated
+                // leading `CARGO_TARGET_DIR`/`TMPDIR`/`TMP`/`TEMP` assignments
+                // from `check.argv`; reuse that validated boundary so `argv[1]`
+                // stays the launcher script rather than shifting onto `node`.
+                if engram_is_launch_only_focused_command(
+                    &check.program,
+                    check.argv.get(1..).unwrap_or(&[]),
+                ) {
+                    vec![(true, check.argv.clone())]
+                } else {
+                    let Some(words) = engram_shell_words_as(line, true) else {
+                        return false;
+                    };
+                    vec![(true, words)]
+                }
+            }
+            EngramShellDialect::PowerShell | EngramShellDialect::Cmd => {
+                vec![(false, check.argv.clone())]
+            }
+            EngramShellDialect::Unknown => {
+                let Some(words) = engram_shell_words_as(line, true) else {
+                    return false;
+                };
+                vec![(false, check.argv.clone()), (true, words)]
+            }
+        }
+    };
+    let leads_out = |value: &str, bash_msys: bool| {
+        value.starts_with('~')
+            || value.contains(['$', '%', '!'])
+            || engram_network_path(value)
+            || (!value.is_empty() && {
+                let Some(path_value) = engram_fallback_argument_path(value, bash_msys) else {
+                    return true;
+                };
+                let Some(resolved) =
+                    resolve_arg_path(Some(canonical_directory), FsPath::new(path_value.as_ref()))
+                else {
+                    return true;
+                };
+                #[cfg(unix)]
+                {
+                    !resolved.starts_with(actual_root)
+                }
+                #[cfg(not(unix))]
+                {
+                    !engram_path_within(&engram_exact_path_key(&resolved), &root_key)
+                }
+            })
+    };
+    let escapes = |value: &str, bash_msys: bool| {
+        std::iter::once(value).chain(value.split(',')).any(|value| {
+            leads_out(value, bash_msys)
+                || value
+                    .split_once("::")
+                    .is_some_and(|(file, _)| leads_out(file, bash_msys))
+        })
+    };
+    for (bash_msys, words) in &readings {
+        let Some(script) = words.get(1) else {
+            return false;
+        };
+        if !engram_fallback_script_matches_root(
+            script,
+            canonical_directory,
+            actual_root,
+            *bash_msys,
+            resolve_arg_path,
+        ) {
+            return false;
+        }
+        let named_elsewhere = words.iter().enumerate().skip(2).any(|(index, word)| {
+            if words[index - 1] == "--manifest-path" {
+                return leads_out(word, *bash_msys);
+            }
+            if let Some(manifest) = word.strip_prefix("--manifest-path=") {
+                return leads_out(manifest, *bash_msys);
+            }
+            engram_argument_values(word)
+                .into_iter()
+                .any(|value| escapes(value, *bash_msys))
+        });
+        if named_elsewhere {
+            return false;
+        }
+    }
+    true
+}
+
+/// Resolves the factual Git worktree root of a simple typed causal launcher
+/// command (`--request-message-id`) running at the root of a registered linked
+/// worktree of the session's configured local project when no matching local
+/// claim or session-workdir root applies. Returns the canonical worktree path
+/// only — this supplies factual observation placement, never a local Engram
+/// verification target or credit.
+pub(crate) fn engram_project_launcher_worktree(
+    check: &EngramCheckCommand,
+    workdir: &FsPath,
+    project_root: Option<&FsPath>,
+    directories: Option<&[Option<String>]>,
+) -> Option<PathBuf> {
+    engram_project_launcher_worktree_with_arg_path(
+        check,
+        workdir,
+        project_root,
+        directories,
+        engram_canonical_local_path,
+    )
+}
+
+/// Testable seam for [`engram_project_launcher_worktree`] with an injectable
+/// guarded argument path resolver.
+pub(crate) fn engram_project_launcher_worktree_with_arg_path(
+    check: &EngramCheckCommand,
+    workdir: &FsPath,
+    project_root: Option<&FsPath>,
+    directories: Option<&[Option<String>]>,
+    resolve_arg_path: impl Fn(Option<&FsPath>, &FsPath) -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    let launcher_words = check
+        .simple
+        .then(|| EngramHost::launcher_arguments(check))
+        .flatten()?;
+    if !engram_launcher_has_request_message_id(&launcher_words) {
+        return None;
+    }
+    let project_root = project_root?;
+    if engram_is_untrusted_link_target(project_root) || engram_is_untrusted_link_target(workdir) {
+        return None;
+    }
+    let expected_common = engram_local_git_common_dir(project_root)?;
+    let validate_canonical_dir = |canonical_directory: PathBuf| -> Option<PathBuf> {
+        if !engram_is_local_regular_dir(&canonical_directory) {
+            return None;
+        }
+        let actual_root = engram_local_worktree_root(&canonical_directory)?;
+        if canonical_directory != actual_root
+            || !engram_linked_worktree_registered(&actual_root, &expected_common)
+        {
+            return None;
+        }
+        engram_fallback_arguments_within(
+            check,
+            &actual_root,
+            &canonical_directory,
+            &resolve_arg_path,
+        )
+        .then_some(actual_root)
+    };
+    if let Some(directory) = check.directory.as_deref() {
+        let canonical_directory = engram_resolve_fallback_pushd_dir(directory)?;
+        return validate_canonical_dir(canonical_directory);
+    }
+    let mut resolved: Option<PathBuf> = None;
+    for directory in directories? {
+        let canonical_directory = match directory.as_deref() {
+            Some(cwd) => {
+                if cfg!(windows) && cwd.starts_with('/') && !engram_is_msys_drive_path(cwd) {
+                    return None;
+                }
+                let cwd = engram_msys_drive_path(cwd);
+                engram_resolve_local_path(Some(workdir), FsPath::new(cwd.as_ref()), true)?
+            }
+            None => engram_resolve_local_path(None, workdir, true)?,
+        };
+        let next = validate_canonical_dir(canonical_directory)?;
+        if let Some(prior) = &resolved
+            && *prior != next
+        {
+            return None;
+        }
+        resolved = Some(next);
+    }
+    resolved
 }

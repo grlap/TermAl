@@ -61,11 +61,17 @@ pub(crate) use self::paths::{
     EngramShellMove, engram_canonical_path, engram_canonical_path_key, engram_change_names_target,
     engram_changes_directory, engram_check_worktree_from, engram_command_directories,
     engram_dart_worktree_matches, engram_directory_shortcut, engram_exact_path_key,
-    engram_launcher_observation_worktree, engram_literal_directory, engram_msys_drive_path,
-    engram_network_path, engram_note_shell_move, engram_path_key, engram_path_within,
-    engram_resolve_shell_move, engram_settle_shell_move, engram_shell_commands, engram_shell_move,
-    engram_shell_position, engram_word_changes_directory, engram_worktree_root,
-    engram_worktree_root_path,
+    engram_launcher_observation_worktree, engram_literal_directory, engram_local_project_root,
+    engram_msys_drive_path, engram_network_path, engram_note_shell_move, engram_path_key,
+    engram_path_within, engram_project_launcher_worktree, engram_resolve_shell_move,
+    engram_settle_shell_move, engram_shell_commands, engram_shell_move, engram_shell_position,
+    engram_word_changes_directory, engram_worktree_root, engram_worktree_root_path,
+};
+#[cfg(test)]
+pub(crate) use self::paths::{
+    engram_canonical_local_path_with, engram_is_untrusted_link_target,
+    engram_project_launcher_worktree_with_arg_path, engram_resolve_fallback_pushd_dir_with,
+    engram_resolve_local_path_with,
 };
 pub(crate) use self::recognition::{
     EngramCheckCommand, EngramCommandExit, EngramShellDialect, engram_acp_command_exit,
