@@ -495,3 +495,276 @@ fn wrapper_round_trip_without_a_commit_keeps_the_clean_stamp() {
     fixture.write(&delta).unwrap();
     assert_units(&fixture, &full_units(&fixture));
 }
+
+#[test]
+fn persist_tracked_map_keyed_helpers_stamp_only_on_real_change_and_survive_unwind() {
+    let mut map: PersistTracked<BTreeMap<String, String>> =
+        BTreeMap::from([("a".into(), "one".into())]).into();
+    let stamp = map.stamp();
+
+    assert!(matches!(
+        map.update_if_changed("missing", |value| value.push('!')),
+        PersistMapUpdateOutcome::Missing
+    ));
+    assert_eq!(map.stamp(), stamp);
+
+    assert!(matches!(
+        map.update_if_changed("a", |value| value.len()),
+        PersistMapUpdateOutcome::Unchanged(3)
+    ));
+    assert_eq!(map.stamp(), stamp);
+
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = map.update_if_changed("a", |value| {
+            value.push_str("-dirty");
+            panic!("unwind inside update_if_changed");
+        });
+    }));
+    assert!(unwound.is_err());
+    assert_eq!(map.get("a").map(String::as_str), Some("one"));
+    assert_eq!(map.stamp(), stamp);
+
+    let mut on_change_calls = 0usize;
+    let (changed, previous) = map.insert_if_changed("a".into(), "one".into(), |_, _, _| {
+        on_change_calls += 1;
+    });
+    assert!(!changed);
+    assert_eq!(previous.as_deref(), Some("one"));
+    assert_eq!(on_change_calls, 0);
+    assert_eq!(map.stamp(), stamp);
+
+    assert!(map.remove_if_present("missing").is_none());
+    assert_eq!(map.stamp(), stamp);
+
+    let outcome = map.update_if_changed("a", |value| {
+        value.push_str("-two");
+        value.len()
+    });
+    assert!(matches!(
+        outcome,
+        PersistMapUpdateOutcome::Changed { ref previous, result: 7 } if previous == "one"
+    ));
+    assert_eq!(map.get("a").map(String::as_str), Some("one-two"));
+    assert_ne!(map.stamp(), stamp);
+
+    let after_update = map.stamp();
+    let (changed, previous) = map.insert_if_changed("a".into(), "three".into(), |_, _, _| {
+        on_change_calls += 1;
+    });
+    assert!(changed);
+    assert_eq!(previous.as_deref(), Some("one-two"));
+    assert_eq!(on_change_calls, 1);
+    assert_ne!(map.stamp(), after_update);
+
+    let after_insert = map.stamp();
+    assert_eq!(map.remove_if_present("a").as_deref(), Some("three"));
+    assert_ne!(map.stamp(), after_insert);
+}
+
+#[test]
+fn noop_and_missing_history_store_updates_omit_collections_from_delta_capture() {
+    let mut fixture = FenceFixture::new();
+    let state = test_app_state();
+    let project_id = state
+        .create_project(CreateProjectRequest {
+            name: Some("Capture".to_owned()),
+            root_path: fixture.root.path().to_string_lossy().into_owned(),
+            remote_id: LOCAL_REMOTE_ID.to_owned(),
+        })
+        .unwrap()
+        .project_id;
+    let session_id =
+        create_test_project_session(&state, Agent::Codex, &project_id, fixture.root.path());
+    state.note_engram_command_started(
+        &session_id,
+        &EngramObservationProvenance::Ambient,
+        "seed-obs",
+        Some("cargo test"),
+        Some(&fixture.root.path().to_string_lossy()),
+    );
+    let seed_obs = state
+        .inner
+        .lock()
+        .unwrap()
+        .test_run_observations
+        .values()
+        .next()
+        .unwrap()
+        .clone();
+    let seed_key = seed_obs.execution_id.clone();
+    let seed_reg = TestRunRegistration {
+        run_id: "test-seed-1".to_owned(),
+        native_origin: None,
+        causal_binding: None,
+        typed_launch_admitted: false,
+        native_completion: None,
+        native_completion_refusal: None,
+        source_owner: None,
+        project_id: Some(project_id.clone()),
+        run_directory: fixture.root.path().to_string_lossy().into_owned(),
+        locator_identity: None,
+        worktree: fixture.root.path().to_string_lossy().into_owned(),
+        request_identity: "req-1".to_owned(),
+        initiating_session_id: session_id.clone(),
+        owning_session_id: session_id.clone(),
+        creator_pid: None,
+        registered_at: "2026-12-15T00:00:00Z".to_owned(),
+        started_at: None,
+        preset: TestRunPreset::Focused,
+        detached: Some(false),
+        stage_names: Vec::new(),
+        declared: None,
+        declared_native: None,
+        declared_terminal: None,
+        work_binding: None,
+        named_root: None,
+        authority_store: None,
+        validated_unbound: false,
+        monitoring_interrupted_at: None,
+        verification_record: None,
+        retired_check_disposition: None,
+        settlement_notice_undelivered: false,
+    };
+    let seed_compacted = TestRunCompacted {
+        compacted: true,
+        request_identity: None,
+        summary: seed_obs.summary.clone(),
+        registration: Some(seed_reg.clone()),
+        observations: vec![seed_obs.clone()],
+        request_stamp: None,
+        results_stamp: None,
+        reason: "seed".to_owned(),
+        artifact_conflict: false,
+        artifact_unavailable: true,
+    };
+
+    {
+        let mut inner = fixture.inner.lock().unwrap();
+        inner
+            .test_run_observations
+            .insert(seed_key.clone(), seed_obs.clone());
+        inner
+            .test_run_registrations
+            .insert("test-seed-1".to_owned(), seed_reg.clone());
+        inner
+            .test_run_compacted
+            .insert("test-seed-1".to_owned(), seed_compacted.clone());
+    }
+    fixture.write(&fixture.collect()).unwrap();
+    assert!(observed_collect(&fixture).1.is_empty());
+
+    // Missing keys, no-op closures, equal inserts, and missing removals must
+    // leave all three collections omitted from the next delta capture.
+    {
+        let mut inner = fixture.inner.lock().unwrap();
+        assert!(
+            inner
+                .test_run_observations
+                .update("missing", |_| ())
+                .is_none()
+        );
+        assert!(
+            inner
+                .test_run_observations
+                .update_unindexed_fields("missing", |_| ())
+                .is_none()
+        );
+        assert!(
+            inner
+                .test_run_observations
+                .update(&seed_key, |_| ())
+                .is_some()
+        );
+        assert!(
+            inner
+                .test_run_observations
+                .update_unindexed_fields(&seed_key, |_| ())
+                .is_some()
+        );
+        assert_eq!(
+            inner
+                .test_run_observations
+                .insert(seed_key.clone(), seed_obs.clone()),
+            Some(seed_obs)
+        );
+        assert!(inner.test_run_observations.remove("missing").is_none());
+
+        assert!(
+            inner
+                .test_run_registrations
+                .update("missing", |_| ())
+                .is_none()
+        );
+        assert!(
+            inner
+                .test_run_registrations
+                .update("test-seed-1", |_| ())
+                .is_some()
+        );
+        assert_eq!(
+            inner
+                .test_run_registrations
+                .insert("test-seed-1".to_owned(), seed_reg.clone()),
+            Some(seed_reg)
+        );
+        assert!(inner.test_run_registrations.remove("missing").is_none());
+
+        assert!(inner.test_run_compacted.update("missing", |_| ()).is_none());
+        assert!(
+            inner
+                .test_run_compacted
+                .update("test-seed-1", |_| ())
+                .is_some()
+        );
+        assert_eq!(
+            inner
+                .test_run_compacted
+                .insert("test-seed-1".to_owned(), seed_compacted.clone()),
+            Some(seed_compacted)
+        );
+        assert!(inner.test_run_compacted.remove("missing").is_none());
+    }
+
+    let (delta, fields) = observed_collect(&fixture);
+    assert!(
+        fields.is_empty(),
+        "no-op and missing mutations must not mark any collection for capture: {fields:?}"
+    );
+    for field in [
+        "testRunObservations",
+        "testRunCompacted",
+        "testRunRegistrations",
+    ] {
+        assert!(
+            delta.metadata.metadata_collection_is_omitted(field),
+            "{field} should remain omitted"
+        );
+    }
+
+    // One real change marks only that collection for capture.
+    {
+        let mut inner = fixture.inner.lock().unwrap();
+        inner
+            .test_run_observations
+            .update_unindexed_fields(&seed_key, |row| {
+                row.validated_unbound = !row.validated_unbound;
+            });
+    }
+    let (delta, fields) = observed_collect(&fixture);
+    assert_eq!(fields, vec!["testRunObservations"]);
+    assert!(
+        !delta
+            .metadata
+            .metadata_collection_is_omitted("testRunObservations")
+    );
+    assert!(
+        delta
+            .metadata
+            .metadata_collection_is_omitted("testRunCompacted")
+    );
+    assert!(
+        delta
+            .metadata
+            .metadata_collection_is_omitted("testRunRegistrations")
+    );
+}

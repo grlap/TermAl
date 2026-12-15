@@ -2019,6 +2019,9 @@ fn test_app_state_with_live_persist_channel() -> (AppState, mpsc::Receiver<Persi
     // Same fd-cascade rule as the mailbox store: retained test AppStates must
     // not hold real SQLite connections.
     let coordination_board_store = Arc::new(CoordinationBoardStore::disabled_for_tests());
+    let persist_observer = Arc::new(PersistObserver::default());
+    let mut inner = StateInner::new();
+    persist_observer.attach_state_inner(&mut inner);
     let state = AppState {
         server_instance_id: Uuid::new_v4().to_string(),
         federation_peer_handles: FederationPeerHandles::default(),
@@ -2048,7 +2051,7 @@ fn test_app_state_with_live_persist_channel() -> (AppState, mpsc::Receiver<Persi
         file_events: broadcast::channel(16).0,
         file_events_revision: Arc::new(AtomicU64::new(0)),
         persist_tx,
-        persist_observer: Arc::new(PersistObserver::default()),
+        persist_observer,
         // Live persist channel for the test; the worker thread is not
         // spawned by this constructor, so there's no JoinHandle to track.
         persist_thread_handle: Arc::new(Mutex::new(None)),
@@ -2091,7 +2094,7 @@ fn test_app_state_with_live_persist_channel() -> (AppState, mpsc::Receiver<Persi
         )),
         stopping_orchestrator_ids: Arc::new(Mutex::new(HashSet::new())),
         stopping_orchestrator_session_ids: Arc::new(Mutex::new(HashMap::new())),
-        inner: Arc::new(StateMutex::new(StateInner::new())),
+        inner: Arc::new(StateMutex::new(inner)),
         test_temp_root: Some(test_temp_root),
     };
     (state, persist_rx)

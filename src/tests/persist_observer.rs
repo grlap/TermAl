@@ -712,3 +712,106 @@ fn diagnostics_http_completes_while_state_inner_is_held_elsewhere() {
         StatusCode::OK
     );
 }
+
+#[tokio::test]
+async fn diagnostics_http_reports_per_collection_update_counters() {
+    let state = test_app_state();
+    let app = app_router(state.clone());
+    let project_id = state
+        .create_project(CreateProjectRequest {
+            name: Some("Observer".to_owned()),
+            root_path: state.default_workdir.clone(),
+            remote_id: LOCAL_REMOTE_ID.to_owned(),
+        })
+        .unwrap()
+        .project_id;
+    let session_id = create_test_project_session(
+        &state,
+        Agent::Codex,
+        &project_id,
+        std::path::Path::new(&state.default_workdir),
+    );
+    state.note_engram_command_started(
+        &session_id,
+        &EngramObservationProvenance::Ambient,
+        "observer-seed",
+        Some("cargo test"),
+        Some(&state.default_workdir),
+    );
+    let obs_key = state
+        .inner
+        .lock()
+        .unwrap()
+        .test_run_observations
+        .keys()
+        .next()
+        .unwrap()
+        .clone();
+
+    {
+        let mut inner = state.inner.lock().unwrap();
+        assert!(
+            inner
+                .test_run_observations
+                .update("missing", |_| ())
+                .is_none()
+        );
+        assert!(
+            inner
+                .test_run_observations
+                .update(&obs_key, |_| ())
+                .is_some()
+        );
+        assert!(
+            inner
+                .test_run_observations
+                .update_unindexed_fields(&obs_key, |row| {
+                    row.validated_unbound = !row.validated_unbound;
+                })
+                .is_some()
+        );
+        assert!(
+            inner
+                .test_run_registrations
+                .update("missing-reg", |_| ())
+                .is_none()
+        );
+    }
+
+    let (status, body): (StatusCode, Value) = request_json(
+        &app,
+        Request::builder()
+            .uri("/api/diagnostics/persistence")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body["writer"]["collectionUpdates"]["testRunObservations"],
+        json!({
+            "updateCalls": 3,
+            "keyMissing": 1,
+            "rowUnchanged": 1,
+            "rowChanged": 1,
+        })
+    );
+    assert_eq!(
+        body["writer"]["collectionUpdates"]["testRunRegistrations"],
+        json!({
+            "updateCalls": 1,
+            "keyMissing": 1,
+            "rowUnchanged": 0,
+            "rowChanged": 0,
+        })
+    );
+    assert_eq!(
+        body["writer"]["collectionUpdates"]["testRunCompacted"],
+        json!({
+            "updateCalls": 0,
+            "keyMissing": 0,
+            "rowUnchanged": 0,
+            "rowChanged": 0,
+        })
+    );
+}

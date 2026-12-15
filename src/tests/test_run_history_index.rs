@@ -494,7 +494,9 @@ fn history_store_mutations_stamp_capture_and_reads_do_not() {
             Box::new(|inner| {
                 inner
                     .test_run_observations
-                    .update("observed-history-0001", |row| row.validated_unbound = false);
+                    .update("observed-history-0001", |row| {
+                        row.validated_unbound = !row.validated_unbound;
+                    });
             }),
         ),
         (
@@ -503,7 +505,7 @@ fn history_store_mutations_stamp_capture_and_reads_do_not() {
                 inner.test_run_observations.update_unindexed_fields(
                     "observed-history-0001",
                     |row| {
-                        row.validated_unbound = true;
+                        row.validated_unbound = !row.validated_unbound;
                     },
                 );
             }),
@@ -632,4 +634,331 @@ fn contract_guard_skip_is_scoped_and_restored_on_panic() {
         !contract_guard_skipped(),
         "a panicking scope still restores the guard"
     );
+}
+
+/// Missing keys, no-op closures, equal inserts, and missing removals leave the
+/// collection stamp, dirty-key logs, and derived index untouched across all
+/// three history stores, while real changes stamp once and update per-collection
+/// persist observer counters accurately.
+#[test]
+fn history_store_noop_and_missing_mutations_do_not_stamp_dirty_or_reindex() {
+    let fixture = registered_history(3);
+    let mut inner = fixture.state.inner.lock().unwrap();
+    let summary = inner
+        .test_runs
+        .find("test-history-0000")
+        .unwrap()
+        .summary
+        .clone();
+    let obs_template = inner.test_run_observations["observed-history-0000"].clone();
+    inner.test_run_compacted.insert(
+        "compacted-0".to_owned(),
+        retained(summary, vec![obs_template.clone()]),
+    );
+
+    let obs_stamp = inner.test_run_observations.stamp();
+    let obs_dirty = inner.test_run_observations.dirty_epoch();
+    let obs_hints = inner.test_run_observations.dirty_hints_epoch();
+    let comp_stamp = inner.test_run_compacted.stamp();
+    let comp_dirty = inner.test_run_compacted.dirty_epoch();
+    let reg_stamp = inner.test_run_registrations.stamp();
+    let reg_dirty = inner.test_run_registrations.dirty_epoch();
+
+    let obs_before_counts = fixture
+        .state
+        .persist_observer
+        .snapshot_at(std::time::Instant::now())
+        .collection_updates;
+
+    TEST_HISTORY_INDEX_MAINTENANCE.with(|count| count.set(0));
+
+    // Observations: missing key, no-op update, mutate-and-revert update,
+    // no-op update_unindexed_fields, equal insert, missing remove.
+    assert!(
+        inner
+            .test_run_observations
+            .update("missing-obs", |row| {
+                row.launch_only = true;
+            })
+            .is_none()
+    );
+    assert!(
+        inner
+            .test_run_observations
+            .update_unindexed_fields("missing-obs", |row| {
+                row.validated_unbound = true;
+            })
+            .is_none()
+    );
+    assert_eq!(
+        inner
+            .test_run_observations
+            .update("observed-history-0000", |row| row.execution_id.clone()),
+        Some("observed-history-0000".to_owned())
+    );
+    assert_eq!(
+        inner
+            .test_run_observations
+            .update("observed-history-0000", |row| {
+                let original = row.validated_unbound;
+                row.validated_unbound = !original;
+                row.validated_unbound = original;
+                42_u8
+            }),
+        Some(42_u8)
+    );
+    assert_eq!(
+        inner
+            .test_run_observations
+            .update_unindexed_fields("observed-history-0000", |row| row.validated_unbound),
+        Some(obs_template.validated_unbound)
+    );
+    let equal_obs = inner.test_run_observations["observed-history-0000"].clone();
+    assert_eq!(
+        inner
+            .test_run_observations
+            .insert("observed-history-0000".to_owned(), equal_obs.clone()),
+        Some(equal_obs)
+    );
+    assert!(inner.test_run_observations.remove("missing-obs").is_none());
+
+    assert_eq!(inner.test_run_observations.stamp(), obs_stamp);
+    assert_eq!(inner.test_run_observations.dirty_epoch(), obs_dirty);
+    assert_eq!(inner.test_run_observations.dirty_hints_epoch(), obs_hints);
+
+    // Compacted: missing update, no-op update, no-op update_unindexed_fields,
+    // equal insert, missing remove.
+    assert!(
+        inner
+            .test_run_compacted
+            .update("missing-compacted", |row| row.artifact_conflict = true)
+            .is_none()
+    );
+    assert_eq!(
+        inner
+            .test_run_compacted
+            .update("compacted-0", |row| row.reason.clone()),
+        Some("fixture compacted artifact".to_owned())
+    );
+    assert_eq!(
+        inner
+            .test_run_compacted
+            .update_unindexed_fields("compacted-0", |row| row.artifact_unavailable),
+        Some(true)
+    );
+    let equal_comp = inner.test_run_compacted["compacted-0"].clone();
+    assert_eq!(
+        inner
+            .test_run_compacted
+            .insert("compacted-0".to_owned(), equal_comp.clone()),
+        Some(equal_comp)
+    );
+    assert!(
+        inner
+            .test_run_compacted
+            .remove("missing-compacted")
+            .is_none()
+    );
+    assert_eq!(inner.test_run_compacted.stamp(), comp_stamp);
+    assert_eq!(inner.test_run_compacted.dirty_epoch(), comp_dirty);
+
+    // Registrations: missing update, no-op update, no-op update_unindexed_fields,
+    // equal insert, missing remove.
+    assert!(
+        inner
+            .test_run_registrations
+            .update("missing-reg", |row| row.validated_unbound = true)
+            .is_none()
+    );
+    assert_eq!(
+        inner
+            .test_run_registrations
+            .update("test-history-0000", |row| row.run_id.clone()),
+        Some("test-history-0000".to_owned())
+    );
+    assert_eq!(
+        inner
+            .test_run_registrations
+            .update_unindexed_fields("test-history-0000", |row| row.validated_unbound),
+        Some(inner.test_run_registrations["test-history-0000"].validated_unbound)
+    );
+    let equal_reg = inner.test_run_registrations["test-history-0000"].clone();
+    assert_eq!(
+        inner
+            .test_run_registrations
+            .insert("test-history-0000".to_owned(), equal_reg.clone()),
+        Some(equal_reg)
+    );
+    assert!(inner.test_run_registrations.remove("missing-reg").is_none());
+    assert_eq!(inner.test_run_registrations.stamp(), reg_stamp);
+    assert_eq!(inner.test_run_registrations.dirty_epoch(), reg_dirty);
+
+    assert_eq!(
+        TEST_HISTORY_INDEX_MAINTENANCE.with(|count| count.get()),
+        0,
+        "missing, no-op, and equal mutations perform zero index maintenance"
+    );
+
+    // Real changes stamp once, record dirty keys, and increment row_changed.
+    assert_eq!(
+        inner
+            .test_run_observations
+            .update_unindexed_fields("observed-history-0000", |row| {
+                row.validated_unbound = !row.validated_unbound;
+                row.validated_unbound
+            }),
+        Some(!obs_template.validated_unbound)
+    );
+    assert_ne!(inner.test_run_observations.stamp(), obs_stamp);
+    assert_eq!(
+        inner.test_run_observations.dirty_keys_since(obs_dirty),
+        Ok(Some(vec!["observed-history-0000".to_owned()]))
+    );
+    assert_eq!(
+        TEST_HISTORY_INDEX_MAINTENANCE.with(|count| count.get()),
+        0,
+        "update_unindexed_fields performs zero index maintenance even on change"
+    );
+
+    assert_eq!(
+        inner.test_run_compacted.update("compacted-0", |row| {
+            row.artifact_conflict = true;
+            row.artifact_conflict
+        }),
+        Some(true)
+    );
+    assert_ne!(inner.test_run_compacted.stamp(), comp_stamp);
+    assert_eq!(
+        inner.test_run_compacted.dirty_keys_since(comp_dirty),
+        Ok(Some(vec!["compacted-0".to_owned()]))
+    );
+
+    assert_eq!(
+        inner
+            .test_run_registrations
+            .update("test-history-0000", |row| {
+                row.validated_unbound = !row.validated_unbound;
+                row.validated_unbound
+            }),
+        Some(!inner.test_run_registrations["test-history-0001"].validated_unbound)
+    );
+    assert_ne!(inner.test_run_registrations.stamp(), reg_stamp);
+    assert_eq!(
+        inner.test_run_registrations.dirty_keys_since(reg_dirty),
+        Ok(Some(vec!["test-history-0000".to_owned()]))
+    );
+
+    assert_history_indexes_consistent(&inner, "after no-op and real updates");
+
+    let after_counts = fixture
+        .state
+        .persist_observer
+        .snapshot_at(std::time::Instant::now())
+        .collection_updates;
+    let delta = |field: &str| {
+        let before = obs_before_counts[field];
+        let after = after_counts[field];
+        PersistCollectionUpdateCounts {
+            update_calls: after.update_calls - before.update_calls,
+            key_missing: after.key_missing - before.key_missing,
+            row_unchanged: after.row_unchanged - before.row_unchanged,
+            row_changed: after.row_changed - before.row_changed,
+        }
+    };
+    assert_eq!(
+        delta("testRunObservations"),
+        PersistCollectionUpdateCounts {
+            update_calls: 6,
+            key_missing: 2,
+            row_unchanged: 3,
+            row_changed: 1,
+        }
+    );
+    assert_eq!(
+        delta("testRunCompacted"),
+        PersistCollectionUpdateCounts {
+            update_calls: 4,
+            key_missing: 1,
+            row_unchanged: 2,
+            row_changed: 1,
+        }
+    );
+    assert_eq!(
+        delta("testRunRegistrations"),
+        PersistCollectionUpdateCounts {
+            update_calls: 4,
+            key_missing: 1,
+            row_unchanged: 2,
+            row_changed: 1,
+        }
+    );
+}
+
+/// An unwinding closure in update or update_unindexed_fields (including the
+/// test-only indexed-field contract panic) mutates only its private candidate
+/// copy, leaving the stored row, index, dirty logs, counters, and stamp
+/// untouched.
+#[test]
+fn history_store_unwinding_update_leaves_row_index_dirty_logs_and_stamp_untouched() {
+    let fixture = registered_history(2);
+    let mut inner = fixture.state.inner.lock().unwrap();
+    let original_row = inner.test_run_observations["observed-history-0000"].clone();
+    let stamp = inner.test_run_observations.stamp();
+    let dirty = inner.test_run_observations.dirty_epoch();
+    let hints = inner.test_run_observations.dirty_hints_epoch();
+    let counts_before = fixture
+        .state
+        .persist_observer
+        .snapshot_at(std::time::Instant::now())
+        .collection_updates["testRunObservations"];
+
+    TEST_HISTORY_INDEX_MAINTENANCE.with(|count| count.set(0));
+
+    let unwound_update = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        inner
+            .test_run_observations
+            .update("observed-history-0000", |row| {
+                row.tool_identity = "panicked-tool".to_owned();
+                row.validated_unbound = !row.validated_unbound;
+                panic!("simulated closure unwind in update");
+            });
+    }));
+    assert!(unwound_update.is_err());
+
+    let unwound_unindexed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        inner
+            .test_run_observations
+            .update_unindexed_fields("observed-history-0000", |row| {
+                row.validated_unbound = !row.validated_unbound;
+                panic!("simulated closure unwind in update_unindexed_fields");
+            });
+    }));
+    assert!(unwound_unindexed.is_err());
+
+    let unwound_contract = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        inner
+            .test_run_observations
+            .update_unindexed_fields("observed-history-0000", |row| {
+                row.tool_identity = "illegal-indexed-change".to_owned();
+            });
+    }));
+    assert!(unwound_contract.is_err());
+
+    assert_eq!(
+        inner.test_run_observations["observed-history-0000"],
+        original_row
+    );
+    assert_eq!(inner.test_run_observations.stamp(), stamp);
+    assert_eq!(inner.test_run_observations.dirty_epoch(), dirty);
+    assert_eq!(inner.test_run_observations.dirty_hints_epoch(), hints);
+    assert_eq!(TEST_HISTORY_INDEX_MAINTENANCE.with(|count| count.get()), 0);
+    assert_eq!(
+        fixture
+            .state
+            .persist_observer
+            .snapshot_at(std::time::Instant::now())
+            .collection_updates["testRunObservations"],
+        counts_before
+    );
+    assert_history_indexes_consistent(&inner, "after unwinding updates");
 }

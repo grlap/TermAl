@@ -16,6 +16,7 @@ use axum::extract::State;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(test)]
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
@@ -379,8 +380,72 @@ pub(crate) struct PersistHeartbeatCounters {
 }
 
 #[derive(Default)]
+pub(crate) struct PersistCollectionUpdateCounters {
+    update_calls: AtomicU64,
+    key_missing: AtomicU64,
+    row_unchanged: AtomicU64,
+    row_changed: AtomicU64,
+}
+
+impl PersistCollectionUpdateCounters {
+    pub(crate) fn record_missing(&self) {
+        self.update_calls.fetch_add(1, Ordering::Relaxed);
+        self.key_missing.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(crate) fn record_unchanged(&self) {
+        self.update_calls.fetch_add(1, Ordering::Relaxed);
+        self.row_unchanged.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(crate) fn record_changed(&self) {
+        self.update_calls.fetch_add(1, Ordering::Relaxed);
+        self.row_changed.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(crate) fn snapshot(&self) -> PersistCollectionUpdateCounts {
+        PersistCollectionUpdateCounts {
+            update_calls: self.update_calls.load(Ordering::Relaxed),
+            key_missing: self.key_missing.load(Ordering::Relaxed),
+            row_unchanged: self.row_unchanged.load(Ordering::Relaxed),
+            row_changed: self.row_changed.load(Ordering::Relaxed),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PersistCollectionUpdateCounts {
+    pub(crate) update_calls: u64,
+    pub(crate) key_missing: u64,
+    pub(crate) row_unchanged: u64,
+    pub(crate) row_changed: u64,
+}
+
+#[derive(Default)]
+pub(crate) struct PersistTrackedCollectionUpdateCounters {
+    pub(crate) test_run_observations: Arc<PersistCollectionUpdateCounters>,
+    pub(crate) test_run_compacted: Arc<PersistCollectionUpdateCounters>,
+    pub(crate) test_run_registrations: Arc<PersistCollectionUpdateCounters>,
+}
+
+impl PersistTrackedCollectionUpdateCounters {
+    pub(crate) fn snapshot(&self) -> BTreeMap<&'static str, PersistCollectionUpdateCounts> {
+        BTreeMap::from([
+            ("testRunCompacted", self.test_run_compacted.snapshot()),
+            ("testRunObservations", self.test_run_observations.snapshot()),
+            (
+                "testRunRegistrations",
+                self.test_run_registrations.snapshot(),
+            ),
+        ])
+    }
+}
+
+#[derive(Default)]
 pub(crate) struct PersistObserver {
     pub(crate) state: Mutex<PersistObserverState>,
+    pub(crate) collection_updates: PersistTrackedCollectionUpdateCounters,
     // Only an explicitly armed disposable fixture retains every completed
     // sample. Production keeps its existing bounded recent/slowest windows.
     #[cfg(test)]
@@ -405,6 +470,8 @@ pub(crate) struct PersistObserverSnapshot {
     pub(crate) recent: Vec<PersistObservedTick>,
     /// Greatest loop wall time first; equal times prefer the newest tick.
     pub(crate) slowest: Vec<PersistObservedTick>,
+    /// Per-collection lock-free update outcome totals for indexed history maps.
+    pub(crate) collection_updates: BTreeMap<&'static str, PersistCollectionUpdateCounts>,
 }
 
 #[derive(Serialize)]
@@ -417,6 +484,18 @@ pub(crate) struct PersistObserverCurrent {
 }
 
 impl PersistObserver {
+    pub(crate) fn attach_state_inner(&self, inner: &mut StateInner) {
+        inner
+            .test_run_observations
+            .attach_update_counters(Arc::clone(&self.collection_updates.test_run_observations));
+        inner
+            .test_run_compacted
+            .attach_update_counters(Arc::clone(&self.collection_updates.test_run_compacted));
+        inner
+            .test_run_registrations
+            .attach_update_counters(Arc::clone(&self.collection_updates.test_run_registrations));
+    }
+
     pub(crate) fn record_session_rejections(&self, rejected: &[PersistSessionRejection]) {
         let Some(last) = rejected.last() else { return };
         self.with_state(|state| {
@@ -571,6 +650,7 @@ impl PersistObserver {
             }),
             recent: state.recent.iter().cloned().collect(),
             slowest: state.slowest.clone(),
+            collection_updates: self.collection_updates.snapshot(),
         })
     }
 }

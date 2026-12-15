@@ -861,6 +861,10 @@ fn persists_app_settings_and_applies_them_to_new_sessions() {
     );
     assert_eq!(reloaded_inner.preferences.remotes, default_remote_configs());
 
+    let persist_observer = Arc::new(PersistObserver::default());
+    let mut reloaded_inner = reloaded_inner;
+    persist_observer.attach_state_inner(&mut reloaded_inner);
+
     let reloaded_state = AppState {
         server_instance_id: state.server_instance_id.clone(),
         default_workdir: state.default_workdir.clone(),
@@ -886,7 +890,7 @@ fn persists_app_settings_and_applies_them_to_new_sessions() {
         file_events: broadcast::channel(16).0,
         file_events_revision: Arc::new(AtomicU64::new(0)),
         persist_tx: mpsc::channel().0,
-        persist_observer: Arc::new(PersistObserver::default()),
+        persist_observer,
         persist_thread_handle: Arc::new(Mutex::new(None)),
         persist_worker_alive: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         shutdown_signal_tx: Arc::new(tokio::sync::watch::channel(false).0),

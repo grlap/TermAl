@@ -561,7 +561,30 @@ fn observation_persistence_keeps_an_identical_replacement_fence_after_poll() {
         );
     }
 
-    fixture.write_pending();
+    // The replacement row is identical to the committed row, so the equal
+    // insert leaves the collection stamp unchanged and the next delta omits
+    // `testRunObservations`; the fence still settles through durable readback.
+    assert_eq!(
+        fixture.writer.receive(false),
+        PersistWorkerWaitOutcome::Process
+    );
+    assert!(!fixture.writer.batch.drain(&fixture.writer.rx, false));
+    let replacement_delta =
+        collect_persist_delta_from_shared_state(&fixture.state.inner, fixture.watermark);
+    assert_eq!(fixture.writer.batch.pending.len(), 1);
+    assert!(
+        replacement_delta
+            .metadata
+            .metadata_collection_is_omitted("testRunObservations")
+    );
+    assert!(
+        !fixture.writer.batch.pending[0]
+            .target
+            .is_in_delta(&replacement_delta)
+    );
+    fixture.writer.write(&replacement_delta).unwrap();
+    fixture.watermark = replacement_delta.watermark;
+    fixture.state.step_test_command_observation_persistence();
     let events = fixture.flush();
     observation_delta(&fixture, &events, &id, TestRunState::Running, "durable");
     let stored = fixture.stored_observation(&id);
