@@ -8,7 +8,7 @@ import {
   stopOrchestratorInstance,
   type StateResponse,
 } from "../api";
-import { sanitizeUserFacingErrorMessage } from "../error-messages";
+import { formatWorkflowFailure, sanitizeUserFacingErrorMessage } from "../error-messages";
 import { ORCHESTRATOR_TEMPLATES_CHANGED_EVENT } from "../orchestrator-templates-events";
 import {
   RuntimeActionButton,
@@ -170,13 +170,13 @@ export function OrchestratorTemplateLibraryPanel({
   }
 
   return (
-    <section className="control-panel-section-stack orchestrator-library-panel" aria-label="Orchestrators">
+    <section className="control-panel-section-stack orchestrator-library-panel" aria-label="Workflows">
       <div className="orchestrator-library-runtime panel">
         <div className="orchestrator-library-intro">
           <div>
-            <p className="session-control-label">Runtime instances</p>
+            <p className="session-control-label">Workflow runs</p>
             <p className="settings-panel-copy">
-              Monitor live orchestration runs and pause, resume, or stop them without polling.
+              Track each workflow and pause, resume, or stop a run.
             </p>
           </div>
         </div>
@@ -186,7 +186,7 @@ export function OrchestratorTemplateLibraryPanel({
         ) : null}
 
         {runtimeInstances.length === 0 ? (
-          <p className="session-control-hint">No orchestration runs are active right now.</p>
+          <p className="session-control-hint">No workflow runs yet.</p>
         ) : (
           <div className="orchestrator-library-list" role="list">
             {runtimeInstances.map((instance) => {
@@ -256,7 +256,7 @@ export function OrchestratorTemplateLibraryPanel({
                     ) : null}
                   </dl>
                   {instance.errorMessage ? (
-                    <p className="session-control-hint error">{instance.errorMessage}</p>
+                    <p className="session-control-hint error">{formatWorkflowFailure(instance.errorMessage)}</p>
                   ) : null}
                 </article>
               );
@@ -269,7 +269,7 @@ export function OrchestratorTemplateLibraryPanel({
         <div>
           <p className="session-control-label">Template library</p>
           <p className="settings-panel-copy">
-            Browse saved orchestration templates, or open a blank canvas to design a new one.
+            Choose a saved workflow template or start with a blank canvas.
           </p>
         </div>
         <div className="orchestrator-library-intro-actions">
@@ -287,14 +287,14 @@ export function OrchestratorTemplateLibraryPanel({
       {templateErrorMessage ? (
         <p className="session-control-hint error">{templateErrorMessage}</p>
       ) : isLoading ? (
-        <p className="session-control-hint">Loading orchestration templates...</p>
+        <p className="session-control-hint">Loading workflow templates...</p>
       ) : templates.length === 0 ? (
         <div className="orchestrator-library-empty panel">
           <p className="session-control-hint">
-            No orchestration templates yet. Start with a blank canvas and save your first flow.
+            No templates yet. Build your first workflow on a blank canvas.
           </p>
           <button className="send-button" type="button" onClick={onNewCanvas}>
-            Create template canvas
+            Create workflow template
           </button>
         </div>
       ) : (
@@ -508,34 +508,34 @@ function isRuntimeAction(
 function describeLibraryActionLabel(action: OrchestratorLibraryButtonAction) {
   switch (action) {
     case "pause":
-      return "Pause";
+      return "Pause workflow";
     case "resume":
-      return "Resume";
+      return "Resume workflow";
     case "stop":
-      return "Stop";
+      return "Stop workflow";
     case "run":
-      return "Run orchestration";
+      return "Run workflow";
     case "edit":
-      return "Edit canvas";
+      return "Edit workflow";
     case "new":
-      return "New canvas";
+      return "New workflow";
   }
 }
 
 function describeLibraryActionPendingLabel(action: OrchestratorLibraryButtonAction) {
   switch (action) {
     case "pause":
-      return "Pausing";
+      return "Pausing workflow";
     case "resume":
-      return "Resuming";
+      return "Resuming workflow";
     case "stop":
-      return "Stopping";
+      return "Stopping workflow";
     case "run":
-      return "Starting orchestration";
+      return "Starting workflow";
     case "edit":
-      return "Opening canvas";
+      return "Opening workflow";
     case "new":
-      return "Creating canvas";
+      return "Creating workflow";
   }
 }
 
@@ -544,5 +544,5 @@ function getErrorMessage(error: unknown) {
     return sanitizeUserFacingErrorMessage(error.message);
   }
 
-  return "Could not load orchestrator templates.";
+  return "Could not load workflow templates.";
 }

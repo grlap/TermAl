@@ -2,10 +2,10 @@
 // orchestrator group header.
 //
 // What this file owns:
-//   - The aria-label string: `"Pause orchestration <id>"` /
-//     `"Resume orchestration <id>"` / `"Stop orchestration <id>"`.
+//   - The aria-label string: `"Pause workflow <id>"` /
+//     `"Resume workflow <id>"` / `"Stop workflow <id>"`.
 //   - The `title` tooltip copy, which swaps to the
-//     `-ing orchestration` present-continuous form while the
+//     `-ing workflow` present-continuous form while the
 //     action is pending.
 //   - Forwarding everything else (action variant, pending spinner,
 //     disabled state, click handler) to the shared
@@ -42,21 +42,21 @@ export function OrchestratorRuntimeActionButton({
 }) {
   const label =
     action === "pause"
-      ? `Pause orchestration ${orchestratorId}`
+      ? `Pause workflow ${orchestratorId}`
       : action === "resume"
-        ? `Resume orchestration ${orchestratorId}`
-        : `Stop orchestration ${orchestratorId}`;
+        ? `Resume workflow ${orchestratorId}`
+        : `Stop workflow ${orchestratorId}`;
   const title = isPending
     ? action === "pause"
-      ? "Pausing orchestration"
+      ? "Pausing workflow"
       : action === "resume"
-        ? "Resuming orchestration"
-        : "Stopping orchestration"
+        ? "Resuming workflow"
+        : "Stopping workflow"
     : action === "pause"
-      ? "Pause orchestration"
+      ? "Pause workflow"
       : action === "resume"
-        ? "Resume orchestration"
-        : "Stop orchestration";
+        ? "Resume workflow"
+        : "Stop workflow";
 
   return (
     <RuntimeActionButton

@@ -9,6 +9,7 @@
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { AgentIcon } from "../agent-icon";
+import { formatSessionPreview } from "../error-messages";
 import { TestRunSessionMarker } from "../test-runs-context";
 import { TestRunWaitIndicator, TestRunWaitFailureNotice } from "../test-run-waits-context";
 import {
@@ -447,6 +448,7 @@ export function SessionCanvasPanel({
           ) : null}
 
           {liveCards.map(({ card, session }) => {
+            const preview = formatSessionPreview(session) || "No preview yet.";
             const isDragging = cardDragState?.sessionId === card.sessionId;
             const offsetX = isDragging ? cardDragState.deltaX : 0;
             const offsetY = isDragging ? cardDragState.deltaY : 0;
@@ -502,8 +504,8 @@ export function SessionCanvasPanel({
                   <div className="session-canvas-card-workdir" title={session.workdir}>
                     {session.workdir}
                   </div>
-                  <div className="session-canvas-card-preview" title={session.preview || "No preview yet."}>
-                    {session.preview || "No preview yet."}
+                  <div className="session-canvas-card-preview" title={preview}>
+                    {preview}
                   </div>
                 </div>
 

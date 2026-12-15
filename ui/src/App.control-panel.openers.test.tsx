@@ -390,7 +390,7 @@ describe("App control panel - openers and canvas", () => {
   it.each([
     { name: "Sessions tab", flow: "sessions" },
     { name: "accumulating Projects and Git tabs", flow: "projects-git" },
-    { name: "orchestration canvas", flow: "orchestrator" },
+    { name: "workflow canvas", flow: "orchestrator" },
   ] as const)("opens a standalone $name from the control panel", async ({ flow }) => {
     await withVerifiedNoReactActWarnings(async () => {
       const originalFetch = globalThis.fetch;
@@ -555,14 +555,14 @@ describe("App control panel - openers and canvas", () => {
 
         if (flow === "orchestrator") {
           await clickAndSettle(
-            await screen.findByRole("button", { name: "Orchestrators" }),
+            await screen.findByRole("button", { name: "Workflows" }),
           );
           await clickAndSettle(
-            await screen.findByRole("button", { name: "Edit canvas" }),
+            await screen.findByRole("button", { name: "Edit workflow" }),
           );
           expect(
             within(getSessionTablist()).getByText(
-              "Orchestration: delivery-flow",
+              "Workflow: delivery-flow",
             ),
           ).toBeInTheDocument();
           expect(
@@ -570,6 +570,18 @@ describe("App control panel - openers and canvas", () => {
               level: 3,
               name: "Edit template",
             }),
+          ).toBeInTheDocument();
+
+          const header = screen.getByRole("heading", { name: "Workflows" }).closest("header");
+          if (!header) {
+            throw new Error("Workflows header not found");
+          }
+          await clickAndSettle(
+            within(header).getByRole("button", { name: "New workflow" }),
+          );
+          expect(within(getSessionTablist()).getByText("New workflow")).toBeInTheDocument();
+          expect(
+            await screen.findByRole("heading", { level: 3, name: "New template" }),
           ).toBeInTheDocument();
         }
       } finally {

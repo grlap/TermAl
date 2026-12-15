@@ -509,7 +509,7 @@ export function OrchestratorTemplatesPanel({
       );
       if (!isMountedRef.current) return;
       onStateUpdated?.(response.state);
-      setStatusMessage(`Orchestration started: ${response.orchestrator.id}`);
+      setStatusMessage(`Workflow started: ${response.orchestrator.id}`);
     } catch (error) {
       if (!isMountedRef.current) return;
       setErrorMessage(getErrorMessage(error));
@@ -955,9 +955,9 @@ export function OrchestratorTemplatesPanel({
       {isCanvasMode ? null : (
         <div className="settings-panel-intro">
           <div>
-            <p className="session-control-label">Reusable session graphs</p>
+            <p className="session-control-label">Workflow templates</p>
             <p className="settings-panel-copy">
-              Design orchestration templates as connected sessions. Transitions
+              Connect sessions to build a workflow. Transitions
               fire when a source session replies and becomes prompt-ready again.
             </p>
           </div>
@@ -994,7 +994,7 @@ export function OrchestratorTemplatesPanel({
                 <p className="session-control-hint">Loading templates...</p>
               ) : templates.length === 0 ? (
                 <p className="session-control-hint">
-                  No orchestration templates yet. Start a new one and save it
+                  No workflow templates yet. Start a new one and save it
                   here.
                 </p>
               ) : (
@@ -1033,7 +1033,7 @@ export function OrchestratorTemplatesPanel({
           <article className="message-card prompt-settings-card orchestrator-template-meta-card">
             <div className="orchestrator-template-meta-header">
               <div>
-                <div className="card-label">Template</div>
+                <div className="card-label">Workflow</div>
                 <h3>{selectedTemplateId ? "Edit template" : "New template"}</h3>
               </div>
               <div className="orchestrator-template-actions">
@@ -1167,7 +1167,7 @@ export function OrchestratorTemplatesPanel({
                       description: event.target.value,
                     }))
                   }
-                  placeholder="What does this orchestration coordinate?"
+                  placeholder="What does this workflow do?"
                 />
               </div>
             </div>
@@ -1973,5 +1973,5 @@ function getErrorMessage(error: unknown) {
     return sanitizeUserFacingErrorMessage(error.message);
   }
 
-  return "Could not load orchestrator templates.";
+  return "Could not load workflow templates.";
 }

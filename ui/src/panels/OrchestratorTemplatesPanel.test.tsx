@@ -210,7 +210,7 @@ describe("OrchestratorTemplatesPanel", () => {
     render(<OrchestratorTemplatesPanel projects={[makeProject()]} />);
 
     await screen.findByText(
-      "No orchestration templates yet. Start a new one and save it here.",
+      "No workflow templates yet. Start a new one and save it here.",
     );
 
     fireEvent.change(screen.getByLabelText("Template name"), {
@@ -259,7 +259,7 @@ describe("OrchestratorTemplatesPanel", () => {
     render(<OrchestratorTemplatesPanel />);
 
     await screen.findByText(
-      "No orchestration templates yet. Start a new one and save it here.",
+      "No workflow templates yet. Start a new one and save it here.",
     );
 
     fireEvent.change(screen.getByLabelText("Template name"), {
@@ -305,7 +305,7 @@ describe("OrchestratorTemplatesPanel", () => {
     render(<OrchestratorTemplatesPanel />);
 
     await screen.findByText(
-      "No orchestration templates yet. Start a new one and save it here.",
+      "No workflow templates yet. Start a new one and save it here.",
     );
 
     fireEvent.change(screen.getByLabelText("Template name"), {
@@ -365,7 +365,7 @@ describe("OrchestratorTemplatesPanel", () => {
     );
 
     await screen.findByText(
-      "No orchestration templates yet. Start a new one and save it here.",
+      "No workflow templates yet. Start a new one and save it here.",
     );
 
     fireEvent.change(screen.getByLabelText("Template name"), {
@@ -410,7 +410,7 @@ describe("OrchestratorTemplatesPanel", () => {
     render(<OrchestratorTemplatesPanel />);
 
     await screen.findByText(
-      "No orchestration templates yet. Start a new one and save it here.",
+      "No workflow templates yet. Start a new one and save it here.",
     );
 
     fireEvent.change(screen.getByLabelText("Template name"), {
@@ -443,7 +443,7 @@ describe("OrchestratorTemplatesPanel", () => {
     render(<OrchestratorTemplatesPanel />);
 
     await screen.findByText(
-      "No orchestration templates yet. Start a new one and save it here.",
+      "No workflow templates yet. Start a new one and save it here.",
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Add session" }));
@@ -1234,7 +1234,7 @@ describe("OrchestratorTemplatesPanel", () => {
 
     expect(
       await screen.findByText(
-        "No orchestration templates yet. Start a new one and save it here.",
+        "No workflow templates yet. Start a new one and save it here.",
       ),
     ).toBeInTheDocument();
 
@@ -1262,7 +1262,7 @@ describe("OrchestratorTemplatesPanel", () => {
 
     expect(
       await screen.findByText(
-        "No orchestration templates yet. Start a new one and save it here.",
+        "No workflow templates yet. Start a new one and save it here.",
       ),
     ).toBeInTheDocument();
 
@@ -1396,7 +1396,7 @@ describe("OrchestratorTemplatesPanel", () => {
       await screen.findByDisplayValue("Oversized Flow"),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("Orchestrator templates support at most 50 sessions."),
+      screen.getByText("Workflow templates support at most 50 sessions."),
     ).toBeInTheDocument();
   });
 
@@ -1433,7 +1433,7 @@ describe("OrchestratorTemplatesPanel", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Orchestrator templates support at most 200 transitions.",
+        "Workflow templates support at most 200 transitions.",
       ),
     ).toBeInTheDocument();
   });
@@ -1483,10 +1483,10 @@ describe("OrchestratorTemplatesPanel", () => {
     expect(addSessionButton).toBeDisabled();
     expect(addSessionButton).toHaveAttribute(
       "title",
-      "Orchestrator templates support at most 50 sessions.",
+      "Workflow templates support at most 50 sessions.",
     );
     expect(
-      screen.queryByText("Orchestrator templates support at most 50 sessions."),
+      screen.queryByText("Workflow templates support at most 50 sessions."),
     ).not.toBeInTheDocument();
   });
 
@@ -1592,7 +1592,7 @@ describe("OrchestratorTemplatesPanel", () => {
       }),
     );
     expect(
-      screen.getByText("Orchestration started: orchestrator-1"),
+      screen.getByText("Workflow started: orchestrator-1"),
     ).toBeInTheDocument();
   });
 

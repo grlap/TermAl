@@ -42,7 +42,7 @@ export const PREFERENCES_TABS: ReadonlyArray<{
   { id: "appearance", label: "Editor & UI" },
   { id: "remotes", label: "Remotes" },
   { id: "telegram", label: "Telegram" },
-  { id: "orchestrators", label: "Orchestrators" },
+  { id: "orchestrators", label: "Workflows" },
   { id: "engram", label: "Engram" },
   { id: "codex-prompts", label: "Codex" },
   { id: "claude-approvals", label: "Claude" },

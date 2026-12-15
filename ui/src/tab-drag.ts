@@ -117,13 +117,13 @@ function formatWorkspaceTabDragLabel(drag: WorkspaceTabDrag) {
     case "controlPanel":
       return "TermAl control panel";
     case "orchestratorList":
-      return "TermAl orchestrators";
+      return "TermAl workflows";
     case "canvas":
       return "TermAl canvas";
     case "orchestratorCanvas":
       return drag.tab.templateId
-        ? `TermAl orchestration ${drag.tab.templateId}`
-        : "TermAl orchestration canvas";
+        ? `TermAl workflow ${drag.tab.templateId}`
+        : "TermAl workflow canvas";
     case "sessionList":
       return "TermAl sessions";
     case "projectList":

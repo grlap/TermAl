@@ -280,7 +280,7 @@ with meaningful Phase 2 remote-control-plane work already implemented.
 The current app includes the local Rust server and React UI, streaming session
 updates, prompt queueing, session-scoped model controls, project-scoped SSH
 remotes, server-backed multi-browser workspace layouts, filesystem/git/source
-and diff surfaces, workspace terminal tabs, orchestrator templates and runtime
+and diff surfaces, workspace terminal tabs, workflow templates and runtime
 instances, file-change awareness, and a Telegram relay for project digests and
 actions.
 

@@ -213,7 +213,7 @@ is no mapping from a retired look to another look.
 ## Data model
 
 Workspace views live in the main persisted backend state alongside projects,
-sessions, and orchestration instances.
+sessions, and workflow runs.
 
 ```rust
 struct WorkspaceLayoutDocument {

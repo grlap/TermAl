@@ -137,6 +137,6 @@ clamping. Visual QA is still manual and should cover:
 - source and diff Monaco panes
 - file/git panels
 - terminal panel
-- orchestrator template canvas and library
+- workflow template canvas and library
 - light and dark palettes
 - each chrome style at compact, default, and expanded density

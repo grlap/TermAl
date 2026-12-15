@@ -13,13 +13,13 @@ Proposed.
 
 This brief defines an ad hoc delegation model for spawning bounded child agent
 sessions from a parent conversation. It is intentionally smaller than the
-existing orchestration-template system: delegation sessions are for immediate
+existing workflow template system: delegation sessions are for immediate
 parallel work, review lenses, focused investigations, and small isolated
 patches that a lead agent can later resume from.
 
 Related:
 - [Root coding sessions](./root-coding-sessions.md) — supported UI/API creation, coordinator provenance and ownership limits; bounded coding delegations remain parent-integrated.
-- [Orchestration](./orchestration.md)
+- [Workflows](./orchestration.md)
 - [Concurrent Session Link Cards](./concurrent-session-link-cards.md)
 - [Diff Review Workflow](./diff-review-workflow.md)
 - [Code Navigation MCP](./code-navigation-mcp.md)
@@ -230,8 +230,8 @@ small patches with explicit file ownership.
 - No hidden autonomous swarm behavior.
 - No automatic commits or pushes.
 - No automatic merge from child worktrees into the main workspace.
-- No dependency scheduler or reusable workflow graph in v1; use orchestration
-  templates for graph workflows.
+- No dependency scheduler or reusable workflow graph in v1; use **Workflows**
+  to build a reusable graph.
 - No cross-machine delegation until project-scoped remotes can represent the
   safety model clearly.
 
@@ -957,7 +957,7 @@ Delegation waits reuse the orchestration scheduling model conceptually: child
 delegations are completion sources and the parent is the destination session.
 `all` corresponds to orchestration's `Consolidate` input mode; `any`
 corresponds to ordinary queued transition delivery. The delegation API keeps
-this ad hoc so users do not need to author a reusable orchestration template for
+this ad hoc so users do not need to author a reusable workflow template for
 one-off reviewer batches.
 
 Example flow:
@@ -2257,9 +2257,9 @@ Later:
 - result diff preview for worker children
 - merge/import workflow for isolated worktree patches
 
-## Relationship To Existing Orchestration
+## Relationship to Workflows
 
-Delegation sessions are ad hoc. Orchestration templates are reusable graphs.
+Delegation sessions are ad hoc. Workflow templates are reusable graphs.
 
 They should share primitives where possible:
 - session creation
@@ -2569,9 +2569,9 @@ enforcement, containment, shared-worktree Workers, trusted frontmatter Worker
 defaults, automatic integration and worktree janitor behavior remain deferred.
 There is no custom merge/conflict service; parent integration uses ordinary Git.
 
-### Phase 6: Integration With Orchestration
+### Phase 6: Integration With Workflows
 
-- Let orchestration templates create delegation-like child groups.
+- Let workflow templates create delegation-like child groups.
 - Allow delegation result packets to feed transition prompts.
 - Reuse cards and lifecycle events.
 

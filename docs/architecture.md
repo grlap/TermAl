@@ -130,10 +130,10 @@ the cross-platform fallback.
 
 **Frontend:** React 18 + TypeScript, served on `:4173` in dev with a Vite proxy to the backend.
 **Backend:** Rust + axum + tokio, bound to `127.0.0.1:8787` by default, overridable with `TERMAL_PORT`.
-**Persistence:** `~/.termal/termal.sqlite` stores sessions, projects, preferences, remote config, workspace layouts, orchestrator instances, and the visual Response Board. `~/.termal/coordination.sqlite` stores durable mailboxes and agent coordination boards in a separate SQLite writer domain. `~/.termal/orchestrators.json` stores reusable orchestrator templates.
+**Persistence:** `~/.termal/termal.sqlite` stores sessions, projects, preferences, remote config, workspace layouts, workflow runs, and the visual Response Board. `~/.termal/coordination.sqlite` stores durable mailboxes and agent coordination boards in a separate SQLite writer domain. `~/.termal/orchestrators.json` stores reusable workflow templates.
 **Real-time:** Server-Sent Events with a monotonic revision counter for ordering.
 
-**Current status:** The current implementation includes server-backed workspace layouts, project-scoped SSH remotes, orchestrator templates and runtime instances, session-scoped model controls, workspace terminal tabs, file-change awareness, and the Telegram relay.
+**Current status:** The current implementation includes server-backed workspace layouts, project-scoped SSH remotes, workflow templates and runtime instances, session-scoped model controls, workspace terminal tabs, file-change awareness, and the Telegram relay.
 
 **Agent mailbox status:** Root sessions coordinate through
 [durable neutral mailboxes](features/agent-mailboxes.md). Mailbox bodies commit
@@ -426,22 +426,22 @@ Local operator routes are under `/api`; pair-authenticated domain routes use a d
 | POST | `/api/federation/settings` | Local operator replacement `{enabled, role, central, expectedVersion?}` for Central, Satellite or Standalone configuration through M1's version/content-fenced durable write. A central binding equals this host's full identity; a satellite binding names another host's identity, read from that central. `expectedVersion` is required for a change from or to the satellite role and honoured whenever given. Disable with the same role and identity to retain reservations and bindings; standalone is a separate request. 400 invalid transition (`code` `federation_invalid_binding`, or `federation_expected_version_required`); 409 stale authority, unresolved-placement role replacement, or a typed `code` (`federation_version_conflict`, `federation_central_stale`, `federation_central_mismatch`, `federation_bound_sessions`); 422 malformed/unknown fields; 500 unresolved persistence. See [configuring a satellite](features/central-control-plane.md#configuring-a-satellite). |
 | POST | `/api/remotes/{id}/register` | Register an existing checkout on an SSH remote for TermAl lifecycle actions. Verifies the remote checkout/tooling and writes `~/.termal/remote-install.json`; returns capped stdout/stderr. |
 | POST | `/api/remotes/{id}/upgrade` | Build and install TermAl on a registered SSH remote by running `git pull --ff-only` and `cargo build --release --bin termal`, then copying the release binary to `~/.termal/bin/termal`; returns capped stdout/stderr. |
-| GET | `/api/orchestrators/templates` | List orchestrator templates |
-| POST | `/api/orchestrators/templates` | Create orchestrator template |
-| GET | `/api/orchestrators/templates/{id}` | Read orchestrator template |
-| PUT | `/api/orchestrators/templates/{id}` | Update orchestrator template |
-| DELETE | `/api/orchestrators/templates/{id}` (200) -> `OrchestratorTemplatesResponse` | Delete orchestrator template and return the remaining template list so the client can replace local state after deletion |
-| GET | `/api/orchestrators` | List orchestrator instances |
-| POST | `/api/orchestrators` | Create orchestrator instance |
-| GET | `/api/orchestrators/{id}` | Read orchestrator instance |
-| POST | `/api/orchestrators/{id}/pause` | Pause an orchestrator instance -> `StateResponse` |
-| POST | `/api/orchestrators/{id}/resume` | Resume an orchestrator instance -> `StateResponse` |
-| POST | `/api/orchestrators/{id}/stop` | Stop an orchestrator instance -> `StateResponse` |
+| GET | `/api/orchestrators/templates` | List workflow templates |
+| POST | `/api/orchestrators/templates` | Create workflow template |
+| GET | `/api/orchestrators/templates/{id}` | Read workflow template |
+| PUT | `/api/orchestrators/templates/{id}` | Update workflow template |
+| DELETE | `/api/orchestrators/templates/{id}` (200) -> `OrchestratorTemplatesResponse` | Delete workflow template and return the remaining template list so the client can replace local state after deletion |
+| GET | `/api/orchestrators` | List workflow runs |
+| POST | `/api/orchestrators` | Create workflow run |
+| GET | `/api/orchestrators/{id}` | Read workflow run |
+| POST | `/api/orchestrators/{id}/pause` | Pause a workflow run -> `StateResponse` |
+| POST | `/api/orchestrators/{id}/resume` | Resume a workflow run -> `StateResponse` |
+| POST | `/api/orchestrators/{id}/stop` | Stop a workflow run -> `StateResponse` |
 | GET | `/api/instructions/search` | Search instruction files for a session/workdir |
 | GET | `/api/events` | SSE stream (state + delta events); `?stateDiff=1` opts into `stateDiff` events (see [SSE Event Stream](#sse-event-stream)) |
 | POST | `/api/events/full-state` | Ask for the next state cut as a marked full `state` (a `stateDiff` base), JSON body `{}`; or, with `{"mode":"cut"}`, for the current cut on the normal path (a `stateDiff` when newer than the base). Idempotent, 204, publishes the current cut at once without a revision bump |
 | POST | `/api/projects` | Create project |
-| DELETE | `/api/projects/{id}` | Remove the local project reference and return `StateResponse`. Existing sessions and orchestrator instances are detached from the project and remain visible outside project scope. Remote-backed projects are removed only from local state; this route does not delete project data on the remote backend. |
+| DELETE | `/api/projects/{id}` | Remove the local project reference and return `StateResponse`. Existing sessions and workflow runs are detached from the project and remain visible outside project scope. Remote-backed projects are removed only from local state; this route does not delete project data on the remote backend. |
 | PATCH | `/api/projects/{id}/engram` | Enable or disable Engram for a repository-declared project (`enabled`), and turn its Execution Observability on or off (`executionObservability`, default on). No grant field is accepted. See [settings and verification](features/engram-host-adapter.md#settings-and-verification). |
 | POST | `/api/projects/{id}/engram/verify` | Scoped `readiness --json` v1 verification; sixty-second process budget with a warning after ten seconds, no doctor fallback. Requires expected project/database identity and matched path policy. Returns ready/fullAudit:not_run/path status/timing, never healthy. 400 refused/unsupported; 404 missing; 409 settings changed/reset; 422 malformed body; 429 busy. See [host readiness and audit](features/engram-host-adapter.md). |
 | POST | `/api/projects/{id}/engram/audit` | Explicit whole-store `doctor --json` Full Audit; separate result, warnings, timestamp and elapsed time. Five-minute bound; never saves settings. Same-origin + X-TermAl-Operator-Action:engram-full-audit intent gate (403). 400 diagnostic/identity failure; 404 missing; 409 changed configuration; 429 audit busy. |
@@ -780,7 +780,7 @@ On broadcast channel lag, the backend falls back to sending a full state snapsho
 ~/.termal/
 |-- termal.sqlite          # primary store: metadata units + sessions + delegations (+ WAL/-shm sidecars)
 |-- coordination.sqlite    # mailbox + coordination-board tables, isolated writer/WAL
-|-- orchestrators.json     # reusable orchestrator templates
+|-- orchestrators.json     # reusable workflow templates
 |-- termal-server.lock     # exclusive OS lock held by the one server using this directory
 |-- termal-server.owner    # the lock holder's pid, start time and workdir, for the refusal message only
 `-- telegram-bot.json      # optional Telegram runtime-only state; config in app preferences, token in OS credential store
@@ -1033,7 +1033,7 @@ from that association.
 
 Remote-native ids cannot be trusted to be globally unique across multiple
 machines. The local control plane therefore exposes local browser-facing ids for
-proxy projects, sessions, and orchestrator instances, while storing the
+proxy projects, sessions, and workflow runs, while storing the
 remote-native ids in runtime/persisted mapping fields such as
 `remote_session_id`, `remote_project_id`, and `remote_orchestrator_id`.
 
@@ -1411,7 +1411,7 @@ App.tsx (main orchestrator)
 
 The current workspace also includes standalone control-surface tabs
 (`controlPanel`, `sessionList`, `projectList`, `orchestratorList`),
-orchestrator canvases, terminal tabs, and instruction-debugger tabs. The block
+workflow canvases, terminal tabs, and instruction-debugger tabs. The block
 above is intentionally high-level rather than an exhaustive component tree.
 
 ### Workspace System
@@ -1725,8 +1725,8 @@ termal/
 |   |   |-- sync.rs          # ID localization + apply_remote_state + delta event fan-out
 |   |   |-- terminal.rs      # remote terminal stream proxy
 |   |
-|   |-- # Orchestrators
-|   |-- orchestrators/       # orchestrator templates and running instances
+|   |-- # Workflows
+|   |-- orchestrators/       # workflow templates and running instances
 |   |   |-- mod.rs           # template CRUD + instance creation + draft normalizers
 |   |   |-- lifecycle.rs     # running-instance state machine (pause/resume/stop)
 |   |   |-- transitions.rs   # per-transition engine (prompt injection, branching)

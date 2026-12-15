@@ -439,7 +439,7 @@ describe("App orchestrators", () => {
           await screen.findByRole("button", { name: "Open preferences" }),
         );
         fireEvent.click(
-          await screen.findByRole("tab", { name: "Orchestrators" }),
+          await screen.findByRole("tab", { name: "Workflows" }),
         );
         expect(
           await screen.findByDisplayValue("Delivery Flow"),
@@ -917,12 +917,12 @@ describe("App orchestrators", () => {
 
         await within(sessionList).findByText("Questly");
         const orchestratorGroup = await within(sessionList).findByRole("group", {
-          name: /Orchestration Review Flow/i,
+          name: /Workflow Review Flow/i,
         });
 
         expect(
           within(sessionList).getAllByRole("group", {
-            name: /Orchestration Review Flow/i,
+            name: /Workflow Review Flow/i,
           }),
         ).toHaveLength(1);
         const orchestratorHeaderCopy = orchestratorGroup.querySelector(
@@ -932,7 +932,7 @@ describe("App orchestrators", () => {
           throw new Error("Expected orchestrator header copy block");
         }
         expect(
-          within(orchestratorHeaderCopy).getByText("Orchestration"),
+          within(orchestratorHeaderCopy).getByText("Workflow"),
         ).toBeInTheDocument();
         expect(within(orchestratorHeaderCopy).getByText("Review Flow")).toBeInTheDocument();
         expect(within(orchestratorHeaderCopy).getByText("3 sessions")).toBeInTheDocument();
@@ -1109,23 +1109,23 @@ describe("App orchestrators", () => {
         }
 
         const orchestratorGroup = await within(sessionList).findByRole("group", {
-          name: /Orchestration Review Flow/i,
+          name: /Workflow Review Flow/i,
         });
 
         expect(
           within(orchestratorGroup).getByRole("button", {
-            name: /^Pause orchestration/,
+            name: /^Pause workflow/,
           }),
         ).toBeInTheDocument();
         expect(
           within(orchestratorGroup).getByRole("button", {
-            name: /^Stop orchestration/,
+            name: /^Stop workflow/,
           }),
         ).toBeInTheDocument();
 
         await clickAndSettle(
           within(orchestratorGroup).getByRole("button", {
-            name: /^Pause orchestration/,
+            name: /^Pause workflow/,
           }),
         );
 
@@ -1139,14 +1139,14 @@ describe("App orchestrators", () => {
           ).toBe(true);
           expect(
             within(orchestratorGroup).getByRole("button", {
-              name: /^Resume orchestration/,
+              name: /^Resume workflow/,
             }),
           ).toBeInTheDocument();
         });
 
         await clickAndSettle(
           within(orchestratorGroup).getByRole("button", {
-            name: /^Resume orchestration/,
+            name: /^Resume workflow/,
           }),
         );
 
@@ -1160,14 +1160,14 @@ describe("App orchestrators", () => {
           ).toBe(true);
           expect(
             within(orchestratorGroup).getByRole("button", {
-              name: /^Pause orchestration/,
+              name: /^Pause workflow/,
             }),
           ).toBeInTheDocument();
         });
 
         await clickAndSettle(
           within(orchestratorGroup).getByRole("button", {
-            name: /^Stop orchestration/,
+            name: /^Stop workflow/,
           }),
         );
 
@@ -1182,12 +1182,12 @@ describe("App orchestrators", () => {
           expect(orchestratorGroup).toHaveAttribute("data-status", "stopped");
           expect(
             within(orchestratorGroup).queryByRole("button", {
-              name: /^Resume orchestration/,
+              name: /^Resume workflow/,
             }),
           ).not.toBeInTheDocument();
           expect(
             within(orchestratorGroup).queryByRole("button", {
-              name: /^Stop orchestration/,
+              name: /^Stop workflow/,
             }),
           ).not.toBeInTheDocument();
         });
@@ -1265,7 +1265,7 @@ describe("App orchestrators", () => {
         }
 
         if (url === "/api/orchestrators/orchestrator-review-flow/pause") {
-          return new Response(JSON.stringify({ error: "pause failed" }), {
+          return new Response(JSON.stringify({ error: "orchestrator is already stopped" }), {
             headers: {
               "Content-Type": "application/json",
             },
@@ -1305,27 +1305,27 @@ describe("App orchestrators", () => {
         }
 
         const orchestratorGroup = await within(sessionList).findByRole("group", {
-          name: /Orchestration Review Flow/i,
+          name: /Workflow Review Flow/i,
         });
 
         await clickAndSettle(
           within(orchestratorGroup).getByRole("button", {
-            name: /^Pause orchestration/,
+            name: /^Pause workflow/,
           }),
         );
 
         await waitFor(() => {
-          expect(screen.getByText("pause failed")).toBeInTheDocument();
+          expect(screen.getByText("workflow is already stopped")).toBeInTheDocument();
         });
         expect(orchestratorGroup).toHaveAttribute("data-status", "running");
         expect(
           within(orchestratorGroup).getByRole("button", {
-            name: /^Pause orchestration/,
+            name: /^Pause workflow/,
           }),
         ).toBeEnabled();
         expect(
           within(orchestratorGroup).getByRole("button", {
-            name: /^Stop orchestration/,
+            name: /^Stop workflow/,
           }),
         ).toBeEnabled();
       } finally {
@@ -1453,13 +1453,13 @@ describe("App orchestrators", () => {
         }
 
         const orchestratorGroup = await within(sessionList).findByRole("group", {
-          name: /Orchestration Review Flow/i,
+          name: /Workflow Review Flow/i,
         });
 
         await act(async () => {
           fireEvent.click(
             within(orchestratorGroup).getByRole("button", {
-              name: /^Pause orchestration/,
+              name: /^Pause workflow/,
             }),
           );
         });
@@ -1473,10 +1473,10 @@ describe("App orchestrators", () => {
         ).toBe(true);
 
         const pendingPauseButton = within(orchestratorGroup).getByRole("button", {
-          name: /^Pause orchestration/,
+          name: /^Pause workflow/,
         });
         const pendingStopButton = within(orchestratorGroup).getByRole("button", {
-          name: /^Stop orchestration/,
+          name: /^Stop workflow/,
         });
 
         expect(pendingPauseButton).toBeDisabled();
@@ -1497,14 +1497,14 @@ describe("App orchestrators", () => {
 
         await waitFor(() => {
           const resumeButton = within(orchestratorGroup).getByRole("button", {
-            name: /^Resume orchestration/,
+            name: /^Resume workflow/,
           });
           expect(orchestratorGroup).toHaveAttribute("data-status", "paused");
           expect(resumeButton).toBeEnabled();
           expect(resumeButton).not.toHaveAttribute("aria-busy");
           expect(
             within(orchestratorGroup).getByRole("button", {
-              name: /^Stop orchestration/,
+              name: /^Stop workflow/,
             }),
           ).toBeEnabled();
         });

@@ -1,3 +1,4 @@
+import { formatSessionPreview } from "./error-messages";
 import { testRunSearchText } from "./test-run-card";
 import {
   buildConnectionRetryDisplayStateByMessageId,
@@ -134,10 +135,11 @@ export function buildSessionListSearchResultFromIndex(
 }
 
 export function buildSessionSearchIndex(session: Session): SessionSearchIndex {
+  const preview = formatSessionPreview(session);
   return {
     items: buildSearchableSessionItems(session),
-    metadataParts: collectSessionMetadataSearchParts(session).map(createSearchableTextPart),
-    preview: session.preview,
+    metadataParts: collectSessionMetadataSearchParts(session, preview).map(createSearchableTextPart),
+    preview,
     transcriptLoaded: session.messagesLoaded !== false,
   };
 }
@@ -385,11 +387,11 @@ function summarizeConversationMatches(searchIndex: SessionSearchIndex, query: st
   return { matchCount, firstSnippet };
 }
 
-function collectSessionMetadataSearchParts(session: Session) {
+function collectSessionMetadataSearchParts(session: Session, preview: string) {
   return [
     session.name,
     session.workdir,
-    session.preview,
+    preview,
     session.agent,
     session.model,
   ].filter((part): part is string => Boolean(part?.trim()));

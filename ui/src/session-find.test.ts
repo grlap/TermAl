@@ -265,6 +265,20 @@ describe("session find helpers", () => {
     expect(buildSessionListSearchResult(conversationSession, "missing")).toBeNull();
   });
 
+  it("finds a stored workflow failure by the preview shown in the session list", () => {
+    const preview = "Orchestrator deadlock: consolidate session Review is waiting only on blocked consolidate inputs.";
+    const session = createSession({ status: "error", preview, messagesLoaded: true });
+    const index = buildSessionSearchIndex(session);
+
+    expect(buildSessionListSearchResultFromIndex(index, "Workflow deadlock")).toMatchObject({
+      hasMatch: true,
+      snippet: expect.stringContaining("Workflow deadlock: consolidate session Review"),
+    });
+    expect(buildSessionListSearchResultFromIndex(index, "Orchestrator deadlock")).toBeNull();
+    expect(session.preview).toBe(preview);
+    expect(buildSessionListSearchResult(createSession({ preview }), "Orchestrator deadlock")?.hasMatch).toBe(true);
+  });
+
   it("surfaces incomplete transcript search for metadata-only summaries", () => {
     const session = createSession({
       messagesLoaded: false,

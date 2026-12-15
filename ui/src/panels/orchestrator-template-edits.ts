@@ -75,11 +75,11 @@ export const MAX_ORCHESTRATOR_TEMPLATE_SESSIONS = 50;
 export const MAX_ORCHESTRATOR_TEMPLATE_TRANSITIONS = 200;
 
 export function getOrchestratorTemplateSessionLimitError() {
-  return `Orchestrator templates support at most ${MAX_ORCHESTRATOR_TEMPLATE_SESSIONS} sessions.`;
+  return `Workflow templates support at most ${MAX_ORCHESTRATOR_TEMPLATE_SESSIONS} sessions.`;
 }
 
 export function getOrchestratorTemplateTransitionLimitError() {
-  return `Orchestrator templates support at most ${MAX_ORCHESTRATOR_TEMPLATE_TRANSITIONS} transitions.`;
+  return `Workflow templates support at most ${MAX_ORCHESTRATOR_TEMPLATE_TRANSITIONS} transitions.`;
 }
 
 export function createSession(

@@ -70,7 +70,7 @@ export function SettingsDialogShell({
             <div className="card-label">Preferences</div>
             <h2 id="settings-dialog-title">Settings</h2>
             <p className="dialog-copy settings-dialog-copy">
-              Tune the interface and manage reusable orchestrator templates
+              Tune the interface and manage reusable workflow templates
               without disturbing active sessions.
             </p>
           </div>

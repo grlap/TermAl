@@ -1,16 +1,22 @@
-# Feature Brief: Orchestration
+# Feature Brief: Workflows
 
 Backlog source: the Engram work tracker (`docs/bugs.md` is retired)
 
 Related:
 - [Agent Delegation Sessions](./agent-delegation-sessions.md) - ad hoc
-  child-session delegation for immediate bounded subtasks; use orchestration
-  templates for reusable graph workflows.
+  child-session delegation for immediate bounded subtasks; use workflow
+  templates for repeatable sequences of sessions.
 
 ## Status
 
-Implemented for template authoring, project-scoped launches, runtime instances,
-pause/resume/stop controls, and on-completion transition delivery.
+TermAl supports template editing, project-scoped runs, pause, resume, stop,
+and automatic transitions after a session completes a turn.
+
+Open **Workflows** in the control panel to find the templates and runs previously
+listed under **Orchestrators**. Use **Edit workflow** to open a saved template,
+or **Resume workflow** to continue a paused run with its pending transitions.
+The same templates are available in **Preferences → Workflows**. Existing tabs,
+template and run IDs, project routing, and API paths are unchanged.
 
 The template editor is a visual canvas. Session cards define agent, optional
 model override, input mode, auto-approval behavior, and instructions.
@@ -26,7 +32,7 @@ parent receives one synthesized prompt after all watched delegations are
 terminal. A wait with `mode="any"` mirrors ordinary queued transition delivery:
 the parent resumes when the first watched delegation is terminal.
 
-Unlike orchestration templates, delegation waits are ad hoc and parent-owned.
+Unlike workflow templates, delegation waits are ad hoc and parent-owned.
 The parent session can yield after scheduling the wait; TermAl persists the wait,
 exposes it through state/SSE for UI visibility, and re-activates the parent by
 queueing the synthesized resume prompt when the fan-in condition is satisfied.
@@ -37,12 +43,12 @@ TermAl can already run many agent sessions in parallel, but the developer still 
 read a session's reply, decide who should act next, copy the result into the next prompt, and keep
 switching tabs. That is coordination work, not product work.
 
-The missing piece is orchestration: a reusable graph of sessions and transitions that lets TermAl
-move work forward automatically once a session finishes its turn and is ready for the next prompt.
+A workflow automates the handoff. When a session finishes a turn and is ready for the next
+prompt, TermAl follows the transitions you defined.
 
 ## Core model
 
-An orchestration template is a graph:
+A workflow template defines a graph.
 
 - Nodes are regular TermAl sessions.
 - Edges are transitions between sessions.
@@ -224,8 +230,11 @@ The developer instantiates a template for a selected project.
 The backend:
 
 1. creates all sessions from the template
-2. records the template snapshot in the orchestration instance
-3. starts the runtime instance and drives transition delivery as sessions finish
+2. records the template snapshot in the workflow run
+3. marks the run as active and waits for input
+
+Open **Sessions** and send the first prompt to the session that should start
+the workflow. TermAl delivers subsequent prompts according to the transitions.
 
 ### 3. Runtime loop
 
@@ -290,7 +299,7 @@ Constraints:
 
 ### Runtime instance
 
-This is the shape the runtime should move toward once orchestration execution is implemented:
+This is the shape the runtime should move toward for workflow runs.
 
 ```rust
 struct OrchestratorInstance {
@@ -356,11 +365,11 @@ Persisting undelivered transitions is important for restart safety.
 
 ### Restart behavior
 
-Running orchestrations survive restart.
+Running workflows survive restart.
 
 On boot:
 
-- reload orchestration instances
+- reload workflow runs
 - restore session-instance mapping
 - restore undelivered `pending_transitions`
 - if transitions are still pending, deliver them exactly once
@@ -372,7 +381,7 @@ This keeps transition delivery deterministic and avoids duplicate prompts after 
 
 ### Template management
 
-Phase 1 template management API:
+The template API supports the following operations.
 
 ```text
 GET    /api/orchestrators/templates
@@ -382,12 +391,11 @@ PUT    /api/orchestrators/templates/{id}
 DELETE /api/orchestrators/templates/{id}
 ```
 
-The path can stay `/api/orchestrators/...` even though the template model no longer contains a
-special orchestrator node.
+Existing clients continue to use `/api/orchestrators/...`.
 
-### Runtime orchestration
+### Workflow runs
 
-Later phases can add:
+Use these endpoints to list, create, inspect, pause, resume, or stop workflow runs.
 
 ```text
 GET    /api/orchestrators
@@ -402,12 +410,11 @@ POST   /api/orchestrators/{id}/stop
 
 ### Template library
 
-The control panel and settings should let the developer:
-
-- browse saved templates
-- start a blank orchestration canvas
-- open an existing template into the editor
-- create, update, and delete templates
+In the **Workflows** control panel, choose **New workflow** to open a blank canvas
+or **Edit workflow** to open an existing template. Choose **Run workflow** to create
+the sessions in the template's project, then send the first prompt from **Sessions**.
+The **Workflow runs** section shows session counts, pending transitions, and
+controls for each running or paused workflow.
 
 ### Canvas editor
 
@@ -425,7 +432,7 @@ coordinator session, they create one explicitly and place it where they want on 
 
 ### D1: No special orchestrator node
 
-Resolved. The orchestration graph contains only regular sessions. A "main" or "planner" role is
+Resolved. The workflow graph contains only regular sessions. A "main" or "planner" role is
 just another session in `sessions`.
 
 ### D2: Transition trigger meaning
@@ -440,7 +447,7 @@ processed and how the destination prompt is built.
 ### D4: Session creation
 
 Resolved. Transitions do not create sessions. They route work only between sessions that already
-exist in the orchestration instance.
+exist in the workflow run.
 
 ### D5: Summary generation
 
@@ -461,7 +468,7 @@ implemented. The summary is not generated by asking the source session to summar
 ### Phase 2: Runtime graph instantiation
 
 - Instantiate all template sessions
-- Track orchestration instances and session-instance mapping
+- Track workflow runs and session-instance mapping
 - Add launch flow and instance state
 
 ### Phase 3: Transition execution

@@ -46,10 +46,10 @@ point the operator to `kimi login`.
 
 ## Session behavior
 
-- Create-session and orchestrator agent selectors include Kimi.
+- Create-session and workflow agent selectors include Kimi.
   Creation rejects other agents' settings rather than silently ignoring them.
-  Orchestrator nodes require manual approvals: Auto is disabled in the editor
-  and rejected at template save and instance creation, including saved templates.
+  In a workflow template, the **Auto-approve** setting controls how TermAl
+  answers permission requests. Kimi's own mode stays at its default.
 - Settings / Kimi stores the default model. Default/Auto leaves the CLI's
   configured model authoritative at initial setup; no hard-coded model alias.
 - Session model choices come from ACP `configOptions`; selecting an advertised
@@ -161,7 +161,7 @@ settings, plus an app default for effort.
   - `/approvals`;
   - the session-creation dialog, which edits a draft of the app default for
     that one session.
-- **Orchestrator templates.** `autoApprove` maps to `auto-approve`.
+- **Workflow templates.** `autoApprove` maps to `auto-approve`.
 - **Rules for changing it.**
   - A settings request that changes it must not also change `model`,
     `kimiEffort` or `kimiMode`; that is a 400, before any mutation.
@@ -224,7 +224,7 @@ they do not create an approval card or a user wait.
 - **Observed mode.** `kimiCurrentMode` shows the mode Kimi last acknowledged
   or reported. Each prompt's mode ACK refreshes it, and a model change clears
   it until the fresh runtime's next prompt. It is display only.
-- **Orchestrators** never set it.
+- **Workflows** never set it.
 
 ### Default effort: `defaultKimiEffort`
 

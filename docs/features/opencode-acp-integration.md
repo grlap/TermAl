@@ -148,7 +148,7 @@ cancelling it does not change defaults. The app default affects new sessions,
 including agent-created OpenCode delegation children, which are write-capable
 (read-only OpenCode delegations are rejected). Existing sessions (including legacy
 records with no policy) keep Ask unless explicitly changed. Clones preserve the
-source policy. Orchestrator Auto-approve maps to the same session policy.
+source policy. Workflow Auto-approve maps to the same session policy.
 
 Session settings requests must change `opencodeApprovalMode` separately from
 `model`, `opencodeEffort`, and `opencodeMode`. A request containing both policy

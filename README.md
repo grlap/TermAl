@@ -7,8 +7,8 @@ TermAl gives you one place to run, supervise, review, and steer long-running sof
 ## Features
 
 - **Multi-session workspace** — run multiple agent sessions in parallel across a split-pane layout; session tabs stay mounted while they are live so scroll position survives tab switching and pane moves
-- **Orchestrator** — visual graph editor for reusable multi-agent workflows; each node can choose an assistant, use the assistant default model, or pin a specific model from the same combobox used by sessions
-- **Control panel** — dockable sidebar with sections for Workspaces, Projects, Sessions, Orchestrators, Files, and Git status, plus actions for Work, Test Runs, the Response Board, and preferences
+- **Workflows** — connect agent sessions on a visual canvas and save the workflow as a reusable template. Each session can use its assistant’s default model or a model you choose.
+- **Control panel** — dockable sidebar with sections for Workspaces, Projects, Sessions, Workflows, Files, and Git status, plus actions for Work, Test Runs, the Response Board, and preferences
 - **Multi-browser workspaces** — server-backed layout persistence lets you run independent workspace views across multiple monitors (e.g. `?workspace=planner` on one screen, `?workspace=review` on another)
 - **Structured message cards** — text, commands, diffs, thinking blocks, markdown, file-change summaries, parallel-agent updates, subagent results, approvals, user input, and MCP elicitations rendered as typed cards
 - **Streaming responses** — token-by-token output with delta events for low-latency display
@@ -143,8 +143,8 @@ Browser (React + TypeScript)       Rust Backend (axum + tokio)
 │ ├── Source + diffs       │─────>│ ├── Delegations + mailboxes        │
 │ ├── Terminal, Files, Git │      │ ├── Coordination board             │
 │ ├── Control panel        │      │ ├── Remote registry                │
-│ │   └── Workspaces       │      │ ├── Orchestrators + layouts        │
-│ ├── Orchestrator canvas  │      │ ├── Test-run registry + artifacts  │
+│ │   └── Workspaces       │      │ ├── Workflows + layouts            │
+│ ├── Workflow canvas      │      │ ├── Test-run registry + artifacts  │
 │ ├── Response Board       │      │ ├── Engram host adapter            │──> Engram CLI
 │ ├── Mailbox reader       │      │ └── Persistence (~/.termal/)       │
 │ ├── Work (read-only)     │      │                                    │
@@ -161,11 +161,11 @@ Browser (React + TypeScript)       Rust Backend (axum + tokio)
 - **Backend:** Rust + axum + tokio on `127.0.0.1:8787` by default (`TERMAL_PORT` overrides the port). Spawns agents as child processes and communicates via stdin/stdout; also serves an existing `ui/dist` bundle from the server's working directory.
 - **Frontend:** React 18 + TypeScript + Vite on `:4173` (dev). State is split across focused app hooks, local stores, and typed API/live-update helpers; no Redux-style external state library.
 - **Real-time:** Server-Sent Events with a monotonic revision counter. Delta events for streaming; full snapshots for sync.
-- **Persistence:** Sessions, projects, preferences, remotes, workspace layouts, and orchestrator instances in `~/.termal/termal.sqlite`; orchestrator templates in `~/.termal/orchestrators.json`.
+- **Persistence:** Sessions, projects, preferences, remotes, workspace layouts, and workflow runs live in `~/.termal/termal.sqlite`. Workflow templates live in `~/.termal/orchestrators.json`.
 
 Pane tabs include sessions, source and diff viewers, terminals, Files, Git
 status, mailboxes, the Response Board, Work, Test Runs, the instruction debugger,
-the session canvas, the orchestrator canvas and library, and standalone control,
+the session canvas, the workflow canvas and library, and standalone control,
 session-list, and project-list surfaces.
 
 ## SSH remotes
@@ -442,7 +442,7 @@ termal/
 │   ├── coordination_*.rs   # Coordination board, CLI, and injected guidance
 │   ├── test_run*.rs        # Test-run discovery, registration, evidence, waits
 │   ├── remote*.rs           # SSH tunnels, remote routing, proxies, and sync
-│   ├── orchestrator*.rs     # Orchestrator templates, instances, and transitions
+│   ├── orchestrator*.rs     # Workflow templates, runs, and transitions
 │   ├── terminal*.rs         # Terminal run/stream support
 │   ├── wire/                # HTTP/SSE wire types
 │   └── tests/               # Backend test modules
@@ -479,7 +479,7 @@ termal/
 │   ├── architecture.md      # Full architecture reference
 │   ├── vision.md            # Product vision
 │   ├── roadmap.md           # Phased roadmap
-│   └── features/            # Feature briefs (orchestration, workspaces, agent integrations, etc.)
+│   └── features/            # Feature briefs (workflows, workspaces, agent integrations, etc.)
 ├── scripts/
 │   ├── test-launcher.mjs    # Shared full/focused launcher and run recovery
 │   ├── test-rust.sh         # Native Rust test wrapper
@@ -488,13 +488,15 @@ termal/
 └── Cargo.lock
 ```
 
-## Orchestrator
+## Workflows
 
-The orchestrator lets you design reusable multi-agent workflows as directed graphs. Each node is an agent session; each edge is a transition that fires when a session completes.
+Open **Workflows** in the control panel to find your saved templates and runs. If you used **Orchestrators**, your templates, open tabs, and running or paused workflows are still there. You can resume a paused workflow without importing anything or starting a new run.
+
+A workflow connects agent sessions. For example, a builder can send its result to a reviewer when it finishes a turn.
 
 ### Template design
 
-Open the orchestrator canvas to build a workflow visually:
+Choose **New workflow** for a blank canvas or **Edit workflow** on a saved template. You can also manage templates under **Preferences → Workflows**.
 
 - **Add session cards** — each card defines an agent, optional model override, input mode, auto-approval behavior, and instruction prompt
 - **Draw transitions** — drag between anchor points on cards to create edges; set a trigger (`OnCompletion`), result mode, and optional prompt template
@@ -502,13 +504,13 @@ Open the orchestrator canvas to build a workflow visually:
 
 ### Runtime
 
-Launch an orchestrator instance from a template. TermAl creates the sessions, starts the first one, and then:
+Choose **Run workflow** on a saved template. TermAl creates the sessions and leaves them ready for input. Open **Sessions**, find the workflow by name, and send the first prompt to the session that should begin the work.
 
-1. When a session reaches `prompt_ready`, the orchestrator evaluates outgoing transitions.
+1. When a session reaches `prompt_ready`, TermAl evaluates outgoing transitions.
 2. The transition assembles a follow-up prompt (optionally including the source session's last response or a summary).
 3. The follow-up prompt is delivered to the target session, which starts automatically.
 
-Instances can be **paused**, **resumed**, or **stopped** from the control panel or via REST API.
+In **Workflow runs**, use **Pause workflow**, **Resume workflow**, or **Stop workflow**. The REST API still uses `/api/orchestrators`.
 
 ### Transition settings
 
@@ -527,7 +529,7 @@ Instances can be **paused**, **resumed**, or **stopped** from the control panel 
 - [`docs/themes.md`](docs/themes.md) — current theme, chrome style, font, and density system
 - [`docs/test.md`](docs/test.md) — current backend/frontend test strategy
 - [`docs/features/`](docs/features/) — feature briefs including:
-  - [Orchestration](docs/features/orchestration.md) — multi-agent workflow design
+  - [Workflows](docs/features/orchestration.md) — multi-agent workflow design
   - [Multi-browser workspaces](docs/features/multi-browser-workspaces.md) — server-backed layout persistence
   - [Workspace terminal](docs/features/workspace-terminal.md) — scoped terminal command execution and streaming
   - [Diff review workflow](docs/features/diff-review-workflow.md) — structured diff review

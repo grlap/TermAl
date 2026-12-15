@@ -159,7 +159,7 @@ export const ControlPanelSurface = forwardRef<ControlPanelSurfaceHandle, Control
     },
     orchestrators: {
       id: "orchestrators",
-      label: "Orchestrators",
+      label: "Workflows",
       icon: <ControlPanelSectionIcon sectionId="orchestrators" />,
     },
     git: {

@@ -1,3 +1,5 @@
+import type { Session } from "./types";
+
 const REMOTE_NAME_PATTERN = /remote `([^`]+)`/i;
 
 const LOCAL_SSH_START_MARKERS = [
@@ -54,6 +56,28 @@ function isRemoteConnectionIssue(message: string) {
   return REMOTE_CONNECTION_DETAIL_MARKERS.some((marker) => normalized.includes(marker));
 }
 
+// Stored failures and API diagnostics keep the original engine vocabulary.
+// Only change known messages, leaving names, IDs, paths and error details intact.
+export function formatWorkflowFailure(message: string) {
+  return message.replace(/^Orchestrator deadlock: consolidate /, "Workflow deadlock: consolidate ");
+}
+
+export function formatSessionPreview(session: Pick<Session, "status" | "preview">) {
+  return session.status === "error" ? formatWorkflowFailure(session.preview) : session.preview;
+}
+
+function formatWorkflowRequestError(message: string) {
+  if (!message.includes("orchestrator")) return message;
+
+  return message
+    .replace(/^an orchestrator template /, "a workflow template ")
+    .replace(/^orchestrator (instance |templates? |is already |stop is )/, "workflow $1")
+    .replace(/^stopped orchestrators cannot /, "stopped workflows cannot ")
+    .replace(/^project changed while creating the orchestrator$/, "project changed while creating the workflow")
+    .replace(/^remote orchestrator (could not be localized|id missing)/, "remote workflow $1")
+    .replace(/^(failed to (?:load|persist|resume|reconcile|encode|retry) (?:dirty )?(?:remote )?)orchestrator /, "$1workflow ");
+}
+
 export function sanitizeUserFacingErrorMessage(message: string) {
   const normalized = message.trim();
   if (normalized.length === 0) {
@@ -70,7 +94,7 @@ export function sanitizeUserFacingErrorMessage(message: string) {
   }
 
   if (!isRemoteConnectionIssue(normalized)) {
-    return normalized;
+    return formatWorkflowRequestError(normalized);
   }
 
   const remoteName = readRemoteName(normalized);

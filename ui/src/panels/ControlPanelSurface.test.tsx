@@ -31,9 +31,9 @@ describe("ControlPanelSurface", () => {
     expect(screen.getByRole("heading", { level: 2, name: "Projects" })).toBeInTheDocument();
     expect(screen.getByTestId("section-body")).toHaveTextContent("projects");
 
-    fireEvent.click(screen.getByRole("button", { name: "Orchestrators" }));
+    fireEvent.click(screen.getByRole("button", { name: "Workflows" }));
 
-    expect(screen.getByRole("heading", { level: 2, name: "Orchestrators" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "Workflows" })).toBeInTheDocument();
     expect(screen.getByTestId("section-body")).toHaveTextContent("orchestrators");
 
     fireEvent.click(screen.getByRole("button", { name: "Git status" }));
@@ -64,7 +64,7 @@ describe("ControlPanelSurface", () => {
       "Workspaces",
       "Projects",
       "Sessions",
-      "Orchestrators",
+      "Workflows",
     ]);
   });
 
@@ -163,7 +163,7 @@ describe("ControlPanelSurface", () => {
       "Workspaces",
       "Projects",
       "Sessions",
-      "Orchestrators",
+      "Workflows",
       "Files",
       "Git status",
     ]);
@@ -181,7 +181,7 @@ describe("ControlPanelSurface", () => {
       "Workspaces",
       "Projects",
       "Sessions",
-      "Orchestrators",
+      "Workflows",
       "Files",
       "Git status",
     ]);
@@ -257,7 +257,7 @@ describe("ControlPanelSurface", () => {
       "Workspaces",
       "Projects",
       "Sessions",
-      "Orchestrators",
+      "Workflows",
     ]);
     unmount();
 
@@ -272,7 +272,7 @@ describe("ControlPanelSurface", () => {
       "Workspaces",
       "Files",
       "Git status",
-      "Orchestrators",
+      "Workflows",
     ]);
   });
 
@@ -294,7 +294,7 @@ describe("ControlPanelSurface", () => {
       "Projects",
       "Git status",
       "Sessions",
-      "Orchestrators",
+      "Workflows",
       "Files",
     ]);
 
@@ -306,7 +306,7 @@ describe("ControlPanelSurface", () => {
       "Projects",
       "Git status",
       "Sessions",
-      "Orchestrators",
+      "Workflows",
       "Files",
     ]);
   });

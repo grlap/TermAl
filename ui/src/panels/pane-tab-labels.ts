@@ -9,7 +9,7 @@
 //   - `formatTabLabel` — the longer label used as the
 //     accessible-name / tooltip for each tab kind. Prefixes like
 //     "Files: ", "Git status: ", "Terminal: ", "Instructions: ",
-//     "Diff: ", "Orchestration: " disambiguate when multiple tab
+//     "Diff: ", "Workflow: " disambiguate when multiple tab
 //     kinds reference the same path.
 //   - `formatPathTabLabel` — last-segment extraction with a
 //     fallback string for empty / null paths. Splits on both
@@ -96,7 +96,7 @@ export function formatTabLabel(
   }
 
   if (tab.kind === "orchestratorList") {
-    return "Orchestrators";
+    return "Workflows";
   }
 
   if (tab.kind === "canvas") {
@@ -104,7 +104,7 @@ export function formatTabLabel(
   }
 
   if (tab.kind === "orchestratorCanvas") {
-    return tab.templateId ? `Orchestration: ${tab.templateId}` : "New orchestration";
+    return tab.templateId ? `Workflow: ${tab.templateId}` : "New workflow";
   }
 
   if (tab.kind === "sessionList") {

@@ -77,9 +77,9 @@ export function labelForPaneViewMode(viewMode: PaneViewMode) {
     case "controlPanel":
       return "Control panel";
     case "orchestratorList":
-      return "Orchestrators";
+      return "Workflows";
     case "orchestratorCanvas":
-      return "Orchestration";
+      return "Workflow";
     case "sessionList":
       return "Sessions";
     case "projectList":

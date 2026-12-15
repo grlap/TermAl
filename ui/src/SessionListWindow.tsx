@@ -101,7 +101,7 @@ export function SessionListWindow({ surfaceId, entries, collapsedIds, selectedSe
     let header: ReactNode = null;
     const flush = () => {
       if (current) result.push(<section key={`group:${current.orchestrator.id}`} className="session-orchestrator-group session-window-group" role="group"
-        aria-label={`Orchestration ${formatSessionOrchestratorGroupName(current.orchestrator)}`} data-status={current.orchestrator.status}>{header}<div className="session-orchestrator-group-list" id={`${surfaceId}-orchestrator-group-list-${current.orchestrator.id}`}>{grouped}</div></section>);
+        aria-label={`Workflow ${formatSessionOrchestratorGroupName(current.orchestrator)}`} data-status={current.orchestrator.status}>{header}<div className="session-orchestrator-group-list" id={`${surfaceId}-orchestrator-group-list-${current.orchestrator.id}`}>{grouped}</div></section>);
       grouped = []; current = null; header = null;
     };
     rowWindow.indices.forEach((index, position) => {

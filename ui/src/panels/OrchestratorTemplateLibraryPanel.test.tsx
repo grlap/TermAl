@@ -47,7 +47,7 @@ describe("OrchestratorTemplateLibraryPanel", () => {
     const onNewCanvas = vi.fn();
     const onOpenCanvas = vi.fn();
     fetchTemplatesMock.mockResolvedValue({
-      templates: [makeTemplate()],
+      templates: [makeTemplate({ name: "Orchestrator handbook" })],
     });
 
     render(
@@ -57,9 +57,10 @@ describe("OrchestratorTemplateLibraryPanel", () => {
       />,
     );
 
-    expect(await screen.findByText("Delivery Flow")).toBeInTheDocument();
+    const library = screen.getByRole("region", { name: "Workflows" });
+    expect(await within(library).findByText("Orchestrator handbook")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Edit canvas" }));
+    fireEvent.click(within(library).getByRole("button", { name: "Edit workflow" }));
 
     expect(onOpenCanvas).toHaveBeenCalledWith("template-1");
     expect(onNewCanvas).not.toHaveBeenCalled();
@@ -86,7 +87,7 @@ describe("OrchestratorTemplateLibraryPanel", () => {
     expect(await screen.findByText("Delivery Flow")).toBeInTheDocument();
 
     fireEvent.click(
-      screen.getByRole("button", { name: "Run orchestration" }),
+      screen.getByRole("button", { name: "Run workflow" }),
     );
 
     await waitFor(() => {
@@ -111,11 +112,11 @@ describe("OrchestratorTemplateLibraryPanel", () => {
     );
 
     await screen.findByText(
-      "No orchestration templates yet. Start with a blank canvas and save your first flow.",
+      "No templates yet. Build your first workflow on a blank canvas.",
     );
 
     fireEvent.click(
-      screen.getByRole("button", { name: "Create template canvas" }),
+      screen.getByRole("button", { name: "Create workflow template" }),
     );
 
     await waitFor(() => {
@@ -139,7 +140,7 @@ describe("OrchestratorTemplateLibraryPanel", () => {
       await screen.findByText("Could not load templates."),
     ).toBeInTheDocument();
     expect(
-      screen.queryByText("Loading orchestration templates..."),
+      screen.queryByText("Loading workflow templates..."),
     ).not.toBeInTheDocument();
   });
 
@@ -193,6 +194,15 @@ describe("OrchestratorTemplateLibraryPanel", () => {
           makeOrchestrator({
             id: "runtime-paused",
             status: "paused",
+            pendingTransitions: [{
+              id: "pending-1",
+              transitionId: "review",
+              sourceSessionId: "builder",
+              destinationSessionId: "reviewer",
+              completionRevision: 1,
+              renderedPrompt: "Review the changes.",
+              createdAt: "2026-03-26 10:30:00",
+            }],
             templateSnapshot: makeTemplate({
               id: "runtime-template-2",
               name: "Runtime Paused",
@@ -211,19 +221,20 @@ describe("OrchestratorTemplateLibraryPanel", () => {
       throw new Error("Runtime cards not found");
     }
 
-    fireEvent.click(within(runningCard).getByRole("button", { name: "Pause" }));
+    fireEvent.click(within(runningCard).getByRole("button", { name: "Pause workflow" }));
     await waitFor(() => {
       expect(pauseOrchestratorInstanceMock).toHaveBeenCalledWith("runtime-running");
       expect(onStateUpdated).toHaveBeenNthCalledWith(1, makeStateResponse(2));
     });
 
-    fireEvent.click(within(pausedCard).getByRole("button", { name: "Resume" }));
+    expect(within(pausedCard).getByText("Pending").nextElementSibling).toHaveTextContent(/^1$/);
+    fireEvent.click(within(pausedCard).getByRole("button", { name: "Resume workflow" }));
     await waitFor(() => {
       expect(resumeOrchestratorInstanceMock).toHaveBeenCalledWith("runtime-paused");
       expect(onStateUpdated).toHaveBeenNthCalledWith(2, makeStateResponse(3));
     });
 
-    fireEvent.click(within(runningCard).getByRole("button", { name: "Stop" }));
+    fireEvent.click(within(runningCard).getByRole("button", { name: "Stop workflow" }));
     await waitFor(() => {
       expect(stopOrchestratorInstanceMock).toHaveBeenCalledWith("runtime-running");
       expect(onStateUpdated).toHaveBeenNthCalledWith(3, makeStateResponse(4));

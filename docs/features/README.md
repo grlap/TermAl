@@ -30,7 +30,7 @@ next, see [Project Status](./project-status.md).
 - [Shared Codex App-Server](./shared-codex-app-server.md)
 - [Codex Account Sign-In](./codex-account-login.md)
 - [Agent Integration Comparison](./agent-integration-comparison.md)
-- [Orchestration](./orchestration.md)
+- [Workflows](./orchestration.md)
 - [Multi-Browser Workspaces](./multi-browser-workspaces.md)
 - [Shared Live Events](./shared-live-events.md)
 - [Workspace Terminal](./workspace-terminal.md)

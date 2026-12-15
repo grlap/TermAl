@@ -280,7 +280,7 @@ describe("App control panel DnD", () => {
 
   it.each([
     { buttonName: "Sessions", expectedTabName: /^Sessions$/i },
-    { buttonName: "Orchestrators", expectedTabName: /^Orchestrators$/i },
+    { buttonName: "Workflows", expectedTabName: /^Workflows$/i },
     { buttonName: "Files", expectedTabName: /Files: termal/i },
     { buttonName: "Git status", expectedTabName: /Git status: termal/i },
   ])(
@@ -565,7 +565,7 @@ describe("App control panel DnD", () => {
         }
 
         await dragDockSectionToTabRail("Sessions", /^.*Sessions.*$/i);
-        await dragDockSectionToTabRail("Orchestrators", /^.*Orchestrators.*$/i);
+        await dragDockSectionToTabRail("Workflows", /^.*Workflows.*$/i);
         await dragDockSectionToTabRail("Files", /Files:\s*termal/i);
         await dragDockSectionToTabRail("Git status", /Git status:\s*termal/i);
       } finally {

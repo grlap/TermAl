@@ -13,7 +13,7 @@ proxy boundary; see [Engram Host Adapter](engram-host-adapter.md).
 The browser always talks to the local TermAl server. The local server owns the
 browser-facing API, persisted preferences, project list, workspace layouts, and
 event stream. Projects may be bound to the built-in local remote or to an SSH
-remote. Sessions, orchestrator instances, terminal commands, file operations,
+remote. Sessions, workflow runs, terminal commands, file operations,
 git operations, and instruction search route from that project ownership.
 
 ## Core model
@@ -24,7 +24,7 @@ git operations, and instruction search route from that project ownership.
 - The built-in `local` remote is always present, enabled, and non-removable.
 - Remote configuration lives in app preferences inside `~/.termal/termal.sqlite`.
 - Each project stores an optional `remoteId`; omitted or `local` means local.
-- Sessions and orchestrator instances inherit routing from their project.
+- Sessions and workflow runs inherit routing from their project.
 - Remote-backed browser-visible sessions are local proxy records with stored
   remote ids for proxying.
 
@@ -105,7 +105,7 @@ Project-scoped routes resolve the project first:
 - git status/diff/file actions/commit/push/sync
 - terminal run and terminal stream
 - instruction search
-- orchestrator creation
+- workflow creation
 
 Session-scoped routes resolve the session's remote mapping:
 
@@ -172,7 +172,7 @@ deleted while in flight retains the existing `400 Bad Request` `unknown remote`
 response, while replacement under the same id returns the stable `409`
 connection-change response.
 An unknown project retains the existing endpoint-specific API contract:
-session creation reports `400 Bad Request`, while orchestrator creation reports
+session creation reports `400 Bad Request`, while workflow creation reports
 `404 Not Found`. Remote create responses that lose authority are rejected
 without reviving deleted projects or persisting proxies owned by the old
 endpoint.
@@ -206,7 +206,7 @@ Important invariants:
 For local and remote-backed projects:
 
 - existing sessions remain visible and are detached from the project
-- orchestrator instances are detached from the project
+- workflow runs are detached from the project
 - remote project data is not deleted from the remote backend
 - workspace tabs clear stale `originProjectId` references
 

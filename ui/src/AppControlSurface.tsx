@@ -51,6 +51,7 @@ import type { WorkspaceDeleteRequest } from "./workspace-delete-request";
 import type { RefreshWorkspaceSummaries } from "./workspace-summaries-refresh";
 import { ThemedCombobox } from "./preferences/themed-combobox";
 import { attachSessionDragData } from "./session-drag";
+import { formatSessionPreview } from "./error-messages";
 import { primaryModifierLabel, type SessionFlagMap } from "./app-utils";
 import {
   type WorkspacePane,
@@ -601,7 +602,7 @@ export function AppControlSurface({
           </button>
           <div className="session-orchestrator-group-copy">
             <span className="session-orchestrator-group-label">
-              Orchestration
+              Workflow
             </span>
             <div className="session-orchestrator-group-title-row">
               <strong className="session-orchestrator-group-name">
@@ -696,9 +697,10 @@ export function AppControlSurface({
         session.id,
       );
       const showErrorReason = controlSurfaceSessionListFilter === "error";
+      const sessionPreview = formatSessionPreview(session);
       const preview = showErrorReason
-        ? session.preview
-        : (searchResult?.snippet ?? session.preview);
+        ? sessionPreview
+        : (searchResult?.snippet ?? sessionPreview);
       const remote = describeSessionRemote(
         session,
         session.projectId ? projectLookup.get(session.projectId) : null,
@@ -1115,6 +1117,8 @@ export function AppControlSurface({
               <button
                 className="control-panel-header-action control-panel-header-new-session-button"
                 type="button"
+                aria-label="New workflow"
+                title="New workflow"
                 onClick={() =>
                   handleOpenOrchestratorCanvasTab(
                     paneId,

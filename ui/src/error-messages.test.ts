@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { formatUserFacingError, sanitizeUserFacingErrorMessage } from "./error-messages";
+import { formatUserFacingError, formatWorkflowFailure, sanitizeUserFacingErrorMessage } from "./error-messages";
 
 describe("error messages", () => {
   it("sanitizes remote SSH startup failures", () => {
@@ -20,6 +20,21 @@ describe("error messages", () => {
       ),
     ).toBe(
       'Could not connect to remote "pop-os" over SSH. Check the host, network, and SSH settings, then try again.',
+    );
+  });
+
+  it("uses workflow labels without changing API paths or saved names", () => {
+    expect(sanitizeUserFacingErrorMessage("orchestrator is already paused")).toBe(
+      "workflow is already paused",
+    );
+    expect(sanitizeUserFacingErrorMessage("failed to load orchestrator templates: orchestrators.json")).toBe(
+      "failed to load workflow templates: orchestrators.json",
+    );
+    expect(sanitizeUserFacingErrorMessage("GET /api/orchestrators/template-1 failed")).toBe(
+      "GET /api/orchestrators/template-1 failed",
+    );
+    expect(formatWorkflowFailure("Orchestrator deadlock: consolidate session Orchestrator tests is waiting only on blocked consolidate inputs.")).toBe(
+      "Workflow deadlock: consolidate session Orchestrator tests is waiting only on blocked consolidate inputs.",
     );
   });
 
