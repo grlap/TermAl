@@ -220,17 +220,13 @@ async fn run_server() -> Result<()> {
         boot_started.elapsed().as_millis()
     );
 
-    println!("TermAl backend");
-    println!("listening: http://{bound}");
-    println!("default cwd: {cwd}");
-    println!("ui proxy target: /api");
-
     run_bound_server(
         state,
         listener,
         app,
         shutdown_signal(),
         true,
+        Some((bound, cwd.as_str())),
         #[cfg(test)]
         None,
     )
@@ -245,6 +241,7 @@ async fn run_bound_server(
     app: Router,
     shutdown: impl std::future::Future<Output = ()>,
     install_global_lifecycle_hook: bool,
+    startup_banner: Option<(SocketAddr, &str)>,
     #[cfg(test)] on_shutdown_phase: Option<tokio::sync::mpsc::UnboundedSender<HostShutdownPhase>>,
 ) -> Result<()> {
     let shutdown_state = state.clone();
@@ -266,6 +263,13 @@ async fn run_bound_server(
     let federation_runtime = start_federation_runtime(state.clone());
     let utilization_runtime = host::utilization::Runtime::start(state.clone())
         .context("failed to start host utilization sampler")?;
+
+    if let Some((bound, cwd)) = startup_banner {
+        println!("TermAl backend");
+        println!("listening: http://{bound}");
+        println!("default cwd: {cwd}");
+        println!("ui proxy target: /api");
+    }
 
     #[cfg(not(test))]
     {

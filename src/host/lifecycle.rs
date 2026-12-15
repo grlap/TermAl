@@ -393,7 +393,7 @@ impl HostLifecycleJournal {
         anchor: &Option<HostLifecycleRecord>,
         record: &HostLifecycleRecord,
     ) -> std::io::Result<()> {
-        use std::io::Write;
+        use std::io::{Read, Seek, SeekFrom, Write};
         let current = directory.join(HOST_LIFECYCLE_FILE);
         let mut lines = Vec::new();
         if fs::metadata(&current).is_ok_and(|metadata| metadata.len() >= HOST_LIFECYCLE_MAX_BYTES) {
@@ -406,15 +406,26 @@ impl HostLifecycleJournal {
             }
         }
         lines.push(record);
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .read(true)
+            .append(true)
+            .open(&current)?;
         let mut bytes = Vec::new();
+        // Close any incomplete line left by an earlier failed partial write so
+        // this record starts on its own line instead of fusing with torn JSON.
+        if file.metadata()?.len() > 0 {
+            let mut last = [0u8];
+            file.seek(SeekFrom::End(-1))?;
+            file.read_exact(&mut last)?;
+            if last[0] != b'\n' {
+                bytes.push(b'\n');
+            }
+        }
         for line in lines {
             serde_json::to_writer(&mut bytes, line).map_err(std::io::Error::other)?;
             bytes.push(b'\n');
         }
-        let mut file = fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&current)?;
         file.write_all(&bytes)?;
         // One small durable append per record, at most once a minute when idle.
         file.sync_data()

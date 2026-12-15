@@ -765,6 +765,7 @@ async fn host_lifecycle_bound_server_graceful_shutdown_records_all_phases_and_gr
             let _ = shutdown_rx.await;
         },
         false,
+        None,
         Some(phase_tx),
     ));
 
@@ -856,6 +857,7 @@ async fn host_lifecycle_bound_server_held_http_drain_reports_interrupted_phase_t
             let _ = shutdown_rx.await;
         },
         false,
+        None,
         Some(phase_tx),
     ));
 
@@ -896,15 +898,23 @@ async fn host_lifecycle_bound_server_held_http_drain_reports_interrupted_phase_t
         .iter()
         .filter(|record| record.instance_id() == instance_id)
         .collect();
-    assert!(
-        matches!(
-            mid_own.last(),
-            Some(HostLifecycleRecord::ShutdownPhase {
-                phase: HostShutdownPhase::HttpDrain,
-                ..
-            })
-        ),
+    let mid_phases: Vec<_> = mid_own
+        .iter()
+        .filter_map(|record| match record {
+            HostLifecycleRecord::ShutdownPhase { phase, .. } => Some(*phase),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        mid_phases,
+        vec![HostShutdownPhase::Signal, HostShutdownPhase::HttpDrain],
         "{mid_own:?}"
+    );
+    assert!(
+        !mid_own
+            .iter()
+            .any(|record| matches!(record, HostLifecycleRecord::Shutdown { .. })),
+        "no final shutdown record may exist while held in httpDrain: {mid_own:?}"
     );
     assert!(
         matches!(
@@ -983,5 +993,87 @@ async fn host_lifecycle_diagnostics_route_reports_the_journal_and_previous_end()
         body,
         json!({ "serverInstanceId": "instance", "journal": HOST_LIFECYCLE_FILE,
         "previousInstance": { "ended": "shutdown", "instanceId": "a", "at": "t", "outcome": "graceful", "panics": 0 } })
+    );
+}
+
+#[test]
+fn partial_phase_append_does_not_corrupt_subsequent_shutdown_record() {
+    use std::io::Write;
+
+    let state = test_app_state();
+    let directory = journal_directory(&state, "partial-phase-append");
+    let journal = HostLifecycleJournal::new(directory.clone());
+    let path = directory.join(HOST_LIFECYCLE_FILE);
+
+    journal.append_boot(boot("inst-partial")).unwrap();
+    journal
+        .append(&HostLifecycleRecord::ShutdownPhase {
+            instance_id: "inst-partial".into(),
+            at: "t1".into(),
+            phase: HostShutdownPhase::Signal,
+        })
+        .unwrap();
+
+    // Simulate a partial shutdown-phase write that failed before the trailing
+    // newline (for example, a short write followed by ENOSPC).
+    {
+        let mut raw = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        raw.write_all(br#"{"kind":"shutdownPhase","instanceId":"inst-partial","at":"t2"#)
+            .unwrap();
+        raw.sync_data().unwrap();
+    }
+
+    // A later phase append must land on its own line rather than fusing with
+    // the torn prefix.
+    journal
+        .append(&HostLifecycleRecord::ShutdownPhase {
+            instance_id: "inst-partial".into(),
+            at: "t3".into(),
+            phase: HostShutdownPhase::StateBroadcast,
+        })
+        .unwrap();
+    let mid_records = journal.read_records();
+    assert!(
+        matches!(
+            host_lifecycle_classify(&mid_records),
+            HostPreviousEnd::Unclean {
+                instance_id,
+                shutdown_requested_at: Some(ref req_at),
+                shutdown_phase: Some(HostShutdownPhase::StateBroadcast),
+                shutdown_phase_at: Some(ref phase_at),
+                ..
+            } if instance_id == "inst-partial" && req_at == "t1" && phase_at == "t3"
+        ),
+        "{mid_records:?}"
+    );
+
+    // Simulate another partial phase write right before the final shutdown
+    // marker, then verify the shutdown record remains readable and clean.
+    {
+        let mut raw = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        raw.write_all(br#"{"kind":"shutdownPhase","instanceId":"inst-partial","phase":"state"#)
+            .unwrap();
+        raw.sync_data().unwrap();
+    }
+    journal
+        .append(&HostLifecycleRecord::Shutdown {
+            instance_id: "inst-partial".into(),
+            at: "t4".into(),
+            outcome: HostShutdownOutcome::Graceful,
+        })
+        .unwrap();
+
+    let records = journal.read_records();
+    assert!(
+        matches!(
+            host_lifecycle_classify(&records),
+            HostPreviousEnd::Shutdown {
+                instance_id,
+                at,
+                outcome: HostShutdownOutcome::Graceful,
+                panics: 0,
+            } if instance_id == "inst-partial" && at == "t4"
+        ),
+        "{records:?}"
     );
 }
