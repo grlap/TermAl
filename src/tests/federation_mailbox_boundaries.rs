@@ -139,11 +139,75 @@ fn concurrent_explicit_native_join_and_standalone_send_have_one_admitted_winner(
     );
 }
 
-#[test]
-fn queued_bound_native_wake_records_delivery_and_drops_an_acknowledged_successor() {
+async fn native_fallback_work(state: &AppState) -> (usize, usize, i32) {
+    // Measure the worker's first query as well as the jobs it actually starts.
+    // Counting returned rows alone would miss a scan that filters out history.
+    let (rows, steps) = {
+        let connection = state.mailbox_store.connection().unwrap();
+        let mut query = connection
+            .prepare(MailboxStore::NATIVE_MAILBOX_WAKE_PAGE_SQL)
+            .unwrap();
+        let mut rows = 0;
+        let mut page = query.query([0_i64]).unwrap();
+        while page.next().unwrap().is_some() {
+            rows += 1;
+        }
+        drop(page);
+        (rows, query.get_status(rusqlite::StatementStatus::VmStep))
+    };
+    let mut worker = FederationMailboxWakeWorker::default();
+    let mut jobs = 0;
+    worker.tick(state, true).await;
+    while let Some(task) = worker.task.take() {
+        task.await.unwrap();
+        jobs += 1;
+        worker.tick(state, false).await;
+    }
+    (jobs, rows, steps)
+}
+
+#[tokio::test]
+async fn queued_bound_native_wake_records_delivery_and_drops_an_acknowledged_successor() {
+    let _scope = TestTempRootDirectoryScope::repository_local();
     let state = central_store();
     let (a, _) = local_participant(&state, "Sender");
     let (b, target) = local_participant(&state, "Busy target");
+    let empty = native_fallback_work(&state).await;
+    assert_eq!((empty.0, empty.1), (1, 0));
+    {
+        // One row beyond the native page boundary, in a separate conversation.
+        let connection = state.mailbox_store.connection().unwrap();
+        connection
+            .execute(
+                "INSERT INTO mailboxes(id,participant_key,created_at,next_sequence)
+             VALUES('history','history','2026-01-01T00:00:00Z',18)",
+                [],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "WITH RECURSIVE rows(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM rows WHERE n<17)
+             INSERT INTO mailbox_messages(id,mailbox_id,sequence,sender_session_id,sender_name,
+                 target_session_id,target_name,created_at,class,body,idempotency_key,
+                 unread_depth_at_append,notification_disposition,dispatch_outcome)
+             SELECT 'old-'||n,'history',n,'former','Former',?1,'Recipient',
+                 '2026-01-01T00:00:00Z','routine','old','key-'||n,1,
+                 'deliveredToIdleSession','queuedBehindActiveTurn' FROM rows",
+                [&target.session_id],
+            )
+            .unwrap();
+        let inserted = connection.execute(
+            "INSERT INTO federation_mailbox_wake_obligations(message_id,target_session_id,target_binding_json,state)
+             SELECT id,target_session_id,?1,'settled' FROM mailbox_messages WHERE mailbox_id='history'",
+            [serde_json::to_string(&target.binding).unwrap()],
+        ).unwrap();
+        assert_eq!(inserted, 17);
+    }
+    assert_eq!(
+        native_fallback_work(&state).await,
+        empty,
+        "settled history must not add jobs, rows or SQLite steps"
+    );
     let sent: MailboxAppendReceipt = serde_json::from_value(
         state
             .execute_federation_mailbox(
@@ -173,7 +237,13 @@ fn queued_bound_native_wake_records_delivery_and_drops_an_acknowledged_successor
                 .is_empty()
         );
     }
-    state.run_native_mailbox_wake_batch(0);
+    let (jobs, rows, _) = native_fallback_work(&state).await;
+    assert_eq!((jobs, rows), (1, 1));
+    assert_eq!(
+        native_fallback_work(&state).await,
+        empty,
+        "the dispatched wake must leave the pending page"
+    );
     {
         let inner = state.inner.lock().unwrap();
         assert_eq!(

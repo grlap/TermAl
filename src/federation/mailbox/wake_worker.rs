@@ -96,6 +96,7 @@ impl AppState {
         };
         let mut next = after;
         let mut processed = 0;
+        let mut finalized = Vec::new();
         for (rowid, message_id, encoded_binding, unfinished) in &rows {
             if self.federation_executor_wake_signal.is_stopping() {
                 break;
@@ -105,18 +106,33 @@ impl AppState {
             }
             next = *rowid;
             processed += 1;
-            if !*unfinished {
-                continue;
-            }
             let binding: FederationMailboxBinding = match serde_json::from_str(encoded_binding) {
                 Ok(binding) => binding,
                 Err(_) => continue,
             };
-            if binding.central != central || binding.identity.host_id != central.host_id {
+            // Remote obligations belong to the executor even if the message has
+            // a dispatch outcome. Only the original central-native pair qualifies.
+            if binding.identity.host_id != binding.central.host_id {
                 continue;
             }
-            if let Err(error) = self.deliver_native_mailbox_wake(message_id, &binding) {
+            if !*unfinished {
+                // Older writers committed the outcome alone. Retire those rows
+                // without replaying a wake or requiring the old session to exist.
+                finalized.push((message_id.as_str(), encoded_binding.as_str()));
+                continue;
+            }
+            if binding.central != central {
+                continue;
+            }
+            if let Err(error) =
+                self.deliver_native_mailbox_wake(message_id, &binding, encoded_binding)
+            {
                 eprintln!("native mailbox wake remains pending: {error:#}");
+            }
+        }
+        if !finalized.is_empty() {
+            if let Err(error) = self.mailbox_store.settle_finalized_native_wakes(&finalized) {
+                eprintln!("native mailbox wake settlement deferred: {error:#}");
             }
         }
         if processed < rows.len() || rows.len() == 16 {
@@ -131,6 +147,7 @@ impl AppState {
         &self,
         message_id: &str,
         binding: &FederationMailboxBinding,
+        encoded_binding: &str,
     ) -> Result<()> {
         let message = self
             .mailbox_store
@@ -152,8 +169,11 @@ impl AppState {
         )?;
         let Some(wake) = wake else {
             // Already acknowledged mail cannot create a new continuation.
-            self.mailbox_store
-                .record_initial_dispatch_outcome(message_id, "durableButNotWoken")?;
+            self.mailbox_store.record_native_dispatch_outcome(
+                message_id,
+                "durableButNotWoken",
+                encoded_binding,
+            )?;
             return Ok(());
         };
         let session = &binding.identity.session_id;
@@ -167,9 +187,10 @@ impl AppState {
         if !outcome.accepted {
             return Ok(());
         }
-        self.mailbox_store.record_initial_dispatch_outcome(
+        self.mailbox_store.record_native_dispatch_outcome(
             message_id,
             self.mailbox_queued_wake_disposition(session),
+            encoded_binding,
         )?;
         if self.federation_executor_wake_signal.is_stopping() {
             return Ok(());
@@ -197,20 +218,18 @@ impl MailboxStore {
             .map_err(Into::into)
     }
 
+    pub(crate) const NATIVE_MAILBOX_WAKE_PAGE_SQL: &str =
+        "SELECT w.rowid, w.message_id, w.target_binding_json, m.dispatch_outcome IS NULL
+         FROM federation_mailbox_wake_obligations w INDEXED BY federation_mailbox_wakes_pending
+         JOIN mailbox_messages m ON m.id=w.message_id
+         WHERE w.state='pending' AND w.rowid > ?1
+         ORDER BY w.rowid LIMIT 16";
+
     fn native_mailbox_wake_page(&self, after: i64) -> Result<Vec<(i64, String, String, bool)>> {
         let Some(connection) = self.connection_if_enabled() else {
             return Ok(Vec::new());
         };
-        let mut statement = connection.prepare(
-            // Page physical history so sparse unfinished work cannot scan it
-            // all while holding the connection in a single batch.
-            "SELECT w.rowid, w.message_id, w.target_binding_json,
-                    w.state='pending' AND m.dispatch_outcome IS NULL
-             FROM federation_mailbox_wake_obligations w
-             JOIN mailbox_messages m ON m.id=w.message_id
-             WHERE w.rowid > ?1
-             ORDER BY w.rowid LIMIT 16",
-        )?;
+        let mut statement = connection.prepare(Self::NATIVE_MAILBOX_WAKE_PAGE_SQL)?;
         let rows = statement.query_map([after], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
         })?;

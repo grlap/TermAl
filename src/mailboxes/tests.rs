@@ -569,6 +569,7 @@ fn mailbox_version_three_upgrade_preserves_delivery_records_and_receipts() {
              DROP TABLE federation_executor_operations;
              DROP INDEX mailbox_messages_topic_key_sender;
              DROP INDEX federation_mailbox_intents_pending;
+             DROP INDEX federation_mailbox_wakes_pending;
              UPDATE meta SET value='3' WHERE key='coordination_schema_version';
              INSERT INTO federation_mailbox_intents
               (sender_session_id,idempotency_key,sender_host_id,owner_session_id,owner_creation_id,

@@ -53,3 +53,11 @@ pub(crate) const FEDERATION_MAILBOX_INTENTS_PENDING_INDEX_SCHEMA_SQL: &str = "
       ON federation_mailbox_intents(owner_session_id, idempotency_key, payload_bytes, state)
       WHERE state IN ('localIntentDurable', 'appendOutcomeUnknown');
 ";
+
+// With state fixed, SQLite orders the index entries by their implicit rowid.
+// The worker can seek past its cursor without visiting settled history.
+pub(crate) const FEDERATION_MAILBOX_WAKES_PENDING_INDEX_SCHEMA_SQL: &str = "
+    CREATE INDEX federation_mailbox_wakes_pending
+      ON federation_mailbox_wake_obligations(state)
+      WHERE state='pending';
+";

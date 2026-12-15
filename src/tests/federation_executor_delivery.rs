@@ -500,6 +500,8 @@ async fn federation_m4_runtime_boot_recovers_received_operation_without_resuming
 #[test]
 fn federation_m4_runtime_fixture_central_append_owns_one_pending_wake_and_no_satellite_replica() {
     let fixture = Fixture::new();
+    // The native fallback must leave this wake for the remote executor.
+    assert_eq!(fixture.central.run_native_mailbox_wake_batch(0), (0, false));
     let connection = fixture.central.mailbox_store.connection().unwrap();
     assert_eq!(
         connection

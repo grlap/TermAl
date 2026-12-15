@@ -392,6 +392,7 @@ fn delegation_review_custody_index_upgrades_step_six_and_bounds_orphan_lookup() 
             "mailbox_relay_notifications_unacknowledged",
             "mailbox_relay_notifications_typed_unhanded",
             "federation_mailbox_intents_pending",
+            "federation_mailbox_wakes_pending",
             "mailbox_relay_wakes",
             "remote_prompt_intents",
             "remote_prompt_receives",
@@ -570,7 +571,8 @@ fn mailbox_relay_intents_pending_index_upgrades_home_wake_format_floor_and_pins_
              DROP INDEX mailbox_relay_notifications_unhanded;
              DROP INDEX mailbox_relay_notifications_unacknowledged;
              DROP INDEX mailbox_relay_notifications_typed_unhanded;
-             DROP INDEX federation_mailbox_intents_pending;",
+             DROP INDEX federation_mailbox_intents_pending;
+             DROP INDEX federation_mailbox_wakes_pending;",
         )
         .unwrap();
     connection
@@ -622,6 +624,7 @@ fn mailbox_relay_intents_pending_index_upgrades_home_wake_format_floor_and_pins_
             "mailbox_relay_notifications_unacknowledged",
             "mailbox_relay_notifications_typed_unhanded",
             "federation_mailbox_intents_pending",
+            "federation_mailbox_wakes_pending",
         ])
     );
     assert!(
@@ -699,7 +702,8 @@ fn coordination_pending_scan_indexes_upgrade_and_bound_empty_and_tail_scans() {
             "DROP INDEX mailbox_relay_notifications_unhanded;
              DROP INDEX mailbox_relay_notifications_unacknowledged;
              DROP INDEX mailbox_relay_notifications_typed_unhanded;
-             DROP INDEX federation_mailbox_intents_pending;",
+             DROP INDEX federation_mailbox_intents_pending;
+             DROP INDEX federation_mailbox_wakes_pending;",
         )
         .unwrap();
     connection
@@ -733,7 +737,7 @@ fn coordination_pending_scan_indexes_upgrade_and_bound_empty_and_tail_scans() {
     );
     assert_eq!(coordination_schema_objects(&connection).unwrap(), before);
 
-    // Upgrade adds only the 4 pending-scan partial indexes and preserves store identity.
+    // Upgrade adds only the pending-scan partial indexes and preserves store identity.
     ensure_sqlite_coordination_schema(&connection).unwrap();
     assert_eq!(version(&connection), COORDINATION_SQLITE_SCHEMA_VERSION);
     assert_eq!(mailbox_relay_store_id(&connection).unwrap(), identity);
@@ -750,6 +754,7 @@ fn coordination_pending_scan_indexes_upgrade_and_bound_empty_and_tail_scans() {
             "mailbox_relay_notifications_unacknowledged",
             "mailbox_relay_notifications_typed_unhanded",
             "federation_mailbox_intents_pending",
+            "federation_mailbox_wakes_pending",
         ])
     );
     assert!(
@@ -1115,6 +1120,7 @@ fn coordination_pending_scan_indexes_upgrade_and_bound_empty_and_tail_scans() {
         "mailbox_relay_notifications_unacknowledged",
         "mailbox_relay_notifications_typed_unhanded",
         "federation_mailbox_intents_pending",
+        "federation_mailbox_wakes_pending",
     ] {
         let check_conn = rusqlite::Connection::open_in_memory().unwrap();
         ensure_sqlite_coordination_schema(&check_conn).unwrap();

@@ -472,6 +472,7 @@ async fn native_wake_format_schema_upgrade_preserves_pending_legacy_wake() {
                  DROP INDEX mailbox_relay_notifications_unacknowledged;
                  DROP INDEX mailbox_relay_notifications_typed_unhanded;
                  DROP INDEX federation_mailbox_intents_pending;
+                 DROP INDEX federation_mailbox_wakes_pending;
                  ALTER TABLE mailbox_relay_wakes DROP COLUMN home_wake_format;",
             )
             .unwrap();

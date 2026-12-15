@@ -11,13 +11,54 @@ use crate::mailboxes::{MailboxDispatchOutcomeRecord, MailboxStore, MailboxWakeup
 use anyhow::bail;
 use anyhow::{Context, Result, anyhow};
 
+enum InitialDispatch<'a> {
+    Held,
+    Standalone,
+    Native { encoded_binding: &'a str },
+}
+
+// Recheck the exact obligation selected by the native worker. A receipt by
+// itself does not give this worker ownership of a remote executor wake.
+const SETTLE_NATIVE_WAKE: &str = "UPDATE federation_mailbox_wake_obligations SET state='settled'
+     WHERE message_id=?1 AND target_binding_json=?2 AND state='pending'
+       AND EXISTS (SELECT 1 FROM mailbox_messages WHERE id=?1 AND dispatch_outcome IS NOT NULL)";
+
 impl MailboxStore {
     pub(crate) fn record_initial_dispatch_outcome(
         &self,
         message_id: &str,
         dispatch_outcome: &str,
     ) -> Result<MailboxDispatchOutcomeRecord> {
-        self.record_initial_dispatch_outcome_advancing(message_id, dispatch_outcome, true)
+        self.record_dispatch_outcome(message_id, dispatch_outcome, InitialDispatch::Standalone)
+    }
+
+    pub(crate) fn record_native_dispatch_outcome(
+        &self,
+        message_id: &str,
+        dispatch_outcome: &str,
+        encoded_binding: &str,
+    ) -> Result<MailboxDispatchOutcomeRecord> {
+        self.record_dispatch_outcome(
+            message_id,
+            dispatch_outcome,
+            InitialDispatch::Native { encoded_binding },
+        )
+    }
+
+    // Repair a single page of pre-upgrade outcomes in one short transaction.
+    // A busy writer leaves the entries pending for a later fallback.
+    pub(crate) fn settle_finalized_native_wakes(&self, wakes: &[(&str, &str)]) -> Result<()> {
+        let _write_guard = self.lock_writer("settling finalized native wakes")?;
+        let mut connection = self.connection()?;
+        let transaction = begin_mailbox_write(&mut connection, "settling finalized native wakes")?;
+        {
+            let mut settle = transaction.prepare(SETTLE_NATIVE_WAKE)?;
+            for &(message_id, encoded_binding) in wakes {
+                settle.execute([message_id, encoded_binding])?;
+            }
+        }
+        transaction.commit()?;
+        Ok(())
     }
 
     /// Records the receipt's immutable `dispatch_outcome` only, leaving the
@@ -29,14 +70,14 @@ impl MailboxStore {
         message_id: &str,
         dispatch_outcome: &str,
     ) -> Result<MailboxDispatchOutcomeRecord> {
-        self.record_initial_dispatch_outcome_advancing(message_id, dispatch_outcome, false)
+        self.record_dispatch_outcome(message_id, dispatch_outcome, InitialDispatch::Held)
     }
 
-    fn record_initial_dispatch_outcome_advancing(
+    fn record_dispatch_outcome(
         &self,
         message_id: &str,
         dispatch_outcome: &str,
-        advance_state: bool,
+        dispatch: InitialDispatch<'_>,
     ) -> Result<MailboxDispatchOutcomeRecord> {
         let result = (|| {
             let _write_guard = self.lock_internal_writer();
@@ -54,6 +95,11 @@ impl MailboxStore {
                     rusqlite::params![message_id, dispatch_outcome],
                 )
                 .context("failed to record initial mailbox dispatch outcome")?;
+            // Commit the native obligation with its outcome, including when
+            // another finalizer has already recorded the immutable receipt.
+            if let InitialDispatch::Native { encoded_binding } = dispatch {
+                transaction.execute(SETTLE_NATIVE_WAKE, [message_id, encoded_binding])?;
+            }
             if outcome_updated == 0 {
                 let existing_outcome = transaction
                     .query_row(
@@ -80,7 +126,7 @@ impl MailboxStore {
                     dispatch_outcome: existing_outcome,
                 });
             }
-            let state_advanced = if advance_state {
+            let state_advanced = if !matches!(dispatch, InitialDispatch::Held) {
                 transaction
                     .execute(
                         "UPDATE mailbox_messages

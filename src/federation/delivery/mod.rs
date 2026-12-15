@@ -52,6 +52,7 @@ pub(crate) use self::routes::{
 };
 pub(crate) use self::schema::{
     FEDERATION_MAILBOX_DELIVERY_SCHEMA_SQL, FEDERATION_MAILBOX_INTENTS_PENDING_INDEX_SCHEMA_SQL,
+    FEDERATION_MAILBOX_WAKES_PENDING_INDEX_SCHEMA_SQL,
 };
 
 #[cfg(test)]

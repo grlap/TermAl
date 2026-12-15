@@ -453,6 +453,7 @@ fn coordination_predecessor() -> rusqlite::Connection {
         DROP INDEX mailbox_relay_notifications_unacknowledged;
         DROP INDEX mailbox_relay_notifications_typed_unhanded;
         DROP INDEX federation_mailbox_intents_pending;
+        DROP INDEX federation_mailbox_wakes_pending;
         ALTER TABLE mailbox_relay_wakes DROP COLUMN home_wake_format;
         INSERT INTO mailboxes VALUES('retained-box','source\ntarget','old',2);
         INSERT INTO mailbox_participants VALUES('retained-box','source','Source',0,'old',NULL);

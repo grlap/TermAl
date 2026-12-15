@@ -687,6 +687,18 @@ fn federation_m4_store_recovery_does_not_adopt_locally_woken_central_obligations
             [&receipt.message_id],
         )
         .unwrap();
+    // Reopen the last schema that could leave a dispatched native wake pending.
+    connection
+        .execute_batch("DROP INDEX federation_mailbox_wakes_pending")
+        .unwrap();
+    connection
+        .execute(
+            "UPDATE meta SET value=?1 WHERE key='coordination_schema_version'",
+            [COORDINATION_WAKE_PENDING_INDEX_PREDECESSOR],
+        )
+        .unwrap();
+    validate_coordination_schema_version(&connection, COORDINATION_WAKE_PENDING_INDEX_PREDECESSOR)
+        .unwrap();
     drop(connection);
     let path = resolve_coordination_persistence_path(state.persistence_path.as_path());
     let store = MailboxStore::open(&path).unwrap();
@@ -737,6 +749,26 @@ fn federation_m4_store_recovery_does_not_adopt_locally_woken_central_obligations
             .unwrap(),
         "queuedBehindActiveTurn"
     );
+    drop(connection);
+
+    // Older native dispatches recorded the outcome but left the wake pending.
+    // Only the native pass can retire that witness, without queueing it again.
+    assert_eq!(state.run_native_mailbox_wake_batch(0), (0, false));
+    let status: String = store
+        .connection()
+        .unwrap()
+        .query_row(
+            "SELECT state FROM federation_mailbox_wake_obligations WHERE message_id=?1",
+            [&receipt.message_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(status, "settled");
+    let inner = state.inner.lock().unwrap();
+    let index = inner
+        .find_session_index(&binding.identity.session_id)
+        .unwrap();
+    assert!(inner.sessions[index].queued_prompts.is_empty());
 }
 
 #[cfg(windows)]
