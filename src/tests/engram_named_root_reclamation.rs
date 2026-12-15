@@ -38,6 +38,9 @@ mod completion_clear;
 #[path = "engram_named_root_handoff_done.rs"]
 mod handoff_done;
 
+#[path = "engram_named_root_shared_worktree_warning.rs"]
+mod shared_worktree_warning;
+
 // Compose the existing EO state/work-service owner with a real Git worktree.
 pub(super) fn root_fixture(label: &str) -> (EOCheckedTurn, PathBuf) {
     let turn = EOCheckedTurn::idle(label, true);

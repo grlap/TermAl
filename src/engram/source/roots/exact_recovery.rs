@@ -1,7 +1,10 @@
 // Proves exact recovery on the naming route. Selection installation,
 // persistence and notice delivery still belong to roots.rs.
 
-use super::{EngramSourceRootResponse, EngramWorkSourceRoot, engram_work_source_root_for_work};
+use super::{
+    EngramSourceRootResponse, EngramWorkSourceRoot, engram_shared_worktree_naming_notice_locked,
+    engram_work_source_root_for_work,
+};
 use crate::engram::host_adapter::{
     EngramAuthorityStoreKey, EngramBindingTarget, EngramControlWorkBinding,
 };
@@ -280,6 +283,7 @@ impl ExactNamedRootRecovery {
     pub(super) fn validate_published_selection(
         &self,
         state: &AppState,
+        session_id: &str,
         target: &EngramBindingTarget,
         binding: &EngramControlWorkBinding,
         deadline: Instant,
@@ -296,6 +300,21 @@ impl ExactNamedRootRecovery {
                 "the existing named-root selection has no current published recovery authority",
             ));
         }
+        let base_notice = format!(
+            "`{}` already names {} as its source root.",
+            root.short_ref, root.root
+        );
+        let notice = match engram_shared_worktree_naming_notice_locked(
+            &inner,
+            &root.store,
+            session_id,
+            &root.work_id,
+            &root.root,
+            &root.common_dir_key,
+        ) {
+            Some(shared) => format!("{base_notice} {shared}"),
+            None => base_notice,
+        };
         Ok(EngramSourceRootResponse {
             work_ref: root.short_ref.clone(),
             work_id: root.work_id.clone(),
@@ -305,10 +324,7 @@ impl ExactNamedRootRecovery {
             generation: root.generation,
             sealed: None,
             evaluation_notice: None,
-            notice: format!(
-                "`{}` already names {} as its source root.",
-                root.short_ref, root.root
-            ),
+            notice,
         })
     }
 

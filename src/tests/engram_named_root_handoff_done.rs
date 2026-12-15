@@ -5,14 +5,14 @@
 // stay protected.
 use super::*;
 
-struct SessionAwareHeldClaimsTransport {
+pub(super) struct SessionAwareHeldClaimsTransport {
     inner: Arc<ScriptedEngramControlTransport>,
     held_by_session: Mutex<BTreeMap<String, EngramHeldClaims>>,
     project_id: String,
 }
 
 impl SessionAwareHeldClaimsTransport {
-    fn install(turn: &EOCheckedTurn, project_id: &str) -> Arc<Self> {
+    pub(super) fn install(turn: &EOCheckedTurn, project_id: &str) -> Arc<Self> {
         let transport = Arc::new(Self {
             inner: turn.transport.clone(),
             held_by_session: Mutex::new(BTreeMap::new()),
@@ -22,7 +22,7 @@ impl SessionAwareHeldClaimsTransport {
         transport
     }
 
-    fn set_held(&self, session_id: &str, items: Vec<EngramHeldClaim>) {
+    pub(super) fn set_held(&self, session_id: &str, items: Vec<EngramHeldClaim>) {
         self.held_by_session.lock().unwrap().insert(
             session_id.to_owned(),
             EngramHeldClaims { items, omitted: 0 },
@@ -84,7 +84,7 @@ impl EngramControlTransport for SessionAwareHeldClaimsTransport {
     }
 }
 
-fn held_claim_for(
+pub(super) fn held_claim_for(
     entry: &EngramWorkSourceRoot,
     binding: Option<EngramControlWorkBinding>,
     claim_fence: i64,

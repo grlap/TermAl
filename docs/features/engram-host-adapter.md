@@ -1217,7 +1217,11 @@ happens elsewhere. The agent therefore names the item's worktree once with
   private host state. An unavailable owner leaves the root unmeasured; it does
   not invoke a local content-revision fallback or prevent the name itself.
   Automatic naming responses contain root, generation, notice and measurement
-  availability, with neither revision strings nor full source objects.
+  availability, with neither revision strings nor full source objects. When
+  this session has already named the same worktree for another work in the same
+  store, naming still succeeds and the response `notice` names the other work,
+  claim, and generation and states that a registered test run started there is
+  refused until one name is cleared.
 - **Renaming or clearing during a turn** seals the old root's source identity for
   the session's turn running then in that root under the same claim, and
   the response reports only the sealed root when that turn took it. A turn of

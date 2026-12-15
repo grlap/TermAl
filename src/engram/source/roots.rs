@@ -2719,6 +2719,7 @@ impl AppState {
         {
             return recovery.validate_published_selection(
                 self,
+                session_id,
                 &target,
                 &association.binding,
                 deadline,
@@ -3746,6 +3747,26 @@ impl AppState {
             Some(retained) => format!("{notice} {retained}"),
             None => notice,
         };
+        let notice = match root.as_ref().and_then(|_| {
+            engram_work_source_root_for_work(
+                &inner.engram_work_source_roots,
+                &store,
+                &claim.work_id,
+            )
+            .and_then(|installed| {
+                engram_shared_worktree_naming_notice_locked(
+                    &inner,
+                    &store,
+                    session_id,
+                    &claim.work_id,
+                    &installed.root,
+                    &installed.common_dir_key,
+                )
+            })
+        }) {
+            Some(shared) => format!("{notice} {shared}"),
+            None => notice,
+        };
         drop(inner);
         // A name given during a turn that did not open in it takes effect at
         // the next turn. The host queues that turn itself, so the agent needs
@@ -3783,4 +3804,57 @@ impl AppState {
             notice,
         })
     }
+}
+
+fn engram_named_root_notice_identity(value: &str) -> String {
+    value
+        .chars()
+        .take(48)
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                c
+            } else {
+                '?'
+            }
+        })
+        .collect()
+}
+
+pub(super) fn engram_shared_worktree_naming_notice_locked(
+    inner: &StateInner,
+    store: &EngramAuthorityStoreKey,
+    session_id: &str,
+    work_id: &str,
+    root: &str,
+    common_dir_key: &str,
+) -> Option<String> {
+    let root_key = engram_exact_path_key(FsPath::new(root));
+    let others: Vec<String> = inner
+        .engram_work_source_roots
+        .iter()
+        .filter(|entry| {
+            &entry.store == store
+                && entry.common_dir_key == common_dir_key
+                && engram_exact_path_key(FsPath::new(&entry.root)) == root_key
+                && entry.work_id != work_id
+                && entry.named_by_session == session_id
+        })
+        .map(|entry| {
+            format!(
+                "work {} (claim {}, generation {})",
+                engram_named_root_notice_identity(&entry.work_id),
+                engram_named_root_notice_identity(&entry.claim_id),
+                entry.generation,
+            )
+        })
+        .collect();
+    if others.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "This worktree is also named for {}; a registered test run started here will be refused \
+         until one name is cleared; for a run that must be credited use a separate worktree, or \
+         clear the other name where its claim allows it.",
+        others.join(", ")
+    ))
 }
