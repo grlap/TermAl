@@ -772,12 +772,26 @@ fn assert_mixed_app_settings_request_rejected(
 #[test]
 fn persists_app_settings_and_applies_them_to_new_sessions() {
     let state = test_app_state();
+    let gemini_request = |approval_mode: Option<GeminiApprovalMode>| {
+        serde_json::from_value::<CreateSessionRequest>(json!({
+            "agent": "Gemini",
+            "workdir": state.default_workdir,
+            "geminiApprovalMode": approval_mode,
+        }))
+        .unwrap()
+    };
+    let existing_gemini = state.create_session(gemini_request(None)).unwrap().session;
+    assert_eq!(
+        existing_gemini.gemini_approval_mode,
+        Some(GeminiApprovalMode::Default)
+    );
 
     let updated = state
         .update_app_settings(UpdateAppSettingsRequest {
             default_opencode_approval_mode: None,
             default_kimi_approval_mode: None,
             default_kimi_effort: None,
+            default_gemini_approval_mode: Some(GeminiApprovalMode::Plan),
             default_gemini_effort: None,
             default_codex_model: Some("gpt-5.5".to_owned()),
             default_claude_model: Some("claude-sonnet-4-5".to_owned()),
@@ -813,6 +827,19 @@ fn persists_app_settings_and_applies_them_to_new_sessions() {
     );
     assert_eq!(updated.preferences.default_cursor_model, "cursor-premium");
     assert_eq!(updated.preferences.default_gemini_model, "gemini-2.5-pro");
+    assert_eq!(
+        updated.preferences.default_gemini_approval_mode,
+        GeminiApprovalMode::Plan
+    );
+    let retained_gemini = updated
+        .sessions
+        .iter()
+        .find(|session| session.id == existing_gemini.id)
+        .unwrap();
+    assert_eq!(
+        retained_gemini.gemini_approval_mode,
+        Some(GeminiApprovalMode::Default)
+    );
     assert_eq!(
         updated.preferences.default_claude_approval_mode,
         ClaudeApprovalMode::AutoApprove
@@ -1066,28 +1093,20 @@ fn persists_app_settings_and_applies_them_to_new_sessions() {
         .unwrap();
     assert_eq!(cursor_created.session.model, "cursor-premium");
 
-    let gemini_created = reloaded_state
-        .create_session(CreateSessionRequest {
-            gemini_inherited_effort: None,
-            gemini_requested_effort: None,
-            opencode_approval_mode: None,
-            kimi_approval_mode: None,
-            kimi_mode: None,
-            agent: Some(Agent::Gemini),
-            name: Some("Persisted Gemini".to_owned()),
-            workdir: Some(reloaded_state.default_workdir.clone()),
-            project_id: None,
-            model: None,
-            approval_policy: None,
-            reasoning_effort: None,
-            sandbox_mode: None,
-            cursor_mode: None,
-            claude_approval_mode: None,
-            claude_effort: None,
-            gemini_approval_mode: None,
-        })
-        .unwrap();
+    let gemini_created = reloaded_state.create_session(gemini_request(None)).unwrap();
     assert_eq!(gemini_created.session.model, "gemini-2.5-pro");
+    assert_eq!(
+        gemini_created.session.gemini_approval_mode,
+        Some(GeminiApprovalMode::Plan)
+    );
+
+    let gemini_override = reloaded_state
+        .create_session(gemini_request(Some(GeminiApprovalMode::Default)))
+        .unwrap();
+    assert_eq!(
+        gemini_override.session.gemini_approval_mode,
+        Some(GeminiApprovalMode::Default)
+    );
 
     let _ = fs::remove_file(state.persistence_path.as_path());
 }
@@ -1101,6 +1120,7 @@ fn default_model_preference_canonicalizes_default_sentinel_case() {
             default_opencode_approval_mode: None,
             default_kimi_approval_mode: None,
             default_kimi_effort: None,
+            default_gemini_approval_mode: None,
             default_gemini_effort: None,
             default_codex_model: Some("gpt-5.5".to_owned()),
             default_claude_model: None,
@@ -1122,6 +1142,7 @@ fn default_model_preference_canonicalizes_default_sentinel_case() {
             default_opencode_approval_mode: None,
             default_kimi_approval_mode: None,
             default_kimi_effort: None,
+            default_gemini_approval_mode: None,
             default_gemini_effort: None,
             default_codex_model: Some(" DEFAULT ".to_owned()),
             default_claude_model: None,
@@ -1313,6 +1334,7 @@ fn update_app_settings_request_for_agent_model(
         default_opencode_approval_mode: None,
         default_kimi_approval_mode: None,
         default_kimi_effort: None,
+        default_gemini_approval_mode: None,
         default_gemini_effort: None,
         default_codex_model: (agent == Agent::Codex).then(|| model.clone()),
         default_claude_model: (agent == Agent::Claude).then(|| model.clone()),

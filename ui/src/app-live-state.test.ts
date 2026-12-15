@@ -367,6 +367,7 @@ function makeLiveStateParams(
       setDefaultCursorModel: noopSetter,
       setDefaultGeminiModel: noopSetter,
       setDefaultGeminiEffort: noopSetter,
+      setDefaultGeminiApprovalMode: noopSetter,
       setDefaultKimiModel: noopSetter,
       setDefaultKimiApprovalMode: noopSetter,
       setDefaultKimiEffort: noopSetter,

@@ -68,6 +68,7 @@ import {
 import type {
   AgentReadiness,
   ApprovalPolicy,
+  GeminiApprovalMode,
   OrchestratorInstance,
   SandboxMode,
   Session,
@@ -518,6 +519,89 @@ describe("App preferences", () => {
         restoreGlobal("ResizeObserver", originalResizeObserver);
       }
     });
+  });
+
+  it("retries failed Gemini approval saves and persists successive selections in order", async () => {
+    let savedMode: GeminiApprovalMode | undefined;
+    let revision = 1;
+    const response = () => makeStateResponse({
+      revision,
+      preferences: { defaultGeminiApprovalMode: savedMode },
+      projects: [],
+      orchestrators: [],
+      workspaces: [],
+      sessions: [],
+    });
+    function saveApprovalMode(nextMode: GeminiApprovalMode | undefined) {
+      if (savedMode !== nextMode) {
+        savedMode = nextMode;
+        revision += 1;
+      }
+      return response();
+    }
+    const update = vi.spyOn(api, "updateAppSettings").mockImplementation(
+      async (payload) => saveApprovalMode(payload.defaultGeminiApprovalMode),
+    );
+    vi.stubGlobal("EventSource", EventSourceMock);
+    vi.stubGlobal("ResizeObserver", ResizeObserverMock);
+    const scrollIntoView = stubScrollIntoView();
+    const openGeminiPreferences = async () => {
+      await dispatchStateEvent(latestEventSource(), response());
+      await clickAndSettle(await screen.findByRole("button", { name: "Open preferences" }));
+      await clickAndSettle(screen.getByRole("tab", { name: "Gemini" }));
+      return screen.getByRole("combobox", { name: "Default Gemini approvals" });
+    };
+    try {
+      await renderApp();
+      const approvalMode = await openGeminiPreferences();
+      expect(approvalMode).toHaveTextContent("default");
+      const recover = vi.spyOn(api, "fetchState").mockResolvedValueOnce(response());
+      update.mockRejectedValueOnce(new Error("Gemini preference save failed"));
+      try {
+        await selectComboboxOption("Default Gemini approvals", "plan");
+        expect(recover).toHaveBeenCalled();
+        expect(approvalMode).toHaveTextContent("default");
+      } finally {
+        recover.mockRestore();
+      }
+
+      await selectComboboxOption("Default Gemini approvals", "plan");
+      expect(update.mock.calls).toEqual([
+        [{ defaultGeminiApprovalMode: "plan" }],
+        [{ defaultGeminiApprovalMode: "plan" }],
+      ]);
+      expect(approvalMode).toHaveTextContent("plan");
+
+      const firstSave = createDeferred<void>();
+      update.mockImplementationOnce(async (payload) => {
+        await firstSave.promise;
+        return saveApprovalMode(payload.defaultGeminiApprovalMode);
+      });
+      try {
+        await selectComboboxOption("Default Gemini approvals", "yolo");
+        expect(update).toHaveBeenLastCalledWith({ defaultGeminiApprovalMode: "yolo" });
+        await selectComboboxOption("Default Gemini approvals", "plan");
+        expect(update).toHaveBeenCalledTimes(3);
+      } finally {
+        await act(async () => {
+          firstSave.resolve();
+          await flushUiWork();
+        });
+      }
+      expect(update.mock.calls.slice(2)).toEqual([
+        [{ defaultGeminiApprovalMode: "yolo" }],
+        [{ defaultGeminiApprovalMode: "plan" }],
+      ]);
+      expect(approvalMode).toHaveTextContent("plan");
+
+      cleanup();
+      await renderApp();
+      expect(await openGeminiPreferences()).toHaveTextContent("plan");
+    } finally {
+      scrollIntoView.mockRestore();
+      update.mockRestore();
+      vi.unstubAllGlobals();
+    }
   });
 
   it("separates theme selection from editor and UI appearance controls in preferences", async () => {

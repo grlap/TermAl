@@ -46,6 +46,7 @@ import { SettingsTabBar } from "./preferences/SettingsTabBar";
 import type { PreferencesTabId } from "./preferences/preferences-tabs";
 import { OrchestratorTemplatesPanel } from "./panels/OrchestratorTemplatesPanel";
 import type { StateResponse } from "./api";
+import type { CreateSessionModeOptions } from "./app-session-actions-types";
 import type {
   AgentReadiness,
   AgentType,
@@ -76,6 +77,12 @@ type RemotePanelProps = ComponentProps<typeof RemotePreferencesPanel>;
 type TelegramPanelProps = ComponentProps<typeof TelegramPreferencesPanel>;
 type CodexPromptPanelProps = ComponentProps<typeof CodexPromptPreferencesPanel>;
 type ClaudeApprovalsPanelProps = ComponentProps<typeof ClaudeApprovalsPreferencesPanel>;
+
+const GEMINI_HOST_APPROVAL_DEFAULT = "host-default";
+const CREATE_GEMINI_APPROVAL_OPTIONS: readonly ComboboxOption[] = [
+  { label: "Use host default", value: GEMINI_HOST_APPROVAL_DEFAULT },
+  ...GEMINI_APPROVAL_OPTIONS,
+];
 
 type AppDialogsProps = {
   pendingKillSession: Session | null;
@@ -108,7 +115,7 @@ type AppDialogsProps = {
   isCreateSessionOpen: boolean;
   isCreating: boolean;
   closeCreateSessionDialog: () => void;
-  handleCreateSessionDialogSubmit: (approvalMode?: OpenCodeApprovalMode | KimiApprovalMode, kimiMode?: KimiMode) => Promise<void>;
+  handleCreateSessionDialogSubmit: (options?: CreateSessionModeOptions) => Promise<void>;
   newSessionAgent: AgentType;
   onChangeNewSessionAgent: (nextValue: AgentType) => void;
   defaultCodexModel: string;
@@ -502,12 +509,15 @@ export function AppDialogs({
   defaultClaudeApprovalMode,
   setDefaultClaudeApprovalMode,
 }: AppDialogsProps): JSX.Element {
+  const [createGeminiApprovalMode, setCreateGeminiApprovalMode] =
+    useState<GeminiApprovalMode>();
   const [createOpenCodeApprovalMode, setCreateOpenCodeApprovalMode] =
     useState<OpenCodeApprovalMode | null>(null);
   const [createKimiApprovalMode, setCreateKimiApprovalMode] = useState<KimiApprovalMode | null>(null);
   const [createKimiMode, setCreateKimiMode] = useState<KimiMode>("default");
   useLayoutEffect(() => {
     if (!isCreateSessionOpen) {
+      setCreateGeminiApprovalMode(undefined);
       setCreateOpenCodeApprovalMode(null);
       setCreateKimiApprovalMode(null);
       setCreateKimiMode("default");
@@ -786,16 +796,20 @@ export function AppDialogs({
               onSubmit={(event) => {
                 event.preventDefault();
                 if (newSessionAgent === "Kimi") {
-                  void handleCreateSessionDialogSubmit(
-                    createKimiApprovalMode ?? defaultKimiApprovalMode,
-                    createKimiMode,
-                  );
+                  void handleCreateSessionDialogSubmit({
+                    kimiApprovalMode: createKimiApprovalMode ?? defaultKimiApprovalMode,
+                    kimiMode: createKimiMode,
+                  });
+                } else if (newSessionAgent === "OpenCode") {
+                  void handleCreateSessionDialogSubmit({
+                    opencodeApprovalMode: createOpenCodeApprovalMode ?? defaultOpenCodeApprovalMode,
+                  });
+                } else if (newSessionAgent === "Gemini") {
+                  void handleCreateSessionDialogSubmit({
+                    geminiApprovalMode: createGeminiApprovalMode,
+                  });
                 } else {
-                  void handleCreateSessionDialogSubmit(
-                    newSessionAgent === "OpenCode"
-                      ? createOpenCodeApprovalMode ?? defaultOpenCodeApprovalMode
-                      : undefined,
-                  );
+                  void handleCreateSessionDialogSubmit();
                 }
               }}
             >
@@ -951,11 +965,13 @@ export function AppDialogs({
                   </label>
                   <ThemedCombobox
                     id="create-session-gemini-mode"
-                    value={defaultGeminiApprovalMode}
-                    options={GEMINI_APPROVAL_OPTIONS as readonly ComboboxOption[]}
+                    value={createGeminiApprovalMode ?? GEMINI_HOST_APPROVAL_DEFAULT}
+                    options={CREATE_GEMINI_APPROVAL_OPTIONS}
                     onChange={(nextValue) =>
-                      onChangeDefaultGeminiApprovalMode(
-                        nextValue as GeminiApprovalMode,
+                      setCreateGeminiApprovalMode(
+                        nextValue === GEMINI_HOST_APPROVAL_DEFAULT
+                          ? undefined
+                          : (nextValue as GeminiApprovalMode),
                       )
                     }
                     disabled={isCreating}

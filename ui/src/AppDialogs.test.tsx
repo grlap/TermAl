@@ -42,7 +42,7 @@ it("keeps Kimi creation drafts local and resets both mode and approval after can
   fireEvent.click(await screen.findByRole("option", { name: /^Never ask/ }));
   expect(screen.getByText(/rarely or never asks TermAl/)).toBeInTheDocument();
   fireEvent.submit(screen.getByRole("combobox", { name: "Kimi mode" }).closest("form")!);
-  expect(props.handleCreateSessionDialogSubmit).toHaveBeenCalledWith("ask", "auto");
+  expect(props.handleCreateSessionDialogSubmit).toHaveBeenCalledWith({ kimiApprovalMode: "ask", kimiMode: "auto" });
   expect(props.handleDefaultKimiApprovalModeChange).not.toHaveBeenCalled();
   expect(props.handleDefaultKimiEffortChange).not.toHaveBeenCalled();
   view.rerender(<AppDialogs {...props} isCreateSessionOpen={false} />);
@@ -64,7 +64,7 @@ it("keeps OpenCode creation approvals local to the dialog and resets them after 
   view.rerender(<AppDialogs {...props} />);
   expect(screen.getByRole("combobox", { name: "OpenCode approvals" })).toHaveTextContent("Ask");
   fireEvent.submit(screen.getByRole("combobox", { name: "OpenCode approvals" }).closest("form")!);
-  expect(props.handleCreateSessionDialogSubmit).toHaveBeenCalledWith("ask");
+  expect(props.handleCreateSessionDialogSubmit).toHaveBeenCalledWith({ opencodeApprovalMode: "ask" });
   expect(props.handleDefaultOpenCodeApprovalModeChange).not.toHaveBeenCalled();
 });
 
@@ -74,8 +74,27 @@ it("submits an OpenCode creation override without persisting the app default", a
   fireEvent.click(screen.getByRole("combobox", { name: "OpenCode approvals" }));
   fireEvent.click(await screen.findByRole("option", { name: /^Auto-approve/ }));
   fireEvent.submit(screen.getByRole("combobox", { name: "OpenCode approvals" }).closest("form")!);
-  expect(props.handleCreateSessionDialogSubmit).toHaveBeenCalledWith("auto-approve");
+  expect(props.handleCreateSessionDialogSubmit).toHaveBeenCalledWith({ opencodeApprovalMode: "auto-approve" });
   expect(props.handleDefaultOpenCodeApprovalModeChange).not.toHaveBeenCalled();
+});
+
+it("inherits the Gemini approval preference until the dialog submits a session override", async () => {
+  const props = createBaseProps({ isCreateSessionOpen: true, newSessionAgent: "Gemini" });
+  render(<AppDialogs {...props} />);
+  const approvals = screen.getByRole("combobox", { name: "Gemini approvals" });
+  expect(approvals).toHaveTextContent("Use host default");
+  fireEvent.submit(approvals.closest("form")!);
+  expect(props.handleCreateSessionDialogSubmit).toHaveBeenLastCalledWith({
+    geminiApprovalMode: undefined,
+  });
+
+  fireEvent.click(approvals);
+  fireEvent.click(await screen.findByRole("option", { name: /^default$/ }));
+  fireEvent.submit(approvals.closest("form")!);
+  expect(props.handleCreateSessionDialogSubmit).toHaveBeenLastCalledWith({
+    geminiApprovalMode: "default",
+  });
+  expect(props.onChangeDefaultGeminiApprovalMode).not.toHaveBeenCalled();
 });
 
 function createBaseProps(
