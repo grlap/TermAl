@@ -713,8 +713,8 @@ fn test_run_read_dir_complete(dir: &FsPath, filter_runs: bool) -> Option<Vec<Pat
 /// after the directory's modification time settled past the granularity
 /// window, skips `read_dir` when a directory does not exist, and when
 /// `hot_review_dirs` is supplied (fast active ticks while a run is running),
-/// avoids re-statting quiescent worktrees until the next full sweep or a
-/// `worktrees` dir change.
+/// avoids re-statting quiescent worktrees on steady-state ticks and
+/// `.git/worktrees` membership changes until the next full sweep.
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn test_runs_directories_cached(
@@ -883,6 +883,7 @@ pub(crate) fn test_runs_directories_cached_incremental(
         && worktrees_settled)
         || exhausted_same_stamp;
 
+    let had_cached_worktrees = cache.worktrees.contains_key(&worktrees);
     let mut worktrees_read_failed = false;
     let mut newly_discovered_worktree_dirs = HashSet::<PathBuf>::new();
     let mut removed_review_dirs = Vec::<PathBuf>::new();
@@ -988,20 +989,20 @@ pub(crate) fn test_runs_directories_cached_incremental(
         cache.ensure_worktree_indexes(&worktrees);
     }
 
-    // If a full scan or cache bypass was requested, or the worktrees directory
-    // itself changed, failed enumeration without a prior matching listing, or
-    // was never cached, do a full review-dir check for this repo. A transient
-    // `read_dir` error on a matching `.git/worktrees` stamp (whether on the
-    // initial same-stamp audit or on a subsequent retry) keeps the last
-    // complete membership for a bounded partial scan while leaving
-    // `.git/worktrees` unsettled so later scans retry until recovery.
-    let worktrees_failure_keeps_partial = worktrees_read_failed
-        && worktrees_stamp_matches
-        && cache.worktrees.contains_key(&worktrees);
+    // If a full scan or cache bypass was requested, or `.git/worktrees` was
+    // never cached before (so no prior membership exists for incremental
+    // diffing), do a full review-dir check for this repo. When a cached
+    // `.git/worktrees` listing already exists, a `.git/worktrees` mtime change
+    // has already been diffed into `newly_discovered_worktree_dirs` and
+    // `removed_review_dirs`, so keep a bounded partial scan (probing only
+    // newly discovered worktrees, hot dirs, and the normal bounded cold-sweep
+    // batch). Likewise, a transient `read_dir` error with a prior cached
+    // listing keeps the last complete membership for a bounded partial scan
+    // while leaving `.git/worktrees` unsettled so later scans retry until
+    // recovery.
     let full_repo_scan = full_scan_requested
         || bypass_dir_cache
-        || (!worktrees_stamp_matches && !exhausted_same_stamp)
-        || (worktrees_read_failed && !worktrees_failure_keeps_partial)
+        || (!had_cached_worktrees && !exhausted_same_stamp)
         || cold_sweep_budget.is_none();
 
     // Select a bounded round-robin slice of cold worktrees for steady-state

@@ -376,7 +376,7 @@ pub(super) fn test_run_wait_results_have_committed_input(run_dir: &FsPath) -> Op
 /// `inputs` answers that question for the runs read off the lock; `None`
 /// asks the caller to wait for the next refresh.
 pub(super) fn test_run_wait_first_resume_records_locked(
-    inner: &StateInner,
+    inner: &mut StateInner,
     wait: &mut TestRunWaitRecord,
     verdicts: &[Option<TestRunWaitVerdict>],
     inputs: &HashMap<String, Option<bool>>,
@@ -482,12 +482,19 @@ pub(super) fn test_run_wait_first_resume_records_locked(
         progress.record_deferred = true;
         return None;
     }
+    let mark = inner.test_run_look_sequence;
     for index in &marks {
+        let run_id = wait.runs[*index].run_id.clone();
         let progress = &mut wait.runs[*index].registration_progress;
         progress.record_follow_up = true;
         // Only a look begun from here on read the run's files after its
         // terminal results were indexed.
-        progress.record_follow_up_after = inner.test_run_look_sequence;
+        progress.record_follow_up_after = mark;
+        inner
+            .test_run_record_wait_follow_up_after
+            .entry(run_id)
+            .and_modify(|existing| *existing = (*existing).max(mark))
+            .or_insert(mark);
     }
     Some((records, !marks.is_empty()))
 }

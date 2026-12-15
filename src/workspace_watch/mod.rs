@@ -281,7 +281,7 @@ impl WorkspaceWatchSnapshot {
             let mut pending = pending.lock().expect("workspace pending mutex poisoned");
             let refresh = std::mem::take(&mut pending.refresh_requested)
                 || changed
-                || self.backstop.is_none_or(|deadline| now >= deadline)
+                || self.backstop.is_none()
                 || pending.live_watch_roots.as_ref().is_none_or(|live| {
                     live.lock()
                         .expect("workspace live watch roots mutex poisoned")
@@ -295,7 +295,16 @@ impl WorkspaceWatchSnapshot {
             )
         };
         if !refresh && !self.plan.resolution_changed(&hints) {
-            return false;
+            if self.backstop.is_some_and(|deadline| now < deadline) {
+                return false;
+            }
+            // A silent filesystem change need not invalidate the live
+            // generation. Check the remaining paths in the existing plan
+            // off locks before deciding to collect all session roots.
+            if !self.plan.coverage_changed(&self.roots) {
+                self.backstop = Some(now + WATCH_BACKSTOP);
+                return false;
+            }
         }
         // Neither collect under pending/live locks nor retire a root added
         // while the captured paths were canonicalized off the state lock.

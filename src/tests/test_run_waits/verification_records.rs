@@ -1052,6 +1052,94 @@ fn a_registered_run_whose_directory_was_removed_is_followed_for_its_record() {
 }
 
 #[test]
+fn a_backed_off_removed_directory_run_resolves_promptly_after_wait_follow_up_mark() {
+    let fixture = WaitFixture::new("record-backed-off-removed-wait-mark");
+    let _clock = fixture.state.select_test_scripted_engram_budget_clock();
+    fixture.scan(&[]);
+    let directory = recorded_run(&fixture, RUN);
+    fixture.busy();
+    // Simulate a run whose body was previously frozen before the directory vanished
+    // and whose NotEligible look already put it in steady-state verification backoff.
+    fixture
+        .state
+        .inner
+        .lock()
+        .unwrap()
+        .test_run_record_bodies_built
+        .insert(RUN.into());
+    fs::remove_dir_all(&directory).unwrap();
+    fixture.scan(&[]);
+
+    let mut cursor = EngramVerificationRecordCursor::default();
+    assert_eq!(
+        fixture.state.engram_verification_records_tick_from(
+            ENGRAM_VERIFICATION_RECORD_TICK_BUDGET,
+            &|| false,
+            &mut cursor,
+        ),
+        1,
+        "initial NotEligible look publishes NoRecord and installs backoff"
+    );
+    assert_eq!(
+        fixture.state.engram_verification_records_tick_from(
+            ENGRAM_VERIFICATION_RECORD_TICK_BUDGET,
+            &|| false,
+            &mut cursor,
+        ),
+        0,
+        "steady-state tick must stay backed off before any wait mark"
+    );
+
+    // Register a wait after the initial NoRecord look: first resume marks a follow-up
+    // sequence newer than the earlier NoRecord look, leaving the wait pending.
+    fixture.register(&[RUN], "all").unwrap();
+    fixture.state.refresh_test_run_waits();
+    let prompts = fixture.queued_prompts();
+    assert_eq!(prompts.len(), 1, "{prompts:?}");
+    assert!(
+        prompts[0].contains("UNKNOWN (registered run directory removed)")
+            && prompts[0]
+                .contains("- Verification record: not sent yet; this wait resumes once more"),
+        "{}",
+        prompts[0]
+    );
+    assert_eq!(fixture.pending_waits().len(), 1, "kept for follow-up look");
+
+    // Without advancing the scripted clock (0 s), the new wait follow-up mark must
+    // grant one prompt post-mark look that satisfies the sequence fence and resolves
+    // the second resume immediately.
+    assert_eq!(
+        fixture.state.engram_verification_records_tick_from(
+            ENGRAM_VERIFICATION_RECORD_TICK_BUDGET,
+            &|| false,
+            &mut cursor,
+        ),
+        1,
+        "wait follow-up mark must invalidate backoff for one prompt post-mark look"
+    );
+    fixture.state.refresh_test_run_waits();
+    let prompts = fixture.queued_prompts();
+    assert_eq!(prompts.len(), 2, "{prompts:?}");
+    assert!(
+        prompts[1].contains("not sent; the run's request or results no longer make a record"),
+        "{}",
+        prompts[1]
+    );
+    assert!(fixture.pending_waits().is_empty());
+
+    // Subsequent ticks with 0 s clock advance remain backed off (no continuous re-polling).
+    assert_eq!(
+        fixture.state.engram_verification_records_tick_from(
+            ENGRAM_VERIFICATION_RECORD_TICK_BUDGET,
+            &|| false,
+            &mut cursor,
+        ),
+        0,
+        "post-mark look must re-arm steady-state backoff"
+    );
+}
+
+#[test]
 fn a_registered_run_whose_files_could_not_be_read_is_not_followed() {
     let (fixture, directory) = registered_with_a_body_built("record-registered-unreadable");
     // An oversized results file: the registered read decides at once.

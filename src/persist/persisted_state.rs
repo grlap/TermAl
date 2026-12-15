@@ -744,6 +744,7 @@ impl PersistedState {
             test_run_record_bodies_built: HashSet::new(),
             test_run_record_looks_in_flight: HashMap::new(),
             test_run_record_look_published: HashMap::new(),
+            test_run_record_wait_follow_up_after: HashMap::new(),
             // Check final state-file copies once for a lost write. Runs whose
             // receipt became final because their directory is gone have no copy.
             test_run_unmirrored_settlements: self

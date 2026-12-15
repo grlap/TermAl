@@ -4,7 +4,9 @@
 // engram_verification_record.rs.
 
 use crate::engram::host_adapter::ENGRAM_MIN_CALL_TIMEOUT;
-use crate::engram::verification_record::cursor::EngramVerificationRecordCursor;
+use crate::engram::verification_record::cursor::{
+    EngramVerificationRecordCursor, VerificationIndexedDiskSignal,
+};
 use crate::engram::verification_record::prepare::{
     engram_verification_record_registration_bound, engram_verification_record_retire_legacy,
 };
@@ -13,7 +15,7 @@ use crate::engram::verification_record::progress::{
     EngramVerificationRecordSettlement, EngramVerificationRecordStep, TestRunVerificationAck,
 };
 use crate::engram::verification_record::unclassified::unclassified_verification_detail;
-use crate::state::AppState;
+use crate::state::{AppState, StateInner};
 use crate::test_run::TestRunRegistration;
 use std::collections::HashSet;
 use std::time::Duration;
@@ -82,6 +84,35 @@ pub(crate) const ENGRAM_VERIFICATION_RUN_DIRECTORY_MISSING: &str =
 /// and what can outlast it.
 pub(crate) const ENGRAM_VERIFICATION_RECORD_TICK_BUDGET: Duration = ENGRAM_MIN_CALL_TIMEOUT;
 
+fn verification_indexed_disk_signal(
+    inner: &StateInner,
+    registration: &TestRunRegistration,
+) -> VerificationIndexedDiskSignal {
+    let matching = inner
+        .test_runs
+        .entries
+        .with_run_id(&registration.run_id)
+        .find(|entry| {
+            if let (Some(reg_loc), Some(disk_loc)) = (
+                registration.locator_identity.as_deref(),
+                entry.disk.locator_identity.as_deref(),
+            ) {
+                reg_loc == disk_loc
+            } else if let Some(disk_req) = entry.disk.request_identity.as_deref() {
+                disk_req == registration.request_identity
+            } else {
+                entry.summary.run_dir == registration.run_directory
+            }
+        });
+    matching.map(|entry| {
+        (
+            entry.summary.state,
+            entry.disk.request_stamp,
+            entry.disk.results_stamp,
+        )
+    })
+}
+
 impl AppState {
     /// One pass over the registered, bound runs, given
     /// `ENGRAM_VERIFICATION_RECORD_TICK_BUDGET`; tests call it directly.
@@ -126,10 +157,11 @@ impl AppState {
 
     /// `engram_verification_records_tick_within`, starting after the run
     /// `cursor` names and leaving it at the last run this pass looked at.
-    /// A run whose look left it pending, or its receipt unsettled, waits out
-    /// its backoff in `cursor` before the next look, unless its
-    /// acknowledgment changes first. Driven by a thread of its own
-    /// (tick_thread.rs), which keeps `cursor` across its passes.
+    /// A run whose look left it pending, waiting, not eligible, or with its
+    /// receipt unsettled waits out its backoff in `cursor` before the next
+    /// look, unless its acknowledgment, declared terminal outcome, indexed
+    /// disk state, or wait follow-up mark changes first. Driven by a thread of
+    /// its own (tick_thread.rs), which keeps `cursor` across its passes.
     pub(crate) fn engram_verification_records_tick_from(
         &self,
         budget: Duration,
@@ -144,7 +176,14 @@ impl AppState {
         // Only indexed bound/non-final registrations are visited under the
         // lock, so historical Settled/Unassociated/Rejected/unbound rows add
         // zero per-tick visits.
-        let (registrations, active_ids): (Vec<TestRunRegistration>, Option<HashSet<String>>) = {
+        let (registrations, active_ids): (
+            Vec<(
+                TestRunRegistration,
+                VerificationIndexedDiskSignal,
+                Option<u64>,
+            )>,
+            Option<HashSet<String>>,
+        ) = {
             let inner = self.inner.lock().expect("state mutex poisoned");
             if !inner
                 .test_run_registrations
@@ -174,12 +213,17 @@ impl AppState {
                     if deadline_reached || cursor.is_finished_local_refusal(registration) {
                         continue;
                     }
+                    let indexed_disk = verification_indexed_disk_signal(&inner, registration);
+                    let wait_follow_up_after = inner
+                        .test_run_record_wait_follow_up_after
+                        .get(&registration.run_id)
+                        .copied();
                     // A run in its backoff is neither cloned, read nor routed.
-                    if cursor.waits(registration, now) {
+                    if cursor.waits(registration, indexed_disk, wait_follow_up_after, now) {
                         continue;
                     }
                     count_verification_registration_clone();
-                    selected.push(registration.clone());
+                    selected.push((registration.clone(), indexed_disk, wait_follow_up_after));
                 }
                 (selected, Some(active))
             }
@@ -189,7 +233,9 @@ impl AppState {
             None => cursor.clear_pending(),
         }
         let mut looked = 0;
-        for registration in cursor.order(registrations) {
+        for (registration, indexed_disk, wait_follow_up_after) in
+            cursor.order_by_run_id(registrations, |(registration, _, _)| &registration.run_id)
+        {
             if stopping() || clock.now() >= deadline {
                 break;
             }
@@ -197,7 +243,12 @@ impl AppState {
                 continue;
             }
             // A run in its backoff is neither read nor routed.
-            if cursor.waits(&registration, clock.now()) {
+            if cursor.waits(
+                &registration,
+                indexed_disk,
+                wait_follow_up_after,
+                clock.now(),
+            ) {
                 continue;
             }
             looked += 1;
@@ -298,18 +349,20 @@ impl AppState {
                             false
                         }
                     }
-                    EngramVerificationRecordPrepared::Pending(_) => false,
-                    EngramVerificationRecordPrepared::NotEligible
-                    | EngramVerificationRecordPrepared::Waiting
-                    | EngramVerificationRecordPrepared::Finished => true,
+                    EngramVerificationRecordPrepared::Pending(_)
+                    | EngramVerificationRecordPrepared::NotEligible
+                    | EngramVerificationRecordPrepared::Waiting => false,
+                    EngramVerificationRecordPrepared::Finished => true,
                 }
             };
-            // Left pending, or with its receipt unsettled: looked at again
-            // only after its backoff, unless its acknowledgment changes first.
+            // Left pending, waiting, not eligible, or with its receipt
+            // unsettled: looked at again only after its backoff, unless its
+            // acknowledgment, declared terminal outcome, indexed disk state, or
+            // wait follow-up mark changes first.
             if done {
                 cursor.backoff.remove(&registration.run_id);
             } else {
-                cursor.back_off(&attempted, clock.now());
+                cursor.back_off(&attempted, indexed_disk, wait_follow_up_after, clock.now());
             }
         }
         // Copies for the launcher summary come after the producer's own work,

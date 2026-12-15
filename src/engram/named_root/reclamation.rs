@@ -79,6 +79,9 @@ pub(crate) struct EngramRootReclamationSchedule {
     /// Roots the disposition pass examined and kept, until when it leaves
     /// them alone (capacity.rs).
     pub(crate) disposition_cooldowns: Vec<(EngramWorkSourceRoot, std::time::Instant)>,
+    /// Stamp-validated incremental cache of reader and open-evaluation inputs
+    /// for recurring scheduler ticks (snapshot.rs). Runtime only.
+    pub(crate) capture_cache: EngramRootReclamationCache,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -801,7 +804,7 @@ impl AppState {
             {
                 return "the recurring pass is not due yet";
             }
-            let snapshot = EngramRootReclamationSnapshot::capture(&inner);
+            let snapshot = EngramRootReclamationSnapshot::capture_for_tick(&mut inner, now);
             // A deferral gives priority to exactly this next plan: whether it
             // plans the root or nothing at all, it is not carried further.
             inner.engram_root_reclamation.deferred = None;
@@ -995,9 +998,10 @@ impl AppState {
             })?
         };
         let target = {
-            let snapshot = EngramRootReaderSnapshot::capture(
-                &self.inner.lock().expect("state mutex poisoned"),
-            );
+            let snapshot = {
+                let mut inner = self.inner.lock().expect("state mutex poisoned");
+                EngramRootReclamationSnapshot::capture_reader_cached(&mut inner)
+            };
             let readers = snapshot.readers();
             engram_root_recovery_readers(&readers, &root.store, Some(&root.named_by_session))
                 .into_iter()

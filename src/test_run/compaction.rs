@@ -555,6 +555,7 @@ impl AppState {
         inner.test_run_record_bodies_built.remove(id);
         inner.test_run_record_looks_in_flight.remove(id);
         inner.test_run_record_look_published.remove(id);
+        inner.test_run_record_wait_follow_up_after.remove(id);
         let observations: Vec<_> = expected
             .observations
             .iter()

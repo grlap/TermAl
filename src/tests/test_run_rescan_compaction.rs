@@ -767,13 +767,13 @@ fn dir_cache_re_enumerates_unsettled_listing_retries_read_errors_and_prunes_trac
             runs.tracked_dirs.iter().any(|(d, _)| d == &pending_dir),
             "pending run dir is tracked initially"
         );
-        // Make only repo A's cached worktrees stamp differ from disk. The
-        // active tick must re-enumerate it even on coarse-timestamp filesystems.
+        // Evict only repo A's cached worktrees entry so repo A runs a genuine
+        // per-repo full scan on the active tick while repo B stays partial.
+        runs.dir_cache.worktrees.remove(&repo_a_worktrees);
+        runs.dir_cache.worktree_sets.remove(&repo_a_worktrees);
         runs.dir_cache
-            .worktrees
-            .get_mut(&repo_a_worktrees)
-            .expect("repo A worktrees cached")
-            .stamp = None;
+            .settled_worktree_review_dirs
+            .remove(&repo_a_worktrees);
         let repo_b_listing = runs
             .dir_cache
             .worktrees
@@ -6074,17 +6074,24 @@ fn cached_listing_symlink_unsupported_repair_cold_card_unavailable_and_state_onl
                 .dir_cache
                 .mark_review_dir_settled_for_test(&canonical_wt_cached);
         }
-        // Ensure `.git/worktrees` triggers a per-repo full scan even on coarse ticks.
-        if let Some(wt_cached) = inner
+        // Evict the cached `.git/worktrees` listing while keeping
+        // `wt-cached/review-runs` cached so the active tick triggers a
+        // per-repo full scan that reuses `wt-cached`'s cached listing.
+        inner
             .test_runs
             .dir_cache
             .worktrees
-            .get_mut(&canonical_worktrees)
-        {
-            wt_cached.stamp = wt_cached
-                .stamp
-                .and_then(|s| s.checked_sub(Duration::from_secs(2)));
-        }
+            .remove(&canonical_worktrees);
+        inner
+            .test_runs
+            .dir_cache
+            .worktree_sets
+            .remove(&canonical_worktrees);
+        inner
+            .test_runs
+            .dir_cache
+            .settled_worktree_review_dirs
+            .remove(&canonical_worktrees);
     }
     fixture
         .state

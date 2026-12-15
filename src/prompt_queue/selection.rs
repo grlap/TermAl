@@ -88,6 +88,9 @@ pub(crate) fn session_resource_reset_in_progress(
     inner: &StateInner,
     record: &SessionRecord,
 ) -> bool {
+    if inner.engram_project_resets.owners.is_empty() {
+        return false;
+    }
     let mut current = record;
     let mut visited = HashSet::new();
     loop {

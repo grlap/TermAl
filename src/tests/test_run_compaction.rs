@@ -7,6 +7,8 @@ use super::*;
 mod rescan_compaction;
 #[path = "test_run_same_stamp_audit.rs"]
 mod same_stamp_audit;
+#[path = "test_run_worktree_stamp_scan.rs"]
+mod worktree_stamp_scan;
 
 fn fill_safe(fixture: &RunFixture, session: &str, count: usize) {
     for number in 0..count {
