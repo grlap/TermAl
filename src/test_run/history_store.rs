@@ -9,7 +9,9 @@
 // from another.
 use crate::engram::host_adapter::EngramAuthorityStoreKey;
 use crate::engram::verification_record::engram_verification_record_tick_eligible;
-use crate::persist::{PersistMetadataStamp, PersistTracked};
+use crate::persist::{
+    PersistCollectionUpdateCounters, PersistMapUpdateOutcome, PersistMetadataStamp, PersistTracked,
+};
 use crate::test_run::TestRunState;
 use crate::test_run::causal_completion::{TestRunCausalKey, test_run_causal_key};
 use crate::test_run::compaction::TestRunCompacted;
@@ -18,6 +20,7 @@ use crate::test_run::observations::TestRunCommandObservation;
 use crate::test_run::registration::TestRunRegistration;
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::ops::Deref;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Bounded per-store dirty-key ring buffer so steady-state incremental cuts and
@@ -290,6 +293,7 @@ pub(crate) struct IndexedRows<V, I> {
     index: I,
     dirty_keys: DirtyKeyLog,
     dirty_hints: DirtyKeyLog,
+    update_counters: Option<Arc<PersistCollectionUpdateCounters>>,
 }
 
 impl<V, I: RowIndex<V>> IndexedRows<V, I> {
@@ -303,6 +307,29 @@ impl<V, I: RowIndex<V>> IndexedRows<V, I> {
             index,
             dirty_keys: DirtyKeyLog::default(),
             dirty_hints: DirtyKeyLog::default(),
+            update_counters: None,
+        }
+    }
+
+    pub(crate) fn attach_update_counters(
+        &mut self,
+        counters: Arc<PersistCollectionUpdateCounters>,
+    ) {
+        self.update_counters = Some(counters);
+    }
+
+    fn record_dirty_hint_change(
+        dirty_hints: &mut DirtyKeyLog,
+        previous: Option<&V>,
+        updated: Option<&V>,
+    ) {
+        let old_hint = previous.and_then(I::dirty_hint);
+        let new_hint = updated.and_then(I::dirty_hint);
+        if let Some(hint) = old_hint {
+            dirty_hints.record(hint);
+        }
+        if let Some(hint) = new_hint.filter(|hint| Some(*hint) != old_hint) {
+            dirty_hints.record(hint);
         }
     }
 
@@ -335,77 +362,99 @@ impl<V, I: RowIndex<V>> IndexedRows<V, I> {
 
     /// Takes a mutable borrow of the rows, which stamps them for capture
     /// exactly as a direct mutable borrow of the PersistTracked map did.
+    #[cfg(test)]
     fn rows_mut(&mut self) -> &mut BTreeMap<String, V> {
         &mut self.rows
     }
 
-    pub(crate) fn insert(&mut self, key: String, row: V) -> Option<V> {
-        count_maintenance();
-        self.dirty_keys.record(&key);
-        if let Some(previous) = self.rows.get(&key) {
-            if let Some(hint) = I::dirty_hint(previous) {
-                self.dirty_hints.record(hint);
-            }
-            self.index.remove(&key, previous);
-        }
-        if let Some(hint) = I::dirty_hint(&row) {
-            self.dirty_hints.record(hint);
-        }
-        self.index.add(&key, &row);
-        self.rows_mut().insert(key, row)
+    pub(crate) fn insert(&mut self, key: String, row: V) -> Option<V>
+    where
+        V: PartialEq,
+    {
+        let index = &mut self.index;
+        let dirty_keys = &mut self.dirty_keys;
+        let dirty_hints = &mut self.dirty_hints;
+        let (_, previous) = self
+            .rows
+            .insert_if_changed(key, row, |key, previous, next| {
+                count_maintenance();
+                dirty_keys.record(key);
+                Self::record_dirty_hint_change(dirty_hints, previous, Some(next));
+                if let Some(previous) = previous {
+                    index.remove(key, previous);
+                }
+                index.add(key, next);
+            });
+        previous
     }
 
     pub(crate) fn remove(&mut self, key: &str) -> Option<V> {
-        let removed = self.rows_mut().remove(key)?;
+        let removed = self.rows.remove_if_present(key)?;
         count_maintenance();
         self.dirty_keys.record(key);
-        if let Some(hint) = I::dirty_hint(&removed) {
-            self.dirty_hints.record(hint);
-        }
+        Self::record_dirty_hint_change(&mut self.dirty_hints, Some(&removed), None);
         self.index.remove(key, &removed);
         Some(removed)
     }
 
-    /// Mutates one row and reindexes it under its actual map key. The
-    /// closure cannot keep the borrow: its result may not reference the row.
-    pub(crate) fn update<R>(&mut self, key: &str, change: impl FnOnce(&mut V) -> R) -> Option<R> {
-        // Borrow the two fields separately; the rows' borrow stamps them.
-        let rows: &mut BTreeMap<String, V> = &mut self.rows;
-        let row = rows.get_mut(key)?;
-        count_maintenance();
-        self.dirty_keys.record(key);
-        if let Some(hint) = I::dirty_hint(row) {
-            self.dirty_hints.record(hint);
+    /// Mutates one row on a private candidate copy and installs the row,
+    /// index memberships, dirty-key logs, and a single persistence stamp only
+    /// when the row actually changes. Unwinding leaves store, index, dirty
+    /// logs, and stamp untouched.
+    pub(crate) fn update<R>(&mut self, key: &str, change: impl FnOnce(&mut V) -> R) -> Option<R>
+    where
+        V: Clone + PartialEq,
+    {
+        match self.rows.update_if_changed(key, change) {
+            PersistMapUpdateOutcome::Missing => {
+                if let Some(counters) = &self.update_counters {
+                    counters.record_missing();
+                }
+                None
+            }
+            PersistMapUpdateOutcome::Unchanged(result) => {
+                if let Some(counters) = &self.update_counters {
+                    counters.record_unchanged();
+                }
+                Some(result)
+            }
+            PersistMapUpdateOutcome::Changed { previous, result } => {
+                let updated = self.rows.get(key).expect("updated row present");
+                count_maintenance();
+                self.dirty_keys.record(key);
+                Self::record_dirty_hint_change(
+                    &mut self.dirty_hints,
+                    Some(&previous),
+                    Some(updated),
+                );
+                self.index.remove(key, &previous);
+                self.index.add(key, updated);
+                if let Some(counters) = &self.update_counters {
+                    counters.record_changed();
+                }
+                Some(result)
+            }
         }
-        self.index.remove(key, row);
-        let result = change(row);
-        if let Some(hint) = I::dirty_hint(row) {
-            self.dirty_hints.record(hint);
-        }
-        self.index.add(key, row);
-        Some(result)
     }
 
-    /// Mutates one row WITHOUT index maintenance. Contract: the closure
-    /// must not change any indexed field. Those are, for observations:
-    /// each evidence association's store, binding root execution, work,
-    /// run and claim ids and producer observation id (and the evidence
+    /// Mutates one row on a private candidate copy WITHOUT index maintenance.
+    /// Contract: the closure must not change any indexed field. Those are, for
+    /// observations: each evidence association's store, binding root execution,
+    /// work, run and claim ids and producer observation id (and the evidence
     /// list's membership); summary owner session, run id, terminal state,
-    /// ended_at presence, and project_id; monitoring
-    /// eligibility (report awaited or launch unconfirmed); grant and
-    /// tool identities; artifact presence and artifact run id; and whether
-    /// the observation has ended. For
+    /// ended_at presence, and project_id; monitoring eligibility (report
+    /// awaited or launch unconfirmed); grant and tool identities; artifact
+    /// presence and artifact run id; and whether the observation has ended. For
     /// compacted proofs: summary run id, and each nested observation's
     /// execution id and association store and binding ids. For
     /// registrations: run id, original causal request key, whether
     /// native terminal retention is still pending, and whether verification
     /// record ticking still applies (binding fields and non-terminal
-    /// verification_record ack). For compacted proofs,
-    /// also the causal key from the retained registration. Only result-filling
-    /// paths use it (lifecycle read, verification record, checkpoint,
-    /// confirmed cursor). Test
-    /// builds rebuild the row's memberships before and after and panic
-    /// on any difference.
+    /// verification_record ack). For compacted proofs, also the causal key from
+    /// the retained registration. Only result-filling paths use it (lifecycle
+    /// read, verification record, checkpoint, confirmed cursor). Test builds
+    /// rebuild the row's memberships before and after and panic before
+    /// installing on any difference.
     pub(crate) fn update_unindexed_fields<R>(
         &mut self,
         key: &str,
@@ -413,32 +462,58 @@ impl<V, I: RowIndex<V>> IndexedRows<V, I> {
     ) -> Option<R>
     where
         I: PartialEq + std::fmt::Debug,
+        V: Clone + PartialEq,
     {
-        let rows: &mut BTreeMap<String, V> = &mut self.rows;
-        let row = rows.get_mut(key)?;
-        self.dirty_keys.record(key);
-        if let Some(hint) = I::dirty_hint(row) {
-            self.dirty_hints.record(hint);
-        }
         #[cfg(test)]
-        let before = (!contract_guard_skipped()).then(|| {
-            let mut memberships = I::default();
-            memberships.add(key, row);
-            memberships
-        });
-        let result = change(row);
-        #[cfg(test)]
-        {
-            if let Some(before) = before {
+        let before_memberships = (!contract_guard_skipped())
+            .then(|| {
+                self.rows.get(key).map(|row| {
+                    let mut memberships = I::default();
+                    memberships.add(key, row);
+                    memberships
+                })
+            })
+            .flatten();
+        let outcome = self.rows.update_if_changed(key, |candidate| {
+            let result = change(candidate);
+            #[cfg(test)]
+            if let Some(before) = before_memberships {
                 let mut after = I::default();
-                after.add(key, row);
+                after.add(key, candidate);
                 assert_eq!(
                     before, after,
                     "update_unindexed_fields changed an indexed field of {key}"
                 );
             }
+            result
+        });
+        match outcome {
+            PersistMapUpdateOutcome::Missing => {
+                if let Some(counters) = &self.update_counters {
+                    counters.record_missing();
+                }
+                None
+            }
+            PersistMapUpdateOutcome::Unchanged(result) => {
+                if let Some(counters) = &self.update_counters {
+                    counters.record_unchanged();
+                }
+                Some(result)
+            }
+            PersistMapUpdateOutcome::Changed { previous, result } => {
+                let updated = self.rows.get(key).expect("updated row present");
+                self.dirty_keys.record(key);
+                Self::record_dirty_hint_change(
+                    &mut self.dirty_hints,
+                    Some(&previous),
+                    Some(updated),
+                );
+                if let Some(counters) = &self.update_counters {
+                    counters.record_changed();
+                }
+                Some(result)
+            }
         }
-        Some(result)
     }
 
     #[cfg(test)]
@@ -494,7 +569,10 @@ impl<V, I: RowIndex<V>> IndexedRows<V, I> {
 
     /// Test-only mutation of every row, each reindexed.
     #[cfg(test)]
-    pub(crate) fn for_each_mut(&mut self, mut change: impl FnMut(&mut V)) {
+    pub(crate) fn for_each_mut(&mut self, mut change: impl FnMut(&mut V))
+    where
+        V: Clone + PartialEq,
+    {
         let keys: Vec<String> = self.rows.keys().cloned().collect();
         for key in keys {
             self.update(&key, &mut change);
@@ -544,6 +622,7 @@ impl<V: Clone, I: Clone> Clone for IndexedRows<V, I> {
             index: self.index.clone(),
             dirty_keys: self.dirty_keys.clone(),
             dirty_hints: self.dirty_hints.clone(),
+            update_counters: self.update_counters.clone(),
         }
     }
 }

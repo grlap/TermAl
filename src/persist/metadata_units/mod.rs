@@ -26,7 +26,9 @@ pub(crate) type PersistMetadataUnitValue = (String, String);
 pub(crate) type PersistMetadataUnits = BTreeMap<PersistMetadataUnitKey, PersistMetadataUnitValue>;
 
 mod tracking;
-pub(crate) use tracking::{PersistMetadataStamp, PersistMetadataWatermarks, PersistTracked};
+pub(crate) use tracking::{
+    PersistMapUpdateOutcome, PersistMetadataStamp, PersistMetadataWatermarks, PersistTracked,
+};
 
 #[derive(Clone)]
 pub(crate) struct PersistMetadataCollectionCapture {

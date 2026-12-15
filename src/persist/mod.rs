@@ -81,14 +81,16 @@ pub(crate) use import_reconciliation::{
     validate_engram_import_successor_inventory,
 };
 #[cfg(test)]
+pub(crate) use observer::PersistCollectionUpdateCounts;
+#[cfg(test)]
 pub(crate) use observer::{
     PERSIST_OBSERVATION, PersistObservedCounts, PersistObservedTick, persist_observe,
 };
 pub(crate) use observer::{
-    PersistMetadataUnitObservation, PersistObserver, get_persistence_diagnostics,
-    persist_collect_locked, persist_commit_transaction_observed, persist_observe_delta,
-    persist_observe_metadata_commit, persist_observe_payload, persist_observe_phase,
-    persist_observe_session_rejections, persist_observed_us,
+    PersistCollectionUpdateCounters, PersistMetadataUnitObservation, PersistObserver,
+    get_persistence_diagnostics, persist_collect_locked, persist_commit_transaction_observed,
+    persist_observe_delta, persist_observe_metadata_commit, persist_observe_payload,
+    persist_observe_phase, persist_observe_session_rejections, persist_observed_us,
 };
 pub(crate) use persisted_state::{
     PersistedSessionRecord, PersistedState, normalize_persisted_session_prompt_history,

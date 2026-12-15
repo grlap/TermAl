@@ -811,6 +811,7 @@ impl AppState {
         log_startup_phase("agent_readiness", &mut phase_started);
         let (persist_tx, persist_rx) = mpsc::channel::<PersistRequest>();
         let persist_observer = Arc::new(PersistObserver::default());
+        persist_observer.attach_state_inner(&mut inner);
         #[cfg(test)]
         TEST_BOOT_PERSIST_TICK_SINK.with(|sink| {
             *persist_observer.test_tick_sink.lock().unwrap() = sink.borrow_mut().take();

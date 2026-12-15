@@ -8,9 +8,17 @@
 // persist/metadata_units/mod.rs. A child module of persist/metadata_units/mod.rs; it was
 // an inline module in a file that persist/metadata_units/mod.rs included.
 
+use std::borrow::Borrow;
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
+
+pub(crate) enum PersistMapUpdateOutcome<V, R> {
+    Missing,
+    Unchanged(R),
+    Changed { previous: V, result: R },
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct PersistMetadataStamp {
@@ -37,6 +45,14 @@ impl<T> PersistTracked<T> {
         self.stamp.clone()
     }
 
+    fn bump_stamp(&mut self) {
+        self.stamp.generation = self
+            .stamp
+            .generation
+            .checked_add(1)
+            .expect("metadata collection mutation generation exhausted");
+    }
+
     pub(crate) fn snapshot_clone(&self) -> Self
     where
         T: Clone,
@@ -45,6 +61,77 @@ impl<T> PersistTracked<T> {
             value: self.value.clone(),
             stamp: self.stamp.clone(),
         }
+    }
+}
+
+impl<K: Ord, V> PersistTracked<BTreeMap<K, V>> {
+    /// Inserts or replaces one map entry and stamps only when the key is new
+    /// or the incoming row differs from the stored row. Equality is checked
+    /// here so callers cannot report an unchanged entry by mistake.
+    pub(crate) fn insert_if_changed(
+        &mut self,
+        key: K,
+        value: V,
+        on_change: impl FnOnce(&K, Option<&V>, &V),
+    ) -> (bool, Option<V>)
+    where
+        V: PartialEq,
+    {
+        match self.value.entry(key) {
+            Entry::Occupied(mut entry) => {
+                if *entry.get() == value {
+                    return (false, Some(value));
+                }
+                on_change(entry.key(), Some(entry.get()), &value);
+                let previous = entry.insert(value);
+                self.bump_stamp();
+                (true, Some(previous))
+            }
+            Entry::Vacant(entry) => {
+                on_change(entry.key(), None, &value);
+                entry.insert(value);
+                self.bump_stamp();
+                (true, None)
+            }
+        }
+    }
+
+    /// Removes one map entry and stamps only when the key was present.
+    pub(crate) fn remove_if_present<Q>(&mut self, key: &Q) -> Option<V>
+    where
+        K: Borrow<Q>,
+        Q: Ord + ?Sized,
+    {
+        let removed = self.value.remove(key)?;
+        self.bump_stamp();
+        Some(removed)
+    }
+
+    /// Looks up one map entry without stamping, runs `mutate` on a private
+    /// clone of that row, and installs the clone plus a single stamp only when
+    /// the result differs from the stored row. Unwinding leaves both the map
+    /// and its stamp untouched.
+    pub(crate) fn update_if_changed<Q, R>(
+        &mut self,
+        key: &Q,
+        mutate: impl FnOnce(&mut V) -> R,
+    ) -> PersistMapUpdateOutcome<V, R>
+    where
+        K: Borrow<Q>,
+        Q: Ord + ?Sized,
+        V: Clone + PartialEq,
+    {
+        let Some(stored) = self.value.get_mut(key) else {
+            return PersistMapUpdateOutcome::Missing;
+        };
+        let mut candidate = stored.clone();
+        let result = mutate(&mut candidate);
+        if candidate == *stored {
+            return PersistMapUpdateOutcome::Unchanged(result);
+        }
+        let previous = std::mem::replace(stored, candidate);
+        self.bump_stamp();
+        PersistMapUpdateOutcome::Changed { previous, result }
     }
 }
 
@@ -75,11 +162,7 @@ impl<T> Deref for PersistTracked<T> {
 
 impl<T> DerefMut for PersistTracked<T> {
     fn deref_mut(&mut self) -> &mut T {
-        self.stamp.generation = self
-            .stamp
-            .generation
-            .checked_add(1)
-            .expect("metadata collection mutation generation exhausted");
+        self.bump_stamp();
         &mut self.value
     }
 }
