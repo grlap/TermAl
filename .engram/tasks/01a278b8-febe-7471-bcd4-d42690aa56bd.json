@@ -5,7 +5,19 @@
   "outcome": "Restore the existing authenticated native WinB runner route after a control-link interruption and keep undispatched FULL gates eligible for one start when the route recovers.",
   "acceptance": [
     "The original WinB runner directory and authenticated native route recover, or the concrete reason preventing recovery is established from supported host diagnostics.",
-    "A queued FULL preserves its original input and is dispatched once only through a qualified route after the outage."
+    "A queued FULL preserves its original input and is dispatched once only through a qualified route after the outage.",
+    "On Windows, a TCP listener bound by the host is not inheritable by child processes immediately after bind returns. [Windows, landed source; listener_bind_is_non_inheritable_immediately_after_bind]",
+    "On Windows, a loopback port can be bound again after its listener is dropped while a child process started during the listener's lifetime is still running. [Windows, landed source; listener_port_rebinds_while_concurrent_child_remains_alive]",
+    "The checks of criteria 3 and 4 were observed failing on the pre-fix source 4f9998289: inherit flag set, rebind refused with address in use. [recorded evidence 478c77edb2df49ac94127eca5bfb134b and its retained log; keep the log until closure]",
+    "The source contains no step that changes listener inheritance after bind. [landed source; search for disable_socket_inheritance and SetHandleInformation outside tests returns nothing]",
+    "The landed change alters exactly two Cargo.lock package entries, mio to 1.2.4 and libc to 0.2.183, and no Cargo.toml. [Git diff of the landed commit against its parent]",
+    "When a worker attempt fails because its listener port is occupied, the peer's worker status in retryBackoff reports failedStage listenerBind, failureStatus 503 and failureIoKind addrInUse. [any platform; federation_worker_records_listener_bind_addr_in_use_clears_on_retry_and_leaves_success_clean]",
+    "A worker attempt that fails after the listener is bound reports its own failed stage and no listener-bind I/O kind. [any platform; federation_worker_does_not_attribute_post_bind_error_to_listener_bind]",
+    "The failure fields are empty once the next attempt begins and on an authenticated worker. [any platform; the test of criterion 8]",
+    "Recording a failed listener bind leaves attestation lastStage, lastReason and consecutiveFailures unchanged and appends no link event. [any platform; the test of criterion 8]",
+    "The three failure fields are returned by GET /api/federation and by the termal_federation_status tool. [any platform; agent_federation_status_projects_worker_failure_diagnostics plus the registry view read in the test of criterion 8]",
+    "On Linux, the landed source builds and the worker failure checks of criteria 8 to 11 pass. [Linux, after landing; one run of those tests on DL560 at the landed source, or a Linux FULL if one runs anyway]",
+    "After landing, the Central host runs a build of the landed source, shown by its live federation status carrying the failure fields on each peer worker. [Central, after the restart Greg performs; one status read, recorded with the standard installation evidence]"
   ],
   "acceptance_bindings": [],
   "evaluation_mode": null,

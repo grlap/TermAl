@@ -1,0 +1,29 @@
+{
+  "id": "01a27934-e3fe-7df0-a376-89ed8d9c42bc",
+  "external_ref": null,
+  "title": "Avoid redundant warm-cache federation comparisons after link-only changes and unrelated preference edits",
+  "outcome": "Eliminate redundant warm-cache federation comparisons and stale runtime-link typed-cache misses on unrelated preference edits while preserving all fail-closed invariants.",
+  "acceptance": [
+    "Try the typed PersistFederationCache proof before walking metadata units in write_federation_host_generation_with_cache (src/persist/federation.rs), evaluating the metadata_units proof lazily on a typed miss so unrelated preference edits do not compare federation state twice while preserving the units-only fast path.",
+    "Prevent runtime-only FederationState::links changes followed by a metadata-unit cache hit from leaving PersistFederationCache stale for a subsequent unrelated preference edit (either by comparing only the durable federation projection in PersistFederationCache or refreshing its runtime-only link field on a unit hit).",
+    "Cover the link-only change + unchanged tick + unrelated preference edit sequence and proof-ordering behavior with deterministic operation-counted tests (no wall-clock timing tests)."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "persistence",
+    "review-followup"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

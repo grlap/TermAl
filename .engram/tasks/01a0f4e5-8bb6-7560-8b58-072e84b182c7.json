@@ -18,12 +18,12 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "superseded",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
-  "superseded_by": null,
-  "disposal_reason": null,
+  "superseded_by": "01a1d6ac-88ad-76f3-8d6c-d92277ffea31",
+  "disposal_reason": "Superseded without product code changes per Architect Termal::Fable ruling eddf9ecc6aa34f41a9437e431c116ee6 (mailbox #7) and Coordinator2 directives #50/#51 (session-26640). The historical carried-gate turn-close credit mechanism filed against 27bf0b6 (2026-10-01) was intentionally replaced on origin/master (2f7b3ad14) by registered committed-input verification records and carried-check retirement in w-d92277ffea31 (landed eb78d349c / 7c679622). Criterion 1 holds under existing code and tests (src/engram/turn_checks/carried.rs:1104-1113, bound_unmeasured_launch_keeps_its_existing_refusal, a_launch_outside_a_named_root_or_beside_another_command_is_not_carried, src/test_run/named_root.rs:413,:439). Criterion 2's settle-time and unbound deficit lines were retired by design and their absence is pinned by src/tests/engram_carried_retirement.rs:6-20 and src/tests/engram_carried_credit_outcomes.rs:397-424; bound registered runs surface settled/refused/unassociated states via collect_unassociated_launch_notices_locked (src/engram/turn_checks/lifecycle.rs:3697-3793) and wait resume / run card records. Read-only audit in clean detached wt-carried-credit-26667 (zero product edits, AC2 not marked passed).",
   "completion": null
 }
