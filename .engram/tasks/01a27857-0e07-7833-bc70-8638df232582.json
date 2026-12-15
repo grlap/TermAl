@@ -1,0 +1,30 @@
+{
+  "id": "01a27857-0e07-7833-bc70-8638df232582",
+  "external_ref": null,
+  "title": "Unify the session view of delegation and test-run waits using their existing producers",
+  "outcome": "W1 of the TermAl wait refactor. Provide a common read model for existing delegation and test-run waits and use it in the session UI and session inventory available to agents. Show who is waiting, what remains and which delivery facts are known. Maintain separate native registrations. Keep existing APIs compatible and retain existing carried-gate behavior.",
+  "acceptance": [
+    "Show two reviews in one all-mode wait and a test in another for the same session. Preserve host, owner, registration, member identities, modes, source and available reasons. A held review needing action stays distinct from completion. Any-mode leaves the remaining work alone. Missing facts remain explicit.",
+    "For the same underlying facts the session view and agent inventory agree. Distinguish a test verdict from evidence pending, refused or accepted wherever the source supplies it. A remote verdict never implies local credit. A queued wake or consumed wait does not establish that a turn started.",
+    "Prove with deterministic checks that an ordinary read or redraw consumes no wait, sends no prompt, fetches no result bodies and adds no polling or history scan. Existing change signals refresh the view. The local host remains usable without Central."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "greg-directed",
+    "refactor",
+    "waiting"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

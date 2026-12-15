@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Delivered B2 on the completed B1 change. Idle native fallback skips settled wake history and the executor skips operation totals for a complete empty reservation window. Pending wake delivery and count, byte and settlement accounting remain covered.",
+    "completed_at": "2026-12-15T06:12:10.451760900Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }

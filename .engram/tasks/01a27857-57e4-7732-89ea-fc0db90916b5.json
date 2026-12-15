@@ -1,0 +1,32 @@
+{
+  "id": "01a27857-57e4-7732-89ea-fc0db90916b5",
+  "external_ref": null,
+  "title": "Connect native wait results to queued resumes and actual turn starts across Stop and restart",
+  "outcome": "W2 of the TermAl wait refactor follows w-8638df232582. Link delivery stages to each original wait and milestone through the existing queue. Preserve the separate delegation and test producers, current all/any behavior, wait tools and Workflow engine. Session recovery must distinguish pending, queued, started, stopped and unknown from source evidence.",
+  "acceptance": [
+    "Using controlled event ordering for each native wait kind, cover a result present before registration and one arriving during persistence. A repeated event or restart before or after enqueue creates no duplicate turn for that milestone. An unconfirmed start stays visibly unknown pending reconciliation with the original source.",
+    "Distinguish a held delegation, test completion and any separately promised verification notification. Keep the native producer's wake count and eligibility, including negative results. No new wake follows from a read, acknowledgement or later credit where the producer does not promise one.",
+    "Exercise the last-wait race between enqueue and dispatch. A successful Stop before dispatch prevents a stale wait resume. An earlier start identifies the actual turn. Preserve original results, explicit resume rules and user, mailbox and Workflow behavior. Prove with deterministic event sequencing and no polling, per-history scan or timed tests."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "greg-directed",
+    "refactor",
+    "waiting"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [
+    "01a27857-0e07-7833-bc70-8638df232582"
+  ],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
