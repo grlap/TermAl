@@ -1362,8 +1362,11 @@ fn insert_test_remote_connection(
                 authority_generation: 0,
                 retired: AtomicBool::new(false),
                 state_continuity_generation: AtomicU64::new(1),
+                synced_continuity_generation: AtomicU64::new(1),
+                had_published_process: AtomicBool::new(false),
                 forwarded_port,
                 process: Mutex::new(None),
+                current_writer_process: Mutex::new(None),
                 // Finite request fixtures must not impersonate a live bridge:
                 // settings replacement would otherwise schedule real SSH
                 // retry workers against their fake endpoint. Tests whose

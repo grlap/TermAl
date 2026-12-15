@@ -63,6 +63,10 @@ use crate::engram::turn_checks::claude_interference::{
     engram_reconcile_claude_work, engram_session_may_write_cached, session_may_write_with_cache,
 };
 use crate::engram::turn_checks::host::{EngramHost, EngramRecorderObservation};
+use crate::engram::turn_checks::remote_writer::{
+    EngramWriterProbe, EngramWriterWorkdir, ProxyWorktree, probe_proxy_worktrees,
+    same_writer_process,
+};
 use crate::engram::turn_checks::reported_ends::{
     engram_carried_running_key, engram_check_end_matches, engram_check_start_matches,
     engram_forget_running_codex_test, engram_read_check_end, engram_record_check_end,
@@ -85,6 +89,7 @@ use crate::engram::verification_record::{
 use crate::host_reads::capture_lifetime::CaptureLifetime;
 #[cfg(test)]
 use crate::host_reads::pinned_git_read::SOURCE_READ_TIMEOUT;
+use crate::remote::{RemoteConnection, RemoteRegistry};
 use crate::state::{AppState, SessionRecord, StateInner};
 use crate::test_run::TestRunState;
 use crate::test_run::test_run_display_path;
@@ -92,13 +97,14 @@ use crate::test_run::{
     TestCommandOriginalStart, TestRunCommandOrigin,
     clear_finished_unclassified_test_commands_locked, test_run_runtime_identity,
 };
-use crate::turns::stamp_now;
+use crate::turns::{RemoteConfig, stamp_now};
 #[cfg(test)]
 use crate::wire::DelegationWritePolicy;
 use crate::wire::{Agent, Author, Message, SessionStatus};
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path as FsPath, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 #[cfg(test)]
 thread_local! {
@@ -1011,27 +1017,63 @@ fn engram_apply_uncredited_command_notice(
     }
 }
 
-/// The key of the worktree the session in `record` works in, as last resolved
-/// for its current workdir (`workdir_worktree`), however long ago, without
-/// touching the file system: overlap marking runs under the state lock, where
-/// resolving a path on a slow or unreachable volume would stall every other
-/// session. `None` when it was never resolved for this workdir; such a
-/// worktree is taken to be the one a check ran in, which can only make the
-/// check unknown.
-pub(crate) fn engram_session_worktree(record: &SessionRecord) -> Option<String> {
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_ENGRAM_WRITER_NOTE_FALLBACK_VISITS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
+fn engram_session_workdir_resolution(record: &SessionRecord) -> Option<&EngramWriterWorkdir> {
     record
         .engram
         .workdir_worktree
         .as_ref()
         .filter(|(workdir, _)| *workdir == record.session.workdir)
-        .map(|(_, key)| key.clone())
+        .map(|(_, resolution)| resolution)
+}
+
+/// The cached local worktree key, without touching the file system.
+pub(crate) fn engram_session_worktree(record: &SessionRecord) -> Option<String> {
+    match engram_session_workdir_resolution(record)? {
+        EngramWriterWorkdir::Worktree(key) => Some(key.clone()),
+        EngramWriterWorkdir::ProxyOutsideWorktrees(_)
+        | EngramWriterWorkdir::UnknownProxyScope(_)
+        | EngramWriterWorkdir::InconclusiveProxy => None,
+    }
+}
+
+pub(super) fn engram_remote_connection_proves_elsewhere(
+    remotes: &[RemoteConfig],
+    remote_id: &str,
+    transport: Option<&(Weak<RemoteConnection>, Arc<()>)>,
+) -> bool {
+    remotes
+        .iter()
+        .find(|remote| remote.id == remote_id)
+        .zip(transport)
+        .is_some_and(|(remote, (connection, observed))| {
+            connection
+                .upgrade()
+                .is_some_and(|connection| connection.proves_writer_elsewhere(remote, observed))
+        })
+}
+
+fn engram_proxy_workdir_is_elsewhere(
+    remotes: &[RemoteConfig],
+    record: &SessionRecord,
+    transport: Option<&(Weak<RemoteConnection>, Arc<()>)>,
+) -> bool {
+    record.remote_id.as_deref().is_some_and(|remote_id| {
+        engram_remote_connection_proves_elsewhere(remotes, remote_id, transport)
+    })
 }
 
 /// Keeps on `record` the key of the worktree `workdir` lies in, resolved off
 /// the lock (`engram_worktree_root`), while that is still its workdir.
 fn engram_note_session_worktree(record: &mut SessionRecord, workdir: &str, key: String) {
-    if record.session.workdir == workdir {
-        record.engram.workdir_worktree = Some((workdir.to_owned(), key));
+    if record.remote_id.is_none() && record.session.workdir == workdir {
+        record.engram.workdir_worktree =
+            Some((workdir.to_owned(), EngramWriterWorkdir::Worktree(key)));
     }
 }
 
@@ -1042,7 +1084,21 @@ fn engram_note_session_worktree(record: &mut SessionRecord, workdir: &str, key: 
 /// was moved.
 pub(crate) fn engram_writer_worktrees(inner: &StateInner, index: usize) -> Vec<Option<String>> {
     let record = &inner.sessions[index];
-    std::iter::once(engram_session_worktree(record))
+    let workdir = match engram_session_workdir_resolution(record) {
+        Some(EngramWriterWorkdir::Worktree(key)) => Some(Some(key.clone())),
+        Some(EngramWriterWorkdir::ProxyOutsideWorktrees(connection))
+        | Some(EngramWriterWorkdir::UnknownProxyScope(connection)) => {
+            (!engram_proxy_workdir_is_elsewhere(
+                &inner.preferences.remotes,
+                record,
+                connection.as_ref(),
+            ))
+            .then_some(None)
+        }
+        Some(EngramWriterWorkdir::InconclusiveProxy) | None => Some(None),
+    };
+    workdir
+        .into_iter()
         // A session whose turn works in its claim's named source root writes
         // there too; the root is added to, not put in place of, its workdir's.
         // The record keeps the root after the turn ends, until the next grant
@@ -1067,7 +1123,11 @@ pub(crate) fn engram_worktrees_may_hold(worktrees: &[Option<String>], root: &str
         .any(|worktree| worktree.as_deref().is_none_or(|worktree| worktree == root))
 }
 
-fn engram_other_writer_candidate_cause(record: &SessionRecord, root: &str) -> Option<String> {
+fn engram_other_writer_candidate_cause(
+    remotes: &[RemoteConfig],
+    record: &SessionRecord,
+    root: &str,
+) -> Option<String> {
     let current = record.runtime.runtime_token();
     if let Some(running) = record
         .engram
@@ -1082,7 +1142,7 @@ fn engram_other_writer_candidate_cause(record: &SessionRecord, root: &str) -> Op
         ));
     }
     engram_session_in_turn(record)
-        .then(|| engram_writer_match_record(record, root))
+        .then(|| engram_writer_match_record(remotes, record, root))
         .flatten()
 }
 
@@ -1107,6 +1167,7 @@ pub(crate) fn engram_other_writer_cause_cached(
         sessions,
         delegations,
         engram_hazard_index,
+        preferences,
         ..
     } = inner;
     let (session_index, read_only_cache) = engram_hazard_index.split_refresh_sessions(sessions);
@@ -1114,7 +1175,9 @@ pub(crate) fn engram_other_writer_cause_cached(
         if other == index {
             continue;
         }
-        let Some(cause) = engram_other_writer_candidate_cause(&sessions[other], root) else {
+        let Some(cause) =
+            engram_other_writer_candidate_cause(&preferences.remotes, &sessions[other], root)
+        else {
             continue;
         };
         if session_may_write_with_cache(read_only_cache, sessions, delegations, other) {
@@ -1140,7 +1203,8 @@ pub(crate) fn engram_other_writer_cause(
             if other == index {
                 return None;
             }
-            let cause = engram_other_writer_candidate_cause(record, root)?;
+            let cause =
+                engram_other_writer_candidate_cause(&inner.preferences.remotes, record, root)?;
             engram_session_may_write(inner, other).then_some(cause)
         })
 }
@@ -1149,33 +1213,61 @@ pub(crate) fn engram_other_writer_cause(
 /// A named-root continuation waiting for its first provider enqueue is provisional.
 pub(super) fn engram_session_in_turn(record: &SessionRecord) -> bool {
     !record.named_root_continuation_pending_provider()
-        && matches!(
-            record.session.status,
-            SessionStatus::Active | SessionStatus::Approval | SessionStatus::Stopping
-        )
+        && engram_writer_status_in_turn(record.session.status)
+}
+
+pub(crate) fn engram_writer_status_in_turn(status: SessionStatus) -> bool {
+    matches!(
+        status,
+        SessionStatus::Active | SessionStatus::Approval | SessionStatus::Stopping
+    )
 }
 
 /// Why the session in `record` may write in the worktree with key `root`,
 /// naming it, or `None` when it may not: the same places
 /// `engram_writer_worktrees` holds, as `engram_worktrees_may_hold` reads
 /// them, each told as the reason it matched.
-fn engram_writer_match_record(record: &SessionRecord, root: &str) -> Option<String> {
-    let why = match engram_session_worktree(record) {
-        // A proxy's workdir is the other host's path; TermAl never resolves
-        // it here (`engram_unresolved_writers`).
+fn engram_writer_match_record(
+    remotes: &[RemoteConfig],
+    record: &SessionRecord,
+    root: &str,
+) -> Option<String> {
+    let why = match engram_session_workdir_resolution(record) {
+        Some(EngramWriterWorkdir::ProxyOutsideWorktrees(connection)) => {
+            (!engram_proxy_workdir_is_elsewhere(remotes, record, connection.as_ref())).then(|| {
+                "has an UNRESOLVED workdir: it lies in no worktree here and no live direct SSH \
+                 peer is proven outside this host, so it counts in every worktree"
+                    .to_owned()
+            })
+        }
+        Some(EngramWriterWorkdir::UnknownProxyScope(connection)) => {
+            (!engram_proxy_workdir_is_elsewhere(remotes, record, connection.as_ref())).then(|| {
+                "has an UNRESOLVED workdir: its workdir scope at that act is unknown and no live \
+                 direct SSH peer is proven outside this host, so it counts in every worktree"
+                    .to_owned()
+            })
+        }
+        Some(EngramWriterWorkdir::InconclusiveProxy) => Some(
+            "has an UNRESOLVED workdir: local path lookup was inconclusive, so it counts in every worktree"
+                .to_owned(),
+        ),
         None if record.remote_id.is_some() => Some(
-            "has an UNRESOLVED workdir, which this count does not resolve, so it counts in \
-             every worktree"
+            "has an UNRESOLVED workdir, not resolved yet, so it counts in every worktree"
                 .to_owned(),
         ),
         None => Some(
             "has an UNRESOLVED worktree, not resolved yet, so it counts in every one".to_owned(),
         ),
-        // A proxy keeps the key an earlier turn start resolved for it.
-        Some(worktree) if worktree == root && record.remote_id.is_some() => Some(format!(
-            "works in this worktree (its resolved key {worktree})"
-        )),
-        Some(worktree) if worktree == root => Some("works in this worktree".to_owned()),
+        Some(EngramWriterWorkdir::Worktree(worktree))
+            if worktree == root && record.remote_id.is_some() =>
+        {
+            Some(format!(
+                "works in this worktree (its resolved key {worktree})"
+            ))
+        }
+        Some(EngramWriterWorkdir::Worktree(worktree)) if worktree == root => {
+            Some("works in this worktree".to_owned())
+        }
         Some(_) => None,
     }
     .or_else(|| {
@@ -1209,21 +1301,34 @@ fn engram_writer_match_record(record: &SessionRecord, root: &str) -> Option<Stri
 /// Why the session at `other` may write in the worktree with key `root`,
 /// naming it, or `None` when it may not.
 pub(crate) fn engram_writer_match(inner: &StateInner, other: usize, root: &str) -> Option<String> {
-    engram_writer_match_record(&inner.sessions[other], root)
+    engram_writer_match_record(&inner.preferences.remotes, &inner.sessions[other], root)
 }
 
-/// The other sessions in a turn that may write but whose worktree was not
-/// resolved for their workdir yet, by id and workdir: a session whose state
-/// was rebuilt in its turn, say. Read under the lock, resolved off it
-/// (`engram_resolve_writer_worktrees`) and kept under it again
-/// (`engram_note_writer_worktrees`) before writers are counted, so such a
-/// session counts where it works rather than in every worktree. A remote
-/// proxy session is left out: its workdir is the other host's path, which
-/// a local path of the same spelling would match only by coincidence. A
-/// turn start may have resolved it already (`EngramHost::turn_starting`);
-/// one not resolved keeps counting in every worktree until its next turn
-/// start, and the line names it as such (`engram_writer_match`).
-fn engram_unresolved_writers(inner: &mut StateInner, except: usize) -> Vec<(String, String)> {
+pub(crate) fn engram_has_open_writer_checks(inner: &mut StateInner) -> bool {
+    let session_index = inner.engram_hazard_index.refresh_sessions(&inner.sessions);
+    session_index.active_turn_check_sessions.iter().any(|&idx| {
+        inner.sessions[idx]
+            .engram
+            .active_turn_checks
+            .iter()
+            .any(|check| check.open_to_writes())
+    }) || session_index.carried_check_sessions.iter().any(|&idx| {
+        inner.sessions[idx]
+            .engram
+            .carried_checks
+            .iter()
+            .any(|check| check.fence.is_none() && !check.ended())
+    })
+}
+
+/// Read unresolved locals and refresh proxies at check boundaries. A remote
+/// turn started by its owner has no local turn-start resolution. Its route
+/// or path may also have changed since the last check.
+#[cfg_attr(test, allow(dead_code))]
+pub(crate) fn engram_unresolved_writers(
+    inner: &mut StateInner,
+    except: usize,
+) -> Vec<EngramWriterProbe> {
     let StateInner {
         sessions,
         delegations,
@@ -1237,12 +1342,11 @@ fn engram_unresolved_writers(inner: &mut StateInner, except: usize) -> Vec<(Stri
             continue;
         }
         let record = &sessions[other];
-        if record.remote_id.is_none()
-            && engram_session_in_turn(record)
-            && engram_session_worktree(record).is_none()
+        if engram_session_in_turn(record)
+            && (record.remote_id.is_some() || engram_session_worktree(record).is_none())
             && session_may_write_with_cache(read_only_cache, sessions, delegations, other)
         {
-            unresolved.push((record.session.id.clone(), record.session.workdir.clone()));
+            unresolved.push(EngramWriterProbe::from_record(other, record));
         }
     }
     unresolved
@@ -1250,31 +1354,118 @@ fn engram_unresolved_writers(inner: &mut StateInner, except: usize) -> Vec<(Stri
 
 /// Resolves on the file system, never under the state lock, the worktree of
 /// each workdir `engram_unresolved_writers` read.
-fn engram_resolve_writer_worktrees(
-    writers: Vec<(String, String)>,
-) -> Vec<(String, String, String)> {
+pub(crate) fn engram_resolve_writer_worktrees(
+    writers: Vec<EngramWriterProbe>,
+    remotes: &RemoteRegistry,
+) -> Vec<(EngramWriterProbe, EngramWriterWorkdir)> {
+    engram_resolve_writer_worktrees_with(writers, remotes, probe_proxy_worktrees)
+}
+
+pub(crate) fn engram_resolve_writer_worktrees_with(
+    writers: Vec<EngramWriterProbe>,
+    remotes: &RemoteRegistry,
+    probe: impl FnOnce(HashSet<String>) -> HashMap<String, ProxyWorktree>,
+) -> Vec<(EngramWriterProbe, EngramWriterWorkdir)> {
+    let proxy_paths = probe(
+        writers
+            .iter()
+            .filter(|writer| writer.remote_id.is_some())
+            .map(|writer| writer.workdir.clone())
+            .collect(),
+    );
     writers
         .into_iter()
-        .map(|(session_id, workdir)| {
-            let key = engram_worktree_root(FsPath::new(&workdir));
-            (session_id, workdir, key)
+        .map(|writer| {
+            let resolution = writer.resolve(remotes, &proxy_paths);
+            (writer, resolution)
         })
         .collect()
 }
 
 /// Keeps under the lock each worktree `engram_resolve_writer_worktrees`
 /// resolved, on a session that still exists and still has that workdir.
-fn engram_note_writer_worktrees(inner: &mut StateInner, resolved: Vec<(String, String, String)>) {
-    for (session_id, workdir, key) in resolved {
-        if let Some(index) = inner.find_session_index(&session_id) {
-            engram_note_session_worktree(
-                inner
-                    .session_mut_by_index(index)
-                    .expect("session index should be valid"),
-                &workdir,
-                key,
-            );
+/// Validates the pre-probe `index_hint` in O(1) and builds at most one
+/// single-pass index map if any session shifted while off-lock.
+pub(crate) fn engram_note_writer_worktrees(
+    inner: &mut StateInner,
+    resolved: impl IntoIterator<Item = (EngramWriterProbe, EngramWriterWorkdir)>,
+) {
+    let mut shifted = Vec::new();
+    for (writer, resolution) in resolved {
+        if inner
+            .sessions
+            .get(writer.index_hint)
+            .is_some_and(|record| record.session.id == writer.session_id)
+        {
+            engram_apply_resolved_writer_worktree(inner, writer.index_hint, writer, resolution);
+        } else {
+            shifted.push((writer, resolution));
         }
+    }
+    if shifted.is_empty() {
+        return;
+    }
+    let indices_by_id: HashMap<String, usize> = inner
+        .sessions
+        .iter()
+        .enumerate()
+        .map(|(idx, record)| {
+            #[cfg(test)]
+            TEST_ENGRAM_WRITER_NOTE_FALLBACK_VISITS.with(|count| count.set(count.get() + 1));
+            (record.session.id.clone(), idx)
+        })
+        .collect();
+    for (writer, resolution) in shifted {
+        if let Some(&index) = indices_by_id.get(&writer.session_id) {
+            engram_apply_resolved_writer_worktree(inner, index, writer, resolution);
+        }
+    }
+}
+
+fn engram_apply_resolved_writer_worktree(
+    inner: &mut StateInner,
+    index: usize,
+    writer: EngramWriterProbe,
+    resolution: EngramWriterWorkdir,
+) {
+    if inner.sessions[index].session.workdir == writer.workdir
+        && inner.sessions[index].remote_id == writer.remote_id
+        && same_writer_process(
+            inner.sessions[index].engram.remote_writer_process.as_ref(),
+            writer.writer_process.as_ref(),
+        )
+    {
+        // A missing off-lock probe result (saturated probe slots or batch
+        // deadline expiry) must never downgrade an already-established local
+        // or inconclusive resolution for the same SSH child and workdir.
+        if matches!(
+            resolution,
+            EngramWriterWorkdir::UnknownProxyScope(_) | EngramWriterWorkdir::InconclusiveProxy
+        ) && inner.sessions[index]
+            .engram
+            .workdir_worktree
+            .as_ref()
+            .is_some_and(|(cached, existing)| {
+                cached == &writer.workdir
+                    && matches!(
+                        existing,
+                        EngramWriterWorkdir::Worktree(_) | EngramWriterWorkdir::InconclusiveProxy
+                    )
+            })
+        {
+            return;
+        }
+        // Local worktree resolution has to invalidate older queue
+        // selections. Remote probe metadata stays outside the proxy's
+        // published session revision.
+        let record = if writer.remote_id.is_none() {
+            inner
+                .session_mut_by_index(index)
+                .expect("session index should be valid")
+        } else {
+            &mut inner.sessions[index]
+        };
+        record.engram.workdir_worktree = Some((writer.workdir, resolution));
     }
 }
 
@@ -1291,6 +1482,60 @@ fn engram_note_writer_worktrees(inner: &mut StateInner, resolved: Vec<(String, S
 /// full gate rather than of one command, is fenced only for what `act` says
 /// the writer did (`engram_fence_carried_for_other_session`): its presence in
 /// a turn fences none.
+pub(super) fn engram_collect_active_overlap_reasons(
+    inner: &StateInner,
+    writer: usize,
+    other_active_check_sessions: &[usize],
+    worktrees: &[Option<String>],
+) -> Vec<(String, String)> {
+    // Why the writer matched each worktree an open check runs in, named
+    // with the session (`engram_writer_match`), read before marking.
+    let mut reasons: Vec<(String, String)> = Vec::new();
+    for &other in other_active_check_sessions {
+        for check in &inner.sessions[other].engram.active_turn_checks {
+            let root = engram_path_key(&check.target.root);
+            if check.open_to_writes()
+                && engram_worktrees_may_hold(worktrees, &root)
+                && !reasons.iter().any(|(known, _)| *known == root)
+            {
+                let reason = engram_writer_match(inner, writer, &root).unwrap_or_else(|| {
+                    let record = &inner.sessions[writer];
+                    format!("session {} ({})", record.session.id, record.session.name)
+                });
+                reasons.push((root, reason));
+            }
+        }
+    }
+    reasons
+}
+
+pub(super) fn engram_apply_active_overlap_reasons(
+    inner: &mut StateInner,
+    other_active_check_sessions: &[usize],
+    worktrees: &[Option<String>],
+    except: Option<usize>,
+    reasons: &[(String, String)],
+    did: &str,
+) {
+    if reasons.is_empty() || other_active_check_sessions.is_empty() {
+        return;
+    }
+    let cause = |root: &str| {
+        let reason = reasons
+            .iter()
+            .find(|(known, _)| known == root)
+            .map_or("another session", |(_, reason)| reason.as_str());
+        format!("{reason}, and it {did}")
+    };
+    engram_mark_open_turn_checks_in_worktrees(
+        inner,
+        other_active_check_sessions,
+        worktrees,
+        except,
+        &cause,
+    );
+}
+
 pub(crate) fn engram_mark_checks_overlapped_by(
     inner: &mut StateInner,
     writer: usize,
@@ -1329,41 +1574,20 @@ pub(crate) fn engram_mark_checks_overlapped_by(
     }
     let worktrees = engram_writer_worktrees(inner, writer);
     if !other_active_check_sessions.is_empty() {
-        // Why the writer matched each worktree an open check runs in, named
-        // with the session (`engram_writer_match`), read before marking.
-        let mut reasons: Vec<(String, String)> = Vec::new();
-        for &other in &other_active_check_sessions {
-            for check in &inner.sessions[other].engram.active_turn_checks {
-                let root = engram_path_key(&check.target.root);
-                if check.open_to_writes()
-                    && engram_worktrees_may_hold(&worktrees, &root)
-                    && !reasons.iter().any(|(known, _)| *known == root)
-                {
-                    let reason = engram_writer_match(inner, writer, &root).unwrap_or_else(|| {
-                        let record = &inner.sessions[writer];
-                        format!("session {} ({})", record.session.id, record.session.name)
-                    });
-                    reasons.push((root, reason));
-                }
-            }
-        }
-        if !reasons.is_empty() {
-            let did = act.describe();
-            let cause = |root: &str| {
-                let reason = reasons
-                    .iter()
-                    .find(|(known, _)| known == root)
-                    .map_or("another session", |(_, reason)| reason.as_str());
-                format!("{reason}, and it {did}")
-            };
-            engram_mark_open_turn_checks_in_worktrees(
-                inner,
-                &other_active_check_sessions,
-                &worktrees,
-                Some(writer),
-                &cause,
-            );
-        }
+        let reasons = engram_collect_active_overlap_reasons(
+            inner,
+            writer,
+            &other_active_check_sessions,
+            &worktrees,
+        );
+        engram_apply_active_overlap_reasons(
+            inner,
+            &other_active_check_sessions,
+            &worktrees,
+            Some(writer),
+            &reasons,
+            act.describe(),
+        );
     }
     if !other_carried_check_sessions.is_empty() {
         engram_fence_carried_for_other_session(
@@ -1381,7 +1605,7 @@ pub(crate) fn engram_mark_checks_overlapped_by(
 /// for a worktree TermAl could not name). A check carries the worktree it ran
 /// in, so this touches no file system. `cause` names what overlapped a check
 /// in the worktree with the key it is given.
-fn engram_mark_open_turn_checks_in_worktrees(
+pub(super) fn engram_mark_open_turn_checks_in_worktrees(
     inner: &mut StateInner,
     candidates: &[usize],
     worktrees: &[Option<String>],
@@ -1791,14 +2015,11 @@ impl AppState {
         // here off the lock, for overlap marking under it.
         let workdir_worktree = engram_worktree_root(FsPath::new(&workdir));
         let worktrees = engram_command_worktrees(&workdir, &write_places, ran, loss.as_ref());
-        let resolved_writers = engram_resolve_writer_worktrees(unresolved_writers);
         let mediated = started.is_some();
         // A line no built-in recognises may be a declared test command of the
         // worktree it runs in (`engram/declared_tests/commands.rs`), bound here at its
-        // start, off the lock. Only a worktree holding a declaration is read
-        // further. The other writers in a turn are not resolved for it first:
-        // one left unresolved counts in every worktree, which can only make
-        // the check unknown.
+        // start, off the lock. Resolve the writers once the declaration identifies
+        // a real check; skip the extra scan for other commands.
         let (mut declared, declaration_line) = if mediated && recognised.is_none() {
             engram_declared_start(
                 ran,
@@ -1811,6 +2032,17 @@ impl AppState {
         } else {
             (None, None)
         };
+        let unresolved_writers = if declared.is_some() {
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
+            inner
+                .find_session_index(session_id)
+                .map(|index| engram_unresolved_writers(&mut inner, index))
+                .unwrap_or_default()
+        } else {
+            unresolved_writers
+        };
+        let resolved_writers =
+            engram_resolve_writer_worktrees(unresolved_writers, &self.remote_registry);
         let target = started.and_then(|started| {
             if let Some((command, target, _)) = &declared {
                 return Some((workdir.clone(), command.clone(), target.clone()));
@@ -3176,7 +3408,8 @@ impl AppState {
         // The session's worktree, resolved off the lock for overlap marking,
         // and those of the writers not resolved yet.
         let workdir_worktree = engram_worktree_root(FsPath::new(&workdir));
-        let resolved_writers = engram_resolve_writer_worktrees(unresolved_writers);
+        let resolved_writers =
+            engram_resolve_writer_worktrees(unresolved_writers, &self.remote_registry);
         let published_unassociated_notices = (|| -> Vec<String> {
             let mut inner = self.inner.lock().expect("state mutex poisoned");
             // Before any writer is counted below, in this same hold of the lock.
@@ -3618,25 +3851,16 @@ impl AppState {
     /// command or edit since TermAl started (a chat-only turn) would
     /// otherwise count as writing anywhere. Called before a turn starts.
     pub(crate) fn note_engram_session_worktree_off_lock(&self, session_id: &str) {
-        let workdir = {
+        let writer = {
             let inner = self.inner.lock().expect("state mutex poisoned");
             let Some(index) = inner.find_session_index(session_id) else {
                 return;
             };
-            inner.sessions[index].session.workdir.clone()
+            EngramWriterProbe::from_record(index, &inner.sessions[index])
         };
-        let workdir_worktree = engram_worktree_root(FsPath::new(&workdir));
+        let resolved = engram_resolve_writer_worktrees(vec![writer], &self.remote_registry);
         let mut inner = self.inner.lock().expect("state mutex poisoned");
-        let Some(index) = inner.find_session_index(session_id) else {
-            return;
-        };
-        engram_note_session_worktree(
-            inner
-                .session_mut_by_index(index)
-                .expect("session index should be valid"),
-            &workdir,
-            workdir_worktree,
-        );
+        engram_note_writer_worktrees(&mut inner, resolved);
     }
 
     /// The agent reported a file edit in `session_id`: any check still open to

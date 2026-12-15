@@ -219,6 +219,7 @@ fn assert_hydration_rejects_authority_change_before_target(restore_original: boo
         .apply_remote_delta_event_for_bridge(
             &original,
             &original_connection,
+            None,
             DeltaEvent::MessageCreated {
                 session_seq: None,
                 body_seq_epoch: None,

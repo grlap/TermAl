@@ -26,6 +26,7 @@ mod terminal;
 
 pub(crate) use authority::{
     REMOTE_CONNECTION_CHANGED_BEFORE_REQUEST, REMOTE_CONNECTION_CHANGED_DURING_CREATE,
+    REMOTE_MUTATION_OUTCOME_UNKNOWN_AFTER_TRANSPORT_CHANGE,
     REMOTE_PROJECT_BINDING_CHANGED_DURING_CREATE, RemoteAuthorityApplyError,
     RemoteAuthorityResolution, RemoteProjectBindingResolution, ensure_remote_routing_config,
     remote_authority_apply_error, remote_create_authority_error, resolve_remote_authority_locked,
@@ -33,32 +34,35 @@ pub(crate) use authority::{
 };
 pub(crate) use create_proxies::RemoteCreateMissingProjectStatus;
 #[cfg(test)]
-pub(crate) use routes::RemoteDeltaHydrationOutcome;
+pub(crate) use routes::{RemoteDeltaHydrationExpectation, RemoteDeltaHydrationOutcome};
 #[cfg(test)]
 pub(crate) use session_proxies::remote_model_refresh_timeout;
 #[cfg(test)]
 pub(crate) use ssh::{
     POSIX_METADATA_PLATFORM_SED, POSIX_METADATA_SOURCE_PATH_SED, RemoteActionScript,
-    RemoteInstallPlatform, TEST_REMOTE_SSH_START_ATTEMPTS, powershell_quote,
+    RemoteInstallPlatform, TEST_REMOTE_SSH_START_ATTEMPTS, TestRemoteHealthControls,
+    allocate_remote_forward_port_lease_from_candidates, allocate_remote_forward_port_lease_with,
+    install_test_remote_forward_port_pool, install_test_remote_ssh_startup, powershell_quote,
     read_capped_remote_action_stream, remote_install_metadata_json, remote_posix_upgrade_script,
     remote_ssh_one_shot_command_args, remote_ssh_powershell_one_shot_command_args,
     remote_upgrade_should_try_windows_parts, remote_windows_upgrade_script,
     sanitize_remote_action_output, shell_quote,
 };
 pub(crate) use ssh::{
-    allocate_remote_forward_port, apply_remote_scope_to_body, apply_remote_scope_to_query,
-    decode_remote_json, encode_uri_component, local_ssh_start_issue_message,
-    normalized_remote_ssh_host, normalized_remote_ssh_user, remote_connection_issue_message,
-    remote_healthcheck, remote_register_script, remote_ssh_command_args, remote_ssh_target,
-    run_remote_ssh_script, spawn_remote_ssh, upgrade_remote_ssh, validate_remote_connection_config,
-    validate_remote_id_value, wait_for_remote_health,
+    RemoteForwardPortLease, allocate_remote_forward_port_lease, apply_remote_scope_to_body,
+    apply_remote_scope_to_query, decode_remote_json, encode_uri_component,
+    local_ssh_start_issue_message, normalized_remote_ssh_host, normalized_remote_ssh_user,
+    remote_connection_issue_message, remote_healthcheck, remote_register_script,
+    remote_ssh_command_args, remote_ssh_target, run_remote_ssh_script, spawn_remote_ssh,
+    upgrade_remote_ssh, validate_remote_connection_config, validate_remote_id_value,
+    wait_for_remote_health,
 };
 #[cfg(test)]
 pub(crate) use sync::{
-    RemoteEventStreamRecovery, RemoteSyncRollback, apply_remote_session_summary_to_record,
-    dispatch_remote_event, dispatch_remote_event_with_recovery,
-    dispatch_remote_event_with_recovery_and_authority, localize_remote_session,
-    localize_remote_session_summary, process_remote_event_stream_reader,
+    RemoteEventStreamRecovery, RemoteSyncRollback, TEST_REMOTE_SNAPSHOT_WRITER_SESSION_VISITS,
+    apply_remote_session_summary_to_record, dispatch_remote_event,
+    dispatch_remote_event_with_recovery, dispatch_remote_event_with_recovery_and_authority,
+    localize_remote_session, localize_remote_session_summary, process_remote_event_stream_reader,
     process_remote_event_stream_reader_with_authority, resync_remote_state_snapshot_with_authority,
     upsert_remote_proxy_session_record,
 };
@@ -69,7 +73,8 @@ pub(crate) use sync::{
     ensure_remote_proxy_session_summary_record, local_project_id_for_remote_project,
     localize_remote_conversation_marker, note_remote_applied_state_snapshot_revision,
     process_remote_event_stream, remote_delta_session_transcript_metadata, remote_project_id_map,
-    summary_compat, sync_remote_orchestrators_inner,
+    remove_remote_proxy_session_with_writer_mark_locked, summary_compat,
+    sync_remote_orchestrators_inner,
 };
 #[cfg(test)]
 pub(crate) use terminal::{
@@ -81,9 +86,14 @@ pub(crate) use terminal::{
 };
 pub(crate) use terminal::{forward_remote_terminal_stream_response, remote_authority_io_error};
 
+use crate::engram::turn_checks::has_direct_foreign_peer;
+#[cfg(all(windows, not(test)))]
+use crate::engram::turn_checks::{SshStartupDiagnostics, SshStartupPeerStatus};
 use crate::host::command::Command;
 use crate::orchestrators::CreateOrchestratorInstanceResponse;
 use crate::state::AppState;
+#[cfg(all(windows, not(test)))]
+use crate::turns::DEFAULT_SSH_REMOTE_PORT;
 use crate::turns::{LOCAL_REMOTE_ID, RemoteConfig, RemoteTransport};
 use crate::wire::{ApiError, ApiErrorKind, CreateProjectResponse, StateResponse};
 use anyhow::{Context, Result};
@@ -139,8 +149,8 @@ pub(crate) struct RemoteRegistry {
     pub(crate) client: BlockingHttpClientHandle,
     /// Authoritative settings-owned configurations. Settings publication takes
     /// the state mutex before the registry mutexes, whose order is configs,
-    /// desired event bridges, then connections. Registry callers never take
-    /// the state mutex while holding a registry mutex.
+    /// desired event bridges, then connections.
+    /// Registry callers never take the state mutex while holding a registry mutex.
     pub(crate) configs: Arc<Mutex<HashMap<String, RemoteConfig>>>,
     /// Remote ids whose local proxy state needs an inbound event bridge. The
     /// subscription survives a disabled interval so re-enabling the remote can
@@ -171,6 +181,37 @@ pub(crate) struct RemoteRegistry {
     /// informational delta records its consumed revision.
     #[cfg(test)]
     test_before_remote_informational_delta_watermark: Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>,
+    /// One-shot deterministic interleaving seam after off-lock delta pre-probe
+    /// but before the single locked authority-and-mark critical section.
+    #[cfg(test)]
+    test_before_remote_delta_authority_check: Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>,
+    /// One-shot deterministic interleaving seam right after the atomic writer
+    /// admission check succeeds and before open checks are marked.
+    #[cfg(test)]
+    test_after_remote_writer_admission: Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>,
+    /// One-shot deterministic interleaving seam right before `ensure_available`
+    /// acquires `RemoteConnection::process` after skipping the published-child
+    /// fast path.
+    #[cfg(test)]
+    test_before_remote_process_lock: Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>,
+    /// One-shot deterministic interleaving seam right after `ensure_available`
+    /// returns and before the pre-dispatch child check and HTTP send.
+    #[cfg(test)]
+    test_before_remote_request_send: Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>,
+    /// One-shot deterministic interleaving seam right after the final
+    /// pre-dispatch writer check pins the child's forward-port lease and before
+    /// `request.send()` dials that numeric loopback URL.
+    #[cfg(test)]
+    test_after_remote_request_writer_pin: Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>,
+    /// One-shot deterministic interleaving seam right after `ensure_available`
+    /// returns in the event bridge and before the pre-open child check and SSE
+    /// request send.
+    #[cfg(test)]
+    test_before_remote_event_stream_open: Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>,
+    /// One-shot deterministic notification fired when a spawned event bridge
+    /// thread exits (`EventBridgeReset::drop`).
+    #[cfg(test)]
+    test_on_remote_bridge_exit: Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>,
 }
 
 /// Result of publishing a new settings-owned remote list. Connections are
@@ -194,6 +235,10 @@ pub(crate) struct RemoteRequestLease {
     /// bridge cleanup advances this epoch when it clears recovery watermarks,
     /// preventing a pre-cleanup response from mutating proxy state afterward.
     pub(crate) state_continuity_generation: u64,
+    pub(crate) writer_process: Option<Arc<()>>,
+    /// True once a non-read-only HTTP request has passed the pre-dispatch
+    /// checks and entered `request.send()`.
+    pub(crate) mutating_dispatched: bool,
 }
 
 /// Cloneable authority fence for consumers that buffer bytes after the HTTP
@@ -428,6 +473,20 @@ impl RemoteRegistry {
             test_before_existing_remote_project_revalidation: Arc::new(Mutex::new(None)),
             #[cfg(test)]
             test_before_remote_informational_delta_watermark: Arc::new(Mutex::new(None)),
+            #[cfg(test)]
+            test_before_remote_delta_authority_check: Arc::new(Mutex::new(None)),
+            #[cfg(test)]
+            test_after_remote_writer_admission: Arc::new(Mutex::new(None)),
+            #[cfg(test)]
+            test_before_remote_process_lock: Arc::new(Mutex::new(None)),
+            #[cfg(test)]
+            test_before_remote_request_send: Arc::new(Mutex::new(None)),
+            #[cfg(test)]
+            test_after_remote_request_writer_pin: Arc::new(Mutex::new(None)),
+            #[cfg(test)]
+            test_before_remote_event_stream_open: Arc::new(Mutex::new(None)),
+            #[cfg(test)]
+            test_on_remote_bridge_exit: Arc::new(Mutex::new(None)),
         })
     }
 
@@ -516,6 +575,158 @@ impl RemoteRegistry {
             .test_before_remote_informational_delta_watermark
             .lock()
             .expect("remote informational delta watermark hook mutex poisoned")
+            .take();
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_before_remote_delta_authority_check(
+        &self,
+        hook: impl FnOnce() + Send + 'static,
+    ) {
+        *self
+            .test_before_remote_delta_authority_check
+            .lock()
+            .expect("remote delta authority check hook mutex poisoned") = Some(Box::new(hook));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn run_test_before_remote_delta_authority_check(&self) {
+        let hook = self
+            .test_before_remote_delta_authority_check
+            .lock()
+            .expect("remote delta authority check hook mutex poisoned")
+            .take();
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_after_remote_writer_admission(
+        &self,
+        hook: impl FnOnce() + Send + 'static,
+    ) {
+        *self
+            .test_after_remote_writer_admission
+            .lock()
+            .expect("remote writer admission hook mutex poisoned") = Some(Box::new(hook));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn run_test_after_remote_writer_admission(&self) {
+        let hook = self
+            .test_after_remote_writer_admission
+            .lock()
+            .expect("remote writer admission hook mutex poisoned")
+            .take();
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_before_remote_process_lock(&self, hook: impl FnOnce() + Send + 'static) {
+        *self
+            .test_before_remote_process_lock
+            .lock()
+            .expect("remote process lock hook mutex poisoned") = Some(Box::new(hook));
+    }
+
+    #[cfg(test)]
+    fn run_test_before_remote_process_lock(&self) {
+        let hook = self
+            .test_before_remote_process_lock
+            .lock()
+            .expect("remote process lock hook mutex poisoned")
+            .take();
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_before_remote_request_send(&self, hook: impl FnOnce() + Send + 'static) {
+        *self
+            .test_before_remote_request_send
+            .lock()
+            .expect("remote request send hook mutex poisoned") = Some(Box::new(hook));
+    }
+
+    #[cfg(test)]
+    fn run_test_before_remote_request_send(&self) {
+        let hook = self
+            .test_before_remote_request_send
+            .lock()
+            .expect("remote request send hook mutex poisoned")
+            .take();
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_after_remote_request_writer_pin(
+        &self,
+        hook: impl FnOnce() + Send + 'static,
+    ) {
+        *self
+            .test_after_remote_request_writer_pin
+            .lock()
+            .expect("remote request writer pin hook mutex poisoned") = Some(Box::new(hook));
+    }
+
+    #[cfg(test)]
+    fn run_test_after_remote_request_writer_pin(&self) {
+        let hook = self
+            .test_after_remote_request_writer_pin
+            .lock()
+            .expect("remote request writer pin hook mutex poisoned")
+            .take();
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_before_remote_event_stream_open(
+        &self,
+        hook: impl FnOnce() + Send + 'static,
+    ) {
+        *self
+            .test_before_remote_event_stream_open
+            .lock()
+            .expect("remote event stream open hook mutex poisoned") = Some(Box::new(hook));
+    }
+
+    #[cfg(test)]
+    fn run_test_before_remote_event_stream_open(&self) {
+        let hook = self
+            .test_before_remote_event_stream_open
+            .lock()
+            .expect("remote event stream open hook mutex poisoned")
+            .take();
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_on_remote_bridge_exit(&self, hook: impl FnOnce() + Send + 'static) {
+        *self
+            .test_on_remote_bridge_exit
+            .lock()
+            .expect("remote bridge exit hook mutex poisoned") = Some(Box::new(hook));
+    }
+
+    #[cfg(test)]
+    fn run_test_on_remote_bridge_exit(&self) {
+        let hook = self
+            .test_on_remote_bridge_exit
+            .lock()
+            .expect("remote bridge exit hook mutex poisoned")
             .take();
         if let Some(hook) = hook {
             hook();
@@ -730,6 +941,8 @@ impl RemoteRegistry {
             state_continuity_generation: connection
                 .state_continuity_generation
                 .load(Ordering::SeqCst),
+            writer_process: connection.writer_process(),
+            mutating_dispatched: false,
             connection,
             pinned: current,
             config_generation,
@@ -875,7 +1088,25 @@ impl RemoteRegistry {
     ) -> Result<(T, RemoteRequestLease), ApiError> {
         let (response, lease) =
             self.request_with_optional_timeout(remote, method, path, query, body, timeout)?;
-        let response = self.prefer_current_lease(&lease, decode_remote_json(response))?;
+        let decoded = match decode_remote_json(response) {
+            Ok(decoded) => Ok(decoded),
+            Err(decode_err) => {
+                self.ensure_lease_current(&lease)?;
+                if let Some(observed) = lease.writer_process.as_ref()
+                    && !lease.connection.is_live_current_writer_process(observed)
+                {
+                    if lease.mutating_dispatched {
+                        return Err(ApiError::bad_gateway(
+                            REMOTE_MUTATION_OUTCOME_UNKNOWN_AFTER_TRANSPORT_CHANGE,
+                        )
+                        .with_kind(ApiErrorKind::RemoteConnectionUnavailable));
+                    }
+                    return Err(ApiError::conflict(REMOTE_CONNECTION_CHANGED_BEFORE_REQUEST));
+                }
+                Err(decode_err)
+            }
+        };
+        let response = self.prefer_current_lease(&lease, decoded)?;
         #[cfg(test)]
         self.run_test_after_json_decode();
         Ok((response, lease))
@@ -916,7 +1147,7 @@ impl RemoteRegistry {
 
     fn request_with_optional_timeout_for_lease(
         &self,
-        lease: RemoteRequestLease,
+        mut lease: RemoteRequestLease,
         method: Method,
         path: &str,
         query: &[(String, String)],
@@ -925,10 +1156,15 @@ impl RemoteRegistry {
     ) -> Result<(BlockingHttpResponse, RemoteRequestLease), ApiError> {
         self.ensure_lease_current(&lease)?;
         lease.connection.ensure_request_output_available()?;
-        let available = lease
-            .connection
-            .ensure_available(self.client.client(), &lease.pinned);
-        let base_url = self.prefer_current_lease(&lease, available)?;
+        let is_mutating = !matches!(method, Method::GET | Method::HEAD | Method::OPTIONS);
+        let available = lease.connection.ensure_available(
+            self.client.client(),
+            &lease.pinned,
+            #[cfg(test)]
+            Some(&|| self.run_test_before_remote_process_lock()),
+        );
+        let (base_url, writer_process, continuity_generation) =
+            self.prefer_current_lease(&lease, available)?;
         let url = format!("{base_url}{path}");
         let mut request = self.client.client().request(method, &url);
         if let Some(timeout) = timeout {
@@ -940,13 +1176,47 @@ impl RemoteRegistry {
         if let Some(payload) = body {
             request = request.json(&payload);
         }
-        // Availability checks can perform IO. Recheck the terminal latch at
-        // the send boundary so a stopped mirror cannot accept new mutations.
+        // Availability checks can perform IO. Recheck the terminal latch and
+        // selected SSH child at the send boundary so a stopped mirror or
+        // superseded child cannot dispatch new mutations.
         lease.connection.ensure_request_output_available()?;
+        #[cfg(test)]
+        self.run_test_before_remote_request_send();
+        #[cfg(not(test))]
+        if writer_process.is_none() {
+            return Err(ApiError::conflict(REMOTE_CONNECTION_CHANGED_BEFORE_REQUEST));
+        }
+        let _dial_port_lease = if let Some(observed) = writer_process.as_ref() {
+            let Some(port_lease) = lease
+                .connection
+                .pin_live_current_writer_process_port(observed)
+            else {
+                return Err(ApiError::conflict(REMOTE_CONNECTION_CHANGED_BEFORE_REQUEST));
+            };
+            port_lease
+        } else {
+            None
+        };
+        #[cfg(test)]
+        self.run_test_after_remote_request_writer_pin();
+        lease.writer_process = writer_process;
+        lease.state_continuity_generation = continuity_generation;
+        lease.mutating_dispatched = is_mutating;
         let response = match request.send() {
             Ok(response) => response,
             Err(err) => {
                 self.ensure_lease_current(&lease)?;
+                if let Some(observed) = lease.writer_process.as_ref()
+                    && !lease.connection.is_live_current_writer_process(observed)
+                {
+                    if err.is_connect() || !is_mutating {
+                        return Err(ApiError::conflict(REMOTE_CONNECTION_CHANGED_BEFORE_REQUEST));
+                    }
+                    return Err(ApiError::bad_gateway(
+                        REMOTE_MUTATION_OUTCOME_UNKNOWN_AFTER_TRANSPORT_CHANGE,
+                    )
+                    .with_kind(ApiErrorKind::RemoteConnectionUnavailable));
+                }
                 eprintln!(
                     "failed to contact remote `{}` at {}: {err}",
                     lease.pinned.name,
@@ -1103,6 +1373,37 @@ pub(crate) const REMOTE_STREAM_PENDING: u8 = 0;
 pub(crate) const REMOTE_STREAM_LIVE: u8 = 1;
 pub(crate) const REMOTE_STREAM_OUTPUT_LIMIT: u8 = 2;
 
+#[derive(Clone)]
+pub(crate) struct CurrentRemoteWriterProcess {
+    writer_process: Arc<()>,
+    foreign_ssh_peer: Arc<AtomicBool>,
+    child: Arc<Mutex<Child>>,
+    forwarded_port: u16,
+    port_lease: Option<Arc<RemoteForwardPortLease>>,
+}
+
+impl CurrentRemoteWriterProcess {
+    pub(crate) fn matches_writer_process(&self, expected: &Arc<()>) -> bool {
+        Arc::ptr_eq(&self.writer_process, expected)
+    }
+
+    /// Nonblocking liveness check. Callers invoke this while still holding the
+    /// `current_writer_process` leaf mutex so teardown (`disconnect` /
+    /// `ensure_available`, which clears `current_writer_process` before calling
+    /// `kill_and_wait`) can never cause a caller under `StateInner` to wait on
+    /// `Child::wait()`. Peer lookup reads cached `child_pid` without locking
+    /// `child`, so `WouldBlock` while `current_writer_process` still holds this
+    /// entry means a live non-teardown caller is probing it, never a confirmed
+    /// exit or replacement.
+    fn is_alive_nonblocking(&self) -> bool {
+        match self.child.try_lock() {
+            Ok(mut child) => matches!(child.try_wait(), Ok(None)),
+            Err(std::sync::TryLockError::WouldBlock) => true,
+            Err(std::sync::TryLockError::Poisoned(_)) => false,
+        }
+    }
+}
+
 /// Represents remote connection.
 pub(crate) struct RemoteConnection {
     /// Immutable routing identity captured when this connection is created.
@@ -1116,11 +1417,25 @@ pub(crate) struct RemoteConnection {
     /// Monotonic route-retirement fence; all loads and stores use SeqCst.
     pub(crate) retired: AtomicBool,
     /// Invalidates state-localizing request leases when the event bridge loses
-    /// continuity without replacing this connection. Transport-only consumers
-    /// deliberately ignore this epoch.
+    /// continuity or a replacement SSH child takes over without replacing this
+    /// connection. Transport-only consumers deliberately ignore this epoch.
     pub(crate) state_continuity_generation: AtomicU64,
+    /// Last `state_continuity_generation` whose remote watermarks in
+    /// `StateInner` were synchronized or cleared. Synchronized under
+    /// `StateInner` + `current_writer_process` so a replacement SSH child
+    /// resets stale watermarks from its predecessor without disturbing its own
+    /// `state_continuity_generation`.
+    pub(crate) synced_continuity_generation: AtomicU64,
+    /// Records whether this connection has already published an SSH child so
+    /// initial child installation preserves existing continuity while any
+    /// subsequent replacement (direct or after disconnect) advances the epoch.
+    pub(crate) had_published_process: AtomicBool,
     pub(crate) forwarded_port: u16,
     pub(crate) process: Mutex<Option<RemoteProcessHandle>>,
+    /// Published identity, foreign-peer proof, and liveness handle of the
+    /// currently installed SSH child, kept in a dedicated leaf lock so credit
+    /// decisions never contend with `process` I/O.
+    pub(crate) current_writer_process: Mutex<Option<CurrentRemoteWriterProcess>>,
     pub(crate) event_bridge_started: AtomicBool,
     pub(crate) event_bridge_shutdown: AtomicBool,
     // Only replacement by an explicit settings change resets a terminal latch.
@@ -1135,8 +1450,11 @@ impl RemoteConnection {
             authority_generation,
             retired: AtomicBool::new(false),
             state_continuity_generation: AtomicU64::new(1),
-            forwarded_port: allocate_remote_forward_port(),
+            synced_continuity_generation: AtomicU64::new(1),
+            had_published_process: AtomicBool::new(false),
+            forwarded_port: 0,
             process: Mutex::new(None),
+            current_writer_process: Mutex::new(None),
             event_bridge_started: AtomicBool::new(false),
             event_bridge_shutdown: AtomicBool::new(false),
             event_stream_status: AtomicU8::new(REMOTE_STREAM_PENDING),
@@ -1145,6 +1463,294 @@ impl RemoteConnection {
 
     pub(crate) fn config(&self) -> RemoteConfig {
         self.config.clone()
+    }
+
+    fn replace_process_locked(
+        &self,
+        slot: &mut Option<RemoteProcessHandle>,
+        handle: Option<RemoteProcessHandle>,
+    ) -> (Option<RemoteProcessHandle>, u64) {
+        let mut current = self
+            .current_writer_process
+            .lock()
+            .expect("remote writer process mutex poisoned");
+        let continuity_generation = if handle.is_some() {
+            if self.had_published_process.swap(true, Ordering::SeqCst) {
+                // Establish a fresh continuity epoch atomically with publishing
+                // the replacement child so any superseded child's unwinding
+                // bridge cannot disturb this child's generation and stale
+                // watermarks from the predecessor are reset on first admitted
+                // state access.
+                self.state_continuity_generation
+                    .fetch_add(1, Ordering::SeqCst)
+                    + 1
+            } else {
+                self.state_continuity_generation.load(Ordering::SeqCst)
+            }
+        } else {
+            self.state_continuity_generation.load(Ordering::SeqCst)
+        };
+        let published = handle.as_ref().map(|handle| CurrentRemoteWriterProcess {
+            writer_process: handle.writer_process.clone(),
+            foreign_ssh_peer: handle.foreign_ssh_peer.clone(),
+            child: handle.child.clone(),
+            forwarded_port: handle.forwarded_port,
+            port_lease: handle.port_lease.clone(),
+        });
+        let previous = std::mem::replace(slot, handle);
+        *current = published;
+        (previous, continuity_generation)
+    }
+
+    fn store_process_locked(
+        &self,
+        slot: &mut Option<RemoteProcessHandle>,
+        handle: Option<RemoteProcessHandle>,
+    ) -> u64 {
+        let (_previous, continuity_generation) = self.replace_process_locked(slot, handle);
+        continuity_generation
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_process(&self, handle: Option<RemoteProcessHandle>) {
+        let previous = {
+            let mut process = self.process.lock().expect("remote process mutex poisoned");
+            self.replace_process_locked(&mut process, handle).0
+        };
+        if let Some(previous) = previous {
+            previous.kill_and_wait();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_lock_process(
+        &self,
+    ) -> std::sync::MutexGuard<'_, Option<RemoteProcessHandle>> {
+        self.process.lock().expect("remote process mutex poisoned")
+    }
+
+    #[cfg(test)]
+    pub(crate) fn publish_test_process_locked(
+        &self,
+        slot: &mut Option<RemoteProcessHandle>,
+        handle: Option<RemoteProcessHandle>,
+    ) -> Option<RemoteProcessHandle> {
+        self.replace_process_locked(slot, handle).0
+    }
+
+    /// Capture the installed transport before reading observations from it.
+    pub(crate) fn writer_process(&self) -> Option<Arc<()>> {
+        self.current_writer_process
+            .lock()
+            .expect("remote writer process mutex poisoned")
+            .as_ref()
+            .map(|entry| entry.writer_process.clone())
+    }
+
+    fn writer_process_port_and_continuity(
+        &self,
+    ) -> Option<(Arc<()>, u16, u64, Option<Arc<RemoteForwardPortLease>>)> {
+        let guard = self
+            .current_writer_process
+            .lock()
+            .expect("remote writer process mutex poisoned");
+        let continuity_generation = self.state_continuity_generation.load(Ordering::SeqCst);
+        guard.as_ref().map(|entry| {
+            (
+                entry.writer_process.clone(),
+                self.resolved_handle_port(entry.forwarded_port),
+                continuity_generation,
+                entry.port_lease.clone(),
+            )
+        })
+    }
+
+    pub(crate) fn is_continuity_synced(&self) -> bool {
+        self.synced_continuity_generation.load(Ordering::SeqCst)
+            == self.state_continuity_generation.load(Ordering::SeqCst)
+    }
+
+    /// Returns whether `observed` is still the installed, live SSH child on
+    /// this connection without waiting on process I/O or reaping.
+    pub(crate) fn is_live_current_writer_process(&self, observed: &Arc<()>) -> bool {
+        let guard = self
+            .current_writer_process
+            .lock()
+            .expect("remote writer process mutex poisoned");
+        guard.as_ref().is_some_and(|current| {
+            Arc::ptr_eq(&current.writer_process, observed) && current.is_alive_nonblocking()
+        })
+    }
+
+    /// Atomically verifies that `observed` is still the installed, live SSH
+    /// child on this non-retired connection and clones its forward-port lease
+    /// under `current_writer_process` so callers holding the lease across
+    /// `send()` prevent the forward port from being recycled to a successor
+    /// child while their dial is still in flight.
+    pub(crate) fn pin_live_current_writer_process_port(
+        &self,
+        observed: &Arc<()>,
+    ) -> Option<Option<Arc<RemoteForwardPortLease>>> {
+        if self.retired.load(Ordering::SeqCst) {
+            return None;
+        }
+        let guard = self
+            .current_writer_process
+            .lock()
+            .expect("remote writer process mutex poisoned");
+        let current = guard.as_ref()?;
+        if !Arc::ptr_eq(&current.writer_process, observed) || !current.is_alive_nonblocking() {
+            return None;
+        }
+        Some(current.port_lease.clone())
+    }
+
+    /// Atomically verifies `expected_continuity_generation` (when supplied),
+    /// verifies that `observed` is still the installed, live SSH child on this
+    /// non-retired connection, captures its direct foreign-peer proof, and
+    /// synchronizes `synced_continuity_generation` via `sync_watermarks` while
+    /// holding the leaf `current_writer_process` mutex alongside the caller's
+    /// `StateInner` lock.
+    ///
+    /// Because child replacement (`replace_process_locked`) also holds
+    /// `current_writer_process` to publish the replacement child and advance
+    /// `state_continuity_generation`, a superseded child can never pass
+    /// admission and then certify its successor's continuity generation.
+    pub(crate) fn admit_and_sync_writer_process_locked(
+        &self,
+        expected_remote: &RemoteConfig,
+        expected_continuity_generation: Option<u64>,
+        observed: Option<&Arc<()>>,
+        sync_watermarks: impl FnOnce(),
+    ) -> Result<(Option<bool>, u64), ApiError> {
+        if self.retired.load(Ordering::SeqCst) {
+            return Err(ApiError::conflict(REMOTE_CONNECTION_CHANGED_BEFORE_REQUEST));
+        }
+        let guard = self
+            .current_writer_process
+            .lock()
+            .expect("remote writer process mutex poisoned");
+        let current_gen = self.state_continuity_generation.load(Ordering::SeqCst);
+        if expected_continuity_generation.is_some_and(|expected| expected != current_gen) {
+            return Err(ApiError::conflict(REMOTE_CONNECTION_CHANGED_BEFORE_REQUEST));
+        }
+        let proof = match observed {
+            Some(observed) => {
+                let Some(current) = guard.as_ref() else {
+                    return Err(ApiError::conflict(REMOTE_CONNECTION_CHANGED_BEFORE_REQUEST));
+                };
+                if !Arc::ptr_eq(&current.writer_process, observed)
+                    || !current.is_alive_nonblocking()
+                {
+                    return Err(ApiError::conflict(REMOTE_CONNECTION_CHANGED_BEFORE_REQUEST));
+                }
+                let proven_foreign = expected_remote.transport == RemoteTransport::Ssh
+                    && self.ensure_pinned_route(expected_remote).is_ok()
+                    && current.foreign_ssh_peer.load(Ordering::SeqCst)
+                    && !self.retired.load(Ordering::SeqCst);
+                Some(proven_foreign)
+            }
+            #[cfg(not(test))]
+            None if expected_remote.transport == RemoteTransport::Ssh => {
+                return Err(ApiError::conflict(REMOTE_CONNECTION_CHANGED_BEFORE_REQUEST));
+            }
+            None => None,
+        };
+        if self.synced_continuity_generation.load(Ordering::SeqCst) != current_gen {
+            sync_watermarks();
+            self.synced_continuity_generation
+                .store(current_gen, Ordering::SeqCst);
+        }
+        Ok((proof, current_gen))
+    }
+
+    /// Atomically verifies that `observed` is still the installed, live SSH
+    /// child on this non-retired connection before latching
+    /// `REMOTE_STREAM_OUTPUT_LIMIT`, advancing `state_continuity_generation`,
+    /// and clearing remote watermarks under the same leaf lock acquisition.
+    pub(crate) fn latch_output_limit_for_writer_locked(
+        &self,
+        expected_remote: &RemoteConfig,
+        observed: Option<&Arc<()>>,
+        clear_watermarks: impl FnOnce(),
+    ) -> Result<(), ApiError> {
+        if self.retired.load(Ordering::SeqCst) {
+            return Err(ApiError::conflict(REMOTE_CONNECTION_CHANGED_BEFORE_REQUEST));
+        }
+        let guard = self
+            .current_writer_process
+            .lock()
+            .expect("remote writer process mutex poisoned");
+        match observed {
+            Some(observed) => {
+                let Some(current) = guard.as_ref() else {
+                    return Err(ApiError::conflict(REMOTE_CONNECTION_CHANGED_BEFORE_REQUEST));
+                };
+                if !Arc::ptr_eq(&current.writer_process, observed)
+                    || !current.is_alive_nonblocking()
+                {
+                    return Err(ApiError::conflict(REMOTE_CONNECTION_CHANGED_BEFORE_REQUEST));
+                }
+            }
+            #[cfg(not(test))]
+            None if expected_remote.transport == RemoteTransport::Ssh => {
+                return Err(ApiError::conflict(REMOTE_CONNECTION_CHANGED_BEFORE_REQUEST));
+            }
+            None => {}
+        }
+        let _ = expected_remote;
+        self.event_stream_status
+            .store(REMOTE_STREAM_OUTPUT_LIMIT, Ordering::SeqCst);
+        let next_gen = self
+            .state_continuity_generation
+            .fetch_add(1, Ordering::SeqCst)
+            + 1;
+        clear_watermarks();
+        self.synced_continuity_generation
+            .store(next_gen, Ordering::SeqCst);
+        Ok(())
+    }
+
+    /// Settle pending Windows SSH startup diagnostics off-lock once the drain
+    /// thread publishes OpenSSH's direct connection lines. Conservative until
+    /// proven.
+    pub(crate) fn settle_writer_peer_if_pending(&self) {
+        #[cfg(all(windows, not(test)))]
+        {
+            let Ok(mut process) = self.process.try_lock() else {
+                return;
+            };
+            if let Some(handle) = process.as_mut()
+                && !handle.foreign_ssh_peer.load(Ordering::SeqCst)
+                && handle.startup_diagnostics.is_some()
+            {
+                let port = self.resolved_handle_port(handle.forwarded_port);
+                handle.capture_writer_peer(port, &self.config);
+            }
+        }
+    }
+
+    /// Only the live child that supplied the observation can prove locality.
+    /// Evaluates identity, proof, and nonblocking liveness while holding the
+    /// leaf identity cell so teardown can never wait on `Child::wait()` under
+    /// `StateInner`.
+    pub(crate) fn proves_writer_elsewhere(
+        &self,
+        current: &RemoteConfig,
+        observed: &Arc<()>,
+    ) -> bool {
+        if current.transport != RemoteTransport::Ssh || self.ensure_pinned_route(current).is_err() {
+            return false;
+        }
+        let guard = self
+            .current_writer_process
+            .lock()
+            .expect("remote writer process mutex poisoned");
+        guard.as_ref().is_some_and(|installed| {
+            Arc::ptr_eq(&installed.writer_process, observed)
+                && installed.foreign_ssh_peer.load(Ordering::SeqCst)
+                && installed.is_alive_nonblocking()
+        }) && !self.retired.load(Ordering::SeqCst)
     }
 
     pub(crate) fn output_limited(&self) -> bool {
@@ -1162,9 +1768,9 @@ impl RemoteConnection {
 
     pub(crate) fn disconnect(&self) {
         let mut process = self.process.lock().expect("remote process mutex poisoned");
-        if let Some(mut handle) = process.take() {
-            let _ = handle.child.kill();
-            let _ = handle.child.wait();
+        let previous = self.replace_process_locked(&mut process, None).0;
+        if let Some(handle) = previous {
+            handle.kill_and_wait();
         }
     }
 
@@ -1191,8 +1797,21 @@ impl RemoteConnection {
         }
     }
 
+    fn base_url_for_port(port: u16) -> String {
+        format!("http://127.0.0.1:{port}")
+    }
+
+    fn resolved_handle_port(&self, handle_port: u16) -> u16 {
+        if handle_port != 0 {
+            handle_port
+        } else {
+            self.forwarded_port
+        }
+    }
+
+    #[cfg(test)]
     pub(crate) fn base_url(&self) -> String {
-        format!("http://127.0.0.1:{}", self.forwarded_port)
+        Self::base_url_for_port(self.forwarded_port)
     }
 
     pub(crate) fn ensure_pinned_route(&self, pinned: &RemoteConfig) -> Result<(), ApiError> {
@@ -1212,17 +1831,14 @@ impl RemoteConnection {
         Ok(())
     }
 
-    pub(crate) fn invalidate_state_continuity(&self) {
-        self.state_continuity_generation
-            .fetch_add(1, Ordering::SeqCst);
-    }
-
-    /// Ensures available.
+    /// Ensures available and returns the base URL paired with the published
+    /// healthy SSH child identity and its active state-continuity generation.
     fn ensure_available(
         &self,
         client: &BlockingHttpClient,
         pinned: &RemoteConfig,
-    ) -> Result<String, ApiError> {
+        #[cfg(test)] before_process_lock: Option<&dyn Fn()>,
+    ) -> Result<(String, Option<Arc<()>>, u64), ApiError> {
         self.ensure_pinned_route(pinned)?;
         validate_remote_connection_config(pinned)?;
         if pinned.transport != RemoteTransport::Ssh {
@@ -1231,27 +1847,84 @@ impl RemoteConnection {
                 pinned.name
             )));
         }
-        let base_url = self.base_url();
+        #[cfg(test)]
+        let fallback_base_url = self.base_url();
 
-        if remote_healthcheck(client, &base_url).is_ok() {
-            self.ensure_pinned_route(pinned)?;
-            return Ok(base_url);
+        // Only take the lock-free health fast path when a healthy SSH child is
+        // already published; callers racing an in-flight startup between
+        // `wait_for_remote_health` and `store_process_locked` must wait on
+        // `self.process` so they never send requests or open SSE streams with
+        // an empty writer-process identity. Each SSH child binds its own
+        // loopback forward port so a caller bound to child A cannot connect to
+        // replacement child B.
+        if let Some((writer_process, port, continuity_generation, _health_port_lease)) =
+            self.writer_process_port_and_continuity()
+        {
+            let child_base_url = Self::base_url_for_port(port);
+            if remote_healthcheck(client, &child_base_url).is_ok()
+                && self.is_live_current_writer_process(&writer_process)
+                && self.state_continuity_generation.load(Ordering::SeqCst) == continuity_generation
+            {
+                self.ensure_pinned_route(pinned)?;
+                return Ok((child_base_url, Some(writer_process), continuity_generation));
+            }
+        }
+
+        #[cfg(test)]
+        if let Some(hook) = before_process_lock {
+            hook();
         }
 
         let mut process = self.process.lock().expect("remote process mutex poisoned");
         if let Some(handle) = process.as_mut() {
-            match handle.child.try_wait() {
+            let handle_base_url =
+                Self::base_url_for_port(self.resolved_handle_port(handle.forwarded_port));
+            let child_status = {
+                let mut current = self
+                    .current_writer_process
+                    .lock()
+                    .expect("remote writer process mutex poisoned");
+                let status = handle
+                    .child
+                    .lock()
+                    .expect("remote child mutex poisoned")
+                    .try_wait();
+                if !matches!(status, Ok(None)) {
+                    *current = None;
+                }
+                status
+            };
+            match child_status {
                 Ok(Some(_)) => {
                     *process = None;
                 }
                 Ok(None) => {
-                    if remote_healthcheck(client, &base_url).is_ok() {
+                    #[cfg(not(test))]
+                    let forward_owned =
+                        crate::engram::turn_checks::process_owns_ipv4_loopback_listener(
+                            handle.child_pid,
+                            self.resolved_handle_port(handle.forwarded_port),
+                        );
+                    #[cfg(test)]
+                    let forward_owned = true;
+                    if forward_owned && remote_healthcheck(client, &handle_base_url).is_ok() {
                         self.ensure_pinned_route(pinned)?;
-                        return Ok(base_url);
+                        let continuity_generation = {
+                            let _guard = self
+                                .current_writer_process
+                                .lock()
+                                .expect("remote writer process mutex poisoned");
+                            self.state_continuity_generation.load(Ordering::SeqCst)
+                        };
+                        return Ok((
+                            handle_base_url,
+                            Some(handle.writer_process.clone()),
+                            continuity_generation,
+                        ));
                     }
-                    if let Some(mut handle) = process.take() {
-                        let _ = handle.child.kill();
-                        let _ = handle.child.wait();
+                    let previous = self.replace_process_locked(&mut process, None).0;
+                    if let Some(handle) = previous {
+                        handle.kill_and_wait();
                     }
                 }
                 Err(_) => {
@@ -1260,30 +1933,60 @@ impl RemoteConnection {
             }
         }
 
+        #[cfg(test)]
+        if process.is_none() && remote_healthcheck(client, &fallback_base_url).is_ok() {
+            self.ensure_pinned_route(pinned)?;
+            let continuity_generation = self.state_continuity_generation.load(Ordering::SeqCst);
+            return Ok((fallback_base_url, None, continuity_generation));
+        }
+
         self.ensure_pinned_route(pinned)?;
         let managed_attempt = self.start_process(pinned, RemoteProcessMode::ManagedServer)?;
-        match wait_for_remote_health(client, &base_url, managed_attempt) {
+        let managed_base_url = Self::base_url_for_port(managed_attempt.forwarded_port);
+        match wait_for_remote_health(client, &managed_base_url, managed_attempt) {
             Ok(mut handle) => {
+                handle.capture_writer_peer(handle.forwarded_port, pinned);
                 if let Err(err) = self.ensure_pinned_route(pinned) {
-                    let _ = handle.child.kill();
-                    let _ = handle.child.wait();
+                    handle.kill_and_wait();
                     return Err(err);
                 }
-                *process = Some(handle);
-                Ok(base_url)
+                if !handle.is_alive_nonblocking() {
+                    handle.kill_and_wait();
+                    return Err(ApiError::bad_gateway(remote_connection_issue_message(
+                        &pinned.name,
+                    ))
+                    .with_kind(ApiErrorKind::RemoteConnectionUnavailable));
+                }
+                let writer_process = handle.writer_process.clone();
+                let continuity_generation = self.store_process_locked(&mut process, Some(handle));
+                Ok((
+                    managed_base_url,
+                    Some(writer_process),
+                    continuity_generation,
+                ))
             }
             Err(managed_error) => {
                 self.ensure_pinned_route(pinned)?;
                 let tunnel_attempt = self.start_process(pinned, RemoteProcessMode::TunnelOnly)?;
-                match wait_for_remote_health(client, &base_url, tunnel_attempt) {
+                let tunnel_base_url = Self::base_url_for_port(tunnel_attempt.forwarded_port);
+                match wait_for_remote_health(client, &tunnel_base_url, tunnel_attempt) {
                     Ok(mut handle) => {
+                        handle.capture_writer_peer(handle.forwarded_port, pinned);
                         if let Err(err) = self.ensure_pinned_route(pinned) {
-                            let _ = handle.child.kill();
-                            let _ = handle.child.wait();
+                            handle.kill_and_wait();
                             return Err(err);
                         }
-                        *process = Some(handle);
-                        Ok(base_url)
+                        if !handle.is_alive_nonblocking() {
+                            handle.kill_and_wait();
+                            return Err(ApiError::bad_gateway(remote_connection_issue_message(
+                                &pinned.name,
+                            ))
+                            .with_kind(ApiErrorKind::RemoteConnectionUnavailable));
+                        }
+                        let writer_process = handle.writer_process.clone();
+                        let continuity_generation =
+                            self.store_process_locked(&mut process, Some(handle));
+                        Ok((tunnel_base_url, Some(writer_process), continuity_generation))
                     }
                     Err(tunnel_error) => {
                         eprintln!(
@@ -1306,8 +2009,12 @@ impl RemoteConnection {
         remote: &RemoteConfig,
         mode: RemoteProcessMode,
     ) -> Result<RemoteProcessHandle, ApiError> {
+        let port_lease = allocate_remote_forward_port_lease()?;
+        let forwarded_port = port_lease.port();
         let mut command = Command::new("ssh");
-        for arg in remote_ssh_command_args(remote, self.forwarded_port, mode)? {
+        #[cfg(all(windows, not(test)))]
+        command.args(["-o", "LogLevel=DEBUG1"]);
+        for arg in remote_ssh_command_args(remote, forwarded_port, mode)? {
             command.arg(arg);
         }
         command
@@ -1316,7 +2023,22 @@ impl RemoteConnection {
             .stderr(Stdio::piped());
         let child = spawn_remote_ssh(&mut command)
             .map_err(|err| local_ssh_start_error(&remote.name, err))?;
-        Ok(RemoteProcessHandle { child, mode })
+        #[cfg(all(windows, not(test)))]
+        let mut child = child;
+        #[cfg(all(windows, not(test)))]
+        let startup_diagnostics = child.stderr.take().and_then(SshStartupDiagnostics::drain);
+        let child_pid = child.id();
+        Ok(RemoteProcessHandle {
+            child: Arc::new(Mutex::new(child)),
+            child_pid,
+            forwarded_port,
+            port_lease: Some(port_lease),
+            mode,
+            foreign_ssh_peer: Arc::new(AtomicBool::new(false)),
+            writer_process: Arc::new(()),
+            #[cfg(all(windows, not(test)))]
+            startup_diagnostics,
+        })
     }
 
     /// Starts a bridge whose ownership was claimed atomically by the registry.
@@ -1335,6 +2057,8 @@ impl RemoteConnection {
             /// Represents event bridge reset.
             struct EventBridgeReset {
                 connection: Arc<RemoteConnection>,
+                #[cfg(test)]
+                registry: Arc<RemoteRegistry>,
             }
 
             impl Drop for EventBridgeReset {
@@ -1343,11 +2067,15 @@ impl RemoteConnection {
                     self.connection
                         .event_bridge_started
                         .store(false, Ordering::SeqCst);
+                    #[cfg(test)]
+                    self.registry.run_test_on_remote_bridge_exit();
                 }
             }
 
             let _reset = EventBridgeReset {
                 connection: Arc::clone(&connection),
+                #[cfg(test)]
+                registry: state.remote_registry.clone(),
             };
             let remote = connection.config();
 
@@ -1363,7 +2091,11 @@ impl RemoteConnection {
                 // Keep this defensive wait path for legacy/test registry
                 // entries without attempting to launch SSH for them.
                 if remote.transport != RemoteTransport::Ssh {
-                    if !state.clear_remote_bridge_continuity_if_current(&remote, &connection) {
+                    if !state.clear_remote_bridge_continuity_if_current_for_writer(
+                        &remote,
+                        &connection,
+                        None,
+                    ) {
                         break;
                     }
                     if connection.wait_for_bridge_retry_or_shutdown(REMOTE_EVENT_RETRY_DELAY) {
@@ -1372,14 +2104,24 @@ impl RemoteConnection {
                     continue;
                 }
 
-                let base_url = match connection.ensure_available(&client, &remote) {
-                    Ok(base_url) => base_url,
+                let (base_url, writer_process, _continuity_generation) = match connection
+                    .ensure_available(
+                        &client,
+                        &remote,
+                        #[cfg(test)]
+                        Some(&|| state.remote_registry.run_test_before_remote_process_lock()),
+                    ) {
+                    Ok(available) => available,
                     Err(err) => {
                         eprintln!(
                             "remote event bridge `{}` failed to connect: {err:#?}",
                             remote.id
                         );
-                        if !state.clear_remote_bridge_continuity_if_current(&remote, &connection) {
+                        if !state.clear_remote_bridge_continuity_if_current_for_writer(
+                            &remote,
+                            &connection,
+                            None,
+                        ) {
                             break;
                         }
                         if connection.wait_for_bridge_retry_or_shutdown(REMOTE_EVENT_RETRY_DELAY) {
@@ -1389,17 +2131,60 @@ impl RemoteConnection {
                     }
                 };
 
-                let response = match client
+                #[cfg(test)]
+                state
+                    .remote_registry
+                    .run_test_before_remote_event_stream_open();
+                #[cfg(not(test))]
+                if writer_process.is_none() {
+                    if !state.clear_remote_bridge_continuity_if_current_for_writer(
+                        &remote,
+                        &connection,
+                        None,
+                    ) {
+                        break;
+                    }
+                    if connection.wait_for_bridge_retry_or_shutdown(REMOTE_EVENT_RETRY_DELAY) {
+                        break;
+                    }
+                    continue;
+                }
+                let dial_port_lease = if let Some(observed) = writer_process.as_ref() {
+                    let Some(port_lease) =
+                        connection.pin_live_current_writer_process_port(observed)
+                    else {
+                        if !state.clear_remote_bridge_continuity_if_current_for_writer(
+                            &remote,
+                            &connection,
+                            writer_process.as_ref(),
+                        ) {
+                            break;
+                        }
+                        if connection.wait_for_bridge_retry_or_shutdown(REMOTE_EVENT_RETRY_DELAY) {
+                            break;
+                        }
+                        continue;
+                    };
+                    port_lease
+                } else {
+                    None
+                };
+                let response_result = client
                     .get(format!("{base_url}/api/events?nativeOnly=1"))
-                    .send()
-                {
+                    .send();
+                drop(dial_port_lease);
+                let response = match response_result {
                     Ok(response) => response,
                     Err(err) => {
                         eprintln!(
                             "remote event bridge `{}` failed to connect: {err:#?}",
                             remote.id
                         );
-                        if !state.clear_remote_bridge_continuity_if_current(&remote, &connection) {
+                        if !state.clear_remote_bridge_continuity_if_current_for_writer(
+                            &remote,
+                            &connection,
+                            writer_process.as_ref(),
+                        ) {
                             break;
                         }
                         if connection.wait_for_bridge_retry_or_shutdown(REMOTE_EVENT_RETRY_DELAY) {
@@ -1409,15 +2194,23 @@ impl RemoteConnection {
                     }
                 };
 
-                if let Err(err) =
-                    process_remote_event_stream(&state, &remote, &connection, response)
-                {
+                if let Err(err) = process_remote_event_stream(
+                    &state,
+                    &remote,
+                    &connection,
+                    writer_process.clone(),
+                    response,
+                ) {
                     if err.downcast_ref::<RemoteOutputLimitTerminal>().is_some() {
                         break;
                     }
                     eprintln!("remote event bridge `{}` disconnected: {err:#}", remote.id);
                 }
-                if !state.clear_remote_bridge_continuity_if_current(&remote, &connection) {
+                if !state.clear_remote_bridge_continuity_if_current_for_writer(
+                    &remote,
+                    &connection,
+                    writer_process.as_ref(),
+                ) {
                     break;
                 }
                 if connection.wait_for_bridge_retry_or_shutdown(REMOTE_EVENT_RETRY_DELAY) {
@@ -1436,8 +2229,68 @@ pub(crate) fn local_ssh_start_error(remote_name: &str, err: std::io::Error) -> A
 
 /// Represents the remote process handle.
 pub(crate) struct RemoteProcessHandle {
-    pub(crate) child: Child,
+    pub(crate) child: Arc<Mutex<Child>>,
+    pub(crate) child_pid: u32,
+    pub(crate) forwarded_port: u16,
+    pub(crate) port_lease: Option<Arc<RemoteForwardPortLease>>,
     pub(crate) mode: RemoteProcessMode,
+    pub(crate) foreign_ssh_peer: Arc<AtomicBool>,
+    pub(crate) writer_process: Arc<()>,
+    #[cfg(all(windows, not(test)))]
+    pub(crate) startup_diagnostics: Option<SshStartupDiagnostics>,
+}
+
+impl RemoteProcessHandle {
+    pub(crate) fn is_alive_nonblocking(&self) -> bool {
+        let mut child = self.child.lock().expect("remote child mutex poisoned");
+        matches!(child.try_wait(), Ok(None))
+    }
+
+    pub(crate) fn kill_and_wait(&self) {
+        let mut child = self.child.lock().expect("remote child mutex poisoned");
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    fn capture_writer_peer(&mut self, forward_port: u16, remote: &RemoteConfig) {
+        #[cfg(all(windows, not(test)))]
+        {
+            let Some(diagnostics) = self.startup_diagnostics.as_ref() else {
+                return;
+            };
+            match diagnostics.direct_peer_status() {
+                SshStartupPeerStatus::Pending => {
+                    // Drain thread may still be reading OpenSSH's startup lines;
+                    // stay conservative while pending and allow off-lock settle.
+                    self.foreign_ssh_peer.store(false, Ordering::SeqCst);
+                }
+                SshStartupPeerStatus::Disqualified => {
+                    self.foreign_ssh_peer.store(false, Ordering::SeqCst);
+                    self.startup_diagnostics = None;
+                }
+                SshStartupPeerStatus::Direct(direct_peer) => {
+                    let proven = has_direct_foreign_peer(
+                        self.child_pid,
+                        forward_port,
+                        remote.port.unwrap_or(DEFAULT_SSH_REMOTE_PORT),
+                        Some(direct_peer),
+                    );
+                    self.foreign_ssh_peer.store(proven, Ordering::SeqCst);
+                    self.startup_diagnostics = None;
+                }
+            }
+        }
+        #[cfg(not(all(windows, not(test))))]
+        {
+            let _ = (
+                self.child_pid,
+                forward_port,
+                remote,
+                has_direct_foreign_peer,
+            );
+            self.foreign_ssh_peer.store(false, Ordering::SeqCst);
+        }
+    }
 }
 
 /// Enumerates remote process modes.

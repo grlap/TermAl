@@ -140,8 +140,11 @@ async fn remote_terminal_stream_rejects_successful_non_sse_without_json_fallback
                 authority_generation: 0,
                 retired: AtomicBool::new(false),
                 state_continuity_generation: AtomicU64::new(1),
+                synced_continuity_generation: AtomicU64::new(1),
+                had_published_process: AtomicBool::new(false),
                 forwarded_port: port,
                 process: Mutex::new(None),
+                current_writer_process: Mutex::new(None),
                 event_bridge_started: AtomicBool::new(true),
                 event_bridge_shutdown: AtomicBool::new(false),
                 event_stream_status: AtomicU8::new(0),
@@ -642,7 +645,7 @@ async fn latched_remote_terminal_mutation_sends_no_http_request() {
     );
     let lease = state.remote_registry.connection(&remote).unwrap();
     state
-        .latch_remote_output_limit(&remote, &lease.connection)
+        .latch_remote_output_limit(&remote, &lease.connection, lease.writer_process.as_ref())
         .unwrap();
     let app = app_router(state);
     for _ in 0..2 {
@@ -1866,8 +1869,11 @@ async fn terminal_run_route_proxies_valid_remote_multibyte_commands() {
                 authority_generation: 0,
                 retired: AtomicBool::new(false),
                 state_continuity_generation: AtomicU64::new(1),
+                synced_continuity_generation: AtomicU64::new(1),
+                had_published_process: AtomicBool::new(false),
                 forwarded_port: port,
                 process: Mutex::new(None),
+                current_writer_process: Mutex::new(None),
                 event_bridge_started: AtomicBool::new(true),
                 event_bridge_shutdown: AtomicBool::new(false),
                 event_stream_status: AtomicU8::new(0),

@@ -15,11 +15,11 @@ use crate::federation::rpc::listener::FederationAuthorityCheck;
 use crate::federation::rpc::native_binding_proof::FederationNativeBindingRequest;
 use crate::federation::rpc::protocol::FederationHealth;
 use crate::mailbox_relay::MailboxRelayRequest;
+use crate::remote::RemoteForwardPortLease;
 use crate::wire::ApiError;
 use anyhow::Result;
 use axum::http::StatusCode;
 use std::net::SocketAddr;
-#[cfg(test)]
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -29,6 +29,9 @@ pub(crate) struct FederationRpcClient {
     pub(crate) address: SocketAddr,
     pub(crate) channel: FederationChannel,
     pub(crate) ensure_current: FederationAuthorityCheck,
+    /// Keeps the allocated local forward port reserved in the process-wide
+    /// SSH forward-port pool until every RPC client clone and dialer drops.
+    pub(crate) _forward_port_lease: Option<Arc<RemoteForwardPortLease>>,
     #[cfg(test)]
     pub(crate) allocation_blocked: Arc<dyn Fn(u64) + Send + Sync>,
     /// Called once a signed request is ready, just before the last caller
@@ -83,11 +86,20 @@ impl FederationRpcClient {
             address: SocketAddr::from(([127, 0, 0, 1], port)),
             channel,
             ensure_current,
+            _forward_port_lease: None,
             #[cfg(test)]
             allocation_blocked: Arc::new(|_| {}),
             #[cfg(test)]
             before_dispatch: Arc::new(|| {}),
         })
+    }
+
+    pub(crate) fn with_forward_port_lease(
+        mut self,
+        lease: Option<Arc<RemoteForwardPortLease>>,
+    ) -> Self {
+        self._forward_port_lease = lease;
+        self
     }
 
     #[cfg(test)]

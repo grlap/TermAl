@@ -4,6 +4,8 @@
 //   fences and runtime provenance, and the turn report;
 // - carried: local custody of a command still running when its turn
 //   closes, and of launcher artifacts;
+// - remote_writer: SSH child peer evidence and bounded local path probing for
+//   remote proxy sessions;
 // - reported_ends: a check's end as its runtime reports it, and a Codex
 //   test still running at its turn's close, carried until that end is
 //   reported;
@@ -18,7 +20,7 @@
 //   this machinery (docs/features/host-architecture.md, sections 5.2 and
 //   9).
 //
-// The eight are private. This module re-exports by name what production
+// The nine are private. This module re-exports by name what production
 // code in the rest of termal takes from them. Under cfg(test) it
 // re-exports six whole, which the crate root globbed for the test tree;
 // the test tree takes nothing more from batch_binds, and host has no
@@ -38,6 +40,7 @@ mod carried;
 mod claude_interference;
 mod host;
 mod lifecycle;
+mod remote_writer;
 mod reported_ends;
 mod verification_bind;
 mod write_places;
@@ -59,8 +62,23 @@ pub(crate) use self::lifecycle::{
     ENGRAM_CHECK_REF_MAX_BYTES, ENGRAM_CHECK_SUMMARY_MAX_BYTES, ENGRAM_TURN_CHECK_LIMIT,
     EngramBasisCapture, EngramTurnCheck, EngramUnendedClosure, EngramVerificationKind,
     collect_unassociated_launch_notices_locked, engram_close_unended_checks,
-    engram_command_started_at, engram_mark_checks_overlapped_by, engram_publish_check_notice,
+    engram_command_started_at, engram_has_open_writer_checks, engram_mark_checks_overlapped_by,
+    engram_publish_check_notice, engram_writer_status_in_turn,
 };
+pub(crate) use self::remote_writer::{
+    EngramDeferredRemoteWriterMark, EngramRemoteWriterWorkdirs, EngramWriterWorkdir,
+    capture_engram_remote_writer_mark, has_direct_foreign_peer, mark_engram_remote_writer,
+    mark_engram_remote_writer_for_workdir, mark_engram_remote_writer_unknown_scope,
+    mark_engram_untracked_remote_writer, note_engram_remote_writer_resolution,
+    note_engram_remote_writer_status, process_owns_ipv4_loopback_listener, same_writer_process,
+};
+#[cfg(test)]
+pub(crate) use self::remote_writer::{
+    MAX_PROXY_PATH_PROBES, ProxyWorktree, note_engram_remote_writer_process,
+    probe_proxy_worktrees_with_deadline,
+};
+#[cfg(all(windows, not(test)))]
+pub(crate) use self::remote_writer::{SshStartupDiagnostics, SshStartupPeerStatus};
 pub(crate) use self::reported_ends::{
     EngramRunningCodexTest, engram_carry_running_codex_checks, engram_check_key_is_its_line,
 };

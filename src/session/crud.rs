@@ -278,6 +278,8 @@ fn reset_engram_session_associations_locked(
             observation_delete_requested: old.observation_delete_requested,
             capture_workers: old.capture_workers.clone(),
             workdir_worktree: old.workdir_worktree.clone(),
+            remote_writer_process: old.remote_writer_process.clone(),
+            remote_workdir_changed_revision: old.remote_workdir_changed_revision,
             shell_directory: old.shell_directory.clone(),
             runtime_checkpoint: old.runtime_checkpoint.clone(),
             evaluation_checkpoint: old.evaluation_checkpoint.clone(),
@@ -335,6 +337,14 @@ fn restore_engram_session_associations_locked(
             // The restored image must reach a delta writer past its old stamp.
             inner.stamp_session_at_index(index);
         }
+    }
+}
+
+#[cfg(test)]
+impl AppState {
+    pub(crate) fn test_reset_engram_session_associations(&self, session_ids: &[String]) {
+        let mut inner = self.inner.lock().expect("state mutex poisoned");
+        let _ = reset_engram_session_associations_locked(&mut inner, session_ids, "test reset");
     }
 }
 

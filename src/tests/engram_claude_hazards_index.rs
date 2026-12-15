@@ -101,7 +101,10 @@ fn claude_entry(
 fn set_session_worktree(record: &mut SessionRecord, workdir: &str) -> String {
     let key = engram_path_key(FsPath::new(workdir));
     record.session.workdir = workdir.to_owned();
-    record.engram.workdir_worktree = Some((workdir.to_owned(), key.clone()));
+    record.engram.workdir_worktree = Some((
+        workdir.to_owned(),
+        EngramWriterWorkdir::Worktree(key.clone()),
+    ));
     key
 }
 

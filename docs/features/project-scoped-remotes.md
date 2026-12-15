@@ -58,15 +58,25 @@ Browser -> local TermAl :8787 -> ssh -L local_port:127.0.0.1:8787 -> remote Term
 
 Startup attempts:
 
-1. **Managed server:** run `ssh ... remote termal server`, then probe the
-   forwarded `/api/health`. This intentionally stays a direct remote command so
-   Windows SSH hosts do not need a POSIX shell just to start TermAl.
-2. **Tunnel only fallback:** run `ssh -N ...` and expect a TermAl server to
-   already be running on the remote host.
+1. **Managed server:** lease a fresh, unbound IPv4 loopback forward port, run
+   `ssh ... remote termal server`, confirm that the spawned `ssh` child PID
+   owns the loopback forward listener, and probe the forwarded `/api/health`.
+   This intentionally stays a direct remote command so Windows SSH hosts do not
+   need a POSIX shell just to start TermAl.
+2. **Tunnel only fallback:** lease a fresh independent forward port, run
+   `ssh -N ...`, apply the same child listener-ownership and `/api/health`
+   checks, and expect a TermAl server to already be running on the remote host.
 
-Both modes use batch SSH, `ExitOnForwardFailure`, and keepalive options. Managed
-mode starts a remote server only for the lifetime of the SSH process. Saving a
-remote definition does not start, stop, install, or upgrade anything.
+Both modes use batch SSH, `ExitOnForwardFailure`, keepalive options, and
+dedicated non-multiplexed connections (`ControlMaster=no`, `ControlPath=none`,
+`ControlPersist=no`; plus `LogLevel=DEBUG1` on Windows). Forward-port leases
+remain reserved while the SSH child or any admitted in-flight dialer references
+them, and listener ownership is verified per platform (`GetExtendedTcpTable` on
+Windows, `/proc/<pid>/fd` + `/proc/net/tcp` on Linux, and `lsof` on macOS); an
+unverifiable listener (such as an `ssh` wrapper shim or missing socket-owner
+tooling) fails closed on startup timeout. Managed mode starts a remote server
+only for the lifetime of the SSH process. Saving a remote definition does not
+start, stop, install, or upgrade anything.
 
 ## Remote registration and upgrades
 

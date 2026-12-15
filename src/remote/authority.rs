@@ -11,12 +11,14 @@ use crate::turns::RemoteConfig;
 use crate::wire::{ApiError, ApiErrorKind};
 use anyhow::Result;
 use axum::http::StatusCode;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 pub(crate) const REMOTE_CONNECTION_CHANGED_DURING_CREATE: &str =
     "remote connection changed during remote creation";
 pub(crate) const REMOTE_CONNECTION_CHANGED_BEFORE_REQUEST: &str =
     "remote connection changed before request dispatch";
+pub(crate) const REMOTE_MUTATION_OUTCOME_UNKNOWN_AFTER_TRANSPORT_CHANGE: &str = "remote SSH transport changed while the request was in flight; the remote mutation outcome is unknown. Refresh remote state before retrying.";
 pub(crate) const REMOTE_PROJECT_BINDING_CHANGED_DURING_CREATE: &str =
     "project remote binding changed during remote creation";
 
@@ -34,7 +36,13 @@ impl std::error::Error for RemoteAuthorityApplyError {}
 pub(crate) fn remote_authority_apply_error(error: &anyhow::Error) -> Option<ApiError> {
     error
         .downcast_ref::<RemoteAuthorityApplyError>()
-        .map(|error| ApiError::from_status(error.0.status, error.0.message.clone()))
+        .map(|error| {
+            let mut api_error = ApiError::from_status(error.0.status, error.0.message.clone());
+            if let Some(kind) = error.0.kind {
+                api_error = api_error.with_kind(kind);
+            }
+            api_error
+        })
 }
 
 pub(crate) fn same_remote_routing_config(left: &RemoteConfig, right: &RemoteConfig) -> bool {
@@ -191,22 +199,100 @@ impl AppState {
     /// mutation prevents a pre-cycle response from crossing that cycle.
     pub(crate) fn ensure_remote_request_current_locked(
         &self,
-        inner: &StateInner,
+        inner: &mut StateInner,
         lease: &RemoteRequestLease,
     ) -> Result<(), ApiError> {
+        let _ = self.admit_remote_request_writer_proof_locked(inner, lease)?;
+        Ok(())
+    }
+
+    pub(crate) fn admit_remote_request_writer_proof_locked(
+        &self,
+        inner: &mut StateInner,
+        lease: &RemoteRequestLease,
+    ) -> Result<Option<bool>, ApiError> {
         self.ensure_remote_apply_authority_locked(inner, &lease.pinned, Some(&lease.connection))?;
-        lease
+        let map_post_dispatch_error = |err: ApiError| {
+            if lease.mutating_dispatched
+                && err.status == StatusCode::CONFLICT
+                && err.message == REMOTE_CONNECTION_CHANGED_BEFORE_REQUEST
+            {
+                ApiError::bad_gateway(REMOTE_MUTATION_OUTCOME_UNKNOWN_AFTER_TRANSPORT_CHANGE)
+                    .with_kind(ApiErrorKind::RemoteConnectionUnavailable)
+            } else {
+                err
+            }
+        };
+        let (proof, _continuity_generation) = lease
             .connection
-            .ensure_state_continuity_generation(lease.state_continuity_generation)
+            .admit_and_sync_writer_process_locked(
+                &lease.pinned,
+                Some(lease.state_continuity_generation),
+                lease.writer_process.as_ref(),
+                || {
+                    let _ = self.clear_remote_applied_revision_locked(inner, &lease.pinned.id);
+                    let _ = self.clear_remote_sse_fallback_resync(&lease.pinned.id);
+                },
+            )
+            .map_err(map_post_dispatch_error)?;
+        Ok(proof)
     }
 
     pub(crate) fn ensure_remote_create_request_current_locked(
         &self,
-        inner: &StateInner,
+        inner: &mut StateInner,
         lease: &RemoteRequestLease,
     ) -> Result<(), ApiError> {
         self.ensure_remote_request_current_locked(inner, lease)
             .map_err(remote_create_authority_error)
+    }
+
+    pub(crate) fn admit_remote_create_request_writer_proof_locked(
+        &self,
+        inner: &mut StateInner,
+        lease: &RemoteRequestLease,
+    ) -> Result<Option<bool>, ApiError> {
+        self.admit_remote_request_writer_proof_locked(inner, lease)
+            .map_err(remote_create_authority_error)
+    }
+
+    /// Atomically verifies route/connection authority, optional expected
+    /// continuity generation, and live SSH child identity, and synchronizes
+    /// stale remote watermarks in `StateInner` under a single leaf lock
+    /// acquisition. Returns `(admitted_foreign_proof, current_continuity_gen)`.
+    pub(crate) fn admit_remote_bridge_writer_proof_and_sync_locked(
+        &self,
+        inner: &mut StateInner,
+        remote_id: &str,
+        expected_remote: Option<&RemoteConfig>,
+        expected_connection: Option<&RemoteConnection>,
+        expected_continuity_generation: Option<u64>,
+        writer_process: Option<&Arc<()>>,
+    ) -> Result<(Option<bool>, Option<u64>), ApiError> {
+        if let Some(expected_remote) = expected_remote {
+            self.ensure_remote_apply_authority_locked(inner, expected_remote, expected_connection)?;
+        }
+        let Some(connection) = expected_connection else {
+            return Ok((None, None));
+        };
+        let owned_config;
+        let remote = match expected_remote {
+            Some(remote) => remote,
+            None => {
+                owned_config = connection.config();
+                &owned_config
+            }
+        };
+        let (proof, current_gen) = connection.admit_and_sync_writer_process_locked(
+            remote,
+            expected_continuity_generation,
+            writer_process,
+            || {
+                let _ = self.clear_remote_applied_revision_locked(inner, remote_id);
+                let _ = self.clear_remote_sse_fallback_resync(remote_id);
+            },
+        )?;
+        Ok((proof, Some(current_gen)))
     }
 
     pub(crate) fn ensure_remote_apply_authority_locked(

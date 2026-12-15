@@ -1374,6 +1374,47 @@ the local disposition does not determine any earlier producer outcome. Existing
 receipts remain readable without converting the body to a current identity or
 creating new legacy producer observations.
 
+### Remote proxy check overlap and SSH peer proof
+
+Ordinary check overlap and local launcher custody count a proxy in a turn as a
+writer in any local worktree its path resolves to. If the path resolves to no
+local worktree, the proxy counts in every worktree unless its current live SSH
+child proves a single direct established connection to a non-local address.
+Windows reads the child's actual TCP peer when admitting the connection. The
+socket must match OpenSSH's direct connection startup report, and ports where
+that child accepts connections cannot supply proof. Checks and remote
+observations use this proof only while the child that supplied the session
+metadata or observation is still installed and live. A summary reporting new
+transcript entries or updated body sequence for an existing proxy counts as
+possible activity even if the proxy is already idle and the new bodies have yet
+to arrive. Scoped or link-local IPv6 peers, unreadable or ambiguous peers, and
+probes whose local path result is inconclusive keep the conservative count.
+Other platforms and unresolved local writers also keep it. A remote writing
+through a share mounted under another path, an SSH route forwarded back to the
+local SSH server, or a WSL2, VM or container guest reached at its own address
+is outside this proof's supported configurations. Write-bearing remote deltas
+(turn starts, commands, edits and unseen transcript advances) from the remote's
+currently installed live connection mark open checks in that proxy's scope on
+receipt rather than being buffered for later replay; snapshots and tails mark
+only when admitted. For checks open at that moment in that proxy's scope (never
+for a proxy proven foreign), withholding therefore covers four conservative
+cases: a write-bearing delta that is later rolled back or arrives late or
+twice (an exact replay already recorded by the same connection need not mark
+again); removal of a proxy in an admitted broad snapshot or acknowledged remote
+kill (marking its last scope first); a bounded tail that skips unaccounted
+transcript progress; and an admitted summary that advertises a higher same-epoch
+body sequence than the last sequence accepted for that session (marking both old
+and new scopes if the same summary also moves the workdir). Two limits apply to
+those rules: a summary or bounded tail with a different body-sequence epoch or
+no previously accepted sequence is not comparable under the body-sequence rule
+(count and turn-status rules still apply, and reconnect alone does not mark); and
+authority is judged on receipt, so a frame read from a connection already
+retired or replaced before that check marks nothing (a same-machine remote
+process that wrote before a same-route replacement whose frame is seen only
+after retirement is not marked), while retirement after an admitted mark never
+undoes that mark. Registered verification follows its committed-input source
+and claim checks described above.
+
 ### Check dispositions for acceptance evaluation
 
 An explicit fresh acceptance request can record

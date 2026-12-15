@@ -51,12 +51,20 @@
 // src/remote/terminal.rs (terminal stream forwarding); src/tests/remote.rs
 // (pin tests).
 
+use crate::engram::turn_checks::{
+    EngramWriterAct, capture_engram_remote_writer_mark, engram_has_open_writer_checks,
+    engram_writer_status_in_turn, mark_engram_remote_writer, note_engram_remote_writer_resolution,
+    same_writer_process,
+};
+use crate::messages::session_message_count;
 use crate::paths::normalize_optional_identifier;
 use crate::remote::RemoteCreateMissingProjectStatus;
+use crate::remote::delta_apply::remote_message_writer_act;
 use crate::remote::ids::LocalProjectId;
 use crate::remote::{
-    REMOTE_CONNECTION_CHANGED_DURING_CREATE, REMOTE_PROJECT_BINDING_CHANGED_DURING_CREATE,
-    RemoteAuthorityApplyError, remote_create_authority_error, same_remote_routing_config,
+    REMOTE_CONNECTION_CHANGED_BEFORE_REQUEST, REMOTE_CONNECTION_CHANGED_DURING_CREATE,
+    REMOTE_PROJECT_BINDING_CHANGED_DURING_CREATE, RemoteAuthorityApplyError,
+    remote_create_authority_error, same_remote_routing_config,
 };
 use crate::remote::{
     REMOTE_REQUEST_TIMEOUT, REMOTE_STREAM_LIVE, REMOTE_STREAM_PENDING, RemoteConnection,
@@ -76,12 +84,12 @@ use crate::remote::{
 use crate::session::normalize_body_sequence_pair;
 use crate::state::{
     AppState, RemoteDeltaHydrationKey, RemoteDeltaReplayKey, RemoteDeltaReplayPayload,
-    SESSION_TAIL_HYDRATION_MAX_MESSAGES, is_recoverable_remote_tail_miss,
+    SESSION_TAIL_HYDRATION_MAX_MESSAGES, SessionRecord, is_recoverable_remote_tail_miss,
 };
 use crate::turns::{LOCAL_REMOTE_ID, RemoteConfig};
 use crate::wire::{
-    ApiError, CommandStatus, CreateProjectResponse, DeltaEvent, SessionHistoryResponse,
-    SessionResponse, SessionStatus, StateResponse, StateSessionSummary,
+    ApiError, CommandStatus, CreateProjectResponse, DeltaEvent, Message, Session,
+    SessionHistoryResponse, SessionResponse, SessionStatus, StateResponse, StateSessionSummary,
 };
 use anyhow::{Result, anyhow};
 use reqwest::Method;
@@ -93,6 +101,123 @@ use std::collections::HashSet;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+/// An admitted tail can contain a newly appended action, an update to a
+/// retained action, or a bounded window (`start > 0`) that advances the
+/// session's body sequence (in the same epoch) or omits newly appended messages
+/// (`start > prior_count`) without showing every message it skips. Remote-wide
+/// revision and metadata stamps are never evidence of a write; different epochs
+/// or an absent prior sequence are not comparable under this rule.
+fn remote_tail_body_seq_advanced(record: &SessionRecord, session: &Session) -> bool {
+    let prior_body_seq = record
+        .body_sequence
+        .remote_applied
+        .or(record.session.body_seq);
+    let prior_body_epoch = record
+        .body_sequence
+        .remote_epoch
+        .as_deref()
+        .or(record.session.body_seq_epoch.as_deref());
+    match (
+        prior_body_seq,
+        prior_body_epoch,
+        session.body_seq,
+        session.body_seq_epoch.as_deref(),
+    ) {
+        (Some(prev), Some(prev_epoch), Some(next), Some(next_epoch)) => {
+            prev_epoch == next_epoch && next > prev
+        }
+        _ => false,
+    }
+}
+
+fn remote_tail_skips_unaccounted_progress(record: &SessionRecord, session: &Session) -> bool {
+    let prior_count = session_message_count(record) as usize;
+    let start = (session.message_count as usize).saturating_sub(session.messages.len());
+    if start == 0 {
+        return false;
+    }
+    if start > prior_count {
+        return true;
+    }
+    remote_tail_body_seq_advanced(record, session)
+}
+
+fn remote_tail_writer_act(
+    record: &SessionRecord,
+    session: &Session,
+) -> Option<EngramWriterAct<'static>> {
+    let prior_count = session_message_count(record) as usize;
+    let start = (session.message_count as usize).saturating_sub(session.messages.len());
+    let body_seq_advanced = remote_tail_body_seq_advanced(record, session);
+    session
+        .messages
+        .iter()
+        .enumerate()
+        .find_map(|(offset, message)| {
+            let act = remote_message_writer_act(message)?;
+            let index = start + offset;
+            if index >= prior_count {
+                return Some(act);
+            }
+            match index
+                .checked_sub(record.message_start_index)
+                .and_then(|local| record.session.messages.get(local))
+            {
+                Some(previous) => remote_writer_message_changed(previous, message).then_some(act),
+                None => body_seq_advanced.then_some(act),
+            }
+        })
+        .or_else(|| {
+            remote_tail_skips_unaccounted_progress(record, session)
+                .then_some(EngramWriterAct::RemoteTranscriptAdvance)
+        })
+}
+
+fn remote_writer_message_changed(previous: &Message, incoming: &Message) -> bool {
+    if previous.id() != incoming.id() {
+        return true;
+    }
+    match (previous, incoming) {
+        (
+            Message::Command {
+                command: a,
+                output: a_out,
+                status: a_status,
+                ..
+            },
+            Message::Command {
+                command: b,
+                output: b_out,
+                status: b_status,
+                ..
+            },
+        ) => (a, a_out, a_status) != (b, b_out, b_status),
+        (
+            Message::Diff {
+                change_set_id: a_set,
+                file_path: a_path,
+                diff: a_diff,
+                change_type: a_type,
+                ..
+            },
+            Message::Diff {
+                change_set_id: b_set,
+                file_path: b_path,
+                diff: b_diff,
+                change_type: b_type,
+                ..
+            },
+        ) => (a_set, a_path, a_diff, a_type) != (b_set, b_path, b_diff, b_type),
+        (Message::FileChanges { files: a, .. }, Message::FileChanges { files: b, .. }) => {
+            a.len() != b.len()
+                || a.iter()
+                    .zip(b)
+                    .any(|(a, b)| a.path != b.path || a.kind != b.kind)
+        }
+        _ => true,
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct RemoteDeltaHydrationExpectation {
@@ -488,7 +613,7 @@ impl AppState {
         let response_remote_project_id = response.project_id;
         let (remote, remote_project_id) = {
             let mut inner = self.inner.lock().expect("state mutex poisoned");
-            self.ensure_remote_create_request_current_locked(&inner, &response_lease)?;
+            self.ensure_remote_create_request_current_locked(&mut inner, &response_lease)?;
             let current_remote = inner
                 .find_remote(&remote.id)
                 .cloned()
@@ -567,8 +692,16 @@ impl AppState {
         remote_state: StateResponse,
         response_lease: &RemoteRequestLease,
     ) -> Result<(), ApiError> {
+        let mut writer_workdirs = self.prepare_engram_remote_snapshot_writers(
+            &target.remote.id,
+            &remote_state,
+            Some(&target.remote_session_id),
+            response_lease.writer_process.as_ref(),
+        );
         let mut inner = self.inner.lock().expect("state mutex poisoned");
-        self.ensure_remote_request_current_locked(&inner, response_lease)?;
+        let admitted_proof =
+            self.admit_remote_request_writer_proof_locked(&mut inner, response_lease)?;
+        writer_workdirs.set_admitted_foreign_proof(admitted_proof);
         self.retry_remote_delta_persist_if_dirty_locked(&mut inner)
             .map_err(|err| {
                 ApiError::internal(format!(
@@ -581,6 +714,7 @@ impl AppState {
             &remote_state,
             Some(&target.remote_session_id),
             RemoteSnapshotApplyMode::GateBySnapshotRevision,
+            &writer_workdirs,
         )
         .is_applied()
         {
@@ -1076,6 +1210,46 @@ impl AppState {
             return Err(self.prefer_current_remote_response_error(&response_lease, error));
         }
 
+        let writer_paths = {
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
+            let prior_workdir_and_skip = inner
+                .find_remote_session_index(&target.remote.id, &target.remote_session_id)
+                .or_else(|| inner.find_session_index(&target.local_session_id))
+                .map(|index| {
+                    let record = &inner.sessions[index];
+                    (
+                        record.session.workdir.clone(),
+                        remote_tail_skips_unaccounted_progress(record, &remote_response.session),
+                    )
+                });
+            let tail_skips_unaccounted_progress = prior_workdir_and_skip
+                .as_ref()
+                .is_some_and(|(_, skips)| *skips);
+            if (engram_writer_status_in_turn(remote_response.session.status)
+                || tail_skips_unaccounted_progress
+                || remote_response
+                    .session
+                    .messages
+                    .iter()
+                    .any(|message| remote_message_writer_act(message).is_some()))
+                && engram_has_open_writer_checks(&mut inner)
+            {
+                let mut paths = vec![remote_response.session.workdir.clone()];
+                if let Some((prior_workdir, _)) = prior_workdir_and_skip
+                    && prior_workdir != remote_response.session.workdir
+                {
+                    paths.push(prior_workdir);
+                }
+                paths
+            } else {
+                Vec::new()
+            }
+        };
+        let mut writer_workdirs = self.resolve_engram_remote_writer_workdirs(
+            &target.remote.id,
+            writer_paths,
+            response_lease.writer_process.as_ref(),
+        );
         let (revision, session) = {
             let mut inner = self.inner.lock().expect("state mutex poisoned");
             if let Some(expected_remote) = expected_remote {
@@ -1085,12 +1259,22 @@ impl AppState {
                     expected_connection,
                 )?;
             }
-            if let (Some(connection), Some(generation)) =
-                (expected_connection, expected_state_continuity_generation)
+            if let Some(connection) = expected_connection
+                && !std::ptr::eq(connection, response_lease.connection.as_ref())
             {
-                connection.ensure_state_continuity_generation(generation)?;
+                return Err(ApiError::conflict(REMOTE_CONNECTION_CHANGED_BEFORE_REQUEST));
             }
-            self.ensure_remote_request_current_locked(&inner, &response_lease)?;
+            if expected_state_continuity_generation
+                .is_some_and(|generation| generation != response_lease.state_continuity_generation)
+            {
+                return Err(ApiError::conflict(REMOTE_CONNECTION_CHANGED_BEFORE_REQUEST));
+            }
+            let admitted_proof =
+                self.admit_remote_request_writer_proof_locked(&mut inner, &response_lease)?;
+            writer_workdirs.set_admitted_foreign_proof(admitted_proof);
+            #[cfg(test)]
+            self.remote_registry
+                .run_test_after_remote_writer_admission();
             self.retry_remote_delta_persist_if_dirty_locked(&mut inner)
                 .map_err(|err| {
                     ApiError::internal(format!(
@@ -1166,6 +1350,31 @@ impl AppState {
             )
             .map(LocalProjectId::into_inner)
             .or_else(|| inner.sessions[index].session.project_id.clone());
+            let workdir_changed =
+                inner.sessions[index].session.workdir != remote_response.session.workdir;
+            let entered = engram_writer_status_in_turn(remote_response.session.status)
+                && (!engram_writer_status_in_turn(inner.sessions[index].session.status)
+                    || workdir_changed);
+            let writer_act = if engram_has_open_writer_checks(&mut inner) {
+                remote_tail_writer_act(&inner.sessions[index], &remote_response.session)
+                    .or(entered.then_some(EngramWriterAct::Presence))
+            } else {
+                None
+            };
+            let deferred_old_scope_mark = if workdir_changed && let Some(act) = writer_act {
+                let unknown_path_workdirs = writer_workdirs.with_unknown_paths();
+                let effective_workdirs = if same_writer_process(
+                    inner.sessions[index].engram.remote_writer_process.as_ref(),
+                    writer_workdirs.writer_process.as_ref(),
+                ) {
+                    &writer_workdirs
+                } else {
+                    &unknown_path_workdirs
+                };
+                capture_engram_remote_writer_mark(&mut inner, index, effective_workdirs, act)
+            } else {
+                None
+            };
             let session = {
                 let record = inner
                     .session_mut_by_index(index)
@@ -1176,8 +1385,22 @@ impl AppState {
                     local_project_id,
                     &remote_response.session,
                 );
+                record
+                    .engram
+                    .note_remote_workdir_cut(remote_response.revision, workdir_changed);
+                note_engram_remote_writer_resolution(
+                    record,
+                    response_lease.writer_process.as_ref(),
+                    &writer_workdirs,
+                );
                 Self::wire_session_from_record(&self.server_instance_id, record)
             };
+            if let Some(deferred) = deferred_old_scope_mark {
+                deferred.apply(&mut inner);
+            }
+            if let Some(act) = writer_act {
+                mark_engram_remote_writer(&mut inner, index, &writer_workdirs, act);
+            }
             let bounded_tail_materialized = remote_response.session.message_count == 0
                 || !remote_response.session.messages.is_empty();
             if bounded_tail_materialized {
@@ -1287,8 +1510,8 @@ impl AppState {
             return Err(self.prefer_current_remote_response_error(&response_lease, error));
         }
 
-        let inner = self.inner.lock().expect("state mutex poisoned");
-        self.ensure_remote_request_current_locked(&inner, &response_lease)?;
+        let mut inner = self.inner.lock().expect("state mutex poisoned");
+        self.ensure_remote_request_current_locked(&mut inner, &response_lease)?;
         let index = inner
             .find_remote_session_index(&target.remote.id, &target.remote_session_id)
             .or_else(|| inner.find_session_index(&target.local_session_id))
@@ -1438,8 +1661,7 @@ impl AppState {
         remote_session_id: &str,
         authority_generation: u64,
         remote_revision: u64,
-        remote_message_count: u32,
-        remote_session_mutation_stamp: Option<u64>,
+        expectation: RemoteDeltaHydrationExpectation,
         expected_remote: Option<&RemoteConfig>,
         expected_connection: Option<&RemoteConnection>,
         expected_state_continuity_generation: Option<u64>,
@@ -1503,10 +1725,7 @@ impl AppState {
             &target,
             SESSION_TAIL_HYDRATION_MAX_MESSAGES,
             Some(remote_revision),
-            Some(RemoteDeltaHydrationExpectation {
-                message_count: remote_message_count,
-                session_mutation_stamp: remote_session_mutation_stamp,
-            }),
+            Some(expectation),
             REMOTE_REQUEST_TIMEOUT,
             expected_remote,
             expected_connection,
@@ -1598,8 +1817,16 @@ impl AppState {
                 &[],
                 None,
             )?;
+        let mut writer_workdirs = self.prepare_engram_remote_snapshot_writers(
+            &target.remote.id,
+            &remote_state,
+            None,
+            response_lease.writer_process.as_ref(),
+        );
         let mut inner = self.inner.lock().expect("state mutex poisoned");
-        self.ensure_remote_request_current_locked(&inner, &response_lease)?;
+        let admitted_proof =
+            self.admit_remote_request_writer_proof_locked(&mut inner, &response_lease)?;
+        writer_workdirs.set_admitted_foreign_proof(admitted_proof);
         self.retry_remote_delta_persist_if_dirty_locked(&mut inner)
             .map_err(|err| {
                 ApiError::internal(format!(
@@ -1612,6 +1839,7 @@ impl AppState {
             &remote_state,
             None,
             RemoteSnapshotApplyMode::GateBySnapshotRevision,
+            &writer_workdirs,
         )
         .is_applied()
         {
@@ -1676,6 +1904,8 @@ impl AppState {
             None,
             None,
             None,
+            None,
+            None,
             remote_state,
             mode,
         )
@@ -1685,19 +1915,23 @@ impl AppState {
         &self,
         remote: &RemoteConfig,
         connection: &RemoteConnection,
+        writer_process: Option<&Arc<()>>,
         remote_state: StateResponse,
         mode: RemoteSnapshotApplyMode,
     ) -> Result<(), ApiError> {
         self.apply_remote_state_snapshot_with_authority(
             &remote.id,
+            None,
             Some(remote),
             Some(connection),
             None,
+            writer_process,
             remote_state,
             mode,
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn apply_remote_state_snapshot_for_request(
         &self,
         lease: &RemoteRequestLease,
@@ -1706,38 +1940,76 @@ impl AppState {
     ) -> Result<(), ApiError> {
         self.apply_remote_state_snapshot_with_authority(
             &lease.pinned.id,
+            Some(lease),
             Some(&lease.pinned),
             Some(&lease.connection),
             Some(lease.state_continuity_generation),
+            lease.writer_process.as_ref(),
             remote_state,
             mode,
         )
     }
 
-    fn apply_remote_state_snapshot_with_authority(
+    pub(crate) fn apply_remote_state_snapshot_with_authority(
         &self,
         remote_id: &str,
+        request_lease: Option<&RemoteRequestLease>,
         expected_remote: Option<&RemoteConfig>,
         expected_connection: Option<&RemoteConnection>,
         expected_state_continuity_generation: Option<u64>,
+        writer_process: Option<&Arc<()>>,
         remote_state: StateResponse,
         mode: RemoteSnapshotApplyMode,
     ) -> Result<(), ApiError> {
+        let mut writer_workdirs = self.prepare_engram_remote_snapshot_writers(
+            remote_id,
+            &remote_state,
+            None,
+            writer_process,
+        );
         let mut inner = self.inner.lock().expect("state mutex poisoned");
-        if let Some(expected_remote) = expected_remote {
-            self.ensure_remote_apply_authority_locked(
-                &inner,
+        let admitted_proof = if let Some(lease) = request_lease {
+            if let Some(expected_remote) = expected_remote {
+                self.ensure_remote_apply_authority_locked(
+                    &inner,
+                    expected_remote,
+                    expected_connection,
+                )?;
+            }
+            if let Some(connection) = expected_connection
+                && !std::ptr::eq(connection, lease.connection.as_ref())
+            {
+                return Err(ApiError::conflict(REMOTE_CONNECTION_CHANGED_BEFORE_REQUEST));
+            }
+            if expected_state_continuity_generation
+                .is_some_and(|generation| generation != lease.state_continuity_generation)
+            {
+                return Err(ApiError::conflict(REMOTE_CONNECTION_CHANGED_BEFORE_REQUEST));
+            }
+            self.admit_remote_request_writer_proof_locked(&mut inner, lease)?
+        } else {
+            self.admit_remote_bridge_writer_proof_and_sync_locked(
+                &mut inner,
+                remote_id,
                 expected_remote,
                 expected_connection,
-            )?;
-        }
-        if let (Some(connection), Some(generation)) =
-            (expected_connection, expected_state_continuity_generation)
-        {
-            connection.ensure_state_continuity_generation(generation)?;
-        }
-        let outcome =
-            apply_remote_state_if_newer_locked(&mut inner, remote_id, &remote_state, None, mode);
+                expected_state_continuity_generation,
+                writer_process,
+            )?
+            .0
+        };
+        writer_workdirs.set_admitted_foreign_proof(admitted_proof);
+        #[cfg(test)]
+        self.remote_registry
+            .run_test_after_remote_writer_admission();
+        let outcome = apply_remote_state_if_newer_locked(
+            &mut inner,
+            remote_id,
+            &remote_state,
+            None,
+            mode,
+            &writer_workdirs,
+        );
         match outcome {
             RemoteSnapshotApplyOutcome::AppliedChanged
             | RemoteSnapshotApplyOutcome::AppliedUnchanged => {}

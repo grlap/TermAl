@@ -47,7 +47,10 @@ use crate::engram::source::{
 use crate::kimi::KIMI_MODEL_REFRESH_TIMEOUT;
 use crate::remote::encode_uri_component;
 use crate::remote::{REMOTE_REQUEST_TIMEOUT, REMOTE_SESSION_SETTINGS_TIMEOUT, RemoteRequestLease};
-use crate::remote::{RemoteSnapshotApplyMode, apply_remote_state_if_newer_locked};
+use crate::remote::{
+    RemoteSnapshotApplyMode, apply_remote_state_if_newer_locked,
+    remove_remote_proxy_session_with_writer_mark_locked,
+};
 use crate::state::AppState;
 use crate::wire::{
     Agent, AgentCommandsResponse, ApiError, ApprovalDecision, CodexMcpServersResponse,
@@ -309,9 +312,18 @@ impl AppState {
                 &[],
                 None,
             )?;
+        let mut writer_workdirs = self.prepare_engram_remote_kill_writers(
+            &target.remote.id,
+            &target.local_session_id,
+            &target.remote_session_id,
+            &remote_state,
+            response_lease.writer_process.as_ref(),
+        );
         let (snapshot, revision, wait_refresh) = {
             let mut inner = self.inner.lock().expect("state mutex poisoned");
-            self.ensure_remote_request_current_locked(&inner, &response_lease)?;
+            let admitted_proof =
+                self.admit_remote_request_writer_proof_locked(&mut inner, &response_lease)?;
+            writer_workdirs.set_admitted_foreign_proof(admitted_proof);
             let sessions = source_observation_removal_set(&inner, session_id);
             if let Some(blocker) = source_observation_removal_blocker(&inner, &sessions) {
                 retain_source_observation_removal_locked(&mut inner, &sessions);
@@ -336,10 +348,15 @@ impl AppState {
                 &remote_state,
                 Some(&target.remote_session_id),
                 RemoteSnapshotApplyMode::GateBySnapshotRevision,
+                &writer_workdirs,
             )
             .is_applied();
             let removed = if let Some(index) = inner.find_session_index(&target.local_session_id) {
-                inner.remove_session_at(index).is_some()
+                remove_remote_proxy_session_with_writer_mark_locked(
+                    &mut inner,
+                    index,
+                    &writer_workdirs,
+                )
             } else {
                 false
             };

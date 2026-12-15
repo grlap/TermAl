@@ -1087,17 +1087,29 @@ Design constraints:
 
 The current managed startup mode is intentionally small:
 
-1. Build an SSH command with batch mode, local port forwarding, and keepalive
-   settings.
+1. Lease a fresh, unbound IPv4 loopback forward port (kept reserved while the
+   SSH child or any admitted in-flight dialer references it) and build an SSH
+   command with batch mode, local port forwarding, keepalive settings, and
+   dedicated non-multiplexed options (`ControlMaster=no`, `ControlPath=none`,
+   `ControlPersist=no`; plus `LogLevel=DEBUG1` on Windows for direct-peer
+   diagnostics).
 2. Run `termal server` on the remote host.
-3. Probe the forwarded local URL until `/api/health` succeeds.
+3. Verify that the spawned `ssh` child PID owns the IPv4 loopback forward
+   listener (via `GetExtendedTcpTable` on Windows, `/proc/<pid>/fd` plus
+   `/proc/net/tcp` on Linux, and `lsof` on macOS) before and after probing the
+   forwarded local URL until `/api/health` succeeds. If listener ownership
+   cannot be verified (for example through an `ssh` wrapper shim or missing
+   socket-owner tooling), startup times out and fails closed.
 4. Cache the remote capabilities and begin proxying REST/SSE through the
    tunnel.
-5. If that path fails, try tunnel-only mode and probe the same forwarded URL.
+5. If managed startup fails, try tunnel-only mode with an independently leased
+   forward port and apply the same child listener-ownership and `/api/health`
+   verification.
 
-This keeps the transport model simple and uses the user's normal system SSH
-configuration and `ssh-agent`. It does not currently update remote source
-checkouts or install TermAl binaries.
+This keeps the transport model simple and uses the user's normal system `ssh`
+binary and `ssh-agent` while overriding SSH multiplexing so each connection
+attempt owns a dedicated child process. It does not currently update remote
+source checkouts or install TermAl binaries.
 
 ### API Shape
 

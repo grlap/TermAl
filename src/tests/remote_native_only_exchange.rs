@@ -1190,6 +1190,7 @@ fn unmapped_remote_orchestrator_does_not_block_duplicate_pruning_and_rollback_pr
         .apply_remote_state_snapshot_for_bridge(
             &mac_remote,
             &lease.connection,
+            None,
             broken,
             RemoteSnapshotApplyMode::GateBySnapshotRevision,
         )

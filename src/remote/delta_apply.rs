@@ -10,12 +10,19 @@
 // the authority and durability audit harder without crossing the Rust module
 // size threshold.
 
+use crate::engram::turn_checks::{
+    EngramRemoteWriterWorkdirs, EngramWriterAct, engram_has_open_writer_checks,
+    engram_writer_status_in_turn, mark_engram_remote_writer, mark_engram_remote_writer_for_workdir,
+    mark_engram_remote_writer_unknown_scope, mark_engram_untracked_remote_writer,
+    note_engram_remote_writer_resolution, note_engram_remote_writer_status, same_writer_process,
+};
 use crate::messages::{
     build_message_positions, global_message_index, insert_message_on_record,
     message_index_on_record, session_message_count,
 };
-use crate::remote::RemoteAuthorityApplyError;
 use crate::remote::ids::LocalProjectId;
+use crate::remote::routes::RemoteDeltaHydrationExpectation;
+use crate::remote::{REMOTE_CONNECTION_CHANGED_BEFORE_REQUEST, RemoteAuthorityApplyError};
 use crate::remote::{RemoteConnection, RemoteRequestLease};
 use crate::remote::{
     delta_event_revision, ensure_remote_proxy_session_summary_record,
@@ -24,10 +31,347 @@ use crate::remote::{
 };
 use crate::state::{AppState, RemoteDeltaReplayKey, SessionRecord, StateInner};
 use crate::turns::{RemoteConfig, stamp_now};
-use crate::wire::{Author, DeltaEvent, Message};
+use crate::wire::{ApiError, Author, DeltaEvent, Message};
 use anyhow::{Result, anyhow};
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
+
+pub(crate) fn remote_message_writer_act(message: &Message) -> Option<EngramWriterAct<'static>> {
+    match message {
+        Message::Command { .. } => Some(EngramWriterAct::UnreportedCommand),
+        Message::Diff { .. } | Message::FileChanges { .. } => Some(EngramWriterAct::Edit),
+        _ => None,
+    }
+}
+
+struct RemoteDeltaReceiptMark {
+    remote_session_id: String,
+    act: EngramWriterAct<'static>,
+    probed_workdir: Option<String>,
+    explicit_workdir: Option<String>,
+    scope_unknown: bool,
+}
+
+fn remote_delta_predates_workdir_change(
+    record: Option<&SessionRecord>,
+    remote_revision: u64,
+) -> bool {
+    record.is_some_and(|record| {
+        record
+            .engram
+            .remote_workdir_changed_revision
+            .is_some_and(|changed| remote_revision < changed)
+    })
+}
+
+fn remote_delta_has_unexplained_body_seq_gap(
+    record: Option<&SessionRecord>,
+    incoming_seq: Option<u64>,
+    incoming_epoch: Option<&str>,
+) -> bool {
+    let Some(record) = record else {
+        return false;
+    };
+    let prior_seq = record
+        .body_sequence
+        .remote_applied
+        .or(record.session.body_seq);
+    let prior_epoch = record
+        .body_sequence
+        .remote_epoch
+        .as_deref()
+        .or(record.session.body_seq_epoch.as_deref());
+    match (prior_seq, prior_epoch, incoming_seq, incoming_epoch) {
+        // The incoming delta itself explains at most `prev + 1` in the same
+        // epoch (or `1` after an epoch change); a strictly larger sequence
+        // proves at least one skipped body mutation occurred before this frame.
+        (Some(prev), Some(prev_epoch), Some(next), Some(next_epoch)) => {
+            if prev_epoch == next_epoch {
+                next > prev.saturating_add(1)
+            } else {
+                next > 1
+            }
+        }
+        _ => false,
+    }
+}
+
+fn remote_delta_receipt_marks(
+    inner: &mut StateInner,
+    remote_id: &str,
+    remote_revision: u64,
+    event: &DeltaEvent,
+) -> Vec<RemoteDeltaReceiptMark> {
+    if !engram_has_open_writer_checks(inner) {
+        return Vec::new();
+    }
+    match event {
+        DeltaEvent::SessionCreated {
+            session,
+            session_id,
+            ..
+        } => {
+            if session.id != *session_id || session.remote_id.is_some() {
+                return Vec::new();
+            }
+            let prior = inner
+                .find_remote_session_index(remote_id, session_id)
+                .map(|index| &inner.sessions[index]);
+            let act = if prior
+                .is_some_and(|record| session.message_count > session_message_count(record))
+            {
+                EngramWriterAct::RemoteTranscriptAdvance
+            } else if engram_writer_status_in_turn(session.status) {
+                EngramWriterAct::Presence
+            } else {
+                return Vec::new();
+            };
+            let mut marks = vec![RemoteDeltaReceiptMark {
+                remote_session_id: session_id.clone(),
+                act,
+                probed_workdir: Some(session.workdir.clone()),
+                explicit_workdir: Some(session.workdir.clone()),
+                scope_unknown: false,
+            }];
+            if let Some(record) = prior
+                && record.session.workdir != session.workdir
+            {
+                marks.push(RemoteDeltaReceiptMark {
+                    remote_session_id: session_id.clone(),
+                    act,
+                    probed_workdir: Some(record.session.workdir.clone()),
+                    explicit_workdir: None,
+                    scope_unknown: false,
+                });
+            }
+            marks
+        }
+        DeltaEvent::MessageCreated {
+            session_id,
+            message,
+            status,
+            message_count,
+            session_seq,
+            body_seq_epoch,
+            ..
+        } => {
+            if inner.is_remote_ignored_non_native_session(remote_id, session_id) {
+                return Vec::new();
+            }
+            let prior = inner
+                .find_remote_session_index(remote_id, session_id)
+                .map(|index| &inner.sessions[index]);
+            let Some(act) = remote_message_writer_act(message)
+                .or_else(|| {
+                    (prior.is_some_and(|record| {
+                        *message_count > session_message_count(record).saturating_add(1)
+                    }) || remote_delta_has_unexplained_body_seq_gap(
+                        prior,
+                        *session_seq,
+                        body_seq_epoch.as_deref(),
+                    ))
+                    .then_some(EngramWriterAct::RemoteTranscriptAdvance)
+                })
+                .or_else(|| {
+                    engram_writer_status_in_turn(*status).then_some(EngramWriterAct::Presence)
+                })
+            else {
+                return Vec::new();
+            };
+            let scope_unknown = remote_delta_predates_workdir_change(prior, remote_revision);
+            vec![RemoteDeltaReceiptMark {
+                remote_session_id: session_id.clone(),
+                act,
+                probed_workdir: (!scope_unknown)
+                    .then(|| prior.map(|record| record.session.workdir.clone()))
+                    .flatten(),
+                explicit_workdir: None,
+                scope_unknown,
+            }]
+        }
+        DeltaEvent::MessageUpdated {
+            session_id,
+            message,
+            status,
+            message_count,
+            session_seq,
+            body_seq_epoch,
+            ..
+        } => {
+            if inner.is_remote_ignored_non_native_session(remote_id, session_id) {
+                return Vec::new();
+            }
+            let prior = inner
+                .find_remote_session_index(remote_id, session_id)
+                .map(|index| &inner.sessions[index]);
+            let Some(act) = remote_message_writer_act(message)
+                .or_else(|| {
+                    (prior.is_some_and(|record| *message_count > session_message_count(record))
+                        || remote_delta_has_unexplained_body_seq_gap(
+                            prior,
+                            *session_seq,
+                            body_seq_epoch.as_deref(),
+                        ))
+                    .then_some(EngramWriterAct::RemoteTranscriptAdvance)
+                })
+                .or_else(|| {
+                    engram_writer_status_in_turn(*status).then_some(EngramWriterAct::Presence)
+                })
+            else {
+                return Vec::new();
+            };
+            let scope_unknown = remote_delta_predates_workdir_change(prior, remote_revision);
+            vec![RemoteDeltaReceiptMark {
+                remote_session_id: session_id.clone(),
+                act,
+                probed_workdir: (!scope_unknown)
+                    .then(|| prior.map(|record| record.session.workdir.clone()))
+                    .flatten(),
+                explicit_workdir: None,
+                scope_unknown,
+            }]
+        }
+        DeltaEvent::CommandUpdate { session_id, .. } => {
+            if inner.is_remote_ignored_non_native_session(remote_id, session_id) {
+                return Vec::new();
+            }
+            let prior = inner
+                .find_remote_session_index(remote_id, session_id)
+                .map(|index| &inner.sessions[index]);
+            let scope_unknown = remote_delta_predates_workdir_change(prior, remote_revision);
+            vec![RemoteDeltaReceiptMark {
+                remote_session_id: session_id.clone(),
+                act: EngramWriterAct::UnreportedCommand,
+                probed_workdir: (!scope_unknown)
+                    .then(|| prior.map(|record| record.session.workdir.clone()))
+                    .flatten(),
+                explicit_workdir: None,
+                scope_unknown,
+            }]
+        }
+        DeltaEvent::TextDelta {
+            session_id,
+            message_count,
+            session_seq,
+            body_seq_epoch,
+            ..
+        }
+        | DeltaEvent::TextReplace {
+            session_id,
+            message_count,
+            session_seq,
+            body_seq_epoch,
+            ..
+        }
+        | DeltaEvent::ParallelAgentsUpdate {
+            session_id,
+            message_count,
+            session_seq,
+            body_seq_epoch,
+            ..
+        }
+        | DeltaEvent::TestRunCardUpdated {
+            session_id,
+            message_count,
+            session_seq,
+            body_seq_epoch,
+            ..
+        } => {
+            if inner.is_remote_ignored_non_native_session(remote_id, session_id) {
+                return Vec::new();
+            }
+            let prior = inner
+                .find_remote_session_index(remote_id, session_id)
+                .map(|index| &inner.sessions[index]);
+            if prior.is_some_and(|record| *message_count > session_message_count(record))
+                || remote_delta_has_unexplained_body_seq_gap(
+                    prior,
+                    *session_seq,
+                    body_seq_epoch.as_deref(),
+                )
+            {
+                let scope_unknown = remote_delta_predates_workdir_change(prior, remote_revision);
+                vec![RemoteDeltaReceiptMark {
+                    remote_session_id: session_id.clone(),
+                    act: EngramWriterAct::RemoteTranscriptAdvance,
+                    probed_workdir: (!scope_unknown)
+                        .then(|| prior.map(|record| record.session.workdir.clone()))
+                        .flatten(),
+                    explicit_workdir: None,
+                    scope_unknown,
+                }]
+            } else {
+                Vec::new()
+            }
+        }
+        DeltaEvent::OrchestratorsUpdated { sessions, .. } => {
+            let mut marks = Vec::new();
+            for session in sessions
+                .iter()
+                .filter(|session| session.remote_id.is_none())
+            {
+                if inner.is_remote_ignored_non_native_session(remote_id, &session.id) {
+                    continue;
+                }
+                let prior = inner
+                    .find_remote_session_index(remote_id, &session.id)
+                    .map(|index| &inner.sessions[index]);
+                let body_seq_advanced = prior.is_some_and(|record| {
+                    let prior_seq = record
+                        .body_sequence
+                        .remote_applied
+                        .or(record.session.body_seq);
+                    let prior_epoch = record
+                        .body_sequence
+                        .remote_epoch
+                        .as_deref()
+                        .or(record.session.body_seq_epoch.as_deref());
+                    match (
+                        prior_seq,
+                        prior_epoch,
+                        session.body_seq,
+                        session.body_seq_epoch.as_deref(),
+                    ) {
+                        (Some(prev), Some(prev_epoch), Some(next), Some(next_epoch)) => {
+                            prev_epoch == next_epoch && next > prev
+                        }
+                        _ => false,
+                    }
+                });
+                let act = if prior.is_some_and(|record| {
+                    session.message_count > session_message_count(record) || body_seq_advanced
+                }) {
+                    EngramWriterAct::RemoteTranscriptAdvance
+                } else if engram_writer_status_in_turn(session.status) {
+                    EngramWriterAct::Presence
+                } else {
+                    continue;
+                };
+                marks.push(RemoteDeltaReceiptMark {
+                    remote_session_id: session.id.clone(),
+                    act,
+                    probed_workdir: Some(session.workdir.clone()),
+                    explicit_workdir: Some(session.workdir.clone()),
+                    scope_unknown: false,
+                });
+                if let Some(record) = prior
+                    && record.session.workdir != session.workdir
+                {
+                    marks.push(RemoteDeltaReceiptMark {
+                        remote_session_id: session.id.clone(),
+                        act,
+                        probed_workdir: Some(record.session.workdir.clone()),
+                        explicit_workdir: None,
+                        scope_unknown: false,
+                    });
+                }
+            }
+            marks
+        }
+        _ => Vec::new(),
+    }
+}
 
 impl AppState {
     /// Commits state localized from a remote response while preserving a
@@ -156,7 +500,9 @@ impl AppState {
         remote_id: &str,
         event: DeltaEvent,
     ) -> Result<(), anyhow::Error> {
-        self.apply_remote_delta_event_with_expected_route(remote_id, None, None, None, event)
+        self.apply_remote_delta_event_with_expected_route(
+            remote_id, None, None, None, None, None, event,
+        )
     }
 
     /// Applies a delta returned by a request while retaining the exact lease.
@@ -169,9 +515,11 @@ impl AppState {
     ) -> Result<(), anyhow::Error> {
         self.apply_remote_delta_event_with_expected_route(
             &lease.pinned.id,
+            Some(lease),
             Some(&lease.pinned),
             Some(&lease.connection),
             Some(lease.state_continuity_generation),
+            lease.writer_process.as_ref(),
             event,
         )
     }
@@ -180,13 +528,16 @@ impl AppState {
         &self,
         expected_remote: &RemoteConfig,
         expected_connection: &RemoteConnection,
+        writer_process: Option<&Arc<()>>,
         event: DeltaEvent,
     ) -> Result<(), anyhow::Error> {
         self.apply_remote_delta_event_with_expected_route(
             &expected_remote.id,
+            None,
             Some(expected_remote),
             Some(expected_connection),
             None,
+            writer_process,
             event,
         )
     }
@@ -194,53 +545,177 @@ impl AppState {
     fn apply_remote_delta_event_with_expected_route(
         &self,
         remote_id: &str,
+        request_lease: Option<&RemoteRequestLease>,
         expected_remote: Option<&RemoteConfig>,
         expected_connection: Option<&RemoteConnection>,
         expected_state_continuity_generation: Option<u64>,
+        writer_process: Option<&Arc<()>>,
         mut event: DeltaEvent,
     ) -> Result<(), anyhow::Error> {
         event.normalize_body_sequence_pair();
-        let ensure_expected_route = |inner: &StateInner| -> Result<(), anyhow::Error> {
-            if let Some(expected_remote) = expected_remote {
-                self.ensure_remote_apply_authority_locked(
+        let ensure_expected_route =
+            |inner: &mut StateInner| -> Result<Option<bool>, anyhow::Error> {
+                if let Some(lease) = request_lease {
+                    if let Some(expected_remote) = expected_remote {
+                        self.ensure_remote_apply_authority_locked(
+                            inner,
+                            expected_remote,
+                            expected_connection,
+                        )
+                        .map_err(|err| anyhow::Error::new(RemoteAuthorityApplyError(err)))?;
+                    }
+                    if let Some(connection) = expected_connection
+                        && !std::ptr::eq(connection, lease.connection.as_ref())
+                    {
+                        return Err(anyhow::Error::new(RemoteAuthorityApplyError(
+                            ApiError::conflict(REMOTE_CONNECTION_CHANGED_BEFORE_REQUEST),
+                        )));
+                    }
+                    if expected_state_continuity_generation
+                        .is_some_and(|generation| generation != lease.state_continuity_generation)
+                    {
+                        return Err(anyhow::Error::new(RemoteAuthorityApplyError(
+                            ApiError::conflict(REMOTE_CONNECTION_CHANGED_BEFORE_REQUEST),
+                        )));
+                    }
+                    return self
+                        .admit_remote_request_writer_proof_locked(inner, lease)
+                        .map_err(|err| anyhow::Error::new(RemoteAuthorityApplyError(err)));
+                }
+                self.admit_remote_bridge_writer_proof_and_sync_locked(
                     inner,
+                    remote_id,
                     expected_remote,
                     expected_connection,
+                    expected_state_continuity_generation,
+                    writer_process,
                 )
-                .map_err(|err| anyhow::Error::new(RemoteAuthorityApplyError(err)))?;
-            }
-            if let (Some(connection), Some(generation)) =
-                (expected_connection, expected_state_continuity_generation)
-            {
-                connection
-                    .ensure_state_continuity_generation(generation)
-                    .map_err(|err| anyhow::Error::new(RemoteAuthorityApplyError(err)))?;
-            }
-            Ok(())
-        };
+                .map(|(proof, _)| proof)
+                .map_err(|err| anyhow::Error::new(RemoteAuthorityApplyError(err)))
+            };
         let remote_revision = delta_event_revision(&event);
-        let (authority_generation, stale_revision) = {
+        let authority_generation = expected_connection.map_or_else(
+            || {
+                self.remote_registry
+                    .config_generation
+                    .load(Ordering::Acquire)
+            },
+            |connection| connection.authority_generation,
+        );
+        let remote_delta_replay_key =
+            Self::remote_delta_replay_key_for_generation(remote_id, authority_generation, &event);
+        let is_recorded_replay = request_lease
+            .map(|lease| lease.connection.as_ref())
+            .or(expected_connection)
+            .is_none_or(RemoteConnection::is_continuity_synced)
+            && self.should_skip_remote_applied_delta_replay(&remote_delta_replay_key);
+        // Pre-probe candidate workdirs off-lock before the single authoritative
+        // critical section below. Even when no paths are pre-probed, settle and
+        // capture the observing frame's live connection/child so an unknown or
+        // newly opened check inside the critical section still applies the
+        // direct foreign-peer proof without touching the filesystem under lock.
+        let mut writer_workdirs = if is_recorded_replay {
+            EngramRemoteWriterWorkdirs::default()
+        } else {
+            let candidate_workdirs: Vec<String> = {
+                let mut inner = self.inner.lock().expect("state mutex poisoned");
+                remote_delta_receipt_marks(&mut inner, remote_id, remote_revision, &event)
+                    .into_iter()
+                    .filter_map(|mark| mark.probed_workdir)
+                    .collect()
+            };
+            self.resolve_engram_remote_writer_workdirs(
+                remote_id,
+                candidate_workdirs,
+                writer_process,
+            )
+        };
+        #[cfg(test)]
+        self.remote_registry
+            .run_test_before_remote_delta_authority_check();
+        // Single authoritative critical section (C1a/C4a): decide route and
+        // live SSH child authority, then mark every currently open check before
+        // releasing `StateInner`, before discharging persist debt, and before
+        // stale or replay shortcuts. All delta marking happens here only.
+        let stale_revision = {
             let mut inner = self.inner.lock().expect("state mutex poisoned");
-            ensure_expected_route(&inner)?;
+            let admitted_proof = ensure_expected_route(&mut inner)?;
+            writer_workdirs.set_admitted_foreign_proof(admitted_proof);
+            #[cfg(test)]
+            self.remote_registry
+                .run_test_after_remote_writer_admission();
+            if !is_recorded_replay {
+                let receipt_marks =
+                    remote_delta_receipt_marks(&mut inner, remote_id, remote_revision, &event);
+                if !receipt_marks.is_empty() {
+                    let unknown_path_workdirs = writer_workdirs.with_unknown_paths();
+                    for mark in &receipt_marks {
+                        if let Some(index) =
+                            inner.find_remote_session_index(remote_id, &mark.remote_session_id)
+                        {
+                            if let Some(workdir) = mark.explicit_workdir.as_deref() {
+                                mark_engram_remote_writer_for_workdir(
+                                    &mut inner,
+                                    index,
+                                    workdir,
+                                    &writer_workdirs,
+                                    mark.act,
+                                );
+                            } else {
+                                let use_probed = writer_process.is_none()
+                                    || same_writer_process(
+                                        inner.sessions[index].engram.remote_writer_process.as_ref(),
+                                        writer_process,
+                                    );
+                                let effective_workdirs = if use_probed {
+                                    &writer_workdirs
+                                } else {
+                                    &unknown_path_workdirs
+                                };
+                                let scope_unknown = mark.scope_unknown
+                                    || !use_probed
+                                    || remote_delta_predates_workdir_change(
+                                        Some(&inner.sessions[index]),
+                                        remote_revision,
+                                    );
+                                if scope_unknown {
+                                    mark_engram_remote_writer_unknown_scope(
+                                        &mut inner,
+                                        index,
+                                        effective_workdirs,
+                                        mark.act,
+                                    );
+                                } else {
+                                    mark_engram_remote_writer(
+                                        &mut inner,
+                                        index,
+                                        effective_workdirs,
+                                        mark.act,
+                                    );
+                                }
+                            }
+                        } else {
+                            mark_engram_untracked_remote_writer(
+                                &mut inner,
+                                remote_id,
+                                &mark.remote_session_id,
+                                (!mark.scope_unknown)
+                                    .then_some(mark.probed_workdir.as_deref())
+                                    .flatten(),
+                                &writer_workdirs,
+                                mark.act,
+                            );
+                        }
+                    }
+                }
+            }
             // Persistence debt belongs to the already-authoritative in-memory
             // state, so discharge it before any revision or replay shortcut can
             // accept this remote frame as a successful no-op.
             self.retry_remote_delta_persist_if_dirty_locked(&mut inner)?;
-            let authority_generation = expected_connection.map_or_else(
-                || {
-                    self.remote_registry
-                        .config_generation
-                        .load(Ordering::Acquire)
-                },
-                |connection| connection.authority_generation,
-            );
-            let stale_revision =
-                inner.should_skip_remote_applied_delta_revision(remote_id, remote_revision);
-            (authority_generation, stale_revision)
+            inner.should_skip_remote_applied_delta_revision(remote_id, remote_revision)
         };
-        let remote_delta_replay_key =
-            Self::remote_delta_replay_key_for_generation(remote_id, authority_generation, &event);
-        if self.should_skip_remote_applied_delta_replay(&remote_delta_replay_key) {
+        if is_recorded_replay {
             return Ok(());
         }
         if stale_revision {
@@ -256,14 +731,14 @@ impl AppState {
                 && session.remote_id.is_some()
             {
                 let mut inner = self.inner.lock().expect("state mutex poisoned");
-                ensure_expected_route(&inner)?;
+                ensure_expected_route(&mut inner)?;
                 inner.note_stale_remote_ignored_non_native_session(remote_id, session_id);
             }
             return Ok(());
         }
         let skip_ignored_non_native_session = |session_id: &str| -> Result<bool, anyhow::Error> {
             let mut inner = self.inner.lock().expect("state mutex poisoned");
-            ensure_expected_route(&inner)?;
+            ensure_expected_route(&mut inner)?;
             if !inner.is_remote_ignored_non_native_session(remote_id, session_id) {
                 return Ok(false);
             }
@@ -294,7 +769,7 @@ impl AppState {
                 }
                 if session.remote_id.is_some() {
                     let mut inner = self.inner.lock().expect("state mutex poisoned");
-                    ensure_expected_route(&inner)?;
+                    ensure_expected_route(&mut inner)?;
                     if inner.should_skip_remote_session_applied_delta_revision(
                         remote_id,
                         &session_id,
@@ -312,7 +787,7 @@ impl AppState {
                 }
                 let mut inner = self.inner.lock().expect("state mutex poisoned");
                 let Some((published_session_id, delta_session, revision)) = ({
-                    ensure_expected_route(&inner)?;
+                    ensure_expected_route(&mut inner)?;
                     if inner.should_skip_remote_session_applied_delta_revision(
                         remote_id,
                         &session_id,
@@ -327,6 +802,9 @@ impl AppState {
                         &local_project_ids_by_remote_project_id,
                         session.project_id.as_deref(),
                     );
+                    let prior_workdir = inner
+                        .find_remote_session_index(remote_id, &session_id)
+                        .map(|index| inner.sessions[index].session.workdir.clone());
                     let (local_session_id, changed) = ensure_remote_proxy_session_summary_record(
                         &mut inner,
                         remote_id,
@@ -342,6 +820,16 @@ impl AppState {
                         inner.find_session_index(&local_session_id).ok_or_else(|| {
                             anyhow!("local proxy session `{local_session_id}` not found")
                         })?;
+                    let workdir_changed =
+                        prior_workdir.is_some_and(|workdir| workdir != session.workdir);
+                    inner.sessions[local_index]
+                        .engram
+                        .note_remote_workdir_cut(remote_revision, workdir_changed);
+                    note_engram_remote_writer_resolution(
+                        &mut inner.sessions[local_index],
+                        writer_process,
+                        &writer_workdirs,
+                    );
                     if !changed {
                         self.retry_remote_delta_persist_if_dirty_locked(&mut inner)?;
                         inner.note_remote_applied_revision(remote_id, remote_revision);
@@ -413,8 +901,10 @@ impl AppState {
                     &session_id,
                     authority_generation,
                     remote_revision,
-                    remote_message_count,
-                    remote_session_mutation_stamp,
+                    RemoteDeltaHydrationExpectation {
+                        message_count: remote_message_count,
+                        session_mutation_stamp: remote_session_mutation_stamp,
+                    },
                     expected_remote,
                     expected_connection,
                     expected_state_continuity_generation,
@@ -433,7 +923,7 @@ impl AppState {
                     message_count,
                     session_mutation_stamp,
                 ) = {
-                    ensure_expected_route(&inner)?;
+                    ensure_expected_route(&mut inner)?;
                     if inner.should_skip_remote_session_applied_delta_revision(
                         remote_id,
                         &session_id,
@@ -504,6 +994,7 @@ impl AppState {
                         };
                         record.session.preview = preview.clone();
                         record.session.status = status;
+                        note_engram_remote_writer_status(record, writer_process, &writer_workdirs);
                         if let Some(queue) = session_queue.as_ref() {
                             record.session.pending_prompts = queue.pending_prompts.clone();
                             record.set_auto_dispatch_blocked(queue.queue_paused);
@@ -573,8 +1064,8 @@ impl AppState {
                     return Ok(());
                 }
                 {
-                    let inner = self.inner.lock().expect("state mutex poisoned");
-                    ensure_expected_route(&inner)?;
+                    let mut inner = self.inner.lock().expect("state mutex poisoned");
+                    ensure_expected_route(&mut inner)?;
                     if inner.should_skip_remote_session_applied_delta_revision(
                         remote_id,
                         &session_id,
@@ -594,8 +1085,10 @@ impl AppState {
                     &session_id,
                     authority_generation,
                     remote_revision,
-                    remote_message_count,
-                    remote_session_mutation_stamp,
+                    RemoteDeltaHydrationExpectation {
+                        message_count: remote_message_count,
+                        session_mutation_stamp: remote_session_mutation_stamp,
+                    },
                     expected_remote,
                     expected_connection,
                     expected_state_continuity_generation,
@@ -614,7 +1107,7 @@ impl AppState {
                     revision,
                     session_mutation_stamp,
                 ) = {
-                    ensure_expected_route(&inner)?;
+                    ensure_expected_route(&mut inner)?;
                     if inner.should_skip_remote_session_applied_delta_revision(
                         remote_id,
                         &session_id,
@@ -654,6 +1147,7 @@ impl AppState {
                         *existing_message = message.clone();
                         record.session.preview = preview.clone();
                         record.session.status = status;
+                        note_engram_remote_writer_status(record, writer_process, &writer_workdirs);
                         record.apply_remote_body_sequence(
                             remote_session_seq,
                             remote_sequence_epoch.clone(),
@@ -717,8 +1211,10 @@ impl AppState {
                     &session_id,
                     authority_generation,
                     remote_revision,
-                    remote_message_count,
-                    remote_session_mutation_stamp,
+                    RemoteDeltaHydrationExpectation {
+                        message_count: remote_message_count,
+                        session_mutation_stamp: remote_session_mutation_stamp,
+                    },
                     expected_remote,
                     expected_connection,
                     expected_state_continuity_generation,
@@ -738,7 +1234,7 @@ impl AppState {
                     text_start_byte,
                     session_mutation_stamp,
                 ) = {
-                    ensure_expected_route(&inner)?;
+                    ensure_expected_route(&mut inner)?;
                     if inner.should_skip_remote_session_applied_delta_revision(
                         remote_id,
                         &session_id,
@@ -878,8 +1374,10 @@ impl AppState {
                     &session_id,
                     authority_generation,
                     remote_revision,
-                    remote_message_count,
-                    remote_session_mutation_stamp,
+                    RemoteDeltaHydrationExpectation {
+                        message_count: remote_message_count,
+                        session_mutation_stamp: remote_session_mutation_stamp,
+                    },
                     expected_remote,
                     expected_connection,
                     expected_state_continuity_generation,
@@ -898,7 +1396,7 @@ impl AppState {
                     revision,
                     session_mutation_stamp,
                 ) = {
-                    ensure_expected_route(&inner)?;
+                    ensure_expected_route(&mut inner)?;
                     if inner.should_skip_remote_session_applied_delta_revision(
                         remote_id,
                         &session_id,
@@ -1018,8 +1516,10 @@ impl AppState {
                     &session_id,
                     authority_generation,
                     remote_revision,
-                    remote_message_count,
-                    remote_session_mutation_stamp,
+                    RemoteDeltaHydrationExpectation {
+                        message_count: remote_message_count,
+                        session_mutation_stamp: remote_session_mutation_stamp,
+                    },
                     expected_remote,
                     expected_connection,
                     expected_state_continuity_generation,
@@ -1040,7 +1540,7 @@ impl AppState {
                     session_status,
                     session_mutation_stamp,
                 ) = {
-                    ensure_expected_route(&inner)?;
+                    ensure_expected_route(&mut inner)?;
                     if inner.should_skip_remote_session_applied_delta_revision(
                         remote_id,
                         &session_id,
@@ -1232,8 +1732,10 @@ impl AppState {
                     &session_id,
                     authority_generation,
                     remote_revision,
-                    remote_message_count,
-                    remote_session_mutation_stamp,
+                    RemoteDeltaHydrationExpectation {
+                        message_count: remote_message_count,
+                        session_mutation_stamp: remote_session_mutation_stamp,
+                    },
                     expected_remote,
                     expected_connection,
                     expected_state_continuity_generation,
@@ -1254,7 +1756,7 @@ impl AppState {
                     session_status,
                     session_mutation_stamp,
                 ) = {
-                    ensure_expected_route(&inner)?;
+                    ensure_expected_route(&mut inner)?;
                     if inner.should_skip_remote_session_applied_delta_revision(
                         remote_id,
                         &session_id,
@@ -1424,8 +1926,10 @@ impl AppState {
                     &session_id,
                     authority_generation,
                     remote_revision,
-                    remote_message_count,
-                    remote_stamp,
+                    RemoteDeltaHydrationExpectation {
+                        message_count: remote_message_count,
+                        session_mutation_stamp: remote_stamp,
+                    },
                     expected_remote,
                     expected_connection,
                     expected_state_continuity_generation,
@@ -1438,7 +1942,7 @@ impl AppState {
                 // Enqueued under the lock that committed it, as every delta is.
                 let mut inner = self.inner.lock().expect("state mutex poisoned");
                 let (local_session_id, message_index, message_count, stamp, revision) = {
-                    ensure_expected_route(&inner)?;
+                    ensure_expected_route(&mut inner)?;
                     if inner.should_skip_remote_session_applied_delta_revision(
                         remote_id,
                         &session_id,
@@ -1514,7 +2018,7 @@ impl AppState {
                 }
                 let mut inner = self.inner.lock().expect("state mutex poisoned");
                 let (local_session_id, localized_marker, revision, session_mutation_stamp) = {
-                    ensure_expected_route(&inner)?;
+                    ensure_expected_route(&mut inner)?;
                     if inner.should_skip_remote_session_applied_delta_revision(
                         remote_id,
                         &session_id,
@@ -1588,7 +2092,7 @@ impl AppState {
                 }
                 let mut inner = self.inner.lock().expect("state mutex poisoned");
                 let (local_session_id, localized_marker, revision, session_mutation_stamp) = {
-                    ensure_expected_route(&inner)?;
+                    ensure_expected_route(&mut inner)?;
                     if inner.should_skip_remote_session_applied_delta_revision(
                         remote_id,
                         &session_id,
@@ -1656,7 +2160,7 @@ impl AppState {
                 }
                 let mut inner = self.inner.lock().expect("state mutex poisoned");
                 let Some((local_session_id, revision, session_mutation_stamp)) = ({
-                    ensure_expected_route(&inner)?;
+                    ensure_expected_route(&mut inner)?;
                     if inner.should_skip_remote_session_applied_delta_revision(
                         remote_id,
                         &session_id,
@@ -1717,7 +2221,7 @@ impl AppState {
             } => {
                 let mut inner = self.inner.lock().expect("state mutex poisoned");
                 let Some((revision, localized_orchestrators)) = ({
-                    ensure_expected_route(&inner)?;
+                    ensure_expected_route(&mut inner)?;
                     if inner.should_skip_remote_applied_delta_revision(remote_id, remote_revision) {
                         return Ok(());
                     }
@@ -1735,6 +2239,7 @@ impl AppState {
                         inner.sessions.clone(),
                         inner.orchestrator_instances.clone(),
                     );
+                    let before_orchestrator_sessions = inner.sessions.len();
                     let mut mutated = match sync_remote_orchestrators_inner(
                         &mut inner,
                         remote_id,
@@ -1742,7 +2247,19 @@ impl AppState {
                         &local_project_ids_by_remote_project_id,
                         remote_sessions_by_id.as_ref(),
                     ) {
-                        Ok(changed) => changed,
+                        Ok(changed) => {
+                            for index in before_orchestrator_sessions..inner.sessions.len() {
+                                let record = &mut inner.sessions[index];
+                                if record.remote_id.as_deref() == Some(remote_id) {
+                                    note_engram_remote_writer_resolution(
+                                        record,
+                                        writer_process,
+                                        &writer_workdirs,
+                                    );
+                                }
+                            }
+                            changed
+                        }
                         Err(err) => {
                             inner.next_session_number = rollback_state.0;
                             inner.sessions = rollback_state.1;
@@ -1813,7 +2330,7 @@ impl AppState {
                 self.remote_registry
                     .run_test_before_remote_informational_delta_watermark();
                 let mut inner = self.inner.lock().expect("state mutex poisoned");
-                ensure_expected_route(&inner)?;
+                ensure_expected_route(&mut inner)?;
                 if inner.should_skip_remote_applied_delta_revision(remote_id, remote_revision) {
                     return Ok(());
                 }
@@ -1848,7 +2365,7 @@ impl AppState {
                 self.remote_registry
                     .run_test_before_remote_informational_delta_watermark();
                 let mut inner = self.inner.lock().expect("state mutex poisoned");
-                ensure_expected_route(&inner)?;
+                ensure_expected_route(&mut inner)?;
                 if inner.should_skip_remote_applied_delta_revision(remote_id, remote_revision) {
                     return Ok(());
                 }

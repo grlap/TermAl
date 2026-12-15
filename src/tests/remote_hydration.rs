@@ -214,8 +214,10 @@ fn exact_bounded_tail_replay_retries_dirty_persistence() {
             "remote-session-1",
             authority_generation,
             4,
-            1,
-            None,
+            RemoteDeltaHydrationExpectation {
+                message_count: 1,
+                session_mutation_stamp: None,
+            },
             None,
             None,
             None,

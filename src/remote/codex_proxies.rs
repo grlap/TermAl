@@ -67,9 +67,14 @@ impl AppState {
             ));
         }
         let remote_session = remote_response.session.clone();
+        let writer_workdirs = self.resolve_engram_remote_writer_workdirs(
+            &target.remote.id,
+            [remote_session.workdir.clone()],
+            response_lease.writer_process.as_ref(),
+        );
         let mut inner = self.inner.lock().expect("state mutex poisoned");
         let (revision, local_session_id, local_session, changed, delta_session) = {
-            self.ensure_remote_create_request_current_locked(&inner, &response_lease)?;
+            self.ensure_remote_create_request_current_locked(&mut inner, &response_lease)?;
             // Project deletion detaches the source session under this same
             // state mutex. Resolve the attachment only inside the final fork
             // mutation scope so a stale pre-response snapshot cannot recreate
@@ -97,6 +102,8 @@ impl AppState {
                 &remote_session,
                 local_project_id,
                 update_existing,
+                response_lease.writer_process.as_ref(),
+                &writer_workdirs,
             );
             if update_existing {
                 inner.note_remote_applied_revision(&target.remote.id, remote_response.revision);

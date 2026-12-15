@@ -64,7 +64,7 @@ use crate::engram::source::{
 use crate::engram::turn_checks::EngramCarriedCheck;
 use crate::engram::turn_checks::EngramRunningCodexTest;
 use crate::engram::turn_checks::{EngramBindMeasurement, EngramVerificationBindTarget};
-use crate::engram::turn_checks::{EngramTurnCheck, EngramUnendedClosure};
+use crate::engram::turn_checks::{EngramTurnCheck, EngramUnendedClosure, EngramWriterWorkdir};
 use crate::engram::unadmitted::{
     EngramClosingFocusHold, EngramRuntimeCheckpointBasis, EngramRuntimeClosingJob,
     EngramRuntimeObservationReport, EngramRuntimeObservedTurn, EngramRuntimeOpeningRoot,
@@ -2471,7 +2471,15 @@ pub(crate) struct EngramSessionState {
     /// overlap marking under the lock knows where the session writes without
     /// a process-wide cache that other sessions' paths could evict. In memory
     /// only.
-    pub(crate) workdir_worktree: Option<(String, String)>,
+    pub(crate) workdir_worktree: Option<(String, EngramWriterWorkdir)>,
+    /// SSH child that supplied the current remote session metadata. Path
+    /// refreshes cannot replace this with the child currently installed.
+    pub(crate) remote_writer_process: Option<Arc<()>>,
+    /// Remote revision at which this proxy's workdir last changed. A delta
+    /// without an explicit workdir whose revision predates this cut has
+    /// unknown scope rather than being narrowed to the newer workdir.
+    /// In memory only.
+    pub(crate) remote_workdir_changed_revision: Option<u64>,
     /// Capture workers of the session's checks running now (source snapshots
     /// and toolchain probes, `EngramCapture::spawn`), counted by each worker
     /// until it finishes, whether or not its check is still kept. A new check
@@ -2673,6 +2681,8 @@ impl Default for EngramSessionState {
             running_command_keys: BTreeMap::new(),
             running_command_worktrees: Vec::new(),
             workdir_worktree: None,
+            remote_writer_process: None,
+            remote_workdir_changed_revision: None,
             capture_workers: Arc::default(),
             withheld_command_keys: BTreeSet::new(),
             uncredited_command_notice_keys: BTreeSet::new(),
@@ -2722,6 +2732,31 @@ impl Default for EngramSessionState {
 }
 
 impl EngramSessionState {
+    pub(crate) fn note_remote_workdir_changed(&mut self, remote_revision: u64) {
+        self.remote_workdir_changed_revision = Some(
+            self.remote_workdir_changed_revision
+                .map_or(remote_revision, |prev| prev.max(remote_revision)),
+        );
+    }
+
+    /// Invalidates the prior upstream revision baseline across a disconnect or
+    /// upstream restart until the first admitted cut in the new continuity
+    /// reestablishes it.
+    pub(crate) fn clear_remote_workdir_continuity(&mut self) {
+        self.remote_workdir_changed_revision = Some(u64::MAX);
+    }
+
+    /// Reestablishes the workdir revision baseline on the first admitted cut
+    /// after a continuity reset, or records an ordinary workdir change within
+    /// the active continuity.
+    pub(crate) fn note_remote_workdir_cut(&mut self, remote_revision: u64, workdir_changed: bool) {
+        if self.remote_workdir_changed_revision == Some(u64::MAX) {
+            self.remote_workdir_changed_revision = Some(remote_revision);
+        } else if workdir_changed {
+            self.note_remote_workdir_changed(remote_revision);
+        }
+    }
+
     /// Returns the cached `work_binding` only while it has not been proved
     /// unheld by Engram.
     pub(crate) fn active_cached_work_binding(&self) -> Option<&EngramControlWorkBinding> {

@@ -23,7 +23,7 @@ use crate::federation::runtime::monitor::{
 };
 use crate::federation::runtime::runtime::{FederationPeerHandle, FederationPeerHandles};
 use crate::federation::runtime::runtime_io::{FederationAttemptState, FederationRuntimeIo};
-use crate::remote::allocate_remote_forward_port;
+use crate::remote::allocate_remote_forward_port_lease;
 use crate::state::AppState;
 use crate::wire::ApiError;
 use anyhow::Result;
@@ -99,10 +99,10 @@ pub(crate) async fn federation_serve_peer(
     let check_channel = channel.clone();
     let ensure_current: FederationAuthorityCheck =
         Arc::new(move || check_channel.current_authority().map(|_| ()));
-    let forward_port = if snapshot.local_role == FederationRole::Central {
+    let (forward_port, _forward_port_lease) = if snapshot.local_role == FederationRole::Central {
         #[cfg(test)]
         if let Some(prepare) = &io.prepare_forward {
-            prepare(snapshot)?
+            (prepare(snapshot)?, None)
         } else if let Some(reserved) = &io.forward_listener {
             let mut socket = reserved.lock().unwrap();
             if socket.is_none() {
@@ -111,21 +111,31 @@ pub(crate) async fn federation_serve_peer(
                         .map_err(|_| federation_transport_unavailable())?,
                 );
             }
-            socket
-                .as_ref()
-                .unwrap()
-                .local_addr()
-                .map_err(|_| federation_transport_unavailable())?
-                .port()
+            (
+                socket
+                    .as_ref()
+                    .unwrap()
+                    .local_addr()
+                    .map_err(|_| federation_transport_unavailable())?
+                    .port(),
+                None,
+            )
         } else {
-            allocate_remote_forward_port()
+            let lease = allocate_remote_forward_port_lease()
+                .map_err(|_| federation_transport_unavailable())?;
+            (lease.port(), Some(lease))
         }
         #[cfg(not(test))]
-        allocate_remote_forward_port()
+        {
+            let lease = allocate_remote_forward_port_lease()
+                .map_err(|_| federation_transport_unavailable())?;
+            (lease.port(), Some(lease))
+        }
     } else {
-        snapshot.endpoint.satellite_reverse_forward_port
+        (snapshot.endpoint.satellite_reverse_forward_port, None)
     };
-    let client = FederationRpcClient::new(forward_port, channel.clone(), ensure_current.clone())?;
+    let client = FederationRpcClient::new(forward_port, channel.clone(), ensure_current.clone())?
+        .with_forward_port_lease(_forward_port_lease.clone());
     let (listener_stop, listener_stop_rx) = tokio::sync::watch::channel(false);
     let directory = app
         .persistence_path

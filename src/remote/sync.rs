@@ -24,15 +24,24 @@ use crate::SessionSequence;
 use crate::claude::ClaudeOutstandingWork;
 use crate::coordination::instructions::SessionRoleNoticeState;
 use crate::engram::host_adapter::EngramSessionState;
+use crate::engram::turn_checks::{
+    EngramDeferredRemoteWriterMark, EngramRemoteWriterWorkdirs, EngramWriterAct,
+    capture_engram_remote_writer_mark, engram_has_open_writer_checks, engram_writer_status_in_turn,
+    mark_engram_remote_writer, note_engram_remote_writer_resolution, same_writer_process,
+};
 use crate::federation::mailbox::new_federation_native_creation_id;
 use crate::mailboxes::MailboxContinuationCoverage;
 use crate::messages::{
     build_message_positions, normalize_prompt_history, prompt_history_from_messages,
+    session_message_count,
 };
 use crate::orchestrators::{OrchestratorInstance, OrchestratorSessionInstance, PendingTransition};
 use crate::persist::PersistedSessionRecord;
 use crate::project_environment::AppliedProjectEnvironment;
 use crate::prompt_queue::ProviderHandoffObservations;
+use crate::remote::authority::{
+    REMOTE_CONNECTION_CHANGED_BEFORE_REQUEST, remote_authority_apply_error,
+};
 use crate::remote::ids::LocalProjectId;
 use crate::remote::ids::LocalSessionId;
 use crate::remote::ids::RemoteProjectId;
@@ -264,7 +273,9 @@ fn sync_remote_state_inner(
     remote_id: &str,
     remote_state: &StateResponse,
     focus_remote_session_id: Option<&str>,
+    writer_workdirs: &EngramRemoteWriterWorkdirs,
 ) -> RemoteSnapshotApplyOutcome {
+    let writer_process = writer_workdirs.writer_process.as_ref();
     // Mutation contract — this function mutates only these fields of
     // `StateInner`: `sessions` (via retain_sessions /
     // upsert_remote_proxy_session_summary_record / the summary apply),
@@ -377,9 +388,10 @@ fn sync_remote_state_inner(
         let Some(remote_session) = remote_sessions_by_id.get(remote_session_id.as_str()) else {
             continue;
         };
-        // A focused tail can apply a newer classification before the broad
-        // snapshot watermark catches up. Keep that flag on an older cut.
-        let preserve_classification = inner
+        // A focused tail can apply a newer cut before the broad snapshot
+        // watermark catches up. Keep the newer per-session classification,
+        // workdir, and transcript sequence/messages on an older broad cut.
+        let preserve_newer_tail = inner
             .remote_session_transcript_applied_revision(remote_id, &remote_session_id)
             .is_some_and(|revision| revision > remote_state.revision);
         // The mirror always takes the remote summary. It is stamped only
@@ -394,14 +406,68 @@ fn sync_remote_state_inner(
         };
         let before = RemoteProxyChangeView::capture(record);
         let previous_classification = record.session.mirrored_delegation_child;
+        let previous_workdir = record.session.workdir.clone();
+        let previous_tail_state = preserve_newer_tail.then(|| {
+            (
+                record.session.status,
+                record.session.messages.clone(),
+                record.message_start_index,
+                record.session.message_count,
+                record.session.messages_loaded,
+                record.session.session_mutation_stamp,
+                record.session.body_seq,
+                record.session.body_seq_epoch.clone(),
+                record.body_sequence.remote_applied,
+                record.body_sequence.remote_epoch.clone(),
+                record.engram.remote_writer_process.clone(),
+                record.engram.workdir_worktree.clone(),
+            )
+        });
+        let workdir_changed = previous_workdir != remote_session.workdir;
         apply_remote_session_summary_to_record(
             record,
             remote_id,
             local_project_id.map(LocalProjectId::into_inner),
             remote_session,
         );
-        if preserve_classification {
+        if let Some((
+            status,
+            messages,
+            message_start_index,
+            message_count,
+            messages_loaded,
+            session_mutation_stamp,
+            body_seq,
+            body_seq_epoch,
+            remote_applied,
+            remote_epoch,
+            remote_writer_process,
+            previous_workdir_worktree,
+        )) = previous_tail_state
+        {
             record.session.mirrored_delegation_child = previous_classification;
+            record.session.workdir = previous_workdir;
+            record.session.status = status;
+            record.session.messages = messages;
+            record.message_start_index = message_start_index;
+            record.session.message_count = message_count;
+            record.session.messages_loaded = messages_loaded;
+            record.session.session_mutation_stamp = session_mutation_stamp;
+            record.session.body_seq = body_seq;
+            record.session.body_seq_epoch = body_seq_epoch;
+            record.body_sequence.remote_applied = remote_applied;
+            record.body_sequence.remote_epoch = remote_epoch;
+            record.message_positions = build_message_positions(&record.session.messages);
+            record.engram.remote_writer_process = remote_writer_process;
+            record.engram.workdir_worktree = previous_workdir_worktree;
+            if same_writer_process(record.engram.remote_writer_process.as_ref(), writer_process) {
+                note_engram_remote_writer_resolution(record, writer_process, writer_workdirs);
+            }
+        } else {
+            record
+                .engram
+                .note_remote_workdir_cut(remote_state.revision, workdir_changed);
+            note_engram_remote_writer_resolution(record, writer_process, writer_workdirs);
         }
         if before.differs_from(&RemoteProxyChangeView::capture(record)) {
             inner.stamp_session_at_index(idx);
@@ -435,6 +501,7 @@ fn sync_remote_state_inner(
         );
     }
 
+    let before_orchestrator_sessions = inner.sessions.len();
     match sync_remote_orchestrators_inner(
         inner,
         remote_id,
@@ -443,6 +510,12 @@ fn sync_remote_state_inner(
         Some(&remote_sessions_by_id),
     ) {
         Ok(orchestrators_mutated) => {
+            for index in before_orchestrator_sessions..inner.sessions.len() {
+                let record = &mut inner.sessions[index];
+                if record.remote_id.as_deref() == Some(remote_id) {
+                    note_engram_remote_writer_resolution(record, writer_process, writer_workdirs);
+                }
+            }
             mutated |= orchestrators_mutated;
             if mutated {
                 RemoteSnapshotApplyOutcome::AppliedChanged
@@ -586,12 +659,255 @@ impl RemoteSnapshotApplyOutcome {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_REMOTE_SNAPSHOT_WRITER_SESSION_VISITS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
+fn remote_session_indices_for_remote<'a>(
+    inner: &'a StateInner,
+    remote_id: &str,
+) -> HashMap<&'a str, usize> {
+    let mut indices = HashMap::new();
+    for (index, record) in inner.sessions.iter().enumerate() {
+        #[cfg(test)]
+        TEST_REMOTE_SNAPSHOT_WRITER_SESSION_VISITS.with(|count| count.set(count.get() + 1));
+        if record.remote_id.as_deref() == Some(remote_id)
+            && let Some(remote_session_id) = record.remote_session_id.as_deref()
+        {
+            indices.entry(remote_session_id).or_insert(index);
+        }
+    }
+    indices
+}
+
+struct RemoteSnapshotWriterPlan<'a> {
+    new_writers: Vec<(
+        &'a StateSessionSummary,
+        Option<usize>,
+        EngramWriterAct<'static>,
+    )>,
+    removed_writer_indices: Vec<usize>,
+}
+
+fn remote_snapshot_writer_plan<'a>(
+    inner: &mut StateInner,
+    remote_id: &str,
+    remote_state: &'a StateResponse,
+    focus: Option<&str>,
+) -> RemoteSnapshotWriterPlan<'a> {
+    if !engram_has_open_writer_checks(inner)
+        || (focus.is_some() && remote_state.sessions.is_empty())
+    {
+        return RemoteSnapshotWriterPlan {
+            new_writers: Vec::new(),
+            removed_writer_indices: Vec::new(),
+        };
+    }
+    let remote_indices = remote_session_indices_for_remote(inner, remote_id);
+    let mut live_remote_session_ids = focus
+        .is_none()
+        .then(|| HashSet::with_capacity(remote_state.sessions.len()));
+    let new_writers = remote_state
+        .sessions
+        .iter()
+        .filter_map(|session| {
+            if session.remote_id.is_some() {
+                return None;
+            }
+            if let Some(live) = live_remote_session_ids.as_mut() {
+                live.insert(session.id.as_str());
+            }
+            if focus.is_some_and(|id| id != session.id) {
+                return None;
+            }
+            if inner
+                .remote_session_transcript_applied_revision(remote_id, &session.id)
+                .is_some_and(|revision| revision > remote_state.revision)
+            {
+                return None;
+            }
+            let prior_index = remote_indices.get(session.id.as_str()).copied();
+            let prior = prior_index.map(|index| &inner.sessions[index]);
+            let body_seq_advanced = prior.is_some_and(|record| {
+                let prior_seq = record
+                    .body_sequence
+                    .remote_applied
+                    .or(record.session.body_seq);
+                let prior_epoch = record
+                    .body_sequence
+                    .remote_epoch
+                    .as_deref()
+                    .or(record.session.body_seq_epoch.as_deref());
+                match (
+                    prior_seq,
+                    prior_epoch,
+                    session.body_seq,
+                    session.body_seq_epoch.as_deref(),
+                ) {
+                    (Some(prev), Some(prev_epoch), Some(next), Some(next_epoch)) => {
+                        prev_epoch == next_epoch && next > prev
+                    }
+                    _ => false,
+                }
+            });
+            let act = if prior.is_some_and(|record| {
+                session.message_count > session_message_count(record) || body_seq_advanced
+            }) {
+                // Once the summary is applied, a tail can no longer tell
+                // these new or updated slots from old history using metadata alone.
+                EngramWriterAct::RemoteTranscriptAdvance
+            } else if engram_writer_status_in_turn(session.status)
+                && prior.is_none_or(|record| {
+                    !engram_writer_status_in_turn(record.session.status)
+                        || record.session.workdir != session.workdir
+                })
+            {
+                EngramWriterAct::Presence
+            } else {
+                return None;
+            };
+            Some((session, prior_index, act))
+        })
+        .collect();
+    let removed_writer_indices = match live_remote_session_ids {
+        Some(live) => remote_indices
+            .into_iter()
+            .filter_map(|(remote_session_id, index)| {
+                (!live.contains(remote_session_id)).then_some(index)
+            })
+            .collect(),
+        None => Vec::new(),
+    };
+    RemoteSnapshotWriterPlan {
+        new_writers,
+        removed_writer_indices,
+    }
+}
+
+impl AppState {
+    pub(crate) fn prepare_engram_remote_snapshot_writers(
+        &self,
+        remote_id: &str,
+        remote_state: &StateResponse,
+        focus: Option<&str>,
+        writer_process: Option<&Arc<()>>,
+    ) -> EngramRemoteWriterWorkdirs {
+        let paths = {
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
+            self.collect_engram_remote_snapshot_writer_paths_locked(
+                &mut inner,
+                remote_id,
+                remote_state,
+                focus,
+            )
+        };
+        self.resolve_engram_remote_writer_workdirs(remote_id, paths, writer_process)
+    }
+
+    pub(crate) fn prepare_engram_remote_kill_writers(
+        &self,
+        remote_id: &str,
+        local_session_id: &str,
+        remote_session_id: &str,
+        remote_state: &StateResponse,
+        writer_process: Option<&Arc<()>>,
+    ) -> EngramRemoteWriterWorkdirs {
+        let paths = {
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
+            let mut paths = self.collect_engram_remote_snapshot_writer_paths_locked(
+                &mut inner,
+                remote_id,
+                remote_state,
+                Some(remote_session_id),
+            );
+            if engram_has_open_writer_checks(&mut inner)
+                && let Some(index) = inner.find_session_index(local_session_id)
+            {
+                paths.push(inner.sessions[index].session.workdir.clone());
+            }
+            paths
+        };
+        self.resolve_engram_remote_writer_workdirs(remote_id, paths, writer_process)
+    }
+
+    fn collect_engram_remote_snapshot_writer_paths_locked(
+        &self,
+        inner: &mut StateInner,
+        remote_id: &str,
+        remote_state: &StateResponse,
+        focus: Option<&str>,
+    ) -> Vec<String> {
+        let plan = remote_snapshot_writer_plan(inner, remote_id, remote_state, focus);
+        let mut paths = Vec::new();
+        for (session, prior_index, _) in plan.new_writers {
+            paths.push(session.workdir.clone());
+            if let Some(index) = prior_index
+                && inner.sessions[index].session.workdir != session.workdir
+            {
+                paths.push(inner.sessions[index].session.workdir.clone());
+            }
+        }
+        for index in plan.removed_writer_indices {
+            paths.push(inner.sessions[index].session.workdir.clone());
+        }
+        paths
+    }
+}
+
+fn capture_engram_remote_proxy_removal_mark(
+    inner: &mut StateInner,
+    index: usize,
+    writer_workdirs: &EngramRemoteWriterWorkdirs,
+    unknown_path_workdirs: &EngramRemoteWriterWorkdirs,
+) -> Option<EngramDeferredRemoteWriterMark> {
+    let effective_workdirs = if same_writer_process(
+        inner.sessions[index].engram.remote_writer_process.as_ref(),
+        writer_workdirs.writer_process.as_ref(),
+    ) {
+        writer_workdirs
+    } else {
+        unknown_path_workdirs
+    };
+    capture_engram_remote_writer_mark(
+        inner,
+        index,
+        effective_workdirs,
+        EngramWriterAct::RemoteTranscriptAdvance,
+    )
+}
+
+/// Removes an acknowledged remote proxy session through the shared C2
+/// last-scope writer-mark path so kill-first ordering never loses the final
+/// overlap mark for a same-machine proxy while proven-foreign proxies keep
+/// credit.
+pub(crate) fn remove_remote_proxy_session_with_writer_mark_locked(
+    inner: &mut StateInner,
+    index: usize,
+    writer_workdirs: &EngramRemoteWriterWorkdirs,
+) -> bool {
+    let unknown_path_workdirs = writer_workdirs.with_unknown_paths();
+    let removal_mark = capture_engram_remote_proxy_removal_mark(
+        inner,
+        index,
+        writer_workdirs,
+        &unknown_path_workdirs,
+    );
+    let removed = inner.remove_session_at(index).is_some();
+    if removed && let Some(deferred) = removal_mark {
+        deferred.apply(inner);
+    }
+    removed
+}
+
 pub(crate) fn apply_remote_state_if_newer_locked(
     inner: &mut StateInner,
     remote_id: &str,
     remote_state: &StateResponse,
     focus_remote_session_id: Option<&str>,
     mode: RemoteSnapshotApplyMode,
+    writer_workdirs: &EngramRemoteWriterWorkdirs,
 ) -> RemoteSnapshotApplyOutcome {
     let force_after_lagged = matches!(mode, RemoteSnapshotApplyMode::ForceAfterLaggedEvent);
     if force_after_lagged
@@ -607,7 +923,84 @@ pub(crate) fn apply_remote_state_if_newer_locked(
     {
         return RemoteSnapshotApplyOutcome::SkippedStale;
     }
-    sync_remote_state_inner(inner, remote_id, remote_state, focus_remote_session_id)
+    let plan = remote_snapshot_writer_plan(inner, remote_id, remote_state, focus_remote_session_id);
+    // Capture every removed proxy's last scope (and the old scope of any
+    // write-bearing summary that also moves a proxy's workdir) before
+    // `sync_remote_state_inner` mutates or prunes records, and apply those
+    // marks only if the snapshot is actually admitted (never on rollback).
+    let unknown_path_workdirs = writer_workdirs.with_unknown_paths();
+    let mut deferred_pre_sync_marks = Vec::with_capacity(plan.removed_writer_indices.len());
+    for index in plan.removed_writer_indices {
+        if let Some(deferred) = capture_engram_remote_proxy_removal_mark(
+            inner,
+            index,
+            writer_workdirs,
+            &unknown_path_workdirs,
+        ) {
+            deferred_pre_sync_marks.push(deferred);
+        }
+    }
+    for (session, prior_index, act) in &plan.new_writers {
+        if let Some(index) = *prior_index
+            && inner.sessions[index].session.workdir != session.workdir
+        {
+            let effective_workdirs = if same_writer_process(
+                inner.sessions[index].engram.remote_writer_process.as_ref(),
+                writer_workdirs.writer_process.as_ref(),
+            ) {
+                writer_workdirs
+            } else {
+                &unknown_path_workdirs
+            };
+            if let Some(deferred) =
+                capture_engram_remote_writer_mark(inner, index, effective_workdirs, *act)
+            {
+                deferred_pre_sync_marks.push(deferred);
+            }
+        }
+    }
+    let outcome = sync_remote_state_inner(
+        inner,
+        remote_id,
+        remote_state,
+        focus_remote_session_id,
+        writer_workdirs,
+    );
+    // Observe only metadata and removals that survived synchronization and rollback.
+    if outcome.is_applied() {
+        for deferred in deferred_pre_sync_marks {
+            deferred.apply(inner);
+        }
+        if !plan.new_writers.is_empty() {
+            let mut fallback_indices: Option<HashMap<String, usize>> = None;
+            for (session, prior_index, act) in plan.new_writers {
+                let index = prior_index
+                    .filter(|&idx| {
+                        inner.sessions.get(idx).is_some_and(|record| {
+                            record.remote_id.as_deref() == Some(remote_id)
+                                && record.remote_session_id.as_deref() == Some(session.id.as_str())
+                        })
+                    })
+                    .or_else(|| {
+                        let indices = fallback_indices.get_or_insert_with(|| {
+                            remote_session_indices_for_remote(inner, remote_id)
+                                .into_iter()
+                                .map(|(id, idx)| (id.to_owned(), idx))
+                                .collect()
+                        });
+                        indices.get(&session.id).copied()
+                    });
+                if let Some(index) = index
+                    && inner.sessions[index].session.status == session.status
+                    && inner.sessions[index].session.workdir == session.workdir
+                    && session_message_count(&inner.sessions[index]) == session.message_count
+                {
+                    mark_engram_remote_writer(inner, index, writer_workdirs, act);
+                }
+            }
+        }
+    }
+    outcome
 }
 
 pub(crate) fn note_remote_applied_state_snapshot_revision(
@@ -951,6 +1344,8 @@ pub(crate) fn ensure_remote_proxy_session_record(
     remote_session: &Session,
     local_project_id: Option<String>,
     update_existing: bool,
+    writer_process: Option<&Arc<()>>,
+    writer_workdirs: &EngramRemoteWriterWorkdirs,
 ) -> (String, bool) {
     if let Some(index) = inner.find_remote_session_index(remote_id, &remote_session.id) {
         let local_session_id = inner.sessions[index].session.id.clone();
@@ -963,15 +1358,26 @@ pub(crate) fn ensure_remote_proxy_session_record(
                 local_project_id,
                 remote_session,
             );
+            note_engram_remote_writer_resolution(
+                &mut inner.sessions[index],
+                writer_process,
+                writer_workdirs,
+            );
             return (local_session_id, true);
         }
         return (local_session_id, false);
     }
 
-    (
-        upsert_remote_proxy_session_record(inner, remote_id, remote_session, local_project_id),
-        true,
-    )
+    let local_id =
+        upsert_remote_proxy_session_record(inner, remote_id, remote_session, local_project_id);
+    if let Some(index) = inner.find_session_index(&local_id) {
+        note_engram_remote_writer_resolution(
+            &mut inner.sessions[index],
+            writer_process,
+            writer_workdirs,
+        );
+    }
+    (local_id, true)
 }
 
 /// Upserts a remote proxy from the canonical transcript-free state/delta
@@ -1590,12 +1996,16 @@ pub(crate) fn process_remote_event_stream(
     state: &AppState,
     remote: &RemoteConfig,
     connection: &RemoteConnection,
+    writer_process: Option<Arc<()>>,
     response: BlockingHttpResponse,
 ) -> Result<()> {
     let reader = BufReader::new(response);
     let mut event_name = String::new();
     let mut data_lines = Vec::new();
-    let mut recovery = RemoteEventStreamRecovery::default();
+    let mut recovery = RemoteEventStreamRecovery {
+        writer_process,
+        ..RemoteEventStreamRecovery::default()
+    };
     process_remote_event_stream_reader_with_authority(
         state,
         &remote.id,
@@ -1682,6 +2092,17 @@ pub(crate) fn process_remote_event_stream_reader_with_authority<R: BufRead>(
 pub(crate) struct RemoteEventStreamRecovery {
     force_next_state_after_lagged: bool,
     lagged_recovery_baseline_revision: u64,
+    writer_process: Option<Arc<()>>,
+}
+
+#[cfg(test)]
+impl RemoteEventStreamRecovery {
+    pub(crate) fn with_writer_process(writer_process: Option<Arc<()>>) -> Self {
+        Self {
+            writer_process,
+            ..Self::default()
+        }
+    }
 }
 
 /// Dispatches remote event.
@@ -1727,16 +2148,27 @@ pub(crate) fn dispatch_remote_event_with_recovery_and_authority(
     match event_name {
         "outputLimit" => {
             if let Some((remote, connection)) = bridge_authority {
-                state.latch_remote_output_limit(remote, connection)?;
+                state.latch_remote_output_limit(
+                    remote,
+                    connection,
+                    recovery.writer_process.as_ref(),
+                )?;
             }
             return Err(RemoteOutputLimitTerminal.into());
         }
         "lagged" => {
             recovery.lagged_recovery_baseline_revision = {
-                let inner = state.inner.lock().expect("state mutex poisoned");
+                let mut inner = state.inner.lock().expect("state mutex poisoned");
                 if let Some((remote, connection)) = bridge_authority {
-                    state
-                        .ensure_remote_apply_authority_locked(&inner, remote, Some(connection))
+                    let _ = state
+                        .admit_remote_bridge_writer_proof_and_sync_locked(
+                            &mut inner,
+                            remote_id,
+                            Some(remote),
+                            Some(connection),
+                            None,
+                            recovery.writer_process.as_ref(),
+                        )
                         .map_err(|err| anyhow!(err.message))?;
                 }
                 inner
@@ -1755,13 +2187,16 @@ pub(crate) fn dispatch_remote_event_with_recovery_and_authority(
             let force_lagged_recovery_state =
                 if std::mem::take(&mut recovery.force_next_state_after_lagged) {
                     let current_remote_revision = {
-                        let inner = state.inner.lock().expect("state mutex poisoned");
+                        let mut inner = state.inner.lock().expect("state mutex poisoned");
                         if let Some((remote, connection)) = bridge_authority {
-                            state
-                                .ensure_remote_apply_authority_locked(
-                                    &inner,
-                                    remote,
+                            let _ = state
+                                .admit_remote_bridge_writer_proof_and_sync_locked(
+                                    &mut inner,
+                                    remote_id,
+                                    Some(remote),
                                     Some(connection),
+                                    None,
+                                    recovery.writer_process.as_ref(),
                                 )
                                 .map_err(|err| anyhow!(err.message))?;
                         }
@@ -1782,20 +2217,26 @@ pub(crate) fn dispatch_remote_event_with_recovery_and_authority(
             let remote_payload = summary_compat::decode_state_event(&payload)
                 .with_context(|| format!("failed to decode remote state event `{remote_id}`"))?;
             if remote_payload.sse_fallback {
-                let should_skip = if let Some((remote, connection)) = bridge_authority {
-                    state
-                        .should_skip_remote_sse_fallback_resync_for_bridge(
-                            remote,
-                            connection,
-                            remote_payload.state.revision,
+                let (should_skip, fallback_continuity_generation) =
+                    if let Some((remote, connection)) = bridge_authority {
+                        let (should_skip, continuity_gen) = state
+                            .should_skip_remote_sse_fallback_resync_for_bridge(
+                                remote,
+                                connection,
+                                recovery.writer_process.as_ref(),
+                                remote_payload.state.revision,
+                            )
+                            .map_err(|err| anyhow!(err.message))?;
+                        (should_skip, Some(continuity_gen))
+                    } else {
+                        (
+                            state.should_skip_remote_sse_fallback_resync(
+                                remote_id,
+                                remote_payload.state.revision,
+                            ),
+                            None,
                         )
-                        .map_err(|err| anyhow!(err.message))?
-                } else {
-                    state.should_skip_remote_sse_fallback_resync(
-                        remote_id,
-                        remote_payload.state.revision,
-                    )
-                };
+                    };
                 if should_skip {
                     return Ok(());
                 }
@@ -1803,10 +2244,12 @@ pub(crate) fn dispatch_remote_event_with_recovery_and_authority(
                     "remote event warning> received fallback SSE state payload from `{remote_id}` at revision {}; forcing full state resync",
                     remote_payload.state.revision
                 );
-                resync_remote_state_snapshot_with_authority(
+                resync_remote_state_snapshot_with_writer_authority(
                     state,
                     remote_id,
                     bridge_authority,
+                    recovery.writer_process.as_ref(),
+                    fallback_continuity_generation,
                     force_lagged_recovery_state,
                 )?;
                 if let Some((remote, connection)) = bridge_authority {
@@ -1814,6 +2257,8 @@ pub(crate) fn dispatch_remote_event_with_recovery_and_authority(
                         .note_remote_sse_fallback_resync_for_bridge(
                             remote,
                             connection,
+                            recovery.writer_process.as_ref(),
+                            fallback_continuity_generation,
                             remote_payload.state.revision,
                         )
                         .map_err(|err| anyhow!(err.message))?;
@@ -1827,6 +2272,7 @@ pub(crate) fn dispatch_remote_event_with_recovery_and_authority(
                     .apply_remote_state_snapshot_for_bridge(
                         remote,
                         connection,
+                        recovery.writer_process.as_ref(),
                         remote_payload.state,
                         if force_lagged_recovery_state {
                             RemoteSnapshotApplyMode::ForceAfterLaggedEvent
@@ -1854,16 +2300,31 @@ pub(crate) fn dispatch_remote_event_with_recovery_and_authority(
             let delta = summary_compat::decode_delta_event(&payload)
                 .with_context(|| format!("failed to decode remote delta event `{remote_id}`"))?;
             let apply_result = if let Some((remote, connection)) = bridge_authority {
-                state.apply_remote_delta_event_for_bridge(remote, connection, delta.clone())
+                state.apply_remote_delta_event_for_bridge(
+                    remote,
+                    connection,
+                    recovery.writer_process.as_ref(),
+                    delta.clone(),
+                )
             } else {
                 state.apply_remote_delta_event(remote_id, delta.clone())
             };
             if let Err(err) = apply_result {
                 eprintln!("remote delta apply failed for `{remote_id}`: {err:#}");
+                if remote_authority_apply_error(&err).is_some() {
+                    return Err(err);
+                }
                 if let Some((remote, connection)) = bridge_authority {
                     connection
                         .ensure_pinned_route(remote)
                         .map_err(|authority_err| anyhow!(authority_err.message))?;
+                    if let Some(observed) = recovery.writer_process.as_ref()
+                        && !connection.is_live_current_writer_process(observed)
+                    {
+                        return Err(anyhow!(
+                            "remote SSH transport replaced while reading event stream for `{remote_id}`"
+                        ));
+                    }
                 }
                 let repair_result = if let Some((remote, connection)) = bridge_authority {
                     state.repair_remote_session_tail_after_delta_error_for_bridge(
@@ -1875,10 +2336,12 @@ pub(crate) fn dispatch_remote_event_with_recovery_and_authority(
                 match repair_result {
                     Ok(true) => {}
                     Ok(false) => {
-                        resync_remote_state_snapshot_with_authority(
+                        resync_remote_state_snapshot_with_writer_authority(
                             state,
                             remote_id,
                             bridge_authority,
+                            recovery.writer_process.as_ref(),
+                            None,
                             false,
                         )?;
                     }
@@ -1886,10 +2349,12 @@ pub(crate) fn dispatch_remote_event_with_recovery_and_authority(
                         eprintln!(
                             "remote bounded-tail repair failed for `{remote_id}`: {repair_err:#}; falling back to a full state resync"
                         );
-                        resync_remote_state_snapshot_with_authority(
+                        resync_remote_state_snapshot_with_writer_authority(
                             state,
                             remote_id,
                             bridge_authority,
+                            recovery.writer_process.as_ref(),
+                            None,
                             false,
                         )?;
                     }
@@ -1967,31 +2432,61 @@ impl AppState {
         &self,
         remote: &RemoteConfig,
         connection: &RemoteConnection,
+        writer_process: Option<&Arc<()>>,
     ) -> Result<()> {
         let mut inner = self.inner.lock().expect("state mutex poisoned");
         self.ensure_remote_apply_authority_locked(&inner, remote, Some(connection))
             .map_err(|error| anyhow!(error.message))?;
         connection
-            .event_stream_status
-            .store(REMOTE_STREAM_OUTPUT_LIMIT, Ordering::SeqCst);
-        connection.invalidate_state_continuity();
-        self.clear_remote_applied_revision_locked(&mut inner, &remote.id);
-        self.clear_remote_sse_fallback_resync(&remote.id);
+            .latch_output_limit_for_writer_locked(remote, writer_process, || {
+                self.clear_remote_applied_revision_locked(&mut inner, &remote.id);
+                self.clear_remote_sse_fallback_resync(&remote.id);
+            })
+            .map_err(|error| anyhow!(error.message))?;
         self.commit_local_ui_only_locked(&mut inner)?;
         Ok(())
     }
 }
 
+#[cfg(test)]
 pub(crate) fn resync_remote_state_snapshot_with_authority(
     state: &AppState,
     remote_id: &str,
     bridge_authority: Option<(&RemoteConfig, &RemoteConnection)>,
     force_lagged_recovery_state: bool,
 ) -> Result<()> {
+    resync_remote_state_snapshot_with_writer_authority(
+        state,
+        remote_id,
+        bridge_authority,
+        None,
+        None,
+        force_lagged_recovery_state,
+    )
+}
+
+pub(crate) fn resync_remote_state_snapshot_with_writer_authority(
+    state: &AppState,
+    remote_id: &str,
+    bridge_authority: Option<(&RemoteConfig, &RemoteConnection)>,
+    expected_writer_process: Option<&Arc<()>>,
+    expected_continuity_generation: Option<u64>,
+    force_lagged_recovery_state: bool,
+) -> Result<()> {
     let remote = if let Some((remote, connection)) = bridge_authority {
         connection
             .ensure_pinned_route(remote)
             .map_err(|err| anyhow!(err.message))?;
+        if let Some(expected_gen) = expected_continuity_generation {
+            connection
+                .ensure_state_continuity_generation(expected_gen)
+                .map_err(|err| anyhow!(err.message))?;
+        }
+        if let Some(expected) = expected_writer_process
+            && !connection.is_live_current_writer_process(expected)
+        {
+            return Err(anyhow!(REMOTE_CONNECTION_CHANGED_BEFORE_REQUEST));
+        }
         remote.clone()
     } else {
         state
@@ -2008,31 +2503,55 @@ pub(crate) fn resync_remote_state_snapshot_with_authority(
             None,
         )
         .map_err(|err| anyhow!(err.message))?;
-    if let Some((expected_remote, connection)) = bridge_authority {
-        state
-            .apply_remote_state_snapshot_for_bridge(
-                expected_remote,
-                connection,
-                full_state,
-                if force_lagged_recovery_state {
-                    RemoteSnapshotApplyMode::ForceAfterLaggedEvent
-                } else {
-                    RemoteSnapshotApplyMode::GateBySnapshotRevision
-                },
-            )
-            .map_err(|err| anyhow!(err.message))?;
-    } else {
-        state
-            .apply_remote_state_snapshot_for_request(
-                &response_lease,
-                full_state,
-                if force_lagged_recovery_state {
-                    RemoteSnapshotApplyMode::ForceAfterLaggedEvent
-                } else {
-                    RemoteSnapshotApplyMode::GateBySnapshotRevision
-                },
-            )
-            .map_err(|err| anyhow!(err.message))?;
+    if let Some((_, connection)) = bridge_authority {
+        if !std::ptr::eq(connection, response_lease.connection.as_ref()) {
+            return Err(anyhow!(REMOTE_CONNECTION_CHANGED_BEFORE_REQUEST));
+        }
+        let same_writer = match (
+            expected_writer_process,
+            response_lease.writer_process.as_ref(),
+        ) {
+            (Some(expected), Some(actual)) => Arc::ptr_eq(expected, actual),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same_writer {
+            return Err(anyhow!(REMOTE_CONNECTION_CHANGED_BEFORE_REQUEST));
+        }
+        if expected_continuity_generation
+            .is_some_and(|expected| expected != response_lease.state_continuity_generation)
+        {
+            return Err(anyhow!(REMOTE_CONNECTION_CHANGED_BEFORE_REQUEST));
+        }
     }
+    let mode = if force_lagged_recovery_state {
+        RemoteSnapshotApplyMode::ForceAfterLaggedEvent
+    } else {
+        RemoteSnapshotApplyMode::GateBySnapshotRevision
+    };
+    let (expected_remote, expected_connection, generation) = match bridge_authority {
+        Some((remote, connection)) => (
+            remote,
+            connection,
+            expected_continuity_generation.or(Some(response_lease.state_continuity_generation)),
+        ),
+        None => (
+            &response_lease.pinned,
+            response_lease.connection.as_ref(),
+            Some(response_lease.state_continuity_generation),
+        ),
+    };
+    state
+        .apply_remote_state_snapshot_with_authority(
+            remote_id,
+            Some(&response_lease),
+            Some(expected_remote),
+            Some(expected_connection),
+            generation,
+            response_lease.writer_process.as_ref(),
+            full_state,
+            mode,
+        )
+        .map_err(|err| anyhow!(err.message))?;
     Ok(())
 }

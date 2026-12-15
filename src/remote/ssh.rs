@@ -36,6 +36,7 @@
 // this file was extracted from `src/remote.rs` and is a module of its own;
 // `use super::*;` gives it the crate root's types and imports.
 
+use crate::engram::turn_checks::process_owns_ipv4_loopback_listener;
 use crate::host::command::Command;
 use crate::output::encoding::output_limit_details;
 use crate::remote::{
@@ -52,9 +53,11 @@ use reqwest::blocking::Client as BlockingHttpClient;
 use reqwest::blocking::Response as BlockingHttpResponse;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::io::{self, Read};
 use std::process::{Child, Stdio};
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, LazyLock, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -64,16 +67,69 @@ pub(crate) fn spawn_remote_ssh(command: &mut Command) -> io::Result<Child> {
 }
 
 #[cfg(test)]
+pub(crate) struct TestRemoteHealthControls {
+    pub(crate) owns_forward: Box<dyn FnMut(&RemoteProcessHandle) -> bool>,
+    pub(crate) timed_out: Box<dyn FnMut() -> bool>,
+    pub(crate) on_poll: Box<dyn FnMut()>,
+}
+
+#[cfg(test)]
 thread_local! {
     pub(crate) static TEST_REMOTE_SSH_START_ATTEMPTS: std::cell::Cell<usize> =
         const { std::cell::Cell::new(0) };
+    static TEST_REMOTE_SSH_SPAWN_HOOK: std::cell::RefCell<
+        Option<Box<dyn FnMut(&mut Command) -> io::Result<Child>>>,
+    > = std::cell::RefCell::new(None);
+    static TEST_REMOTE_SSH_STAGED_PORTS: std::cell::RefCell<std::collections::VecDeque<u16>> =
+        const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
+    static TEST_REMOTE_HEALTH_CONTROLS: std::cell::RefCell<
+        std::collections::VecDeque<TestRemoteHealthControls>,
+    > = const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
+}
+
+#[cfg(test)]
+pub(crate) struct TestRemoteSshStartupGuard;
+
+#[cfg(test)]
+impl Drop for TestRemoteSshStartupGuard {
+    fn drop(&mut self) {
+        TEST_REMOTE_SSH_SPAWN_HOOK.with(|slot| *slot.borrow_mut() = None);
+        TEST_REMOTE_SSH_STAGED_PORTS.with(|ports| ports.borrow_mut().clear());
+        TEST_REMOTE_HEALTH_CONTROLS.with(|controls| controls.borrow_mut().clear());
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn install_test_remote_ssh_startup(
+    spawn_hook: impl FnMut(&mut Command) -> io::Result<Child> + 'static,
+    staged_ports: impl IntoIterator<Item = u16>,
+    health_controls: impl IntoIterator<Item = TestRemoteHealthControls>,
+) -> TestRemoteSshStartupGuard {
+    TEST_REMOTE_SSH_SPAWN_HOOK.with(|slot| *slot.borrow_mut() = Some(Box::new(spawn_hook)));
+    TEST_REMOTE_SSH_STAGED_PORTS.with(|ports| {
+        let mut queue = ports.borrow_mut();
+        queue.clear();
+        queue.extend(staged_ports);
+    });
+    TEST_REMOTE_HEALTH_CONTROLS.with(|controls| {
+        let mut queue = controls.borrow_mut();
+        queue.clear();
+        queue.extend(health_controls);
+    });
+    TestRemoteSshStartupGuard
 }
 
 // A fixture's failed loopback probe must not launch an external SSH client.
-// Test builds select this non-network starter with no real spawn fallback.
+// Test builds select this non-network starter with no real spawn fallback
+// unless a test explicitly installs a staged local child hook.
 #[cfg(test)]
-pub(crate) fn spawn_remote_ssh(_command: &mut Command) -> io::Result<Child> {
+pub(crate) fn spawn_remote_ssh(command: &mut Command) -> io::Result<Child> {
     TEST_REMOTE_SSH_START_ATTEMPTS.with(|attempts| attempts.set(attempts.get() + 1));
+    if let Some(result) =
+        TEST_REMOTE_SSH_SPAWN_HOOK.with(|slot| slot.borrow_mut().as_mut().map(|hook| hook(command)))
+    {
+        return result;
+    }
     Err(io::Error::new(
         io::ErrorKind::PermissionDenied,
         "system SSH process start is disabled in tests",
@@ -112,17 +168,148 @@ pub(crate) fn apply_remote_scope_to_body(scope: &RemoteScope, body: Value) -> Va
     Value::Object(object)
 }
 
-/// Reserves a local TCP port from the
-/// `REMOTE_FORWARD_PORT_START..=REMOTE_FORWARD_PORT_END` pool for an
-/// outgoing ssh `-L` forward, wrapping around when the pool is exhausted.
-pub(crate) fn allocate_remote_forward_port() -> u16 {
-    loop {
-        let current = NEXT_REMOTE_FORWARD_PORT.fetch_add(1, Ordering::SeqCst);
-        if current <= REMOTE_FORWARD_PORT_END {
-            return current;
-        }
-        NEXT_REMOTE_FORWARD_PORT.store(REMOTE_FORWARD_PORT_START, Ordering::SeqCst);
+static RESERVED_REMOTE_FORWARD_PORTS: LazyLock<Mutex<HashMap<u16, usize>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// RAII lease keeping a local IPv4 loopback forward port out of
+/// `allocate_remote_forward_port_lease` while either the owning SSH child or
+/// any admitted in-flight HTTP/SSE dialer referencing that child's numeric URL
+/// is still alive. Dropping the final `Arc` returns the port to the pool.
+#[derive(Debug)]
+pub(crate) struct RemoteForwardPortLease {
+    port: u16,
+}
+
+impl RemoteForwardPortLease {
+    pub(crate) fn port(&self) -> u16 {
+        self.port
     }
+}
+
+impl Drop for RemoteForwardPortLease {
+    fn drop(&mut self) {
+        let mut reserved = RESERVED_REMOTE_FORWARD_PORTS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(count) = reserved.get_mut(&self.port) {
+            if *count <= 1 {
+                reserved.remove(&self.port);
+            } else {
+                *count -= 1;
+            }
+        }
+    }
+}
+
+fn try_reserve_remote_forward_port(port: u16) -> Option<Arc<RemoteForwardPortLease>> {
+    let mut reserved = RESERVED_REMOTE_FORWARD_PORTS
+        .lock()
+        .expect("remote forward port reservation mutex poisoned");
+    if reserved.contains_key(&port) {
+        return None;
+    }
+    reserved.insert(port, 1);
+    Some(Arc::new(RemoteForwardPortLease { port }))
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_REMOTE_FORWARD_PORT_POOL: std::cell::RefCell<Option<Vec<u16>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) struct TestRemoteForwardPortPoolGuard;
+
+#[cfg(test)]
+impl Drop for TestRemoteForwardPortPoolGuard {
+    fn drop(&mut self) {
+        TEST_REMOTE_FORWARD_PORT_POOL.with(|pool| {
+            *pool.borrow_mut() = None;
+        });
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn install_test_remote_forward_port_pool(
+    candidates: Vec<u16>,
+) -> TestRemoteForwardPortPoolGuard {
+    TEST_REMOTE_FORWARD_PORT_POOL.with(|pool| {
+        *pool.borrow_mut() = Some(candidates);
+    });
+    TestRemoteForwardPortPoolGuard
+}
+
+/// Reserves an unused local TCP port from the
+/// `REMOTE_FORWARD_PORT_START..=REMOTE_FORWARD_PORT_END` pool for an outgoing
+/// `ssh -L` forward, skipping both ports bound on IPv4 loopback and ports still
+/// leased by a live SSH child, federation forward, or admitted in-flight
+/// dialer. Fails closed if every port in the pool is busy or reserved.
+pub(crate) fn allocate_remote_forward_port_lease() -> Result<Arc<RemoteForwardPortLease>, ApiError>
+{
+    #[cfg(test)]
+    if let Some(staged) = TEST_REMOTE_SSH_STAGED_PORTS.with(|ports| ports.borrow_mut().pop_front())
+    {
+        return try_reserve_remote_forward_port(staged).ok_or_else(|| {
+            ApiError::bad_gateway(format!(
+                "staged remote SSH forward port {staged} is still reserved by an active endpoint"
+            ))
+            .with_kind(ApiErrorKind::RemoteConnectionUnavailable)
+        });
+    }
+    #[cfg(test)]
+    if let Some(pool) = TEST_REMOTE_FORWARD_PORT_POOL.with(|pool| pool.borrow().clone()) {
+        return allocate_remote_forward_port_lease_from_candidates(&pool, |candidate| {
+            std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, candidate)).is_ok()
+        });
+    }
+    allocate_remote_forward_port_lease_with(|candidate| {
+        std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, candidate)).is_ok()
+    })
+}
+
+pub(crate) fn allocate_remote_forward_port_lease_with(
+    mut is_free: impl FnMut(u16) -> bool,
+) -> Result<Arc<RemoteForwardPortLease>, ApiError> {
+    let pool_len = usize::from(REMOTE_FORWARD_PORT_END - REMOTE_FORWARD_PORT_START) + 1;
+    for _ in 0..pool_len {
+        let candidate = loop {
+            let current = NEXT_REMOTE_FORWARD_PORT.fetch_add(1, Ordering::SeqCst);
+            if current <= REMOTE_FORWARD_PORT_END {
+                break current;
+            }
+            NEXT_REMOTE_FORWARD_PORT.store(REMOTE_FORWARD_PORT_START, Ordering::SeqCst);
+        };
+        let Some(lease) = try_reserve_remote_forward_port(candidate) else {
+            continue;
+        };
+        if is_free(candidate) {
+            return Ok(lease);
+        }
+    }
+    Err(
+        ApiError::bad_gateway("all local SSH forward ports are currently busy or reserved")
+            .with_kind(ApiErrorKind::RemoteConnectionUnavailable),
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn allocate_remote_forward_port_lease_from_candidates(
+    candidates: &[u16],
+    mut is_free: impl FnMut(u16) -> bool,
+) -> Result<Arc<RemoteForwardPortLease>, ApiError> {
+    for &candidate in candidates {
+        let Some(lease) = try_reserve_remote_forward_port(candidate) else {
+            continue;
+        };
+        if is_free(candidate) {
+            return Ok(lease);
+        }
+    }
+    Err(
+        ApiError::bad_gateway("all local SSH forward ports are currently busy or reserved")
+            .with_kind(ApiErrorKind::RemoteConnectionUnavailable),
+    )
 }
 
 /// Rejects with a 400 any `RemoteConfig` that is disabled, has an unsafe
@@ -181,6 +368,15 @@ pub(crate) fn remote_ssh_command_args(
         "ServerAliveInterval=15".to_owned(),
         "-o".to_owned(),
         "ServerAliveCountMax=3".to_owned(),
+        // Request a dedicated SSH transport so an existing OpenSSH ControlMaster
+        // mux process cannot own the `-L` listener on behalf of this child and
+        // defeat positive listener-ownership verification.
+        "-o".to_owned(),
+        "ControlMaster=no".to_owned(),
+        "-o".to_owned(),
+        "ControlPath=none".to_owned(),
+        "-o".to_owned(),
+        "ControlPersist=no".to_owned(),
         "-p".to_owned(),
         remote.port.unwrap_or(DEFAULT_SSH_REMOTE_PORT).to_string(),
         "-L".to_owned(),
@@ -402,28 +598,75 @@ fn validate_remote_ssh_user_value(user: &str, remote_name: &str) -> Result<(), A
 }
 
 /// Polls the forwarded `/api/health` endpoint every
-/// `REMOTE_HEALTH_POLL_INTERVAL` until the remote reports `ok:true`, the
-/// ssh child exits, or `REMOTE_STARTUP_TIMEOUT` elapses. On success
+/// `REMOTE_HEALTH_POLL_INTERVAL` until the newly spawned SSH child positively
+/// owns the selected IPv4 loopback forward and the remote reports `ok:true`,
+/// the ssh child exits, or `REMOTE_STARTUP_TIMEOUT` elapses. On success
 /// returns the handle so the caller keeps the live child; on failure the child
 /// is reaped and a human-readable error (with the ssh stderr tail when
 /// available) is returned.
 pub(crate) fn wait_for_remote_health(
     client: &BlockingHttpClient,
     base_url: &str,
-    mut handle: RemoteProcessHandle,
+    handle: RemoteProcessHandle,
 ) -> std::result::Result<RemoteProcessHandle, String> {
+    #[cfg(test)]
+    if let Some(mut controls) =
+        TEST_REMOTE_HEALTH_CONTROLS.with(|slot| slot.borrow_mut().pop_front())
+    {
+        return wait_for_remote_health_with(
+            client,
+            base_url,
+            handle,
+            |candidate| (controls.owns_forward)(candidate),
+            || (controls.timed_out)(),
+            || (controls.on_poll)(),
+        );
+    }
     let started_at = Instant::now();
+    wait_for_remote_health_with(
+        client,
+        base_url,
+        handle,
+        |candidate| {
+            process_owns_ipv4_loopback_listener(candidate.child_pid, candidate.forwarded_port)
+        },
+        || started_at.elapsed() >= REMOTE_STARTUP_TIMEOUT,
+        || thread::sleep(REMOTE_HEALTH_POLL_INTERVAL),
+    )
+}
+
+pub(crate) fn wait_for_remote_health_with(
+    client: &BlockingHttpClient,
+    base_url: &str,
+    handle: RemoteProcessHandle,
+    mut owns_forward: impl FnMut(&RemoteProcessHandle) -> bool,
+    mut timed_out: impl FnMut() -> bool,
+    mut on_poll: impl FnMut(),
+) -> std::result::Result<RemoteProcessHandle, String> {
     loop {
-        if remote_healthcheck(client, base_url).is_ok() {
-            return Ok(handle);
-        }
-        match handle.child.try_wait() {
-            Ok(Some(status)) => {
+        let wait_result = {
+            let mut child = handle.child.lock().expect("remote child mutex poisoned");
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    let suffix = read_process_stderr_suffix(&mut child);
+                    Ok(Some((status, suffix)))
+                }
+                Ok(None) => Ok(None),
+                Err(err) => Err(err),
+            }
+        };
+        match wait_result {
+            Ok(Some((status, suffix))) => {
+                #[cfg(all(windows, not(test)))]
+                let suffix = handle
+                    .startup_diagnostics
+                    .as_ref()
+                    .map_or(suffix, |diagnostics| diagnostics.failure_suffix());
                 return Err(format!(
                     "{} exited with {}{}",
                     handle.mode.label(),
                     status,
-                    read_process_stderr_suffix(&mut handle.child)
+                    suffix
                 ));
             }
             Ok(None) => {}
@@ -431,12 +674,22 @@ pub(crate) fn wait_for_remote_health(
                 return Err(format!("failed to inspect SSH process: {err}"));
             }
         }
-        if started_at.elapsed() >= REMOTE_STARTUP_TIMEOUT {
-            let _ = handle.child.kill();
-            let _ = handle.child.wait();
+        // Require positive ownership of the selected IPv4 loopback forward
+        // before probing `/api/health` and again after it succeeds so an
+        // existing healthy listener on the same port can never masquerade as
+        // this newly started SSH child.
+        if owns_forward(&handle)
+            && remote_healthcheck(client, base_url).is_ok()
+            && owns_forward(&handle)
+            && handle.is_alive_nonblocking()
+        {
+            return Ok(handle);
+        }
+        if timed_out() {
+            handle.kill_and_wait();
             return Err(format!("{} timed out", handle.mode.label()));
         }
-        thread::sleep(REMOTE_HEALTH_POLL_INTERVAL);
+        on_poll();
     }
 }
 

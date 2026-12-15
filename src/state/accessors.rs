@@ -76,6 +76,8 @@ use crate::wire::{
 use crate::workspace_watch::run_workspace_file_watcher;
 use anyhow::{Result, anyhow};
 use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 // Without a limit of its own a request falls back to the HTTP client's
@@ -1244,11 +1246,27 @@ impl AppState {
         &self,
         remote: &RemoteConfig,
         connection: &RemoteConnection,
+        writer_process: Option<&Arc<()>>,
         fallback_revision: u64,
-    ) -> Result<bool, ApiError> {
-        let inner = self.inner.lock().expect("state mutex poisoned");
-        self.ensure_remote_apply_authority_locked(&inner, remote, Some(connection))?;
-        Ok(self.should_skip_remote_sse_fallback_resync(&remote.id, fallback_revision))
+    ) -> Result<(bool, u64), ApiError> {
+        let mut inner = self.inner.lock().expect("state mutex poisoned");
+        let (_proof, continuity_gen) = self.admit_remote_bridge_writer_proof_and_sync_locked(
+            &mut inner,
+            &remote.id,
+            Some(remote),
+            Some(connection),
+            None,
+            writer_process,
+        )?;
+        let continuity_gen = continuity_gen.unwrap_or_else(|| {
+            connection
+                .state_continuity_generation
+                .load(Ordering::SeqCst)
+        });
+        Ok((
+            self.should_skip_remote_sse_fallback_resync(&remote.id, fallback_revision),
+            continuity_gen,
+        ))
     }
 
     /// Records that a remote fallback-driven /api/state resync recovered the
@@ -1268,10 +1286,19 @@ impl AppState {
         &self,
         remote: &RemoteConfig,
         connection: &RemoteConnection,
+        writer_process: Option<&Arc<()>>,
+        expected_continuity_generation: Option<u64>,
         fallback_revision: u64,
     ) -> Result<(), ApiError> {
-        let inner = self.inner.lock().expect("state mutex poisoned");
-        self.ensure_remote_apply_authority_locked(&inner, remote, Some(connection))?;
+        let mut inner = self.inner.lock().expect("state mutex poisoned");
+        let _ = self.admit_remote_bridge_writer_proof_and_sync_locked(
+            &mut inner,
+            &remote.id,
+            Some(remote),
+            Some(connection),
+            expected_continuity_generation,
+            writer_process,
+        )?;
         self.note_remote_sse_fallback_resync(&remote.id, fallback_revision);
         Ok(())
     }
@@ -1308,6 +1335,16 @@ impl AppState {
             .remote_confirmed_native_session_ids
             .remove(remote_id)
             .is_some();
+        for record in &mut inner.sessions {
+            if record.remote_id.as_deref() == Some(remote_id) {
+                let had_active_cut = record
+                    .engram
+                    .remote_workdir_changed_revision
+                    .is_some_and(|revision| revision != u64::MAX);
+                record.engram.clear_remote_workdir_continuity();
+                cleared |= had_active_cut;
+            }
+        }
         cleared |= self
             .remote_delta_replay_cache
             .lock()
@@ -1334,10 +1371,25 @@ impl AppState {
     /// still own the remote id. The application-state guard linearizes this
     /// cleanup against settings publication, preventing a retiring worker from
     /// erasing watermarks established by its replacement.
+    #[cfg(test)]
     pub(crate) fn clear_remote_bridge_continuity_if_current(
         &self,
         remote: &RemoteConfig,
         connection: &RemoteConnection,
+    ) -> bool {
+        self.clear_remote_bridge_continuity_if_current_for_writer(remote, connection, None)
+    }
+
+    /// Child-token-fenced bridge continuity cleanup. Linearizes against both
+    /// settings publication (via `StateInner`) and same-route SSH child
+    /// replacement (via leaf `connection.current_writer_process`) so a
+    /// superseded child's unwinding bridge never clears watermarks or advances
+    /// `state_continuity_generation` for a live replacement child.
+    pub(crate) fn clear_remote_bridge_continuity_if_current_for_writer(
+        &self,
+        remote: &RemoteConfig,
+        connection: &RemoteConnection,
+        expected_writer_process: Option<&Arc<()>>,
     ) -> bool {
         let mut inner = self.inner.lock().expect("state mutex poisoned");
         if self
@@ -1346,10 +1398,36 @@ impl AppState {
         {
             return false;
         }
+        let current = connection
+            .current_writer_process
+            .lock()
+            .expect("remote writer process mutex poisoned");
+        let owns_cleanup = match expected_writer_process {
+            Some(expected) => current
+                .as_ref()
+                .is_none_or(|installed| installed.matches_writer_process(expected)),
+            None => current.is_none(),
+        };
+        if !owns_cleanup {
+            return true;
+        }
         let cleared_revision = self.clear_remote_applied_revision_locked(&mut inner, &remote.id);
         let cleared_fallback = self.clear_remote_sse_fallback_resync(&remote.id);
         if cleared_revision || cleared_fallback {
-            connection.invalidate_state_continuity();
+            let next_gen = connection
+                .state_continuity_generation
+                .fetch_add(1, Ordering::SeqCst)
+                + 1;
+            connection
+                .synced_continuity_generation
+                .store(next_gen, Ordering::SeqCst);
+        } else {
+            let current_gen = connection
+                .state_continuity_generation
+                .load(Ordering::SeqCst);
+            connection
+                .synced_continuity_generation
+                .store(current_gen, Ordering::SeqCst);
         }
         true
     }

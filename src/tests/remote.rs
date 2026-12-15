@@ -396,6 +396,26 @@ fn remote_ssh_command_args_insert_double_dash_before_target() {
         .expect("SSH args should include `--` before the target");
     assert_eq!(args[separator_index + 1], "alice@example.com");
     assert_eq!(&args[separator_index + 2..], ["termal", "server"]);
+    for mode in [
+        RemoteProcessMode::ManagedServer,
+        RemoteProcessMode::TunnelOnly,
+    ] {
+        let mode_args =
+            remote_ssh_command_args(&remote, 47001, mode).expect("SSH args should build");
+        let sep = mode_args
+            .iter()
+            .position(|arg| arg == "--")
+            .expect("SSH args should include `--` before the target");
+        let opts = &mode_args[..sep];
+        for required in ["ControlMaster=no", "ControlPath=none", "ControlPersist=no"] {
+            assert!(
+                opts.windows(2)
+                    .any(|pair| pair[0] == "-o" && pair[1] == required),
+                "SSH args for {} must disable multiplexing with `-o {required}`: {opts:?}",
+                mode.label()
+            );
+        }
+    }
 }
 
 // Pins the one-shot SSH argv used by remote registration/upgrade actions.
@@ -844,8 +864,11 @@ fn removing_remote_stops_event_bridge_worker_and_resets_started_guard() {
         authority_generation: 0,
         retired: AtomicBool::new(false),
         state_continuity_generation: AtomicU64::new(1),
+        synced_continuity_generation: AtomicU64::new(1),
+        had_published_process: AtomicBool::new(false),
         forwarded_port: 47001,
         process: Mutex::new(None),
+        current_writer_process: Mutex::new(None),
         event_bridge_started: AtomicBool::new(false),
         event_bridge_shutdown: AtomicBool::new(false),
         event_stream_status: AtomicU8::new(0),
@@ -939,8 +962,11 @@ fn remote_event_bridge_retry_clears_fallback_resync_tracking() {
         authority_generation: 0,
         retired: AtomicBool::new(false),
         state_continuity_generation: AtomicU64::new(1),
+        synced_continuity_generation: AtomicU64::new(1),
+        had_published_process: AtomicBool::new(false),
         forwarded_port: 47001,
         process: Mutex::new(None),
+        current_writer_process: Mutex::new(None),
         event_bridge_started: AtomicBool::new(false),
         event_bridge_shutdown: AtomicBool::new(false),
         event_stream_status: AtomicU8::new(0),
@@ -1015,8 +1041,11 @@ fn remote_event_bridge_retry_clears_applied_revision_tracking() {
         authority_generation: 0,
         retired: AtomicBool::new(false),
         state_continuity_generation: AtomicU64::new(1),
+        synced_continuity_generation: AtomicU64::new(1),
+        had_published_process: AtomicBool::new(false),
         forwarded_port: 47001,
         process: Mutex::new(None),
+        current_writer_process: Mutex::new(None),
         event_bridge_started: AtomicBool::new(false),
         event_bridge_shutdown: AtomicBool::new(false),
         event_stream_status: AtomicU8::new(0),

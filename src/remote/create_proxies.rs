@@ -23,6 +23,10 @@
 // `lookup_remote_config`, `ensure_remote_project_binding`) lives in
 // `routes.rs` and is shared with the proxy files below.
 
+use crate::engram::turn_checks::{
+    EngramWriterAct, engram_writer_status_in_turn, mark_engram_remote_writer,
+    note_engram_remote_writer_resolution,
+};
 use crate::orchestrators::{
     CreateOrchestratorInstanceRequest, CreateOrchestratorInstanceResponse, OrchestratorTemplate,
     orchestrator_template_to_draft,
@@ -166,7 +170,7 @@ impl AppState {
             .map_err(remote_create_authority_error)?;
 
         let mut inner = self.inner.lock().expect("state mutex poisoned");
-        self.ensure_remote_create_request_current_locked(&inner, &response_lease)?;
+        self.ensure_remote_create_request_current_locked(&mut inner, &response_lease)?;
         match resolve_remote_authority_locked(&inner, &remote) {
             RemoteAuthorityResolution::Current => {}
             RemoteAuthorityResolution::RemoteMissing => {
@@ -295,9 +299,14 @@ impl AppState {
         self.start_remote_event_bridge_for_lease(&response_lease)
             .map_err(remote_create_authority_error)?;
         let remote_session = remote_response.session.clone();
+        let writer_workdirs = self.resolve_engram_remote_writer_workdirs(
+            &binding.remote.id,
+            [remote_session.workdir.clone()],
+            response_lease.writer_process.as_ref(),
+        );
         let mut inner = self.inner.lock().expect("state mutex poisoned");
         let (revision, local_session_id, local_session, changed, delta_session) = {
-            self.ensure_remote_create_request_current_locked(&inner, &response_lease)?;
+            self.ensure_remote_create_request_current_locked(&mut inner, &response_lease)?;
             let resolution = resolve_remote_project_binding_locked(&inner, &binding);
             if resolution != RemoteProjectBindingResolution::Current {
                 drop(inner);
@@ -326,6 +335,8 @@ impl AppState {
                 &remote_session,
                 Some(binding.local_project_id),
                 update_existing,
+                response_lease.writer_process.as_ref(),
+                &writer_workdirs,
             );
             if update_existing {
                 // When we refreshed from the POST, record its revision
@@ -440,9 +451,17 @@ impl AppState {
         // session creation.
         self.start_remote_event_bridge_for_lease(&response_lease)
             .map_err(remote_create_authority_error)?;
+        let mut writer_workdirs = self.prepare_engram_remote_snapshot_writers(
+            &binding.remote.id,
+            &remote_response.state,
+            None,
+            response_lease.writer_process.as_ref(),
+        );
         let (state, local_orchestrator) = {
             let mut inner = self.inner.lock().expect("state mutex poisoned");
-            self.ensure_remote_create_request_current_locked(&inner, &response_lease)?;
+            let admitted_proof =
+                self.admit_remote_create_request_writer_proof_locked(&mut inner, &response_lease)?;
+            writer_workdirs.set_admitted_foreign_proof(admitted_proof);
             // The remote create is intentionally not compensated on these
             // abort paths. Its result remains manageable on the remote, while
             // refusing local localization prevents stale project revival.
@@ -462,6 +481,7 @@ impl AppState {
                 &remote_response.state,
                 None,
                 RemoteSnapshotApplyMode::GateBySnapshotRevision,
+                &writer_workdirs,
             )
             .is_applied();
             let remote_sessions_by_id = remote_response
@@ -470,6 +490,7 @@ impl AppState {
                 .iter()
                 .map(|session| (session.id.as_str(), session))
                 .collect::<HashMap<_, _>>();
+            let before_orchestrator_sessions = inner.sessions.len();
             let (local_orchestrator, changed) = match ensure_remote_orchestrator_instance(
                 &mut inner,
                 &binding.remote.id,
@@ -477,7 +498,32 @@ impl AppState {
                 Some(&remote_sessions_by_id),
                 applied_remote_revision,
             ) {
-                Ok(result) => result,
+                Ok(result) => {
+                    for index in before_orchestrator_sessions..inner.sessions.len() {
+                        if inner.sessions[index].remote_id.as_deref()
+                            == Some(binding.remote.id.as_str())
+                        {
+                            note_engram_remote_writer_resolution(
+                                &mut inner.sessions[index],
+                                response_lease.writer_process.as_ref(),
+                                &writer_workdirs,
+                            );
+                            if !applied_remote_revision
+                                && engram_writer_status_in_turn(
+                                    inner.sessions[index].session.status,
+                                )
+                            {
+                                mark_engram_remote_writer(
+                                    &mut inner,
+                                    index,
+                                    &writer_workdirs,
+                                    EngramWriterAct::Presence,
+                                );
+                            }
+                        }
+                    }
+                    result
+                }
                 Err(err) => {
                     return Err(ApiError::bad_gateway(format!(
                         "remote orchestrator could not be localized: {err}"

@@ -474,7 +474,7 @@ pub(crate) fn engram_own_command_cause(ran: &str) -> String {
 /// (the first word after a one-call form's `pushd "DIR" &&`) and the start of
 /// the SHA-256 of its whole line, never the line itself, which can carry a
 /// secret. Returned in two parts so a caller can put the place between them.
-fn engram_command_name(ran: &str) -> (String, String) {
+pub(super) fn engram_command_name(ran: &str) -> (String, String) {
     let ran = ran.trim();
     let line = engram_one_call_prefix(ran).map_or(ran, |(_, rest)| rest.trim());
     // Leading `NAME=value` assignments (and `env`) are skipped: their value
@@ -523,6 +523,9 @@ pub(crate) enum EngramWriterAct<'a> {
     /// It reported a file edit, which TermAl does not place: it may have
     /// written wherever the session writes.
     Edit,
+    /// An admitted summary advanced an existing proxy's transcript without
+    /// supplying the new bodies. The advance may include a write.
+    RemoteTranscriptAdvance,
 }
 
 impl EngramWriterAct<'_> {
@@ -536,6 +539,9 @@ impl EngramWriterAct<'_> {
             EngramWriterAct::Command { .. } => "reported a command",
             EngramWriterAct::UnreportedCommand => "ended a command whose start TermAl was not told",
             EngramWriterAct::Edit => "reported an edit",
+            EngramWriterAct::RemoteTranscriptAdvance => {
+                "advanced its remote transcript without reporting the new actions"
+            }
         }
     }
 }
@@ -553,6 +559,114 @@ impl EngramWriterAct<'_> {
 /// the digest of its line (`engram_command_name`), and says whether it was
 /// placed in the check's worktree or could not be placed and may have run
 /// there.
+pub(super) struct EngramCarriedFencePlan {
+    worktrees: Vec<Option<String>>,
+    there: String,
+    unplaced: String,
+}
+
+pub(super) fn engram_build_carried_fence_plan(
+    record: &SessionRecord,
+    writer_worktrees: &[Option<String>],
+    act: EngramWriterAct<'_>,
+) -> Option<EngramCarriedFencePlan> {
+    let who = format!("session {} ({})", record.session.name, record.session.id);
+    if let EngramWriterAct::Command {
+        worktrees,
+        ran,
+        unplaced,
+    } = act
+    {
+        if engram_session_command_reads_only(record, ran) {
+            return None;
+        }
+        let (command, line) = match ran {
+            Some(ran) => engram_command_name(ran),
+            None => (
+                "a command".to_owned(),
+                "(its line TermAl was not told)".to_owned(),
+            ),
+        };
+        let unplaced_line = format!("{who} ran {command} that TermAl could not place {line}");
+        let there = if unplaced {
+            format!(
+                "{who} ran {command} that TermAl could not place and that may have run \
+                 there {line}"
+            )
+        } else {
+            format!("{who} ran {command} there {line}")
+        };
+        return Some(EngramCarriedFencePlan {
+            worktrees: worktrees.to_vec(),
+            there,
+            unplaced: unplaced_line,
+        });
+    }
+    engram_build_carried_fence_plan_for_who(&who, writer_worktrees, act)
+}
+
+pub(super) fn engram_build_carried_fence_plan_for_who(
+    who: &str,
+    writer_worktrees: &[Option<String>],
+    act: EngramWriterAct<'_>,
+) -> Option<EngramCarriedFencePlan> {
+    let (worktrees, there, unplaced) = match act {
+        EngramWriterAct::Presence | EngramWriterAct::Command { .. } => return None,
+        EngramWriterAct::UnreportedCommand => (
+            writer_worktrees.to_vec(),
+            format!("{who} ran a command there whose start TermAl was not told"),
+            format!("{who} ran a command that TermAl could not place, whose start it was not told"),
+        ),
+        EngramWriterAct::Edit => (
+            writer_worktrees.to_vec(),
+            format!("{who} reported a file edit there"),
+            format!("{who} reported a file edit that TermAl could not place"),
+        ),
+        EngramWriterAct::RemoteTranscriptAdvance => (
+            writer_worktrees.to_vec(),
+            format!("{who} may have written there while its remote transcript advanced"),
+            format!(
+                "{who} may have written while its remote transcript advanced in an unresolved workdir"
+            ),
+        ),
+    };
+    Some(EngramCarriedFencePlan {
+        worktrees,
+        there,
+        unplaced,
+    })
+}
+
+pub(super) fn engram_apply_carried_fence_plan(
+    inner: &mut StateInner,
+    candidates: &[usize],
+    except: Option<usize>,
+    plan: &EngramCarriedFencePlan,
+) {
+    let open = |carried: &EngramCarriedCheck| carried.fence.is_none() && !carried.ended();
+    // Detach only candidate rows with an open carried check.
+    for &other in candidates {
+        if except == Some(other) || !inner.sessions[other].engram.carried_checks.iter().any(open) {
+            continue;
+        }
+        for carried in &mut inner.sessions[other].engram.carried_checks {
+            if !open(carried) {
+                continue;
+            }
+            let root = engram_path_key(&carried.check.target.root);
+            let named = plan
+                .worktrees
+                .iter()
+                .any(|worktree| worktree.as_deref() == Some(root.as_str()));
+            if named {
+                carried.fence = Some(plan.there.clone());
+            } else if plan.worktrees.iter().any(Option::is_none) {
+                carried.fence = Some(plan.unplaced.clone());
+            }
+        }
+    }
+}
+
 pub(crate) fn engram_fence_carried_for_other_session(
     inner: &mut StateInner,
     writer: usize,
@@ -570,70 +684,12 @@ pub(crate) fn engram_fence_carried_for_other_session(
     {
         return;
     }
-    let record = &inner.sessions[writer];
-    let who = format!("session {} ({})", record.session.name, record.session.id);
-    let (worktrees, there, unplaced) = match act {
-        EngramWriterAct::Presence => return,
-        EngramWriterAct::Command {
-            worktrees,
-            ran,
-            unplaced,
-        } => {
-            if engram_session_command_reads_only(record, ran) {
-                return;
-            }
-            let (command, line) = match ran {
-                Some(ran) => engram_command_name(ran),
-                None => (
-                    "a command".to_owned(),
-                    "(its line TermAl was not told)".to_owned(),
-                ),
-            };
-            let nowhere = format!("{who} ran {command} that TermAl could not place {line}");
-            (
-                worktrees,
-                if unplaced {
-                    format!(
-                        "{who} ran {command} that TermAl could not place and that may have run \
-                         there {line}"
-                    )
-                } else {
-                    format!("{who} ran {command} there {line}")
-                },
-                nowhere,
-            )
-        }
-        EngramWriterAct::UnreportedCommand => (
-            writer_worktrees,
-            format!("{who} ran a command there whose start TermAl was not told"),
-            format!("{who} ran a command that TermAl could not place, whose start it was not told"),
-        ),
-        EngramWriterAct::Edit => (
-            writer_worktrees,
-            format!("{who} reported a file edit there"),
-            format!("{who} reported a file edit that TermAl could not place"),
-        ),
+    let Some(plan) =
+        engram_build_carried_fence_plan(&inner.sessions[writer], writer_worktrees, act)
+    else {
+        return;
     };
-    // Detach only candidate rows with an open carried check.
-    for &other in candidates {
-        if other == writer || !inner.sessions[other].engram.carried_checks.iter().any(open) {
-            continue;
-        }
-        for carried in &mut inner.sessions[other].engram.carried_checks {
-            if !open(carried) {
-                continue;
-            }
-            let root = engram_path_key(&carried.check.target.root);
-            let named = worktrees
-                .iter()
-                .any(|worktree| worktree.as_deref() == Some(root.as_str()));
-            if named {
-                carried.fence = Some(there.clone());
-            } else if worktrees.iter().any(Option::is_none) {
-                carried.fence = Some(unplaced.clone());
-            }
-        }
-    }
+    engram_apply_carried_fence_plan(inner, candidates, Some(writer), &plan);
 }
 
 /// Whether the Bash line `ran`, started from `workdir`, only reads: the
