@@ -81,8 +81,7 @@ pub(crate) use self::release::{
     ENGRAM_NAMED_ROOT_RELEASE_HOLDER_VERIFY_BUDGET, ENGRAM_NAMED_ROOT_RELEASE_PERSIST_BUDGET,
     EngramNamedRootReleaseAudit, EngramNamedRootReleasePhase, EngramNamedRootReleaseRoute,
     engram_named_root_association, engram_named_root_own_session_authorized,
-    engram_named_root_reclamation_text, engram_named_root_release_audit_recorded,
-    engram_named_root_release_in_metadata, engram_named_root_release_selection_cleared,
+    engram_named_root_reclamation_text, engram_named_root_release_in_metadata,
     list_engram_named_roots, mark_stale_other_claim_holders_unheld_locked,
     release_engram_named_root,
 };

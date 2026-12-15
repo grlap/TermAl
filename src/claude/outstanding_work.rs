@@ -581,7 +581,7 @@ impl StateInner {
     /// removed, that may write there: the current status, projected by the
     /// interference rule from the facts its fences use.
     fn claude_work_restricting_worktree(
-        &self,
+        &mut self,
         index: Option<usize>,
         root: &str,
     ) -> Option<ClaudeHazardCause> {
@@ -929,7 +929,7 @@ impl AppState {
             EngramBasisPlace::Workdir(workdir) => engram_worktree_root(FsPath::new(workdir)),
             EngramBasisPlace::Named { root, .. } => engram_path_key(FsPath::new(root)),
         };
-        let inner = self.inner.lock().expect("state mutex poisoned");
+        let mut inner = self.inner.lock().expect("state mutex poisoned");
         let index = inner.find_session_index(session_id);
         if let Some(index) = index
             && claude_session_work_restricts(&inner.sessions[index])

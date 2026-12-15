@@ -60,7 +60,7 @@ use crate::engram::turn_checks::carried::{
 };
 use crate::engram::turn_checks::claude_interference::{
     engram_claude_start_cause, engram_interference_tick, engram_reconcile_claude_consumer,
-    engram_reconcile_claude_work,
+    engram_reconcile_claude_work, engram_session_may_write_cached, session_may_write_with_cache,
 };
 use crate::engram::turn_checks::host::{EngramHost, EngramRecorderObservation};
 use crate::engram::turn_checks::reported_ends::{
@@ -93,7 +93,9 @@ use crate::test_run::{
     clear_finished_unclassified_test_commands_locked, test_run_runtime_identity,
 };
 use crate::turns::stamp_now;
-use crate::wire::{Agent, Author, DelegationWritePolicy, Message, SessionStatus};
+#[cfg(test)]
+use crate::wire::DelegationWritePolicy;
+use crate::wire::{Agent, Author, Message, SessionStatus};
 use serde::{Deserialize, Serialize};
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -701,7 +703,9 @@ pub(crate) fn engram_publish_check_notice(
 }
 
 /// Whether the session at `index` may write: a read-only delegation child
-/// cannot.
+/// cannot. Uncached reference predicate kept for parity and unit tests;
+/// production paths use `engram_session_may_write_cached`.
+#[cfg(test)]
 pub(crate) fn engram_session_may_write(inner: &StateInner, index: usize) -> bool {
     let session_id = &inner.sessions[index].session.id;
     !inner.delegations.iter().any(|delegation| {
@@ -1063,6 +1067,25 @@ pub(crate) fn engram_worktrees_may_hold(worktrees: &[Option<String>], root: &str
         .any(|worktree| worktree.as_deref().is_none_or(|worktree| worktree == root))
 }
 
+fn engram_other_writer_candidate_cause(record: &SessionRecord, root: &str) -> Option<String> {
+    let current = record.runtime.runtime_token();
+    if let Some(running) = record
+        .engram
+        .running_codex_tests
+        .iter()
+        .find(|running| Some(&running.runtime) == current.as_ref() && running.root_key == root)
+    {
+        return Some(format!(
+            "another session's still-running test (session {}, key {}) runs in this worktree",
+            record.session.id,
+            &sha256_hex(running.key.as_bytes())[..12],
+        ));
+    }
+    engram_session_in_turn(record)
+        .then(|| engram_writer_match_record(record, root))
+        .flatten()
+}
+
 /// Whether another session that may write is in a turn now (running,
 /// awaiting approval or stopping) in the worktree with key `root`, where a
 /// check of the session at `index` runs, or runs a command there wherever it
@@ -1075,34 +1098,56 @@ pub(crate) fn engram_worktrees_may_hold(worktrees: &[Option<String>], root: &str
 /// (`engram_writer_match`), for the line its holder is told. A Codex test
 /// still running after another session's turn closed also counts, under
 /// that session's current runtime, until its reported end or runtime exit.
+pub(crate) fn engram_other_writer_cause_cached(
+    inner: &mut StateInner,
+    index: usize,
+    root: &str,
+) -> Option<String> {
+    let StateInner {
+        sessions,
+        delegations,
+        engram_hazard_index,
+        ..
+    } = inner;
+    let (session_index, read_only_cache) = engram_hazard_index.split_refresh_sessions(sessions);
+    for &other in &session_index.active_writer_sessions {
+        if other == index {
+            continue;
+        }
+        let Some(cause) = engram_other_writer_candidate_cause(&sessions[other], root) else {
+            continue;
+        };
+        if session_may_write_with_cache(read_only_cache, sessions, delegations, other) {
+            return Some(cause);
+        }
+    }
+    None
+}
+
+/// Uncached reference version of `engram_other_writer_cause_cached` kept for
+/// existing read-only test callers and parity assertions.
+#[cfg(test)]
 pub(crate) fn engram_other_writer_cause(
     inner: &StateInner,
     index: usize,
     root: &str,
 ) -> Option<String> {
-    inner.sessions.iter().enumerate().find_map(|(other, record)| {
-        if other == index || !engram_session_may_write(inner, other) {
-            return None;
-        }
-        let current = record.runtime.runtime_token();
-        if let Some(running) = record.engram.running_codex_tests.iter().find(|running| {
-            Some(&running.runtime) == current.as_ref() && running.root_key == root
-        }) {
-            return Some(format!(
-                "another session's still-running test (session {}, key {}) runs in this worktree",
-                record.session.id,
-                &sha256_hex(running.key.as_bytes())[..12],
-            ));
-        }
-        engram_session_in_turn(record)
-            .then(|| engram_writer_match(inner, other, root))
-            .flatten()
-    })
+    inner
+        .sessions
+        .iter()
+        .enumerate()
+        .find_map(|(other, record)| {
+            if other == index {
+                return None;
+            }
+            let cause = engram_other_writer_candidate_cause(record, root)?;
+            engram_session_may_write(inner, other).then_some(cause)
+        })
 }
 
 /// Whether the session is running, awaiting approval, or stopping a turn.
 /// A named-root continuation waiting for its first provider enqueue is provisional.
-fn engram_session_in_turn(record: &SessionRecord) -> bool {
+pub(super) fn engram_session_in_turn(record: &SessionRecord) -> bool {
     !record.named_root_continuation_pending_provider()
         && matches!(
             record.session.status,
@@ -1110,12 +1155,11 @@ fn engram_session_in_turn(record: &SessionRecord) -> bool {
         )
 }
 
-/// Why the session at `other` may write in the worktree with key `root`,
+/// Why the session in `record` may write in the worktree with key `root`,
 /// naming it, or `None` when it may not: the same places
 /// `engram_writer_worktrees` holds, as `engram_worktrees_may_hold` reads
 /// them, each told as the reason it matched.
-pub(crate) fn engram_writer_match(inner: &StateInner, other: usize, root: &str) -> Option<String> {
-    let record = &inner.sessions[other];
+fn engram_writer_match_record(record: &SessionRecord, root: &str) -> Option<String> {
     let why = match engram_session_worktree(record) {
         // A proxy's workdir is the other host's path; TermAl never resolves
         // it here (`engram_unresolved_writers`).
@@ -1162,6 +1206,12 @@ pub(crate) fn engram_writer_match(inner: &StateInner, other: usize, root: &str) 
     Some(format!("{who} {why}"))
 }
 
+/// Why the session at `other` may write in the worktree with key `root`,
+/// naming it, or `None` when it may not.
+pub(crate) fn engram_writer_match(inner: &StateInner, other: usize, root: &str) -> Option<String> {
+    engram_writer_match_record(&inner.sessions[other], root)
+}
+
 /// The other sessions in a turn that may write but whose worktree was not
 /// resolved for their workdir yet, by id and workdir: a session whose state
 /// was rebuilt in its turn, say. Read under the lock, resolved off it
@@ -1173,20 +1223,29 @@ pub(crate) fn engram_writer_match(inner: &StateInner, other: usize, root: &str) 
 /// turn start may have resolved it already (`EngramHost::turn_starting`);
 /// one not resolved keeps counting in every worktree until its next turn
 /// start, and the line names it as such (`engram_writer_match`).
-fn engram_unresolved_writers(inner: &StateInner, except: usize) -> Vec<(String, String)> {
-    inner
-        .sessions
-        .iter()
-        .enumerate()
-        .filter(|(other, record)| {
-            *other != except
-                && record.remote_id.is_none()
-                && engram_session_in_turn(record)
-                && engram_session_worktree(record).is_none()
-                && engram_session_may_write(inner, *other)
-        })
-        .map(|(_, record)| (record.session.id.clone(), record.session.workdir.clone()))
-        .collect()
+fn engram_unresolved_writers(inner: &mut StateInner, except: usize) -> Vec<(String, String)> {
+    let StateInner {
+        sessions,
+        delegations,
+        engram_hazard_index,
+        ..
+    } = inner;
+    let (session_index, read_only_cache) = engram_hazard_index.split_refresh_sessions(sessions);
+    let mut unresolved = Vec::new();
+    for &other in &session_index.active_writer_sessions {
+        if other == except {
+            continue;
+        }
+        let record = &sessions[other];
+        if record.remote_id.is_none()
+            && engram_session_in_turn(record)
+            && engram_session_worktree(record).is_none()
+            && session_may_write_with_cache(read_only_cache, sessions, delegations, other)
+        {
+            unresolved.push((record.session.id.clone(), record.session.workdir.clone()));
+        }
+    }
+    unresolved
 }
 
 /// Resolves on the file system, never under the state lock, the worktree of
@@ -1242,16 +1301,39 @@ pub(crate) fn engram_mark_checks_overlapped_by(
     {
         return;
     }
-    if engram_session_may_write(inner, writer) {
-        let worktrees = engram_writer_worktrees(inner, writer);
+    let (other_active_check_sessions, other_carried_check_sessions) = {
+        let session_index = inner.engram_hazard_index.refresh_sessions(&inner.sessions);
+        let active: Vec<usize> = session_index
+            .active_turn_check_sessions
+            .iter()
+            .copied()
+            .filter(|&other| other != writer)
+            .collect();
+        let carried: Vec<usize> = if matches!(act, EngramWriterAct::Presence) {
+            Vec::new()
+        } else {
+            session_index
+                .carried_check_sessions
+                .iter()
+                .copied()
+                .filter(|&other| other != writer)
+                .collect()
+        };
+        (active, carried)
+    };
+    if other_active_check_sessions.is_empty() && other_carried_check_sessions.is_empty() {
+        return;
+    }
+    if !engram_session_may_write_cached(inner, writer) {
+        return;
+    }
+    let worktrees = engram_writer_worktrees(inner, writer);
+    if !other_active_check_sessions.is_empty() {
         // Why the writer matched each worktree an open check runs in, named
         // with the session (`engram_writer_match`), read before marking.
         let mut reasons: Vec<(String, String)> = Vec::new();
-        for (other, record) in inner.sessions.iter().enumerate() {
-            if other == writer {
-                continue;
-            }
-            for check in &record.engram.active_turn_checks {
+        for &other in &other_active_check_sessions {
+            for check in &inner.sessions[other].engram.active_turn_checks {
                 let root = engram_path_key(&check.target.root);
                 if check.open_to_writes()
                     && engram_worktrees_may_hold(&worktrees, &root)
@@ -1265,36 +1347,69 @@ pub(crate) fn engram_mark_checks_overlapped_by(
                 }
             }
         }
-        let did = act.describe();
-        let cause = |root: &str| {
-            let reason = reasons
-                .iter()
-                .find(|(known, _)| known == root)
-                .map_or("another session", |(_, reason)| reason.as_str());
-            format!("{reason}, and it {did}")
-        };
-        engram_mark_open_turn_checks_in_worktrees(inner, &worktrees, Some(writer), &cause);
-        engram_fence_carried_for_other_session(inner, writer, &worktrees, act);
+        if !reasons.is_empty() {
+            let did = act.describe();
+            let cause = |root: &str| {
+                let reason = reasons
+                    .iter()
+                    .find(|(known, _)| known == root)
+                    .map_or("another session", |(_, reason)| reason.as_str());
+                format!("{reason}, and it {did}")
+            };
+            engram_mark_open_turn_checks_in_worktrees(
+                inner,
+                &other_active_check_sessions,
+                &worktrees,
+                Some(writer),
+                &cause,
+            );
+        }
+    }
+    if !other_carried_check_sessions.is_empty() {
+        engram_fence_carried_for_other_session(
+            inner,
+            writer,
+            &other_carried_check_sessions,
+            &worktrees,
+            act,
+        );
     }
 }
 
-/// Marks as overlapped every check of a turn still open to writes, but those
-/// of the session at `except`, that ran in one of `worktrees` (every one, for
-/// a worktree TermAl could not name). A check carries the worktree it ran
+/// Marks as overlapped every check of a turn still open to writes, among
+/// `candidates` other than `except`, that ran in one of `worktrees` (every one,
+/// for a worktree TermAl could not name). A check carries the worktree it ran
 /// in, so this touches no file system. `cause` names what overlapped a check
 /// in the worktree with the key it is given.
 fn engram_mark_open_turn_checks_in_worktrees(
     inner: &mut StateInner,
+    candidates: &[usize],
     worktrees: &[Option<String>],
     except: Option<usize>,
     cause: &dyn Fn(&str) -> String,
 ) {
-    // Detach only rows with active checks (`matching_indexed_mut`): a pending
-    // immutable state cut shares every other session row.
-    for (_, record) in inner.sessions.matching_indexed_mut(|other, record| {
-        Some(other) != except && !record.engram.active_turn_checks.is_empty()
-    }) {
-        for check in &mut record.engram.active_turn_checks {
+    // Detach only candidate rows that actually hold a matching open check: a
+    // pending immutable state cut shares every other session row.
+    for &other in candidates {
+        if Some(other) == except {
+            continue;
+        }
+        let has_matching_open_check =
+            inner.sessions[other]
+                .engram
+                .active_turn_checks
+                .iter()
+                .any(|check| {
+                    check.open_to_writes()
+                        && engram_worktrees_may_hold(
+                            worktrees,
+                            &engram_path_key(&check.target.root),
+                        )
+                });
+        if !has_matching_open_check {
+            continue;
+        }
+        for check in &mut inner.sessions[other].engram.active_turn_checks {
             let root = engram_path_key(&check.target.root);
             if check.open_to_writes() && engram_worktrees_may_hold(worktrees, &root) {
                 check.note_overlap(|| cause(&root));
@@ -1311,12 +1426,28 @@ fn engram_mark_open_checks_in_worktrees(
     worktrees: &[Option<String>],
     cause: &str,
 ) {
-    engram_mark_open_turn_checks_in_worktrees(inner, worktrees, None, &|_| cause.to_owned());
-    for (_, record) in inner
-        .sessions
-        .matching_mut(|record| !record.engram.carried_checks.is_empty())
-    {
-        engram_fence_carried_checks(record, worktrees, cause);
+    let (active_candidates, carried_candidates) = {
+        let session_index = inner.engram_hazard_index.refresh_sessions(&inner.sessions);
+        (
+            session_index
+                .active_turn_check_sessions
+                .iter()
+                .copied()
+                .collect::<Vec<_>>(),
+            session_index
+                .carried_check_sessions
+                .iter()
+                .copied()
+                .collect::<Vec<_>>(),
+        )
+    };
+    engram_mark_open_turn_checks_in_worktrees(inner, &active_candidates, worktrees, None, &|_| {
+        cause.to_owned()
+    });
+    for other in carried_candidates {
+        if !inner.sessions[other].engram.carried_checks.is_empty() {
+            engram_fence_carried_checks(&mut inner.sessions[other], worktrees, cause);
+        }
     }
 }
 
@@ -1541,61 +1672,95 @@ impl AppState {
             test_run_origin,
             prior_detached_notice,
         ) = {
-            let inner = self.inner.lock().expect("state mutex poisoned");
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
             let Some(index) = inner.find_session_index(session_id) else {
                 return;
             };
-            let record = &inner.sessions[index];
-            let engram = &record.engram;
-            // Work of another turn, of a turn no prompt owns or of a replaced
-            // runtime is attributed to no grant, though the session may hold
-            // one (`claude/outstanding_work.rs`). Read here to resolve the
-            // target off the lock; decided again under it below.
-            let mediated = engram.work_binding.is_some()
-                && runtime_observation_check_owner(record).is_some()
-                && claude_observation_disposition(record, provenance)
-                    == ClaudeObservationDisposition::Current;
+            let (
+                workdir,
+                named_root,
+                work_ref,
+                other_root_read,
+                runtime,
+                reported,
+                directories,
+                places,
+                position,
+                open_check,
+                has_child_binding_shape,
+                turn_generation,
+                test_run_origin,
+                prior_detached_notice,
+            ) = {
+                let record = &inner.sessions[index];
+                let engram = &record.engram;
+                // Work of another turn, of a turn no prompt owns or of a replaced
+                // runtime is attributed to no grant, though the session may hold
+                // one (`claude/outstanding_work.rs`). Read here to resolve the
+                // target off the lock; decided again under it below.
+                let mediated = engram.work_binding.is_some()
+                    && runtime_observation_check_owner(record).is_some()
+                    && claude_observation_disposition(record, provenance)
+                        == ClaudeObservationDisposition::Current;
+                (
+                    record.session.workdir.clone(),
+                    // A turn whose claim names a source root credits tests there.
+                    engram.observed_source_root().map(|turn_root| {
+                        (
+                            PathBuf::from(&turn_root.root),
+                            turn_root.common_dir_key.clone(),
+                        )
+                    }),
+                    engram.work_binding.as_ref().map(|binding| {
+                        engram
+                            .observed_source_root()
+                            .map_or_else(|| binding.work_id.clone(), |root| root.short_ref.clone())
+                    }),
+                    (mediated && recognised.is_some())
+                        .then(|| EngramOtherRootNoticeRead::capture(&inner, index))
+                        .flatten(),
+                    record.runtime.runtime_token(),
+                    cwd.map(str::to_owned)
+                        .or_else(|| engram.running_command_keys.get(key).cloned().flatten()),
+                    engram_command_directories(record, key, cwd),
+                    engram_command_write_places(record, key, cwd),
+                    engram_shell_position(record, key),
+                    mediated.then(|| {
+                        engram
+                            .active_turn_checks
+                            .iter()
+                            .find(|check| check.key == key && check.end.is_none())
+                            .map(|check| check.command.clone())
+                    }),
+                    Self::engram_session_has_child_binding_shape_locked(&inner, session_id),
+                    record.active_turn_generation,
+                    TestRunCommandOrigin::capture(&inner, index, provenance, key),
+                    engram.pending_detached_launcher_notices.get(key).cloned(),
+                )
+            };
+            // Only a recognised test can start a check that counts the
+            // other writers in a turn now (`engram_other_writer_cause_cached`).
+            let unresolved_writers = if recognised.is_some() {
+                engram_unresolved_writers(&mut inner, index)
+            } else {
+                Vec::new()
+            };
             (
-                record.session.workdir.clone(),
-                // A turn whose claim names a source root credits tests there.
-                engram.observed_source_root().map(|turn_root| {
-                    (
-                        PathBuf::from(&turn_root.root),
-                        turn_root.common_dir_key.clone(),
-                    )
-                }),
-                engram.work_binding.as_ref().map(|binding| {
-                    engram
-                        .observed_source_root()
-                        .map_or_else(|| binding.work_id.clone(), |root| root.short_ref.clone())
-                }),
-                (mediated && recognised.is_some())
-                    .then(|| EngramOtherRootNoticeRead::capture(&inner, index))
-                    .flatten(),
-                record.runtime.runtime_token(),
-                cwd.map(str::to_owned)
-                    .or_else(|| engram.running_command_keys.get(key).cloned().flatten()),
-                engram_command_directories(record, key, cwd),
-                engram_command_write_places(record, key, cwd),
-                engram_shell_position(record, key),
-                mediated.then(|| {
-                    engram
-                        .active_turn_checks
-                        .iter()
-                        .find(|check| check.key == key && check.end.is_none())
-                        .map(|check| check.command.clone())
-                }),
-                Self::engram_session_has_child_binding_shape_locked(&inner, session_id),
-                record.active_turn_generation,
-                // Only a recognised test can start a check that counts the
-                // other writers in a turn now (`engram_other_writer_cause`).
-                if recognised.is_some() {
-                    engram_unresolved_writers(&inner, index)
-                } else {
-                    Vec::new()
-                },
-                TestRunCommandOrigin::capture(&inner, index, provenance, key),
-                engram.pending_detached_launcher_notices.get(key).cloned(),
+                workdir,
+                named_root,
+                work_ref,
+                other_root_read,
+                runtime,
+                reported,
+                directories,
+                places,
+                position,
+                open_check,
+                has_child_binding_shape,
+                turn_generation,
+                unresolved_writers,
+                test_run_origin,
+                prior_detached_notice,
             )
         };
         if ran.is_none() {
@@ -1992,7 +2157,7 @@ impl AppState {
             .map(str::to_owned)
             .expect("observation owner checked above");
         let other_writer = target.as_ref().and_then(|(_, _, target)| {
-            engram_other_writer_cause(&inner, index, &engram_path_key(&target.root))
+            engram_other_writer_cause_cached(&mut inner, index, &engram_path_key(&target.root))
         });
         let provenance = engram_turn_root_capture_locked(&inner, session_id);
         // Retained Claude work that may overlap the check from its start: the
@@ -2001,7 +2166,13 @@ impl AppState {
         // recognised simple full gate for the check it starts
         // (`claude_interference.rs`).
         let restricted_by = target.as_ref().and_then(|(_, command, target)| {
-            engram_claude_start_cause(&inner, index, key, command, &engram_path_key(&target.root))
+            engram_claude_start_cause(
+                &mut inner,
+                index,
+                key,
+                command,
+                &engram_path_key(&target.root),
+            )
         });
         let record = inner
             .session_mut_by_index(index)
@@ -2797,72 +2968,76 @@ impl AppState {
             observed_launcher,
             observed_completion,
         ) = {
-            let inner = self.inner.lock().expect("state mutex poisoned");
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
             let Some(index) = inner.find_session_index(session_id) else {
                 return;
             };
-            let record = &inner.sessions[index];
-            let starting_check = record
-                .engram
-                .active_turn_checks
-                .iter()
-                .find(|check| check.key == key && check.end.is_none())
-                .cloned();
-            // A launcher full gate with batch members reads the session's
-            // held claims at its launch, off the lock below, so each member
-            // carries the fence its claim has then (`batch_binds.rs`).
-            // Only for a launch that is carried: a foreground gate, or a
-            // dropped launch, binds no member.
-            let launch_held_target = starting_check
-                .as_ref()
-                .filter(|check| {
-                    engram_launch_needs_held_read(&inner, index, session_id, check, exit)
-                })
-                .and_then(|_| {
-                    Self::engram_binding_target_for_session_shape_locked(&inner, session_id, true)
+            let (
+                starting_check,
+                workdir,
+                launch_held_target,
+                observed_launcher,
+                observed_completion,
+            ) = {
+                let record = &inner.sessions[index];
+                let starting_check = record
+                    .engram
+                    .active_turn_checks
+                    .iter()
+                    .find(|check| check.key == key && check.end.is_none())
+                    .cloned();
+                // A launcher full gate with batch members reads the session's
+                // held claims at its launch, off the lock below, so each member
+                // carries the fence its claim has then (`batch_binds.rs`).
+                // Only for a launch that is carried: a foreground gate, or a
+                // dropped launch, binds no member.
+                let launch_held_target = starting_check
+                    .as_ref()
+                    .filter(|check| {
+                        engram_launch_needs_held_read(&inner, index, session_id, check, exit)
+                    })
+                    .and_then(|_| {
+                        Self::engram_binding_target_for_session_shape_locked(
+                            &inner, session_id, true,
+                        )
                         .ok()
                         .flatten()
-                });
-            (
-                starting_check.clone(),
-                record.session.workdir.clone(),
-                // Only an ending check counts the other writers in a turn now.
-                if starting_check.is_some() {
-                    engram_unresolved_writers(&inner, index)
-                } else {
-                    Vec::new()
-                },
-                launch_held_target,
-                runtime_unadmitted_trace(record, provenance).and_then(|trace| {
-                    let entry = trace
-                        .commands
-                        .iter()
-                        .rev()
-                        .find(|entry| entry.tool_key == key)?;
-                    let command = entry.recognized_command.as_ref()?;
-                    (entry.declared.is_none()
-                        && !entry.launch_only
-                        && command.kind == EngramVerificationKind::Test
-                        && !runtime_observed_command_needs_completion(command)
-                        && engram_launcher_words(command).is_some())
-                    .then(|| {
-                        (
-                            trace.host_turn_ref.clone(),
-                            entry.check.host_check_id.clone(),
-                            starting_check
-                                .as_ref()
-                                .is_some_and(|check| check.command == *command),
-                        )
-                    })
-                }),
-                runtime_unadmitted_trace(record, provenance).and_then(|trace| {
-                    let entry = trace
-                        .commands
-                        .iter()
-                        .rev()
-                        .find(|entry| entry.tool_key == key)?;
-                    let command = entry.recognized_command.as_ref()?;
-                    (entry.declared.is_none() && runtime_observed_command_needs_completion(command))
+                    });
+                (
+                    starting_check.clone(),
+                    record.session.workdir.clone(),
+                    launch_held_target,
+                    runtime_unadmitted_trace(record, provenance).and_then(|trace| {
+                        let entry = trace
+                            .commands
+                            .iter()
+                            .rev()
+                            .find(|entry| entry.tool_key == key)?;
+                        let command = entry.recognized_command.as_ref()?;
+                        (entry.declared.is_none()
+                            && !entry.launch_only
+                            && command.kind == EngramVerificationKind::Test
+                            && !runtime_observed_command_needs_completion(command)
+                            && engram_launcher_words(command).is_some())
+                        .then(|| {
+                            (
+                                trace.host_turn_ref.clone(),
+                                entry.check.host_check_id.clone(),
+                                starting_check
+                                    .as_ref()
+                                    .is_some_and(|check| check.command == *command),
+                            )
+                        })
+                    }),
+                    runtime_unadmitted_trace(record, provenance).and_then(|trace| {
+                        let entry = trace
+                            .commands
+                            .iter()
+                            .rev()
+                            .find(|entry| entry.tool_key == key)?;
+                        let command = entry.recognized_command.as_ref()?;
+                        (entry.declared.is_none()
+                            && runtime_observed_command_needs_completion(command))
                         .then(|| {
                             (
                                 trace.host_turn_ref.clone(),
@@ -2870,7 +3045,22 @@ impl AppState {
                                 command.clone(),
                             )
                         })
-                }),
+                    }),
+                )
+            };
+            // Only an ending check counts the other writers in a turn now.
+            let unresolved_writers = if starting_check.is_some() {
+                engram_unresolved_writers(&mut inner, index)
+            } else {
+                Vec::new()
+            };
+            (
+                starting_check,
+                workdir,
+                unresolved_writers,
+                launch_held_target,
+                observed_launcher,
+                observed_completion,
             )
         };
         // Reuse the declared owner's start binding and artifact verdict,
@@ -3009,14 +3199,15 @@ impl AppState {
             // A session in a turn now was in one while the check ran. Its turn
             // start or its own reports marked the check already; this catches a
             // turn that began where no mark was made.
-            let other_writer = inner.sessions[index]
+            let ending_check_root = inner.sessions[index]
                 .engram
                 .active_turn_checks
                 .iter()
                 .find(|check| running_check(check))
-                .and_then(|check| {
-                    engram_other_writer_cause(&inner, index, &engram_path_key(&check.target.root))
-                });
+                .map(|check| engram_path_key(&check.target.root));
+            let other_writer = ending_check_root
+                .as_deref()
+                .and_then(|root| engram_other_writer_cause_cached(&mut inner, index, root));
             // The check ends here and a background gate's is carried or refused
             // by what fenced it: reconciled first with every retained hazard
             // (`claude_interference.rs`).

@@ -454,6 +454,58 @@ fn project_containment_checkpoint_review_cut_sync_writer_invalidates_cached_inde
 }
 
 #[test]
+fn project_containment_checkpoint_review_cut_revalidates_changed_ledger_at_same_generation() {
+    let (mut turn, mut operation) = passive_checkpoint_turn("checkpoint-foreign-ledger");
+    let mut writer = CheckpointDeltaWriter::attach(&mut turn.state);
+    let generation = writer.cache.metadata_units.as_ref().unwrap().generation;
+    let field = "engramSessionObligations";
+    let key = "/checkpointOperations";
+    accepted_history(&mut operation);
+    let (value, row) = {
+        let mut inner = turn.state.inner.lock().unwrap();
+        install_historical_checkpoint(&mut inner, &turn.session, &operation);
+        turn.state.commit_locked(&mut inner).unwrap();
+        let mut units =
+            project_metadata_units(&PersistedState::metadata_from_inner(&inner)).unwrap();
+        let (_, value) = units.remove(&(field.to_owned(), key.to_owned())).unwrap();
+        let record = inner.session_mut(&turn.session).unwrap();
+        let row = serde_json::to_string(&PersistedSessionRecord::from_record(record)).unwrap();
+        (value, row)
+    };
+    let mut foreign = rusqlite::Connection::open(&writer.path).unwrap();
+    let transaction = foreign.transaction().unwrap();
+    assert_eq!(
+        transaction
+            .execute(
+                "UPDATE state_metadata_units SET value_json=?1 WHERE field_name=?2 AND item_key=?3",
+                rusqlite::params![value, field, key],
+            )
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        transaction
+            .execute(
+                "UPDATE sessions SET value_json=?1 WHERE id=?2",
+                rusqlite::params![row, turn.session],
+            )
+            .unwrap(),
+        1
+    );
+    transaction.commit().unwrap();
+    assert_eq!(metadata_unit_generation(&foreign).unwrap(), generation);
+    assert_checkpoint_row_matches_ledger(&turn);
+
+    TEST_CHECKPOINT_WRITE_CUT_WORK.with(|work| work.set((0, 0)));
+    writer.write();
+    assert_eq!(
+        TEST_CHECKPOINT_WRITE_CUT_WORK.with(|work| work.get()),
+        (1, 0)
+    );
+    assert_checkpoint_row_matches_ledger(&turn);
+}
+
+#[test]
 fn project_containment_checkpoint_watermark_mailbox_coalescing_survives_reload() {
     let (mut turn, original) = passive_checkpoint_turn("checkpoint-mailbox-watermark");
     turn.edit(|record| record.set_auto_dispatch_blocked(true));

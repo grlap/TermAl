@@ -510,7 +510,7 @@ pub(crate) fn engram_named_root_unacknowledged_releases(inner: &StateInner) -> u
         .count()
 }
 
-pub(crate) fn engram_named_root_release_audit_recorded(
+fn engram_named_root_release_audit_recorded(
     audit: &EngramNamedRootReleaseAudit,
     metadata: &PersistedState,
 ) -> bool {
@@ -520,7 +520,7 @@ pub(crate) fn engram_named_root_release_audit_recorded(
         .any(|record| record.id == audit.id && record.selection == audit.selection)
 }
 
-pub(crate) fn engram_named_root_release_selection_cleared(
+fn engram_named_root_release_selection_cleared(
     audit: &EngramNamedRootReleaseAudit,
     metadata: &PersistedState,
 ) -> bool {

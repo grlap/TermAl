@@ -134,6 +134,8 @@ impl CutRow {
         };
         let mut metadata = PersistMetadataUnitCache {
             generation: 0,
+            fence_index: None,
+            fence_metadata_version: None,
             checkpoint_index: checkpoint_index_from_units(&units).unwrap(),
             deferred_checkpoint_ledger: None,
             field_totals: compute_metadata_unit_field_totals(&units),
@@ -1047,6 +1049,8 @@ fn checkpoint_cut_fallback_preserves_changed_retired_rejected_repeated_and_missi
     let connection = rusqlite::Connection::open(&writer.path).unwrap();
     let mut missing_metadata = PersistMetadataUnitCache {
         generation: 0,
+        fence_index: None,
+        fence_metadata_version: None,
         units: PersistMetadataUnits::new(),
         checkpoint_index: None,
         deferred_checkpoint_ledger: None,

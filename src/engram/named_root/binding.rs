@@ -310,6 +310,27 @@ pub(crate) struct EngramNamedRootJournal {
     pub(crate) reconciliation: Option<EngramRootReconciliation>,
 }
 
+impl EngramNamedRootJournal {
+    pub(crate) fn work_ids(&self) -> impl Iterator<Item = &str> {
+        [
+            self.read_binding
+                .as_ref()
+                .map(|binding| binding.work_id.as_str()),
+            self.confirmed
+                .as_ref()
+                .map(|(event, _)| event.root.work_id.as_str()),
+            self.pending
+                .as_ref()
+                .map(|event| event.root.work_id.as_str()),
+            self.reconciliation
+                .as_ref()
+                .map(|read| read.intent.root.work_id.as_str()),
+        ]
+        .into_iter()
+        .flatten()
+    }
+}
+
 /// Retirement revokes new capture authority, not the historical receipt.
 /// Only definitive unbinding and replacement by another current claim can
 /// discard unused history. Unresolved authority keeps its refusal durable.

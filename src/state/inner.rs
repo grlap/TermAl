@@ -38,6 +38,7 @@ use crate::engram::source::EngramSourceCapture;
 #[cfg(test)]
 use crate::engram::source::{EngramSourceOwnerAuthority, EngramSourceOwnerPin};
 use crate::engram::source::{EngramSourceSightingOwner, EngramWorkSourceRoot};
+use crate::engram::turn_checks::EngramHazardIndexCache;
 use crate::engram::verification_record::EngramVerificationRecordLook;
 use crate::federation::diagnostics::{
     FederationAttestationObservation, FederationDurabilityDiagnostics,
@@ -499,6 +500,9 @@ pub(crate) struct StateInner {
     /// Process-local: outstanding Claude work removed sessions left, kept so
     /// its interference outlives their records (`claude/outstanding_work.rs`).
     pub(crate) claude_orphaned_work: Vec<ClaudeOrphanedWork>,
+    /// Process-local, stamp-validated index cache for Claude interference and
+    /// concurrent-writer overlap checks (`engram/turn_checks/claude_interference.rs`).
+    pub(crate) engram_hazard_index: EngramHazardIndexCache,
 }
 
 impl StateInner {
@@ -624,6 +628,7 @@ impl StateInner {
             last_mutation_stamp: 0,
             removed_session_ids: Vec::new(),
             claude_orphaned_work: Vec::new(),
+            engram_hazard_index: EngramHazardIndexCache::default(),
         }
     }
 

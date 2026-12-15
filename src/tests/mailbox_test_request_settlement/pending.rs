@@ -145,12 +145,25 @@ fn pending_keys_use_explicit_membership_indexes() {
         let plan = connection.prepare(&format!(
             "EXPLAIN QUERY PLAN SELECT rowid,test_request_pending_order FROM {table} WHERE test_request_pending_json IS NOT NULL ORDER BY test_request_pending_order LIMIT 32"))
             .unwrap().query_map([],|row|row.get::<_,String>(3)).unwrap()
-            .collect::<rusqlite::Result<Vec<_>>>().unwrap().join(" ");
+            .collect::<rusqlite::Result<Vec<_>>>().unwrap();
+        let expected_index = format!("{table}_causal_pending");
         assert!(
-            plan.contains(&format!("USING INDEX {table}_causal_pending")),
-            "{plan}"
+            plan.iter().any(|detail| {
+                let Some((_, access)) = detail.split_once(" USING ") else {
+                    return false;
+                };
+                access
+                    .strip_prefix("INDEX ")
+                    .or_else(|| access.strip_prefix("COVERING INDEX "))
+                    .and_then(|index| index.split_whitespace().next())
+                    == Some(expected_index.as_str())
+            }),
+            "{plan:?}"
         );
-        assert!(!plan.contains("TEMP B-TREE"), "{plan}");
+        assert!(
+            plan.iter().all(|detail| !detail.contains("TEMP B-TREE")),
+            "{plan:?}"
+        );
     }
 }
 

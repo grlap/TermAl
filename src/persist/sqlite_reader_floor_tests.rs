@@ -464,7 +464,7 @@ mod ordinary_handoff_reader_floor_tests {
             .unwrap_err();
         assert!(
             matches!(&error, rusqlite::Error::SqliteFailure(code, Some(message))
-            if code.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_CHECK
+            if code.extended_code.get() == rusqlite::ffi::SQLITE_CONSTRAINT_CHECK
                 && message == "CHECK constraint failed: value=1"),
             "the reader-floor CHECK must refuse before rollback, not a SQL parser error: {error}"
         );

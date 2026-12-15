@@ -285,7 +285,7 @@ impl EngramHost<'_> {
     /// session's Claude work (`engram_claude_current_restriction`). Called
     /// under the state lock.
     pub(crate) fn claude_current_restriction(
-        inner: &StateInner,
+        inner: &mut StateInner,
         index: Option<usize>,
         root: &str,
     ) -> Option<ClaudeHazardCause> {

@@ -19,7 +19,6 @@ use crate::persist::{
 use crate::wire::Message;
 use anyhow::{Context, Result, bail};
 use rusqlite::OptionalExtension;
-use rusqlite::types::ToSqlOutput;
 use std::collections::{BTreeSet, HashSet};
 use std::path::Path as FsPath;
 
@@ -67,7 +66,7 @@ fn validate_boot_checkpoint_cell(
     )?;
     #[cfg(test)]
     TEST_BOOT_CHECKPOINT_CELLS.with(|count| count.set(count.get() + 1));
-    let stored = ToSqlOutput::Borrowed(row.get_ref(1)?);
+    let stored = row.get_ref(1)?;
     if let Some(encoded) = extract
         .query_row([stored], |cell| cell.get::<_, String>(0))
         .optional()?

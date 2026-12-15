@@ -11,8 +11,7 @@ use crate::declared_run::DeclaredRunReservation;
 use crate::engram::host_adapter::EngramBudgetClock;
 use crate::engram::named_root::EngramAuthorityImage;
 use crate::engram::named_root::{
-    EngramNamedRootReleaseAudit, engram_named_root_release_audit_recorded,
-    engram_named_root_release_in_metadata, engram_named_root_release_selection_cleared,
+    EngramNamedRootReleaseAudit, engram_named_root_release_in_metadata,
 };
 use crate::engram::source::{EngramSourceSightingOwner, source_observation_removal_content};
 use crate::federation::entrypoints::FederationBindingsFence;
@@ -21,9 +20,10 @@ use crate::gemini::GeminiConversationState;
 use crate::persist::PersistTickTimings;
 use crate::persist::federation_committed_image_matches;
 use crate::persist::{
-    PersistCheckpointMirrorLedgerMismatch, PersistTranscriptBaseline,
-    PersistTranscriptPredecessorChanged, SqlitePersistConnectionCache,
-    persist_delta_via_cache_timed, read_metadata_for_fence, read_persisted_metadata_object_entry,
+    PersistCheckpointMirrorLedgerMismatch, PersistFenceMetadataKey, PersistMetadataUnitCache,
+    PersistTranscriptBaseline, PersistTranscriptPredecessorChanged, SqlitePersistConnectionCache,
+    persist_delta_via_cache_timed, read_keyed_fence_metadata, read_metadata_for_fence,
+    read_persisted_metadata_object_entry,
 };
 use crate::persist::{PersistedSessionRecord, PersistedState};
 use crate::persist::{persist_observe_phase, persist_observed_us};
@@ -292,6 +292,7 @@ impl PersistFenceTarget {
         &self,
         delta: &PersistDelta,
         connection: Option<&rusqlite::Connection>,
+        metadata_cache: Option<&PersistMetadataUnitCache>,
     ) -> Result<bool> {
         let Self::EngramWorkAuthority(image) = self else {
             return Ok(false);
@@ -303,107 +304,16 @@ impl PersistFenceTarget {
             let Some(connection) = connection else {
                 return Ok(false);
             };
-            return Ok(
-                read_metadata_for_fence(connection, &["engramWorkNamingHistory"])?
-                    .is_some_and(|metadata| image.is_superseded_by_metadata(&metadata)),
-            );
+            let _snapshot = deferred_snapshot_if_autocommit(connection)?;
+            return Ok(read_keyed_fence_metadata(
+                connection,
+                metadata_cache,
+                &["engramWorkNamingHistory"],
+                PersistFenceMetadataKey::Work(&image.store, &image.work_id),
+            )?
+            .is_some_and(|metadata| image.is_superseded_by_metadata(&metadata)));
         }
         Ok(image.is_superseded_by_metadata(&delta.metadata))
-    }
-
-    /// Checks durability after `delta` just committed on `connection`.
-    /// Non-omitted collections in `delta.metadata` were written by that commit,
-    /// so multi-collection targets only read the omitted companion collections
-    /// from SQLite instead of re-reading multi-megabyte collections already in
-    /// `delta` (e.g., `engramWorkNamingHistory`).
-    pub(crate) fn is_durable_after_delta(
-        &self,
-        delta: &PersistDelta,
-        connection: &rusqlite::Connection,
-    ) -> Result<bool> {
-        match self {
-            Self::EngramWorkAuthority(image) => {
-                if !image.matches_allocation_floor(&delta.metadata) {
-                    return Ok(false);
-                }
-                let history_omitted = delta
-                    .metadata
-                    .metadata_collection_is_omitted("engramWorkNamingHistory");
-                let roots_omitted = delta
-                    .metadata
-                    .metadata_collection_is_omitted("engramWorkSourceRoots");
-                let journal_omitted = delta
-                    .metadata
-                    .metadata_collection_is_omitted("engramNamedRootJournal");
-                if (!history_omitted && !image.matches_history(&delta.metadata))
-                    || (!roots_omitted && !image.matches_selection(&delta.metadata))
-                    || (!journal_omitted && !image.matches_journals(&delta.metadata))
-                {
-                    return Ok(false);
-                }
-                let mut omitted = Vec::with_capacity(3);
-                if history_omitted {
-                    omitted.push("engramWorkNamingHistory");
-                }
-                if roots_omitted {
-                    omitted.push("engramWorkSourceRoots");
-                }
-                if journal_omitted {
-                    omitted.push("engramNamedRootJournal");
-                }
-                if omitted.is_empty() {
-                    return Ok(true);
-                }
-                let _snapshot = deferred_snapshot_if_autocommit(connection)?;
-                let Some(stored) = read_metadata_for_fence(connection, &omitted)? else {
-                    return Ok(false);
-                };
-                if (history_omitted && !image.matches_history(&stored))
-                    || (roots_omitted && !image.matches_selection(&stored))
-                    || (journal_omitted && !image.matches_journals(&stored))
-                {
-                    return Ok(false);
-                }
-                Ok(true)
-            }
-            Self::EngramNamedRootRelease(audit) => {
-                let audit_omitted = delta
-                    .metadata
-                    .metadata_collection_is_omitted("engramNamedRootReleaseAudit");
-                let roots_omitted = delta
-                    .metadata
-                    .metadata_collection_is_omitted("engramWorkSourceRoots");
-                if (!audit_omitted
-                    && !engram_named_root_release_audit_recorded(audit, &delta.metadata))
-                    || (!roots_omitted
-                        && !engram_named_root_release_selection_cleared(audit, &delta.metadata))
-                {
-                    return Ok(false);
-                }
-                let mut omitted = Vec::with_capacity(2);
-                if audit_omitted {
-                    omitted.push("engramNamedRootReleaseAudit");
-                }
-                if roots_omitted {
-                    omitted.push("engramWorkSourceRoots");
-                }
-                if omitted.is_empty() {
-                    return Ok(true);
-                }
-                let _snapshot = deferred_snapshot_if_autocommit(connection)?;
-                let Some(stored) = read_metadata_for_fence(connection, &omitted)? else {
-                    return Ok(false);
-                };
-                if (audit_omitted && !engram_named_root_release_audit_recorded(audit, &stored))
-                    || (roots_omitted
-                        && !engram_named_root_release_selection_cleared(audit, &stored))
-                {
-                    return Ok(false);
-                }
-                Ok(true)
-            }
-            _ => self.is_already_durable(connection),
-        }
     }
 
     /// A request can arrive after the worker drained its channel but before
@@ -413,6 +323,14 @@ impl PersistFenceTarget {
     /// exception is a test state's manual write refused as stale, whose cached
     /// connection is already invalidated (`engram_authority_manual_write`).
     pub(crate) fn is_already_durable(&self, connection: &rusqlite::Connection) -> Result<bool> {
+        self.is_already_durable_with_metadata(connection, None)
+    }
+
+    fn is_already_durable_with_metadata(
+        &self,
+        connection: &rusqlite::Connection,
+        metadata_cache: Option<&PersistMetadataUnitCache>,
+    ) -> Result<bool> {
         let _snapshot = deferred_snapshot_if_autocommit(connection)?;
         match self {
             // Runtime-only writer proof; stored bytes or a delta watermark
@@ -476,8 +394,12 @@ impl PersistFenceTarget {
                     && source_observation_removal_content(&actual) == *content)
             }
             Self::EngramSourceSightingHistory(owner) => {
-                let Some(metadata) =
-                    read_metadata_for_fence(connection, &["engramSourceSightings"])?
+                let Some(metadata) = read_keyed_fence_metadata(
+                    connection,
+                    metadata_cache,
+                    &["engramSourceSightings"],
+                    PersistFenceMetadataKey::Sighting(&owner.0),
+                )?
                 else {
                     return Ok(false);
                 };
@@ -488,8 +410,12 @@ impl PersistFenceTarget {
                 session_id,
                 session_content,
             } => {
-                let Some(metadata) =
-                    read_metadata_for_fence(connection, &["engramSourceSightings"])?
+                let Some(metadata) = read_keyed_fence_metadata(
+                    connection,
+                    metadata_cache,
+                    &["engramSourceSightings"],
+                    PersistFenceMetadataKey::Sighting(&owner.0),
+                )?
                 else {
                     return Ok(false);
                 };
@@ -505,9 +431,11 @@ impl PersistFenceTarget {
                 .is_already_durable(connection)
             }
             Self::EngramNamedRootRelease(audit) => {
-                let Some(metadata) = read_metadata_for_fence(
+                let Some(metadata) = read_keyed_fence_metadata(
                     connection,
+                    metadata_cache,
                     &["engramNamedRootReleaseAudit", "engramWorkSourceRoots"],
+                    PersistFenceMetadataKey::Release(audit),
                 )?
                 else {
                     return Ok(false);
@@ -515,14 +443,16 @@ impl PersistFenceTarget {
                 Ok(engram_named_root_release_in_metadata(audit, &metadata))
             }
             Self::EngramWorkAuthority(image) => {
-                let Some(metadata) = read_metadata_for_fence(
+                let Some(metadata) = read_keyed_fence_metadata(
                     connection,
+                    metadata_cache,
                     &[
                         "engramWorkNamingHistory",
                         "engramWorkSourceRoots",
                         "engramNamedRootJournal",
                         "engramSourceRootGeneration",
                     ],
+                    PersistFenceMetadataKey::Work(&image.store, &image.work_id),
                 )?
                 else {
                     return Ok(false);
@@ -1289,7 +1219,7 @@ impl PersistFenceBatch {
         result: &Result<Vec<String>>,
         connection: Option<&rusqlite::Connection>,
     ) {
-        self.finish_write_with_rows(delta, result, connection, None);
+        self.finish_write_with_rows(delta, result, connection, None, None);
     }
 
     fn finish_write_with_rows(
@@ -1298,6 +1228,7 @@ impl PersistFenceBatch {
         result: &Result<Vec<String>>,
         connection: Option<&rusqlite::Connection>,
         committed_rows: Option<&HashMap<String, PersistTranscriptBaseline>>,
+        metadata_cache: Option<&PersistMetadataUnitCache>,
     ) {
         if let Err(error) = result {
             if error.is::<PersistTranscriptPredecessorChanged>()
@@ -1335,7 +1266,11 @@ impl PersistFenceBatch {
             } else if fence.target.is_in_delta(delta) {
                 Ok(true)
             } else if let Some(connection) = connection {
-                fence.target.is_durable_after_delta(delta, connection)
+                // A partial delta cannot establish the readback's snapshot.
+                // Read the entire target proof from one committed cut.
+                fence
+                    .target
+                    .is_already_durable_with_metadata(connection, metadata_cache)
             } else {
                 Ok(false)
             };
@@ -1343,7 +1278,10 @@ impl PersistFenceBatch {
                 Ok(true) => fence.finish_acknowledgement(Ok(()), None),
                 // The delta was collected after this fence was accepted, so a
                 // later owner in it means no future write can match.
-                Ok(false) => match fence.target.is_superseded_by(delta, connection) {
+                Ok(false) => match fence
+                    .target
+                    .is_superseded_by(delta, connection, metadata_cache)
+                {
                     Ok(true) => {
                         fence.finish_acknowledgement(Err(PersistFenceError::Superseded), None)
                     }
@@ -1417,6 +1355,7 @@ pub(crate) fn persist_delta_with_fences_timed(
         &result,
         cache.connection.as_ref(),
         Some(&cache.transcripts),
+        cache.metadata_units.as_ref(),
     );
     timings.acknowledge = acknowledge_started.elapsed();
     fences.record_tick(timings);

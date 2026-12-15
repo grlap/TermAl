@@ -21,7 +21,8 @@ use crate::persist::persist_observe_metadata_commit;
 use crate::persist::validate_optional_federation_host_identity;
 use crate::persist::{
     CURRENT_SQLITE_STATE_TABLE_COLUMNS, METADATA_UNIT_PREDECESSOR_FIELDS, PersistMetadataUnitCache,
-    PersistMetadataUnits, SQLITE_METADATA_UNITS_SCHEMA, SerializedPersistedSession,
+    PersistMetadataUnitKey, PersistMetadataUnitValue, PersistMetadataUnits,
+    SQLITE_METADATA_UNITS_SCHEMA, SerializedPersistedSession,
     advance_sqlite_native_test_completion_reader_floor, metadata_unit_generation,
     metadata_units_to_value, metadata_value_to_units,
     prepare_sqlite_native_test_completion_reader_floor, project_metadata_units,
@@ -182,12 +183,17 @@ pub(crate) fn record_test_checkpoint_write_cut_stat(
     });
 }
 
-fn has_checkpoint_ledger_units(units: &PersistMetadataUnits) -> bool {
+pub(super) fn checkpoint_ledger_units(
+    units: &PersistMetadataUnits,
+) -> impl Iterator<Item = (&PersistMetadataUnitKey, &PersistMetadataUnitValue)> {
     let field = "engramSessionObligations";
     units
         .range((field.to_owned(), String::new())..)
-        .next()
-        .is_some_and(|((name, _), _)| name == field)
+        .take_while(move |((name, _), _)| name == field)
+}
+
+fn has_checkpoint_ledger_units(units: &PersistMetadataUnits) -> bool {
+    checkpoint_ledger_units(units).next().is_some()
 }
 
 fn parse_checkpoint_ledger_units(
@@ -196,9 +202,7 @@ fn parse_checkpoint_ledger_units(
     let field = "engramSessionObligations";
     // Reuse the ordinary object/count/entry codec. The ledger is a descriptor
     // plus member units, including the aggregate checkpointOperations array.
-    let selected = units
-        .range((field.to_owned(), String::new())..)
-        .take_while(|((name, _), _)| name == field)
+    let selected = checkpoint_ledger_units(units)
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect::<PersistMetadataUnits>();
     if selected.is_empty() {
@@ -273,21 +277,17 @@ pub(crate) fn checkpoint_write_cut_index_with_previous(
     previous: &PersistMetadataUnits,
     desired: &PersistMetadataUnits,
     cached_previous_index: Option<&Arc<PersistCheckpointMirrorIndex>>,
-    has_warm_cache: bool,
+    has_validated_previous_ledger: bool,
 ) -> Result<(
     Option<Arc<PersistCheckpointMirrorIndex>>,
     Option<EngramSessionObligationLedger>,
     BTreeSet<String>,
 )> {
     let field = "engramSessionObligations";
-    let old_units = previous
-        .range((field.to_owned(), String::new())..)
-        .take_while(|((name, _), _)| name == field);
-    let new_units = desired
-        .range((field.to_owned(), String::new())..)
-        .take_while(|((name, _), _)| name == field);
+    let old_units = checkpoint_ledger_units(previous);
+    let new_units = checkpoint_ledger_units(desired);
     if old_units.eq(new_units) {
-        if has_warm_cache {
+        if has_validated_previous_ledger {
             return Ok((cached_previous_index.cloned(), None, BTreeSet::new()));
         }
         // Unchanged ledger on a cold cache or full write: validate its
@@ -298,14 +298,14 @@ pub(crate) fn checkpoint_write_cut_index_with_previous(
         let deferred = parse_checkpoint_ledger_units(desired)?;
         return Ok((None, deferred, BTreeSet::new()));
     }
-    let previous_ledger = if has_warm_cache {
+    let previous_ledger = if has_validated_previous_ledger {
         None
     } else {
         parse_checkpoint_ledger_units(previous)?
     };
     let next_ledger = parse_checkpoint_ledger_units(desired)?;
     let checkpoint_ops_key = (field.to_owned(), "/checkpointOperations".to_owned());
-    let previous_has_ledger = if has_warm_cache {
+    let previous_has_ledger = if has_validated_previous_ledger {
         has_checkpoint_ledger_units(previous)
     } else {
         previous_ledger.is_some()
@@ -325,7 +325,7 @@ pub(crate) fn checkpoint_write_cut_index_with_previous(
         // initial empty ledger was created, while `checkpointOperations`
         // remained unchanged. Preserve full ledger validation above without
         // building or hashing the checkpoint index or traversing owners.
-        if has_warm_cache
+        if has_validated_previous_ledger
             && previous_has_ledger
             && let Some(index) = cached_previous_index
         {
@@ -333,7 +333,11 @@ pub(crate) fn checkpoint_write_cut_index_with_previous(
         }
         return Ok((None, next_ledger, BTreeSet::new()));
     }
-    let previous_index = match (has_warm_cache, cached_previous_index, previous_ledger) {
+    let previous_index = match (
+        has_validated_previous_ledger,
+        cached_previous_index,
+        previous_ledger,
+    ) {
         (true, Some(index), _) => Some(Arc::clone(index)),
         (true, None, _) => checkpoint_index_from_units(previous)?,
         (false, _, Some(ledger)) => Some(checkpoint_index_from_ledger(ledger)?),
