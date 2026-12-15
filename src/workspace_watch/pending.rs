@@ -327,12 +327,41 @@ pub(crate) struct WorkspacePendingChanges {
     // Coalesce by known roots and their prefixes, never by child writes.
     pub(super) resolution_hints: BTreeMap<PathBuf, ResolutionHint>,
     pub(super) lost_roots: BTreeSet<PathBuf>,
+    #[cfg(windows)]
+    pub(super) namespace: NamespaceChanges,
     pub(super) refresh_requested: bool,
     pub(super) counts: WorkspaceIngressCounts,
     pub(crate) live_watch_roots: Option<Arc<Mutex<WorkspaceWatchLiveRoots>>>,
     pub(crate) oldest: Option<std::time::Instant>,
     pub(crate) newest: Option<std::time::Instant>,
     last_error_log: Option<std::time::Instant>,
+}
+
+// Independent of trie coalescing. Even an ignored rename half can change
+// which recursive watches we need. On overflow recheck the physical set.
+#[cfg(windows)]
+#[derive(Default)]
+pub(super) struct NamespaceChanges {
+    pub(super) children: BTreeSet<PathBuf>,
+    pub(super) rescan: bool,
+    pub(super) reset: bool,
+    bytes: usize,
+}
+
+#[cfg(windows)]
+impl NamespaceChanges {
+    fn note(&mut self, path: &FsPath) {
+        if self.reset || self.children.contains(path) {
+            return;
+        }
+        self.bytes += path.as_os_str().len();
+        if self.bytes > WORKSPACE_PENDING_BYTES || self.children.len() >= WORKSPACE_PENDING_NODES {
+            self.reset = true;
+            self.children.clear();
+        } else {
+            self.children.insert(path.to_owned());
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -424,6 +453,14 @@ impl WorkspacePendingChanges {
                             classify_workspace_path(&normalized, &self.watch_roots, live.as_deref())
                         };
                         let namespace = is_workspace_namespace_event_kind(Some(event.kind));
+                        #[cfg(windows)]
+                        if namespace
+                            && normalized
+                                .parent()
+                                .is_some_and(|parent| covers_root(parent, &self.watch_roots))
+                        {
+                            self.namespace.note(&normalized);
+                        }
                         if namespace && class == Ok(true) {
                             self.refresh_requested = true;
                             if matches!(
@@ -473,7 +510,14 @@ impl WorkspacePendingChanges {
                     }
                 }
             }
-            _ => {
+            _lost => {
+                #[cfg(windows)]
+                {
+                    // An explicit rescan flag reports missing events. An
+                    // error gives us no assurance the handles survived.
+                    self.namespace.rescan = true;
+                    self.namespace.reset |= _lost.is_err();
+                }
                 self.refresh_requested = true;
                 self.insert(
                     FsPath::new(""),

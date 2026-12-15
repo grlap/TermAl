@@ -5,12 +5,16 @@
 use super::{
     Redirects, WatchRequests, WorkspaceDirtyFact, canonical_workspace_file_watch_root,
     pending::{ResolutionHint, resolution_key},
-    prune_nested_workspace_file_watch_roots, workspace_ignore_rule,
-    workspace_path_is_link_or_reparse,
+    workspace_ignore_rule, workspace_path_is_link_or_reparse,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+
+#[cfg(windows)]
+mod split;
+#[cfg(all(windows, not(test)))]
+pub(super) use split::SplitWatches;
 
 pub(super) const RETRY: Duration = Duration::from_secs(2);
 
@@ -22,6 +26,8 @@ type Identity = (u64, u128);
 
 #[cfg(windows)]
 fn open_directory(path: &Path) -> Option<std::fs::File> {
+    #[cfg(test)]
+    TEST_DIRECTORY_OPENS.set(TEST_DIRECTORY_OPENS.get() + 1);
     use std::os::windows::fs::OpenOptionsExt;
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
@@ -149,6 +155,8 @@ fn prefix_changed(path: &Path, _: &std::fs::Metadata) -> bool {
 #[cfg(test)]
 thread_local! {
     static TEST_PHYSICAL_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    #[cfg(windows)]
+    static TEST_DIRECTORY_OPENS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 fn registration_changed(path: &Path, expected: Option<Identity>) -> bool {
@@ -167,8 +175,8 @@ fn registration_changed(path: &Path, expected: Option<Identity>) -> bool {
 
 type Directories = BTreeMap<PathBuf, Option<Identity>>;
 
-// A nested root has no separate backend registration. Its identity can
-// change in place, but it must still be a directory at the same prefix.
+// Check directory type and physical prefix independently of identity.
+// Used for pruned roots and to validate new Windows registrations.
 fn nested_root_changed(path: &Path) -> bool {
     let Some(directory) = open_directory(path) else {
         return true;
@@ -203,8 +211,10 @@ fn direct_root_changed(root: &Path) -> bool {
 }
 
 fn has_nested_scratch(path: &Path, roots: &BTreeSet<PathBuf>) -> bool {
-    let scratch = std::ffi::OsStr::new(super::WORKSPACE_SCRATCH_DIR);
-    if !path.components().any(|part| part.as_os_str() == scratch) {
+    if !path
+        .components()
+        .any(|part| super::workspace_scratch_name(part.as_os_str()))
+    {
         return false;
     }
     // A .tmp above the deepest selected workdir is just part of its name.
@@ -213,7 +223,7 @@ fn has_nested_scratch(path: &Path, roots: &BTreeSet<PathBuf>) -> bool {
         if super::contains_root(roots, dir) {
             return false;
         }
-        if dir.file_name() == Some(scratch) {
+        if dir.file_name().is_some_and(super::workspace_scratch_name) {
             return dir
                 .parent()
                 .is_some_and(|p| !super::contains_root(roots, p));
@@ -230,11 +240,23 @@ struct Coverage<'a> {
 // A recursive registration cannot be relied on to report changes beyond
 // a junction or symlink. Retain the leaf result so the backstop needs
 // just one metadata lookup for a still absent workdir.
-fn covering_directory<'a>(path: &'a Path, desired: &Directories) -> Option<Coverage<'a>> {
+fn covering_directory<'a>(
+    path: &'a Path,
+    desired: &Directories,
+    _roots: &BTreeSet<PathBuf>,
+) -> Option<Coverage<'a>> {
     let parent = path
         .ancestors()
         .skip(1)
         .find(|p| desired.contains_key(*p))?;
+    #[cfg(windows)]
+    if let Some(child) = path.ancestors().find(|p| p.parent() == Some(parent))
+        && let Some(owner) = parent.ancestors().find(|p| _roots.contains(*p))
+        && workspace_ignore_rule(child, owner).is_some()
+    {
+        // A missing request below a skipped directory cannot rely on an event.
+        return None;
+    }
     let mut leaf_is_dir = false;
     for entry in path.ancestors().take_while(|p| *p != parent) {
         match std::fs::symlink_metadata(entry) {
@@ -281,7 +303,7 @@ impl WatchPlan {
         if probe_due && self.probe(now) {
             return true;
         }
-        // Only a .tmp below an ordinary subdirectory can become hidden
+        // Only scratch below an ordinary subdirectory can become hidden
         // when a workdir points there. An alias outside the watched tree
         // need not share any prefix with its new destination. For this
         // batch alone recheck distinct requests, including returning links.
@@ -321,7 +343,7 @@ impl WatchPlan {
                 && self.batch_roots.get(root).is_none_or(Vec::is_empty)
                 && nested_root_changed(root)
         }) || self.missing.values().flatten().any(|entry| {
-            let coverage = covering_directory(&entry.path, &self.desired);
+            let coverage = covering_directory(&entry.path, &self.desired, roots);
             coverage.as_ref().map(|c| c.root) != entry.covering.as_deref()
                 || (coverage.is_some_and(|c| c.leaf_is_dir)
                     && self.covered(entry)
@@ -395,7 +417,11 @@ impl WatchPlan {
 
     // Folded keys only nominate candidates. Check the actual requests
     // before a hint can trigger a fresh traversal of sessions.
-    pub(super) fn resolution_changed(&self, hints: &BTreeMap<PathBuf, ResolutionHint>) -> bool {
+    pub(super) fn resolution_changed(
+        &self,
+        hints: &BTreeMap<PathBuf, ResolutionHint>,
+        roots: &BTreeSet<PathBuf>,
+    ) -> bool {
         hints.iter().any(|(hint, kind)| match kind {
             ResolutionHint::Exact => self
                 .missing
@@ -414,7 +440,8 @@ impl WatchPlan {
                             paths.iter().any(|entry| {
                                 now_resolves(&entry.path)
                                     || (entry.covering.is_some()
-                                        && covering_directory(&entry.path, &self.desired).is_none())
+                                        && covering_directory(&entry.path, &self.desired, roots)
+                                            .is_none())
                             })
                         })
             }
@@ -428,7 +455,12 @@ impl WatchPlan {
         lost_roots: BTreeSet<PathBuf>,
     ) {
         self.lost_roots.extend(lost_roots);
-        self.desired = prune_nested_workspace_file_watch_roots(roots.iter().cloned().collect())
+        #[cfg(not(windows))]
+        let physical =
+            super::prune_nested_workspace_file_watch_roots(roots.iter().cloned().collect());
+        #[cfg(windows)]
+        let physical = split::anchors(roots);
+        self.desired = physical
             .into_iter()
             .map(|path| {
                 let id = open_directory(&path).as_ref().and_then(directory_identity);
@@ -447,7 +479,7 @@ impl WatchPlan {
         // A selected workdir may be the only reason a scratch path is
         // visible. Losing an ordinary direct root needs no batch lookup.
         for root in roots {
-            if !self.desired.contains_key(root)
+            if (cfg!(windows) || !self.desired.contains_key(root))
                 && root.ancestors().skip(1).any(|outer| {
                     roots.contains(outer) && workspace_ignore_rule(root, outer).is_some()
                 })
@@ -460,7 +492,8 @@ impl WatchPlan {
                 .entry(resolution_key(&path).into_owned())
                 .or_default()
                 .push(MissingDirectory {
-                    covering: covering_directory(&path, &self.desired).map(|c| c.root.to_owned()),
+                    covering: covering_directory(&path, &self.desired, roots)
+                        .map(|c| c.root.to_owned()),
                     path,
                 });
         }
@@ -644,7 +677,7 @@ mod tests {
         assert!(stale.is_empty());
         assert_eq!(super::super::TEST_WATCH_ATTRIBUTION_VISITS.get(), 0);
 
-        // A direct workdir below .tmp has no separate registration. Move it
+        // Move a direct workdir below .tmp (independently watched on Windows)
         // after ingress, before the rename callback, both between and on probes.
         state.inner.lock().unwrap().create_session(
             crate::wire::Agent::Codex,
@@ -653,14 +686,23 @@ mod tests {
             None,
             None,
         );
+        let assert_direct_registrations = |snapshot: &mut WorkspaceWatchSnapshot| {
+            let mut installed = Vec::new();
+            assert!(!snapshot.plan.reconcile(|path, action| {
+                assert_eq!(action, Install);
+                installed.push(path.to_owned());
+                true
+            }));
+            #[cfg(windows)]
+            assert_eq!(installed, [root.clone(), old.clone()]);
+            #[cfg(not(windows))]
+            assert_eq!(installed, [root.clone()]);
+        };
         let moved = parent.join("moved");
         for tick in [now, now + RETRY] {
             let mut direct = WorkspaceWatchSnapshot::default();
             assert!(direct.refresh(&state, &pending, now));
-            assert!(!direct.plan.reconcile(|path, action| {
-                assert_eq!((path, action), (root.as_path(), Install));
-                true
-            }));
+            assert_direct_registrations(&mut direct);
             let batch = buffer(&files[..1]);
             fs::rename(&old, &moved).unwrap();
             direct.refresh_for_batch(&state, &pending, tick, &batch);
@@ -685,10 +727,7 @@ mod tests {
         );
         let mut direct = WorkspaceWatchSnapshot::default();
         assert!(direct.refresh(&state, &pending, now));
-        assert!(!direct.plan.reconcile(|path, action| {
-            assert_eq!((path, action), (root.as_path(), Install));
-            true
-        }));
+        assert_direct_registrations(&mut direct);
         assert!(!direct.roots.contains(&nested));
         let scratch = nested.join(".tmp");
         fs::create_dir_all(&scratch).unwrap();

@@ -221,6 +221,38 @@ Backend watcher for active workspace roots:
   `.next`, `.vite`, and common build caches
 - coalesce events for roughly 250ms before broadcasting
 
+On Windows the watcher subscribes to each selected root without recursion
+and watches ordinary immediate child directories recursively. It skips
+links, build and VCS directories such as `target`, `node_modules` and `.git`,
+and the root's own `.tmp` and `.evidence` directories. Exclusion at the OS
+boundary is one level deep. Inside a recursive branch, the normal event
+filters still apply. A shallow watch can report a change to an excluded
+directory's own metadata. The event filter drops it unless it covers a
+selected root. The root-level `.evidence` exclusion in that filter applies
+only on Windows. A selected workspace below an exclusion gets its own
+watch. Where selected roots overlap along an ordinary branch, shallow
+watches connect them so the outer subscription cannot bypass inner exclusions.
+
+The watch loop checks the affected names on creation, removal and rename.
+It retries a failed new child watch once promptly. Persistent failures are
+checked again when that name changes or the periodic scan runs. A subtree
+refresh after a registration gap reaches open views even when the directory
+is gone. These refreshes do not count as edits by an agent.
+
+Windows can lose notifications during a burst of changes. The watcher
+backend can also stop reporting changes without telling TermAl, even if
+the directory never moved. Probes cannot detect a silent cancellation
+when the path and directory identity stay the same. Open views can then
+stay stale until a change to the directory name, a detected loss or a
+rebuild of the affected watches restores coverage.
+
+Each Windows subscription uses a 16 KiB read buffer plus OS handles. A
+Central snapshot had 72 distinct accessible roots and 962 eligible immediate
+directories before overlap handling. Allowing for eight connecting directories
+and their siblings gave an estimated 80 shallow and 1,220 recursive watches
+(about 20 MiB of buffers). The actual budget depends on the selected roots
+and directory layout.
+
 SSE event data for the `workspaceFilesChanged` event:
 
 ```json

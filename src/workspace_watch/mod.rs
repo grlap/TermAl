@@ -181,8 +181,12 @@ pub(crate) fn run_workspace_file_watcher(state: AppState) {
     };
 
     let mut snapshot = WorkspaceWatchSnapshot::default();
+    #[cfg(not(windows))]
     let mut retry_registration = None;
+    #[cfg(windows)]
+    let mut split = registrations::SplitWatches::default();
     let mut next_report = std::time::Instant::now() + WATCH_BACKSTOP;
+    let mut next_registration_log = None;
 
     loop {
         let now = std::time::Instant::now();
@@ -216,26 +220,38 @@ pub(crate) fn run_workspace_file_watcher(state: AppState) {
         };
         // Snapshot after take: an event accepted via a newly registered
         // live root must never drain against a cut older than its ingress.
-        if snapshot.refresh_for_batch(&state, &pending, now, &batch)
-            || retry_registration.is_some_and(|due| now >= due)
-        {
-            // Retry failed backend registrations at the old cadence without
-            // re-reading sessions or resolving the logical roots again.
-            let missing = snapshot.plan.reconcile(|root, action| {
-                let result = match action {
-                    registrations::Registration::Install => {
-                        watcher.watch(root, RecursiveMode::Recursive)
-                    }
-                    registrations::Registration::Remove => watcher.unwatch(root),
-                };
-                if let Err(err) = result {
+        let refreshed = snapshot.refresh_for_batch(&state, &pending, now, &batch);
+        let mut apply = |path: &FsPath, mode: Option<RecursiveMode>| {
+            #[cfg(windows)]
+            let backend_path = &windows_watch_path(path);
+            #[cfg(not(windows))]
+            let backend_path = path;
+            let result = match mode {
+                Some(mode) => watcher.watch(backend_path, mode),
+                None => watcher.unwatch(backend_path),
+            };
+            if let Err(err) = result {
+                if next_registration_log.is_none_or(|due| now >= due) {
+                    next_registration_log = Some(now + Duration::from_secs(30));
                     eprintln!(
-                        "file watch> {action:?} failed for {}: {err}",
-                        root.display()
+                        "file watch> registration {mode:?} failed for {}: {err} (rate limited to once per 30s)",
+                        path.display()
                     );
-                    return false;
                 }
-                true
+                return false;
+            }
+            true
+        };
+        #[cfg(windows)]
+        split.sync(&mut snapshot, &pending, now, refreshed, &state, &mut apply);
+        #[cfg(not(windows))]
+        if refreshed || retry_registration.is_some_and(|due| now >= due) {
+            let missing = snapshot.plan.reconcile(|path, action| {
+                apply(
+                    path,
+                    (action == registrations::Registration::Install)
+                        .then_some(RecursiveMode::Recursive),
+                )
             });
             retry_registration = missing.then(|| std::time::Instant::now() + registrations::RETRY);
         }
@@ -294,7 +310,7 @@ impl WorkspaceWatchSnapshot {
                 std::mem::take(&mut pending.lost_roots),
             )
         };
-        if !refresh && !self.plan.resolution_changed(&hints) {
+        if !refresh && !self.plan.resolution_changed(&hints, &self.roots) {
             if self.backstop.is_some_and(|deadline| now < deadline) {
                 return false;
             }
@@ -496,6 +512,7 @@ pub(crate) fn canonical_workspace_file_watch_root(root: &str) -> Option<PathBuf>
         .then(|| normalize_user_facing_path(&canonical))
 }
 
+#[cfg(any(not(windows), test))]
 pub(crate) fn prune_nested_workspace_file_watch_roots(mut roots: Vec<PathBuf>) -> Vec<PathBuf> {
     roots.sort_by_key(|root| root.components().count());
     let mut pruned = Vec::<PathBuf>::new();
@@ -721,7 +738,9 @@ enum IgnoreRule {
     Other,
 }
 
-const WORKSPACE_SCRATCH_DIR: &str = ".tmp";
+fn workspace_scratch_name(name: &std::ffi::OsStr) -> bool {
+    name == ".tmp" || (cfg!(windows) && name == ".evidence")
+}
 
 fn workspace_ignore_rule(path: &FsPath, root: &FsPath) -> Option<IgnoreRule> {
     const IGNORED_COMPONENTS: &[&str] = &[
@@ -741,7 +760,7 @@ fn workspace_ignore_rule(path: &FsPath, root: &FsPath) -> Option<IgnoreRule> {
     let relative = path.strip_prefix(root).ok()?;
     for (depth, part) in relative.components().enumerate() {
         let name = part.as_os_str();
-        if depth == 0 && name == WORKSPACE_SCRATCH_DIR {
+        if depth == 0 && workspace_scratch_name(name) {
             return Some(IgnoreRule::Scratch);
         }
         let value = name.to_string_lossy();
@@ -820,6 +839,39 @@ fn classify_workspace_path(
     Ok(false)
 }
 
+// notify passes its key directly to CreateFileW. A child can exceed MAX_PATH
+// even if its root fits. Derive the same key after removal without any I/O.
+#[cfg(windows)]
+fn windows_watch_path(path: &FsPath) -> PathBuf {
+    use std::ffi::OsString;
+    use std::path::{Component, Prefix};
+
+    let mut parts = path.components();
+    let Some(Component::Prefix(prefix)) = parts.next() else {
+        return path.to_owned();
+    };
+    let mut name = OsString::from(r"\\?\");
+    match prefix.kind() {
+        Prefix::Disk(_) if path.has_root() => name.push(prefix.as_os_str()),
+        Prefix::UNC(server, share) => {
+            name.push(r"UNC\");
+            name.push(server);
+            name.push(r"\");
+            name.push(share);
+        }
+        _ => return path.to_owned(),
+    }
+    // Verbatim paths require backslashes. Preserve the original UTF-16 names.
+    name.push(r"\");
+    for (index, part) in parts.skip(1).enumerate() {
+        if index != 0 {
+            name.push(r"\");
+        }
+        name.push(part);
+    }
+    name.into()
+}
+
 #[cfg(windows)]
 fn windows_encode_wide_for_api(path: &FsPath) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
@@ -896,10 +948,10 @@ pub(crate) fn ingest_workspace_notify_event(
     let mut pending = pending.lock().expect("workspace pending mutex poisoned");
     let log_error = result.is_err() && pending.error_log_due(now);
     pending.ingest(result, now);
-    (
-        log_error,
-        pending.oldest.is_some()
-            || pending.refresh_requested
-            || !pending.resolution_hints.is_empty(),
-    )
+    let wake = pending.oldest.is_some()
+        || pending.refresh_requested
+        || !pending.resolution_hints.is_empty();
+    #[cfg(windows)]
+    let wake = wake || pending.namespace.reset || !pending.namespace.children.is_empty();
+    (log_error, wake)
 }
