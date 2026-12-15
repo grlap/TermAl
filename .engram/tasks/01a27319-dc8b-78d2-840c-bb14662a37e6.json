@@ -20,7 +20,7 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [
@@ -29,5 +29,12 @@
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Completed the four-part bounded test-run discovery and audit work, including prerequisite for .git/worktrees changes. Deterministic measure counts and same-stamp/terminal rotation checks passed. Part 4 prunes newly compacted runs without reconciling unchanged siblings. Existing exact WinB FULL 6/6 passed and the matching binary was installed. Post-handoff owner admission focused 40/0/0 settled f067702912ea4e9cbd6444fa3fce9795. Independent evaluation abf5c7f866ed46db89aeb31d2fa05385 passed all three criteria on the unchanged clean published tree.",
+    "completed_at": "2026-12-15T04:17:04.176141400Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }

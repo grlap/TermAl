@@ -1,0 +1,29 @@
+{
+  "id": "01a277ce-c91e-7e83-88d2-bda3862cb7af",
+  "external_ref": null,
+  "title": "Refine committed-input dirty-native remedy and disposition/selection deadline diagnostics",
+  "outcome": "Preserve native dirty-source remedies and make disposition/selection deadline diagnostics exact in committed-input acceptance preflight.",
+  "acceptance": [
+    "On a dirty checkout where a newer clean-started launcher run precedes an older terminal native run with local changes, acceptance preflight preserves the NativeLocalChanges remedy naming the native run via a bounded check.",
+    "Disposition-check deadline expiry reports the phase accurately without falsely asserting that candidate inspection never ran when a prior disposition completed a census, and DeadlineExceeded candidate-count docs and pending re-read counts align with implementation."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "acceptance",
+    "committed-input",
+    "review-followup"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

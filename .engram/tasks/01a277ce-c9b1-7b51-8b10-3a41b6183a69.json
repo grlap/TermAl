@@ -1,0 +1,29 @@
+{
+  "id": "01a277ce-c9b1-7b51-8b10-3a41b6183a69",
+  "external_ref": null,
+  "title": "Trim committed-input scan-limit test fixtures and share selection-limit RAII guard",
+  "outcome": "Minimize selection-limit/legacy-overflow test fixtures and share one RAII selection-limit guard across acceptance committed-input tests.",
+  "acceptance": [
+    "a_truncated_scan_with_started_nonmatching_runs_is_incomplete uses a minimal injected cap (1) with 2 registrations and more_matching_runs_than_the_bound_none_started_is_refused_as_an_incomplete_scan uses the exact 33-registration crossing while preserving read-count assertions.",
+    "Acceptance committed-input tests share one selection-limit RAII guard helper and keep refusal-message assertions focused on computed counts and branch-distinguishing conditions."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "acceptance",
+    "review-followup",
+    "tests"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
