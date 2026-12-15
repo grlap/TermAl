@@ -576,7 +576,7 @@ fn failed_sql_write_still_records_observations_and_preserves_the_error() {
                 .downcast_ref::<rusqlite::Error>()
                 .and_then(rusqlite::Error::sqlite_error)
                 .unwrap();
-            assert_eq!(failure.extended_code, rusqlite::ffi::SQLITE_NOTADB);
+            assert_eq!(failure.extended_code.get(), rusqlite::ffi::SQLITE_NOTADB);
         }
         assert!(cache.connection.is_none());
         scope.finish(false, &timings);

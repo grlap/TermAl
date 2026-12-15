@@ -1364,7 +1364,7 @@ mod sqlite_coordination_tests {
 
     fn sqlite_extended_code(error: &anyhow::Error) -> Option<std::ffi::c_int> {
         error.chain().find_map(|cause| match cause.downcast_ref() {
-            Some(rusqlite::Error::SqliteFailure(failure, _)) => Some(failure.extended_code),
+            Some(rusqlite::Error::SqliteFailure(failure, _)) => Some(failure.extended_code.get()),
             _ => None,
         })
     }

@@ -224,7 +224,7 @@ pub(crate) fn write_serialized_persisted_messages(
                 // session-local identity rejection. Triggers, other tables,
                 // I/O and all other integrity errors remain fatal.
                 if matches!(&error, rusqlite::Error::SqliteFailure(code, Some(message))
-                    if code.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
+                    if code.extended_code.get() == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
                     && message == "UNIQUE constraint failed: messages.session_id, messages.message_id")
                 {
                     anyhow::Error::new(PersistTranscriptIdentityConflict).context(error)

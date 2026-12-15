@@ -555,3 +555,524 @@ fn post_restart_mirror_recovery_preserves_settled_unassociated_and_compacted_row
     assert_eq!(pass_with(&fixture, &mut cursor), 0);
     assert_eq!(engram_verification_tick_counters(), (0, 0, 0));
 }
+
+#[test]
+fn missing_directory_and_not_eligible_bound_runs_back_off_with_o1_locks_and_prompt_new_run_delivery()
+ {
+    let mut fixture = RunFixture::new("verification-bounded-missing-not-eligible-backoff");
+    synchronous_persistence(&mut fixture);
+    let clock = fixture.state.select_test_scripted_engram_budget_clock();
+    let (session, transport) = engram_session(&fixture, true);
+    seed_passive_history(&fixture, &session);
+
+    // StateLockObserver increments `generation` 4 times per lock acquire+release lifecycle.
+    let lock_acquisitions = |fixture: &RunFixture| {
+        let generation = fixture
+            .state
+            .inner
+            .lock_observer
+            .generation
+            .load(std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(generation % 4, 0, "expected completed lock lifecycles");
+        generation / 4
+    };
+    let look_seq =
+        |fixture: &RunFixture| fixture.state.inner.lock().unwrap().test_run_look_sequence;
+
+    let mut cursor = EngramVerificationRecordCursor::default();
+
+    // 1. Seed one deleted-directory run first to measure baseline O(1) backed-off locks (N=1).
+    let mut first_deleted = record_run(
+        &fixture,
+        "test-missing-dir-0",
+        commit_request(&fixture.root),
+        commit_results(),
+    );
+    initiated_by(&mut first_deleted, &session);
+    register(&fixture, &[&first_deleted]);
+    let recovered_files = (
+        fs::read(first_deleted.run_dir.join("request.json")).unwrap(),
+        fs::read(first_deleted.run_dir.join("results.json")).unwrap(),
+    );
+    fs::remove_dir_all(&first_deleted.run_dir).unwrap();
+    let mut deleted_runs = vec![first_deleted];
+
+    assert_eq!(pass_with(&fixture, &mut cursor), 1);
+    let locks_before = lock_acquisitions(&fixture);
+    reset_engram_verification_tick_counters();
+    assert_eq!(pass_with(&fixture, &mut cursor), 0);
+    let locks_backed_off_n1 = lock_acquisitions(&fixture) - locks_before;
+    assert!(locks_backed_off_n1 > 0);
+    assert_eq!(engram_verification_tick_counters(), (1, 0, 0));
+
+    // Advance past N=1's initial backoff and add 2 more deleted-directory runs + 1 existing
+    // non-committed-input run (N=4 total) to verify O(1) lock invariance across run counts.
+    clock.advance(ENGRAM_VERIFICATION_RECORD_BACKOFF_START);
+    for index in 1..3 {
+        let mut run = record_run(
+            &fixture,
+            &format!("test-missing-dir-{index}"),
+            commit_request(&fixture.root),
+            commit_results(),
+        );
+        initiated_by(&mut run, &session);
+        register(&fixture, &[&run]);
+        fs::remove_dir_all(&run.run_dir).unwrap();
+        deleted_runs.push(run);
+    }
+
+    // 2. Existing run directory with non-committed-input results (`Prepared::NotEligible`).
+    let mut non_committed_results = commit_results();
+    non_committed_results
+        .as_object_mut()
+        .unwrap()
+        .remove("input");
+    let mut not_eligible_run = record_run(
+        &fixture,
+        "test-existing-not-eligible",
+        commit_request(&fixture.root),
+        non_committed_results,
+    );
+    initiated_by(&mut not_eligible_run, &session);
+    register(&fixture, &[&not_eligible_run]);
+
+    // Reset cursor so all 4 start from identical initial backoff.
+    cursor = EngramVerificationRecordCursor::default();
+
+    // First tick probes all 4 once and installs initial backoff without mutating live registrations.
+    let seq_before = look_seq(&fixture);
+    let locks_before = lock_acquisitions(&fixture);
+    reset_engram_verification_tick_counters();
+    assert_eq!(pass_with(&fixture, &mut cursor), 4);
+    let locks_on_probe_tick = lock_acquisitions(&fixture) - locks_before;
+    assert_eq!(engram_verification_tick_counters(), (4, 4, 4));
+    assert_eq!(look_seq(&fixture) - seq_before, 4);
+    assert!(
+        locks_on_probe_tick > locks_backed_off_n1,
+        "probe tick must show per-run StateInner locks ({locks_on_probe_tick} > {locks_backed_off_n1})"
+    );
+    {
+        let inner = fixture.state.inner.lock().unwrap();
+        for run in &deleted_runs {
+            assert_eq!(
+                inner.test_run_registrations[&run.registration.run_id].verification_record, None,
+                "backoff must not mutate live registration state"
+            );
+        }
+        assert_eq!(
+            inner.test_run_registrations[&not_eligible_run.registration.run_id].verification_record,
+            None
+        );
+    }
+
+    // Immediate steady-state tick while backed off (N=4): 0 clones, 0 disk probes,
+    // 0 look_sequence increments, and exact same O(1) StateInner lock count as N=1.
+    let seq_before = look_seq(&fixture);
+    let locks_before = lock_acquisitions(&fixture);
+    reset_engram_verification_tick_counters();
+    assert_eq!(pass_with(&fixture, &mut cursor), 0);
+    let locks_during_backoff_n4 = lock_acquisitions(&fixture) - locks_before;
+    assert_eq!(engram_verification_tick_counters(), (4, 0, 0));
+    assert_eq!(look_seq(&fixture) - seq_before, 0);
+    assert_eq!(
+        locks_during_backoff_n4, locks_backed_off_n1,
+        "backed-off tick must take constant O(1) StateInner locks independent of run count (N=1 vs N=4)"
+    );
+
+    // Advance by initial backoff (2 s) -> probes each once and doubles wait to 4 s.
+    clock.advance(ENGRAM_VERIFICATION_RECORD_BACKOFF_START);
+    reset_engram_verification_tick_counters();
+    assert_eq!(pass_with(&fixture, &mut cursor), 4);
+    assert_eq!(engram_verification_tick_counters(), (4, 4, 4));
+
+    // Advance by another 2 s (less than doubled 4 s wait) -> 0 clones, 0 probes, 0 looks, O(1) locks.
+    clock.advance(ENGRAM_VERIFICATION_RECORD_BACKOFF_START);
+    let seq_before = look_seq(&fixture);
+    let locks_before = lock_acquisitions(&fixture);
+    reset_engram_verification_tick_counters();
+    assert_eq!(pass_with(&fixture, &mut cursor), 0);
+    assert_eq!(
+        lock_acquisitions(&fixture) - locks_before,
+        locks_backed_off_n1
+    );
+    assert_eq!(engram_verification_tick_counters(), (4, 0, 0));
+    assert_eq!(look_seq(&fixture) - seq_before, 0);
+
+    // A newly registered eligible run still settles immediately while all 4
+    // historical runs remain backed off with 0 clones and 0 probes.
+    let mut fresh_run = record_run(
+        &fixture,
+        "test-fresh-eligible-while-backed-off",
+        commit_request(&fixture.root),
+        commit_results(),
+    );
+    initiated_by(&mut fresh_run, &session);
+    register(&fixture, &[&fresh_run]);
+    add_launch_observation(&fixture, &fresh_run);
+
+    transport.script(Ok(work_supported(&session)));
+    transport.script(Ok(receipt_for("failed")));
+    reset_engram_verification_tick_counters();
+    assert_eq!(pass_with(&fixture, &mut cursor), 1);
+    assert_eq!(
+        engram_verification_tick_counters(),
+        (5, 1, 1),
+        "only the newly registered run is cloned and probed while backed-off runs stay skipped"
+    );
+    assert!(matches!(
+        fixture.state.inner.lock().unwrap().test_run_registrations[&fresh_run.registration.run_id]
+            .verification_record,
+        Some(TestRunVerificationAck::Settled { .. })
+    ));
+
+    // Later recovery: if a previously missing run directory reappears on disk,
+    // it recovers and settles once its bounded backoff expires.
+    let recovered = &deleted_runs[0];
+    let (recovered_request, recovered_results) = recovered_files;
+    fs::create_dir_all(&recovered.run_dir).unwrap();
+    fs::write(recovered.run_dir.join("request.json"), recovered_request).unwrap();
+    fs::write(recovered.run_dir.join("results.json"), recovered_results).unwrap();
+    add_launch_observation(&fixture, recovered);
+    clock.advance(ENGRAM_VERIFICATION_RECORD_BACKOFF_START);
+    transport.script(Ok(work_supported(&session)));
+    transport.script(Ok(receipt_for("failed")));
+    assert_eq!(pass_with(&fixture, &mut cursor), 4);
+    assert!(matches!(
+        fixture.state.inner.lock().unwrap().test_run_registrations[&recovered.registration.run_id]
+            .verification_record,
+        Some(TestRunVerificationAck::Settled { .. })
+    ));
+}
+
+#[test]
+fn waiting_bound_runs_back_off_then_recover_immediately_on_indexed_state_or_declared_terminal() {
+    let mut fixture = RunFixture::new("verification-bounded-waiting-prompt-recovery");
+    synchronous_persistence(&mut fixture);
+    let clock = fixture.state.select_test_scripted_engram_budget_clock();
+    let (session, transport) = engram_session(&fixture, true);
+
+    // 1. Live launcher run whose results are still running (`Prepared::Waiting`).
+    let mut running_results = commit_results();
+    running_results["state"] = json!("running");
+    running_results["exitCode"] = Value::Null;
+    let mut waiting_run = record_run(
+        &fixture,
+        "test-waiting-live-launcher",
+        commit_request(&fixture.root),
+        running_results,
+    );
+    initiated_by(&mut waiting_run, &session);
+    register(&fixture, &[&waiting_run]);
+    add_launch_observation(&fixture, &waiting_run);
+
+    // Seed matching indexed TestRunEntry in `Running` state.
+    let initial_disk = TestRunDisk::read(&waiting_run.run_dir, None).unwrap();
+    let initial_entry = TestRunEntry {
+        summary: TestRunSummary {
+            registration: TestRunRegistrationView::default(),
+            run_id: waiting_run.registration.run_id.clone(),
+            project_id: Some(fixture.project_id.clone()),
+            worktree: test_run_display_path(&fixture.root),
+            run_dir: waiting_run.registration.run_directory.clone(),
+            preset: TestRunPreset::Full,
+            command: None,
+            command_truncated: false,
+            detached: Some(false),
+            state: TestRunState::Running,
+            unknown_reason: None,
+            interrupted: false,
+            current_stage: None,
+            stages: Vec::new(),
+            owner_session_id: Some(session.clone()),
+            notify_to: None,
+            notify_session_id: None,
+            started_at: None,
+            ended_at: None,
+            exit_code: None,
+            error: None,
+            detail_version: None,
+        },
+        disk: Arc::new(initial_disk),
+        discovered_project_id: Some(fixture.project_id.clone()),
+    };
+    fixture
+        .state
+        .inner
+        .lock()
+        .unwrap()
+        .test_runs
+        .entries
+        .push(initial_entry);
+
+    // 2. Sibling permanently missing-dir run that stays backed off throughout.
+    let mut missing_sibling = record_run(
+        &fixture,
+        "test-waiting-missing-sibling",
+        commit_request(&fixture.root),
+        commit_results(),
+    );
+    initiated_by(&mut missing_sibling, &session);
+    register(&fixture, &[&missing_sibling]);
+    fs::remove_dir_all(&missing_sibling.run_dir).unwrap();
+
+    // 3. Waiting declared-native run whose `declared_terminal` is not recorded yet.
+    let native_source_id: EngramSourceId = serde_json::from_value(commit_source()).unwrap();
+    let native_source_owner = SourceOwnerMetadataWire::Current {
+        binary_path: "engram".to_owned(),
+        source_version: 1,
+    };
+    let mut native_request = commit_request(&fixture.root);
+    native_request["input"] = json!("source_id");
+    native_request["nativeSourceId"] = json!(&native_source_id);
+    let mut declared_waiting = record_run(
+        &fixture,
+        "test-waiting-declared-native",
+        native_request,
+        json!({"state": "running"}),
+    );
+    initiated_by(&mut declared_waiting, &session);
+    let (native_exec_id, native_launch_row) = launch_row(&declared_waiting);
+    let native_source = DeclaredRunSource {
+        root: fixture.root.clone(),
+        source_id: native_source_id.clone(),
+        source_owner: native_source_owner.clone(),
+        measured_at: declared_waiting.registration.registered_at.clone(),
+    };
+    declared_waiting.registration.source_owner = Some(native_source_owner);
+    declared_waiting.registration.declared_native = Some(DeclaredRunReservation {
+        host_instance: fixture.state.server_instance_id.clone(),
+        execution_id: native_exec_id.clone(),
+        session_id: session.clone(),
+        run_id: declared_waiting.registration.run_id.clone(),
+        run_directory: declared_waiting.registration.run_directory.clone(),
+        common_dir: declared_waiting.registration.worktree.clone(),
+        request_identity: declared_waiting.registration.request_identity.clone(),
+        registered_at: declared_waiting.registration.registered_at.clone(),
+        source: native_source.clone(),
+        declaration: EngramDeclaredBinding {
+            root: fixture.root.clone(),
+            entry: EngramDeclaredEntry {
+                command: "cargo test".to_owned(),
+                cwd: ".".to_owned(),
+                artifact: "out.json".to_owned(),
+                env: Vec::new(),
+            },
+            environment_missing: None,
+            declaration_sha256: "0".repeat(64),
+            declaration_bytes: 32,
+            artifact_start: EngramArtifactStart::Absent,
+            artifact_canonical: test_run_display_path(&fixture.root.join("out.json")),
+            started: std::time::SystemTime::now(),
+        },
+        store: store(),
+        binding: binding(),
+        named: declared_waiting.registration.named_root.clone().unwrap(),
+        provider_time: BTreeMap::new(),
+    });
+    register(&fixture, &[&declared_waiting]);
+    fixture
+        .state
+        .inner
+        .lock()
+        .unwrap()
+        .test_run_observations
+        .insert(native_exec_id, native_launch_row);
+    let native_initial_disk = TestRunDisk::read(&declared_waiting.run_dir, None).unwrap();
+    fixture
+        .state
+        .inner
+        .lock()
+        .unwrap()
+        .test_runs
+        .entries
+        .push(TestRunEntry {
+            summary: TestRunSummary {
+                registration: TestRunRegistrationView::default(),
+                run_id: declared_waiting.registration.run_id.clone(),
+                project_id: Some(fixture.project_id.clone()),
+                worktree: test_run_display_path(&fixture.root),
+                run_dir: declared_waiting.registration.run_directory.clone(),
+                preset: TestRunPreset::Focused,
+                command: None,
+                command_truncated: false,
+                detached: Some(false),
+                state: TestRunState::Running,
+                unknown_reason: None,
+                interrupted: false,
+                current_stage: None,
+                stages: Vec::new(),
+                owner_session_id: Some(session.clone()),
+                notify_to: None,
+                notify_session_id: None,
+                started_at: None,
+                ended_at: None,
+                exit_code: None,
+                error: None,
+                detail_version: None,
+            },
+            disk: Arc::new(native_initial_disk),
+            discovered_project_id: Some(fixture.project_id.clone()),
+        });
+
+    let mut cursor = EngramVerificationRecordCursor::default();
+
+    // First pass probes all 3 and backs all 3 off (each left Waiting/NotEligible).
+    reset_engram_verification_tick_counters();
+    assert_eq!(pass_with(&fixture, &mut cursor), 3);
+    assert_eq!(engram_verification_tick_counters(), (3, 3, 3));
+
+    // Immediate next pass: 0 clones, 0 disk probes (all 3 backed off).
+    reset_engram_verification_tick_counters();
+    assert_eq!(pass_with(&fixture, &mut cursor), 0);
+    assert_eq!(engram_verification_tick_counters(), (3, 0, 0));
+
+    // Now the live launcher run writes terminal results and the test-run index
+    // transitions it to `Failed` (0 s clock advance — still well inside backoff!).
+    fs::write(
+        waiting_run.run_dir.join("results.json"),
+        serde_json::to_vec(&commit_results()).unwrap(),
+    )
+    .unwrap();
+    let terminal_disk = TestRunDisk::read(&waiting_run.run_dir, None).unwrap();
+    {
+        let mut inner = fixture.state.inner.lock().unwrap();
+        let pos = inner
+            .test_runs
+            .entries
+            .iter()
+            .position(|entry| entry.summary.run_id == waiting_run.registration.run_id)
+            .unwrap();
+        inner.test_runs.entries.update(pos, |entry| {
+            entry.summary.state = TestRunState::Failed;
+            entry.disk = Arc::new(terminal_disk);
+        });
+    }
+
+    // Without advancing the clock, the launcher run clears its backoff immediately
+    // and settles, while the 2 unchanged siblings remain skipped (0 clones/probes).
+    transport.script(Ok(work_supported(&session)));
+    transport.script(Ok(receipt_for("failed")));
+    reset_engram_verification_tick_counters();
+    assert_eq!(pass_with(&fixture, &mut cursor), 1);
+    assert_eq!(engram_verification_tick_counters(), (3, 1, 1));
+    assert!(matches!(
+        fixture.state.inner.lock().unwrap().test_run_registrations
+            [&waiting_run.registration.run_id]
+            .verification_record,
+        Some(TestRunVerificationAck::Settled { .. })
+    ));
+
+    // Follow the real observer publication order (observer.rs):
+    // Step A: `declared_terminal` is recorded before terminal `results.json` is written.
+    // That clears backoff immediately (0 s clock advance) while missing_sibling stays skipped;
+    // because results.json is still running, the native run backs off again.
+    let native_ended_at = "2026-12-14T00:00:01Z".to_owned();
+    let native_terminal_results = json!({
+        "runId": declared_waiting.registration.run_id,
+        "state": "failed",
+        "exitCode": 1,
+        "started": declared_waiting.registration.registered_at,
+        "ended": native_ended_at,
+        "interrupted": false,
+        "stages": [{
+            "name": "focused",
+            "state": "failed",
+            "reportedSuccess": false,
+            "code": 1,
+            "ended": native_ended_at,
+        }],
+        "input": {"kind": "source_id", "source_id": native_source_id},
+        "post_run": {"source_id": native_source_id},
+        "nativeSourceUnavailableReason": Value::Null,
+        "nativeEligible": true,
+    });
+    let native_results_bytes = serde_json::to_vec_pretty(&native_terminal_results).unwrap();
+    let native_results_digest = file_content_hash(&native_results_bytes);
+    {
+        let mut inner = fixture.state.inner.lock().unwrap();
+        inner
+            .test_run_registrations
+            .update(&declared_waiting.registration.run_id, |row| {
+                row.declared_terminal = Some(DeclaredRunTerminal {
+                    results_digest: native_results_digest.clone(),
+                    source: Some(native_source.clone()),
+                    source_refusal: None,
+                    check: EngramVerificationRecordCheck {
+                        stage: "focused".to_owned(),
+                        check_kind: EngramVerificationRecordCheckKind::Test,
+                        command: "cargo test".to_owned(),
+                        check_fingerprint: "1".repeat(64),
+                        started_at: None,
+                        completed_at: Some(native_ended_at.clone()),
+                        outcome: EngramVerificationRecordCheckOutcome::Failed,
+                        summary: None,
+                        refs: Vec::new(),
+                        counts: None,
+                    },
+                    reported_success: false,
+                });
+            });
+    }
+    reset_engram_verification_tick_counters();
+    assert_eq!(pass_with(&fixture, &mut cursor), 1);
+    assert_eq!(engram_verification_tick_counters(), (2, 1, 1));
+    assert_eq!(
+        fixture.state.inner.lock().unwrap().test_run_registrations
+            [&declared_waiting.registration.run_id]
+            .verification_record,
+        None,
+        "native run remains Waiting until matching terminal results.json is written"
+    );
+
+    // Step B: observer writes matching terminal `results.json` and scanner indexes it.
+    // Without advancing the clock (0 s), backoff clears immediately and the native record settles!
+    fs::write(
+        declared_waiting.run_dir.join("results.json"),
+        &native_results_bytes,
+    )
+    .unwrap();
+    let native_terminal_disk = TestRunDisk::read(&declared_waiting.run_dir, None).unwrap();
+    {
+        let mut inner = fixture.state.inner.lock().unwrap();
+        let pos = inner
+            .test_runs
+            .entries
+            .iter()
+            .position(|entry| entry.summary.run_id == declared_waiting.registration.run_id)
+            .unwrap();
+        inner.test_runs.entries.update(pos, |entry| {
+            entry.summary.state = TestRunState::Failed;
+            entry.disk = Arc::new(native_terminal_disk);
+        });
+    }
+    let native_receipt = json!({
+        "operation": PRODUCER,
+        "producer": PRODUCER,
+        "verifications": [{ "stage": "focused", "record_id": record_id(0) }],
+        "run_outcome": "failed",
+    });
+    transport.script(Ok(work_supported(&session)));
+    transport.script(Ok(native_receipt));
+    reset_engram_verification_tick_counters();
+    assert_eq!(pass_with(&fixture, &mut cursor), 1);
+    assert_eq!(engram_verification_tick_counters(), (2, 1, 1));
+    assert!(matches!(
+        fixture.state.inner.lock().unwrap().test_run_registrations
+            [&declared_waiting.registration.run_id]
+            .verification_record,
+        Some(TestRunVerificationAck::Settled { .. })
+    ));
+
+    // Confirm backoff advances across the full clock cap without ever mutating
+    // the missing sibling's registration.
+    clock.advance(ENGRAM_VERIFICATION_RECORD_BACKOFF_MAX);
+    reset_engram_verification_tick_counters();
+    assert_eq!(pass_with(&fixture, &mut cursor), 1);
+    assert_eq!(engram_verification_tick_counters(), (1, 1, 1));
+    assert_eq!(
+        fixture.state.inner.lock().unwrap().test_run_registrations
+            [&missing_sibling.registration.run_id]
+            .verification_record,
+        None
+    );
+}

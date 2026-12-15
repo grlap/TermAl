@@ -175,7 +175,7 @@ impl PersistAttempt {
         Self::Failed(
             error
                 .and_then(rusqlite::Error::sqlite_error)
-                .map(|failure| failure.extended_code),
+                .map(|failure| failure.extended_code.get()),
         )
     }
 }

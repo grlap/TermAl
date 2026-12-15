@@ -625,6 +625,90 @@ fn source_observation_fence_requires_the_exact_history_and_observation_after_res
     fixture.batch.fail(PersistFenceError::Shutdown);
 }
 
+#[test]
+fn source_sighting_fence_cost_is_independent_of_unrelated_history() {
+    let mut fixture = FenceFixture::new();
+    let owner = EngramSourceSightingOwner(json!({"scope": "target", "version": 1}));
+    let unrelated = EngramSourceSightingOwner(json!({"scope": "other", "version": 1}));
+    let (session_id, session_content) = {
+        let mut inner = fixture.inner.lock().unwrap();
+        inner
+            .engram_source_sightings
+            .extend([owner.clone(), unrelated]);
+        let session = inner.create_session(
+            Agent::Codex,
+            None,
+            fixture.root.path().to_string_lossy().into_owned(),
+            None,
+            None,
+        );
+        let session_content =
+            engram_observation_persisted_content(&PersistedSessionRecord::from_record(&session));
+        (session.session.id, session_content)
+    };
+    fixture.write(&fixture.collect()).unwrap();
+
+    let sighting = PersistFenceTarget::EngramSourceSightingHistory(Box::new(owner.clone()));
+    let observation = PersistFenceTarget::EngramSourceObservation {
+        owner: Box::new(owner),
+        session_id,
+        session_content,
+    };
+    let before_sighting = measure_fence_acknowledgement(&mut fixture, &sighting);
+    let before_observation = measure_fence_acknowledgement(&mut fixture, &observation);
+    fixture
+        .inner
+        .lock()
+        .unwrap()
+        .engram_source_sightings
+        .push(EngramSourceSightingOwner(
+            json!({"scope": "another", "version": 1}),
+        ));
+    fixture.write(&fixture.collect()).unwrap();
+    let after_sighting = measure_fence_acknowledgement(&mut fixture, &sighting);
+    let after_observation = measure_fence_acknowledgement(&mut fixture, &observation);
+    assert_same_metadata_read_work("sighting", before_sighting, after_sighting);
+    assert_same_metadata_read_work("source observation", before_observation, after_observation);
+
+    // Another connection can commit between the writer's commit and its
+    // readback. A saved ordinal must not prove the former content or absence
+    // in that new snapshot, even when the metadata generation is unchanged.
+    let replaced = EngramSourceSightingOwner(json!({"scope": "target", "version": 2}));
+    let replacement_json = serde_json::to_string(&replaced.0).unwrap();
+    let path = fixture.root.path().join("termal.sqlite");
+    crate::persist::PERSIST_MESSAGE_COMMIT_HOOK.with(|hook| {
+        hook.replace(Some(Box::new(move || {
+            let foreign = open_sqlite_state_connection_unconfigured(&path).unwrap();
+            assert_eq!(
+                foreign
+                    .execute(
+                        "UPDATE state_metadata_units SET value_json=?1
+                     WHERE field_name='engramSourceSightings' AND item_key='/00000000000000000000'",
+                        [replacement_json],
+                    )
+                    .unwrap(),
+                1
+            );
+        })));
+    });
+    let old = fixture.enqueue(sighting);
+    let new = PersistFenceTarget::EngramSourceSightingHistory(Box::new(replaced));
+    let found = fixture.enqueue(new.clone());
+    fixture.receive(false);
+    assert!(!fixture.batch.drain(&fixture.rx, false));
+    fixture.write(&fixture.collect()).unwrap();
+    assert_eq!(poll(&old), None);
+    assert_eq!(poll(&found), Some(Ok(())));
+    fixture.batch.fail(PersistFenceError::Shutdown);
+
+    let revalidated = measure_fence_acknowledgement(&mut fixture, &new);
+    eprintln!("after a foreign commit, including cold validation: {revalidated:?}");
+    assert!(revalidated.rows_decoded > after_sighting.rows_decoded);
+    assert!(revalidated.vm_steps > after_sighting.vm_steps);
+    let warm = measure_fence_acknowledgement(&mut fixture, &new);
+    assert_same_metadata_read_work("sighting after revalidation", after_sighting, warm);
+}
+
 // The admission fence was removed with turn gating; the ordinary own-row
 // fence keeps the same exact-content proof for the session's queue.
 #[test]
@@ -1641,6 +1725,118 @@ fn measure_metadata_unit_query(f: impl FnOnce() -> Result<bool>) -> TestMetadata
     TEST_METADATA_UNIT_QUERY_STATS.with(|cell| cell.get())
 }
 
+fn measure_fence_acknowledgement(
+    fixture: &mut FenceFixture,
+    target: &PersistFenceTarget,
+) -> TestMetadataUnitQueryStats {
+    let waiter = fixture.enqueue(target.clone());
+    fixture.receive(false);
+    let delta = fixture.collect();
+    assert!(!target.is_in_delta(&delta));
+    measure_metadata_unit_query(|| {
+        fixture.write(&delta)?;
+        Ok(poll(&waiter) == Some(Ok(())))
+    })
+}
+
+fn assert_same_metadata_read_work(
+    label: &str,
+    before: TestMetadataUnitQueryStats,
+    after: TestMetadataUnitQueryStats,
+) {
+    eprintln!("{label}: {before:?} -> {after:?}");
+    assert!(before.rows_decoded > 0 && before.vm_steps > 0);
+    assert_eq!(before.fullscan_steps, 0);
+    assert_eq!(after.fullscan_steps, 0);
+    assert_eq!(
+        (before.rows_decoded, before.vm_steps),
+        (after.rows_decoded, after.vm_steps)
+    );
+}
+
+#[test]
+fn authority_fence_reads_its_history_and_preserves_first_owner() {
+    let MetadataFenceScaleFixture {
+        mut fixture,
+        target_authority: initial_authority,
+        ..
+    } = build_metadata_fence_scale_fixture(1, 0);
+    let mut later = initial_authority.history.clone();
+    later.owner_version += 1;
+    let journal = crate::engram::named_root::EngramNamedRootJournal {
+        store: initial_authority.store.clone(),
+        claim_id: "first-claim".into(),
+        read_binding: Some(EngramControlWorkBinding {
+            root_execution_id: "exec".into(),
+            work_id: initial_authority.work_id.clone(),
+            run_id: "run".into(),
+            work_revision: 1,
+            claim_id: "first-claim".into(),
+            claim_fence: 1,
+        }),
+        confirmed: None,
+        pending: None,
+        obsolete: false,
+        retirement: None,
+        reconciliation: None,
+    };
+    let mut second = journal.clone();
+    second.claim_id = "second-claim".into();
+    second.read_binding.as_mut().unwrap().claim_id = second.claim_id.clone();
+    let target_authority = {
+        let mut inner = fixture.inner.lock().unwrap();
+        inner.engram_work_naming_history.push(later);
+        inner
+            .engram_named_root_journal
+            .extend([journal.clone(), second, journal]);
+        EngramAuthorityImage::capture(&inner, &initial_authority.store, &initial_authority.work_id)
+            .unwrap()
+    };
+    fixture.write(&fixture.collect()).unwrap();
+    let target = PersistFenceTarget::EngramWorkAuthority(Box::new(target_authority.clone()));
+    let before = measure_fence_acknowledgement(&mut fixture, &target);
+
+    let mut unrelated = target_authority.history.clone();
+    unrelated.work_id = "another-work".into();
+    {
+        let mut inner = fixture.inner.lock().unwrap();
+        let mut unrelated_journal = inner.engram_named_root_journal[0].clone();
+        unrelated_journal.read_binding.as_mut().unwrap().work_id = unrelated.work_id.clone();
+        inner.engram_work_naming_history.insert(0, unrelated);
+        inner.engram_named_root_journal.insert(0, unrelated_journal);
+    }
+    fixture.write(&fixture.collect()).unwrap();
+    let after = measure_fence_acknowledgement(&mut fixture, &target);
+    assert_same_metadata_read_work("authority", before, after);
+
+    fixture
+        .inner
+        .lock()
+        .unwrap()
+        .engram_named_root_journal
+        .swap(1, 2);
+    fixture.write(&fixture.collect()).unwrap();
+    let reordered = fixture.enqueue(target.clone());
+    fixture.receive(false);
+    fixture.write(&fixture.collect()).unwrap();
+    assert_eq!(poll(&reordered), None);
+    fixture.batch.fail(PersistFenceError::Shutdown);
+
+    // Rewriting the ordinals changes which of the two owners is first.
+    fixture
+        .inner
+        .lock()
+        .unwrap()
+        .engram_work_naming_history
+        .swap(1, 2);
+    fixture.write(&fixture.collect()).unwrap();
+    fixture.write(&fixture.collect()).unwrap();
+    let waiter = fixture.enqueue(target);
+    fixture.receive(false);
+    fixture.write(&fixture.collect()).unwrap();
+    assert_eq!(poll(&waiter), Some(Err(PersistFenceError::Superseded)));
+}
+
 #[test]
 fn metadata_fence_readback_avoids_full_table_scan_and_whole_collection_decode() {
     let small = build_metadata_fence_scale_fixture(40, 25);
@@ -1752,11 +1948,13 @@ fn metadata_fence_readback_avoids_full_table_scan_and_whole_collection_decode() 
         next.metadata
             .metadata_collection_is_omitted("engramNamedRootJournal")
     );
-    large.fixture.write(&next).unwrap();
-    let large_conn = large.fixture.cache.connection.as_ref().unwrap();
+    let authority = PersistFenceTarget::EngramWorkAuthority(Box::new(updated_authority));
+    let waiter = large.fixture.enqueue(authority.clone());
+    large.fixture.receive(false);
+    assert!(!authority.is_in_delta(&next));
     let authority_stats = measure_metadata_unit_query(|| {
-        PersistFenceTarget::EngramWorkAuthority(Box::new(updated_authority.clone()))
-            .is_durable_after_delta(&next, large_conn)
+        large.fixture.write(&next)?;
+        Ok(poll(&waiter) == Some(Ok(())))
     });
     assert_eq!(authority_stats.fullscan_steps, 0);
     assert!(
@@ -1764,15 +1962,20 @@ fn metadata_fence_readback_avoids_full_table_scan_and_whole_collection_decode() 
         "EngramWorkAuthority post-delta check decoded {} rows (must not re-read 400 naming-history rows)",
         authority_stats.rows_decoded
     );
-    // Keep unused binding checked as well: the superseded initial image must not match.
-    assert!(
-        !PersistFenceTarget::EngramWorkAuthority(Box::new(large.target_authority))
-            .is_durable_after_delta(&next, large_conn)
-            .unwrap()
-    );
+    // The old revision of the same owner must still wait.
+    let old = large
+        .fixture
+        .enqueue(PersistFenceTarget::EngramWorkAuthority(Box::new(
+            large.target_authority,
+        )));
+    large.fixture.receive(false);
+    large.fixture.write(&large.fixture.collect()).unwrap();
+    assert_eq!(poll(&old), None);
+    large.fixture.batch.fail(PersistFenceError::Shutdown);
 
     // Fail-closed inventory integrity: an unknown/unsupported field inserted into
     // `state_metadata_units` is still detected and rejected by the loose scan.
+    let large_conn = large.fixture.cache.connection.as_ref().unwrap();
     large_conn
         .execute(
             "INSERT INTO state_metadata_units(field_name,item_key,kind,value_json) VALUES('futureUnknownField','/0','entry','1')",
@@ -1823,11 +2026,13 @@ fn engram_named_root_release_fence_handles_omitted_audit_and_roots_collections()
         let mut inner = fixture.inner.lock().unwrap();
         inner.federation.local = Some(seeded_host);
         inner.federation.version = 1;
-        inner.engram_work_source_roots.push(selection);
+        inner.engram_work_source_roots.push(selection.clone());
     }
     let initial = fixture.collect();
     fixture.write(&initial).unwrap();
     let target = PersistFenceTarget::EngramNamedRootRelease(Box::new(audit.clone()));
+    let waiter = fixture.enqueue(target.clone());
+    fixture.receive(false);
 
     // Step 1: Write audit while selection still exists in SQLite -> delta carries
     // `engramNamedRootReleaseAudit` and omits `engramWorkSourceRoots`. Must stay false.
@@ -1836,7 +2041,7 @@ fn engram_named_root_release_fence_handles_omitted_audit_and_roots_collections()
         .lock()
         .unwrap()
         .engram_named_root_release_audit
-        .push(audit);
+        .push(audit.clone());
     let delta_audit_only = fixture.collect();
     assert!(
         !delta_audit_only
@@ -1849,12 +2054,7 @@ fn engram_named_root_release_fence_handles_omitted_audit_and_roots_collections()
             .metadata_collection_is_omitted("engramWorkSourceRoots")
     );
     fixture.write(&delta_audit_only).unwrap();
-    let conn = fixture.cache.connection.as_ref().unwrap();
-    assert!(
-        !target
-            .is_durable_after_delta(&delta_audit_only, conn)
-            .unwrap()
-    );
+    assert_eq!(poll(&waiter), None);
 
     // Step 2: Clear selection -> delta carries `engramWorkSourceRoots` and omits
     // `engramNamedRootReleaseAudit`. After commit, audit is proven from SQLite
@@ -1877,12 +2077,7 @@ fn engram_named_root_release_fence_handles_omitted_audit_and_roots_collections()
             .metadata_collection_is_omitted("engramWorkSourceRoots")
     );
     fixture.write(&delta_roots_only).unwrap();
-    let conn = fixture.cache.connection.as_ref().unwrap();
-    assert!(
-        target
-            .is_durable_after_delta(&delta_roots_only, conn)
-            .unwrap()
-    );
+    assert_eq!(poll(&waiter), Some(Ok(())));
 
     // Step 3: Unrelated mutation -> delta omits BOTH `engramNamedRootReleaseAudit`
     // and `engramWorkSourceRoots`. Both are verified from SQLite -> returns true.
@@ -1898,13 +2093,71 @@ fn engram_named_root_release_fence_handles_omitted_audit_and_roots_collections()
             .metadata
             .metadata_collection_is_omitted("engramWorkSourceRoots")
     );
-    fixture.write(&delta_both_omitted).unwrap();
-    let conn = fixture.cache.connection.as_ref().unwrap();
+    let before = measure_fence_acknowledgement(&mut fixture, &target);
+    {
+        let mut inner = fixture.inner.lock().unwrap();
+        let mut other = inner.engram_named_root_release_audit[0].clone();
+        other.id = "other-release".into();
+        other.selection.work_id = "another-work".into();
+        inner.engram_work_source_roots.push(other.selection.clone());
+        inner.engram_named_root_release_audit.push(other);
+    }
+    fixture.write(&fixture.collect()).unwrap();
+    let after = measure_fence_acknowledgement(&mut fixture, &target);
+    assert_same_metadata_read_work("release", before, after);
+
+    // The writer commits the audit alongside the old selection. The next
+    // connection removes both before readback. Neither cut proves release.
+    {
+        let mut inner = fixture.inner.lock().unwrap();
+        inner.engram_named_root_release_audit.clear();
+        inner.engram_work_source_roots.push(selection);
+    }
+    fixture.write(&fixture.collect()).unwrap();
+    fixture
+        .inner
+        .lock()
+        .unwrap()
+        .engram_named_root_release_audit
+        .push(audit);
+    let path = fixture.root.path().join("termal.sqlite");
+    crate::persist::PERSIST_MESSAGE_COMMIT_HOOK.with(|hook| {
+        hook.replace(Some(Box::new(move || {
+            let foreign = open_sqlite_state_connection_unconfigured(&path).unwrap();
+            let tx = foreign.unchecked_transaction().unwrap();
+            tx.execute(
+                "DELETE FROM state_metadata_units WHERE
+                 field_name IN ('engramNamedRootReleaseAudit', 'engramWorkSourceRoots')
+                 AND item_key <> ''",
+                [],
+            )
+            .unwrap();
+            tx.execute(
+                "UPDATE state_metadata_units SET value_json='0' WHERE
+                 field_name IN ('engramNamedRootReleaseAudit', 'engramWorkSourceRoots')
+                 AND item_key = ''",
+                [],
+            )
+            .unwrap();
+            tx.commit().unwrap();
+        })));
+    });
+    let waiter = fixture.enqueue(target);
+    fixture.receive(false);
+    let audit_only = fixture.collect();
     assert!(
-        target
-            .is_durable_after_delta(&delta_both_omitted, conn)
-            .unwrap()
+        audit_only
+            .metadata
+            .metadata_collection_is_omitted("engramWorkSourceRoots")
     );
+    assert!(
+        !audit_only
+            .metadata
+            .metadata_collection_is_omitted("engramNamedRootReleaseAudit")
+    );
+    fixture.write(&audit_only).unwrap();
+    assert_eq!(poll(&waiter), None);
+    fixture.batch.fail(PersistFenceError::Shutdown);
 }
 
 #[test]

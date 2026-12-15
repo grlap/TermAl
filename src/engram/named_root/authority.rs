@@ -519,22 +519,7 @@ pub(crate) struct EngramAuthorityImage {
 }
 
 pub(crate) fn engram_journal_names_work(journal: &EngramNamedRootJournal, work: &str) -> bool {
-    journal
-        .read_binding
-        .as_ref()
-        .is_some_and(|binding| binding.work_id == work)
-        || journal
-            .confirmed
-            .as_ref()
-            .is_some_and(|(event, _)| event.root.work_id == work)
-        || journal
-            .pending
-            .as_ref()
-            .is_some_and(|event| event.root.work_id == work)
-        || journal
-            .reconciliation
-            .as_ref()
-            .is_some_and(|read| read.intent.root.work_id == work)
+    journal.work_ids().any(|id| id == work)
 }
 
 pub(crate) fn engram_authority_work_unresolved(

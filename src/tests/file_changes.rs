@@ -3162,7 +3162,38 @@ fn workspace_watcher_indexes_paths_and_reuses_the_idle_scope_snapshot_through_pu
             .contains(FsPath::new(&removed.session.workdir))
     );
     assert_eq!(snapshot.roots.len(), 2);
-    assert!(snapshot.refresh(&state, &pending, now + std::time::Duration::from_secs(61)));
+
+    // The remaining nested session shares its parent's recursive watch.
+    // Both loss and return must be detected even without a namespace event.
+    let nested = snapshot
+        .roots
+        .iter()
+        .find(|p| *p != &outer)
+        .unwrap()
+        .clone();
+    let backstop = std::time::Duration::from_secs(61);
+    TEST_WATCH_SCOPE_VISITS.set(0);
+    TEST_WORKSPACE_WATCH_CANONICALIZE_CALLS.set(0);
+    snapshot.refresh(&state, &pending, now + backstop);
+    assert_eq!(TEST_WORKSPACE_WATCH_CANONICALIZE_CALLS.get(), 0);
+    assert_eq!(TEST_WATCH_SCOPE_VISITS.get(), 0);
+    let moved = outer.join("moved");
+    fs::rename(&nested, &moved).unwrap();
+    assert!(snapshot.refresh(&state, &pending, now + backstop * 2));
+    assert!(!snapshot.roots.contains(&nested));
+    fs::rename(&moved, &nested).unwrap();
+    assert!(snapshot.refresh(&state, &pending, now + backstop * 3));
+    assert!(snapshot.roots.contains(&nested));
+
+    // A new local project must take effect without waiting for another tick.
+    fs::create_dir(&moved).unwrap();
+    state.inner.lock().unwrap().create_project(
+        None,
+        moved.to_string_lossy().into_owned(),
+        default_local_remote_id(),
+    );
+    assert!(snapshot.refresh(&state, &pending, now + backstop * 3));
+    assert!(snapshot.roots.contains(&moved));
 }
 
 #[test]

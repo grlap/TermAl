@@ -1664,7 +1664,7 @@ impl AppState {
                 // does an unread failure.
                 let deferred_before = test_run_wait_deferred_runs(&wait);
                 let Some((records, follow_up)) = test_run_wait_first_resume_records_locked(
-                    &inner, &mut wait, &verdicts, &inputs,
+                    &mut inner, &mut wait, &verdicts, &inputs,
                 ) else {
                     // Its one deferral is kept across a restart.
                     progress_changed |= test_run_wait_deferred_runs(&wait) > deferred_before;

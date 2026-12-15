@@ -4,13 +4,22 @@
 
 use crate::engram::verification_record::progress::TestRunVerificationAck;
 use crate::engram::verification_record::unclassified::EngramLocalRefusalPresentation;
-use crate::test_run::TestRunRegistration;
+use crate::test_run::{TestRunFileStamp, TestRunRegistration, TestRunState};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::time::Duration;
 
-/// The first wait before a run left pending, or with its receipt unsettled,
-/// is looked at again; each further look that leaves it so doubles the wait,
-/// up to `ENGRAM_VERIFICATION_RECORD_BACKOFF_MAX`.
+/// Lightweight in-memory snapshot of a run's indexed disk state used to clear
+/// `NotEligible`/`Waiting` backoff promptly as soon as the test-run scanner
+/// observes a state or file-stamp change (without touching disk on backed-off
+/// ticks).
+pub(crate) type VerificationIndexedDiskSignal =
+    Option<(TestRunState, TestRunFileStamp, TestRunFileStamp)>;
+
+/// The first wait before a run left pending, waiting, not eligible, or with
+/// its receipt unsettled is looked at again; each further look that leaves it
+/// so doubles the wait, up to `ENGRAM_VERIFICATION_RECORD_BACKOFF_MAX`. A
+/// change in acknowledgment, declared terminal presence, indexed disk
+/// state/stamps, or wait follow-up mark clears the backoff immediately.
 pub(crate) const ENGRAM_VERIFICATION_RECORD_BACKOFF_START: Duration = Duration::from_secs(2);
 
 /// The longest wait between two looks at a run that stays pending.
@@ -48,18 +57,29 @@ pub(crate) struct EngramVerificationRecordBackoff {
     pub(crate) next: std::time::Instant,
     pub(crate) wait: Duration,
     pub(crate) ack: Option<TestRunVerificationAck>,
+    pub(crate) declared_terminal_present: bool,
+    pub(crate) indexed_disk: VerificationIndexedDiskSignal,
+    pub(crate) wait_follow_up_after: Option<u64>,
 }
 
 impl EngramVerificationRecordCursor {
     pub(crate) fn waits(
         &mut self,
         registration: &TestRunRegistration,
+        indexed_disk: VerificationIndexedDiskSignal,
+        wait_follow_up_after: Option<u64>,
         now: std::time::Instant,
     ) -> bool {
+        let declared_terminal_present = registration.declared_terminal.is_some();
         if self
             .backoff
             .get(&registration.run_id)
-            .is_some_and(|backoff| backoff.ack != registration.verification_record)
+            .is_some_and(|backoff| {
+                backoff.ack != registration.verification_record
+                    || backoff.declared_terminal_present != declared_terminal_present
+                    || backoff.indexed_disk != indexed_disk
+                    || backoff.wait_follow_up_after != wait_follow_up_after
+            })
         {
             self.backoff.remove(&registration.run_id);
         }
@@ -68,7 +88,13 @@ impl EngramVerificationRecordCursor {
             .is_some_and(|backoff| now < backoff.next)
     }
 
-    pub(super) fn back_off(&mut self, registration: &TestRunRegistration, now: std::time::Instant) {
+    pub(super) fn back_off(
+        &mut self,
+        registration: &TestRunRegistration,
+        indexed_disk: VerificationIndexedDiskSignal,
+        wait_follow_up_after: Option<u64>,
+        now: std::time::Instant,
+    ) {
         let wait = self
             .backoff
             .get(&registration.run_id)
@@ -81,6 +107,9 @@ impl EngramVerificationRecordCursor {
                 next: now + wait,
                 wait,
                 ack: registration.verification_record.clone(),
+                declared_terminal_present: registration.declared_terminal.is_some(),
+                indexed_disk,
+                wait_follow_up_after,
             },
         );
     }
@@ -139,18 +168,19 @@ impl EngramVerificationRecordCursor {
         self.mirror_repair_backoff.remove(run_id);
     }
 
-    pub(crate) fn order(
+    pub(crate) fn order_by_run_id<T>(
         &self,
-        mut registrations: Vec<TestRunRegistration>,
-    ) -> Vec<TestRunRegistration> {
-        registrations.sort_by(|left, right| left.run_id.cmp(&right.run_id));
+        mut items: Vec<T>,
+        run_id: impl Fn(&T) -> &str,
+    ) -> Vec<T> {
+        items.sort_by(|left, right| run_id(left).cmp(run_id(right)));
         let start = self.last.as_ref().map_or(0, |last| {
-            registrations
+            items
                 .iter()
-                .position(|registration| registration.run_id > *last)
+                .position(|item| run_id(item) > last.as_str())
                 .unwrap_or(0)
         });
-        registrations.rotate_left(start);
-        registrations
+        items.rotate_left(start);
+        items
     }
 }

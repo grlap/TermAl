@@ -167,6 +167,24 @@ fn registration_changed(path: &Path, expected: Option<Identity>) -> bool {
 
 type Directories = BTreeMap<PathBuf, Option<Identity>>;
 
+// A nested root has no separate backend registration. Its identity can
+// change in place, but it must still be a directory at the same prefix.
+fn nested_root_changed(path: &Path) -> bool {
+    let Some(directory) = open_directory(path) else {
+        return true;
+    };
+    // Unix open_directory already rejects non-directories and leaf links.
+    // A Windows no-follow handle can refer to the replacement junction.
+    #[cfg(windows)]
+    if !directory
+        .metadata()
+        .is_ok_and(|meta| meta.is_dir() && !workspace_path_is_link_or_reparse(path, &meta))
+    {
+        return true;
+    }
+    prefix_changed(path, &directory)
+}
+
 // Metadata can be available even when the canonical path is inaccessible.
 // Only promote a hint when the same lookup used by scope collection succeeds.
 fn now_resolves(path: &Path) -> bool {
@@ -204,21 +222,35 @@ fn has_nested_scratch(path: &Path, roots: &BTreeSet<PathBuf>) -> bool {
     false
 }
 
-// Resolve the coverage decision once per cut. A recursive registration
-// cannot be relied on to report changes beyond a junction or symlink.
-fn covering_directory(path: &Path, desired: &Directories) -> Option<PathBuf> {
+struct Coverage<'a> {
+    root: &'a Path,
+    leaf_is_dir: bool,
+}
+
+// A recursive registration cannot be relied on to report changes beyond
+// a junction or symlink. Retain the leaf result so the backstop needs
+// just one metadata lookup for a still absent workdir.
+fn covering_directory<'a>(path: &'a Path, desired: &Directories) -> Option<Coverage<'a>> {
     let parent = path
         .ancestors()
         .skip(1)
         .find(|p| desired.contains_key(*p))?;
+    let mut leaf_is_dir = false;
     for entry in path.ancestors().take_while(|p| *p != parent) {
         match std::fs::symlink_metadata(entry) {
-            Ok(meta) if !workspace_path_is_link_or_reparse(entry, &meta) => {}
+            Ok(meta) if !workspace_path_is_link_or_reparse(entry, &meta) => {
+                if entry == path {
+                    leaf_is_dir = meta.is_dir();
+                }
+            }
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
             _ => return None,
         }
     }
-    Some(parent.to_owned())
+    Some(Coverage {
+        root: parent,
+        leaf_is_dir,
+    })
 }
 
 struct MissingDirectory {
@@ -277,6 +309,24 @@ impl WatchPlan {
             .covering
             .as_ref()
             .is_some_and(|p| self.installed.contains_key(p))
+    }
+
+    // The short probe handles physical registrations, redirects and
+    // uncovered missing paths. At the backstop also check for missed
+    // changes under a recursive watch, including an ancestor becoming
+    // a link while its requested descendant is still absent.
+    pub(super) fn coverage_changed(&self, roots: &BTreeSet<PathBuf>) -> bool {
+        roots.iter().any(|root| {
+            !self.desired.contains_key(root)
+                && self.batch_roots.get(root).is_none_or(Vec::is_empty)
+                && nested_root_changed(root)
+        }) || self.missing.values().flatten().any(|entry| {
+            let coverage = covering_directory(&entry.path, &self.desired);
+            coverage.as_ref().map(|c| c.root) != entry.covering.as_deref()
+                || (coverage.is_some_and(|c| c.leaf_is_dir)
+                    && self.covered(entry)
+                    && now_resolves(&entry.path))
+        })
     }
 
     fn probe(&mut self, now: Instant) -> bool {
@@ -410,7 +460,7 @@ impl WatchPlan {
                 .entry(resolution_key(&path).into_owned())
                 .or_default()
                 .push(MissingDirectory {
-                    covering: covering_directory(&path, &self.desired),
+                    covering: covering_directory(&path, &self.desired).map(|c| c.root.to_owned()),
                     path,
                 });
         }
@@ -449,8 +499,8 @@ mod tests {
     use crate::paths::normalize_user_facing_path;
     use crate::test_support::temp_root::TestTempRoot;
     use crate::workspace_watch::{
-        TEST_WATCH_SCOPE_VISITS, TEST_WORKSPACE_WATCH_CANONICALIZE_CALLS, WorkspacePendingChanges,
-        WorkspaceWatchSnapshot,
+        TEST_WATCH_SCOPE_VISITS, TEST_WORKSPACE_WATCH_CANONICALIZE_CALLS, WATCH_BACKSTOP,
+        WorkspacePendingChanges, WorkspaceWatchSnapshot,
     };
     use std::fs;
     use std::sync::{Arc, Mutex};
@@ -476,7 +526,6 @@ mod tests {
             #[cfg(unix)]
             fs::remove_file(link).unwrap();
         };
-        crate::tests::fixture_link_directory(&link, &outside);
         let state = crate::tests::test_app_state();
         let mut changes = WorkspacePendingChanges::default();
         {
@@ -506,6 +555,11 @@ mod tests {
         };
         let mut now = Instant::now();
         assert_eq!(refresh(now), [(root.clone(), Install)]);
+        // The workdir is initially covered. A missed link creation moves
+        // it beyond the recursive watch while it is still absent.
+        crate::tests::fixture_link_directory(&link, &outside);
+        now += WATCH_BACKSTOP;
+        assert!(refresh(now).is_empty());
         fs::create_dir(&first).unwrap();
         now += RETRY;
         assert_eq!(refresh(now), [(first.clone(), Install)]);
@@ -614,6 +668,9 @@ mod tests {
             assert!(publication.is_empty());
             assert_eq!(super::super::TEST_WATCH_ATTRIBUTION_VISITS.get(), 0);
             fs::rename(&moved, &old).unwrap();
+            assert!(!direct.roots.contains(&old));
+            assert!(direct.refresh(&state, &pending, tick + WATCH_BACKSTOP));
+            assert!(direct.roots.contains(&old));
         }
 
         // Under a recursive watch, data can arrive before the notification
@@ -781,8 +838,18 @@ mod tests {
         now += RETRY;
         assert!(snapshot.refresh(&state, &pending, now));
         assert_eq!(reconcile(&mut snapshot, false), (vec![Remove], false));
-        now += RETRY;
-        assert!(!snapshot.refresh(&state, &pending, now));
+
+        // Neither the historical workdir nor its healthy sibling needs a
+        // new scope lookup while the first stays absent, even at backstop.
+        TEST_WATCH_SCOPE_VISITS.set(0);
+        TEST_WORKSPACE_WATCH_CANONICALIZE_CALLS.set(0);
+        for step in [RETRY, RETRY, WATCH_BACKSTOP] {
+            now += step;
+            assert!(!snapshot.refresh(&state, &pending, now));
+        }
+        assert_eq!(TEST_WORKSPACE_WATCH_CANONICALIZE_CALLS.get(), 0);
+        assert_eq!(TEST_WATCH_SCOPE_VISITS.get(), 0);
+
         fs::rename(parent.join("away"), &path).unwrap();
         now += RETRY;
         assert!(snapshot.refresh(&state, &pending, now));

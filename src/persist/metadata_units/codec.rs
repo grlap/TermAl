@@ -6,7 +6,8 @@
 // A child module of persist/metadata_units/mod.rs, which included this file with
 // include!() before.
 
-use super::{PersistMetadataUnits, legacy_metadata_units_to_value};
+use super::fence_index::{PersistFenceMetadataIndex, PersistFenceMetadataKey};
+use super::{PersistMetadataUnitValue, PersistMetadataUnits, legacy_metadata_units_to_value};
 use crate::engram::import::EngramImportReconciliationState;
 use crate::engram::session_obligations::EngramSessionObligationLedger;
 use crate::persist::PersistedState;
@@ -344,14 +345,22 @@ pub(crate) fn read_metadata_units_unchecked(
         "SELECT field_name, item_key, kind, value_json FROM state_metadata_units
          ORDER BY field_name, item_key",
     )?;
+    #[cfg(test)]
+    let before = snapshot_statement_steps(&statement);
     let rows = statement.query_map([], |row| {
+        #[cfg(test)]
+        count_metadata_unit_row_read();
         Ok((
             (row.get::<_, String>(0)?, row.get::<_, String>(1)?),
             (row.get::<_, String>(2)?, row.get::<_, String>(3)?),
         ))
     })?;
-    rows.collect::<rusqlite::Result<BTreeMap<_, _>>>()
-        .context("failed to read normalized metadata units")
+    let units = rows
+        .collect::<rusqlite::Result<BTreeMap<_, _>>>()
+        .context("failed to read normalized metadata units")?;
+    #[cfg(test)]
+    record_statement_step_delta(&statement, before);
+    Ok(units)
 }
 
 pub(crate) fn metadata_units_to_value(units: &PersistMetadataUnits) -> Result<Value> {
@@ -671,6 +680,73 @@ fn read_persisted_metadata_field_validated(
         .and_then(|fields| fields.remove(field)))
 }
 
+fn read_metadata_unit_at(
+    connection: &rusqlite::Connection,
+    field: &str,
+    item_key: &str,
+) -> Result<Option<PersistMetadataUnitValue>> {
+    let mut statement = connection.prepare_cached(
+        "SELECT kind,value_json FROM state_metadata_units WHERE field_name=?1 AND item_key=?2",
+    )?;
+    #[cfg(test)]
+    let before = snapshot_statement_steps(&statement);
+    let stored = statement
+        .query_row(rusqlite::params![field, item_key], |row| {
+            #[cfg(test)]
+            count_metadata_unit_row_read();
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .optional()?;
+    #[cfg(test)]
+    record_statement_step_delta(&statement, before);
+    Ok(stored)
+}
+
+/// The caller established that the index belongs to this read snapshot.
+pub(super) fn read_indexed_fence_metadata(
+    connection: &rusqlite::Connection,
+    fields: &[&str],
+    key: &PersistFenceMetadataKey<'_>,
+    index: &PersistFenceMetadataIndex,
+) -> Result<Option<PersistedState>> {
+    let Some(inventory) = validated_metadata_unit_inventory(connection)? else {
+        return Ok(None);
+    };
+    let mut selected = serde_json::Map::new();
+    for &field in fields {
+        let Some((kind, descriptor)) = inventory.get(&(field.to_owned(), String::new())) else {
+            return Ok(None);
+        };
+        if field == "engramSourceRootGeneration" && kind == "value" {
+            selected.insert(field.to_owned(), serde_json::from_str(descriptor)?);
+            continue;
+        }
+        if kind != "array" {
+            return Err(anyhow!("invalid metadata array descriptor for `{field}`"));
+        }
+        let count: usize =
+            serde_json::from_str(descriptor).context("invalid metadata collection count")?;
+        let mut values = Vec::new();
+        for address in index.entries(field, key)? {
+            let ordinal = address
+                .strip_prefix('/')
+                .and_then(|ordinal| ordinal.parse::<usize>().ok());
+            if ordinal.is_none_or(|ordinal| ordinal >= count) {
+                return Err(anyhow!("invalid metadata array address for `{field}`"));
+            }
+            let Some((kind, encoded)) = read_metadata_unit_at(connection, field, address)? else {
+                return Err(anyhow!("missing indexed metadata entry for `{field}`"));
+            };
+            if kind != "entry" {
+                return Err(anyhow!("invalid metadata entry kind"));
+            }
+            values.push(serde_json::from_str(&encoded)?);
+        }
+        selected.insert(field.to_owned(), Value::Array(values));
+    }
+    metadata_for_fence_from_fields(selected, fields)
+}
+
 /// Reads a selected set of metadata fields under one schema and root-inventory
 /// check. Returns `Ok(None)` only when persisted metadata is uninitialized.
 pub(crate) fn read_persisted_metadata_fields(
@@ -787,21 +863,9 @@ impl<'a> PersistedMetadataObjectReader<'a> {
                 let count: usize = serde_json::from_str(descriptor_encoded)
                     .context("invalid metadata collection count")?;
                 let item_key = format!("/{key}");
-                let mut statement = self.connection.prepare_cached(
-                    "SELECT kind,value_json FROM state_metadata_units WHERE field_name=?1 AND item_key=?2",
-                )?;
-                #[cfg(test)]
-                let before = snapshot_statement_steps(&statement);
-                let stored: Option<(String, String)> = statement
-                    .query_row(rusqlite::params![field, item_key], |row| {
-                        #[cfg(test)]
-                        count_metadata_unit_row_read();
-                        Ok((row.get(0)?, row.get(1)?))
-                    })
-                    .optional()?;
-                #[cfg(test)]
-                record_statement_step_delta(&statement, before);
-                let Some((kind, encoded)) = stored else {
+                let Some((kind, encoded)) =
+                    read_metadata_unit_at(self.connection, field, &item_key)?
+                else {
                     return Ok(None);
                 };
                 if kind != "entry" {
@@ -857,9 +921,16 @@ pub(crate) fn read_metadata_for_fence(
     connection: &rusqlite::Connection,
     fields: &[&str],
 ) -> Result<Option<PersistedState>> {
-    let Some(mut loaded) = read_persisted_metadata_fields(connection, fields)? else {
+    let Some(loaded) = read_persisted_metadata_fields(connection, fields)? else {
         return Ok(None);
     };
+    metadata_for_fence_from_fields(loaded, fields)
+}
+
+fn metadata_for_fence_from_fields(
+    mut loaded: serde_json::Map<String, Value>,
+    fields: &[&str],
+) -> Result<Option<PersistedState>> {
     let mut value = serde_json::json!({
         "nextSessionNumber": 0, "nextMessageNumber": 0, "projects": [], "sessions": [],
         // This selected-field projection is never a whole-store reader.

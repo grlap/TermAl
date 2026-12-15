@@ -2439,6 +2439,7 @@ fn persist_delta_via_cache_inner(
             // Another connection may commit after preparation. Never apply a
             // sparse list against that different predecessor; invalidate and
             // let the normal retry submit complete captured coverage.
+            let tx_metadata_generation = metadata_unit_generation(&tx)?;
             let tx_data_version =
                 tx.query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0))?;
             if used_baseline && Some(tx_data_version) != predecessor_version {
@@ -2447,7 +2448,16 @@ fn persist_delta_via_cache_inner(
             let tx_schema_version =
                 tx.query_row("PRAGMA schema_version", [], |row| row.get::<_, i64>(0))?;
             let tx_total_changes = tx.total_changes();
-            let tx_metadata_generation = metadata_unit_generation(&tx)?;
+            let metadata_version = PersistFenceMetadataVersion {
+                data_version: tx_data_version,
+                schema_version: tx_schema_version,
+                total_changes: tx_total_changes,
+            };
+            let previous_metadata_units = previous_metadata_units
+                .filter(|cached| cached.fence_metadata_version.as_ref() == Some(&metadata_version));
+            let reload_metadata = previous_metadata_units
+                .as_ref()
+                .is_none_or(|cached| cached.generation != tx_metadata_generation);
             let federation_cache_hit = !delta.metadata.metadata_collection_is_omitted("federation")
                 && !delta.metadata.metadata_collection_is_omitted("preferences")
                 && previous_federation.as_ref().is_some_and(|cached| {
@@ -2480,6 +2490,9 @@ fn persist_delta_via_cache_inner(
                         .is_some_and(|rows| !rows.is_empty())
                     || !delta.removed_delegation_ids.is_empty(),
             )?;
+            if reload_metadata {
+                committed_metadata.initialize_fence_index(&tx)?;
+            }
             persisted_session_ids = write_persist_delta_statements(
                 &tx,
                 path,
@@ -2512,7 +2525,7 @@ fn persist_delta_via_cache_inner(
             Ok((tx, committed_metadata, federation_cache_hit))
         });
     timings.statements = statements_started.elapsed();
-    let (tx, committed_metadata, federation_cache_hit) = written?;
+    let (tx, mut committed_metadata, federation_cache_hit) = written?;
     persist_observe_phase("commit");
     let commit_started = std::time::Instant::now();
     // Anchor the body snapshot while this transaction still owns SQLite's
@@ -2554,6 +2567,11 @@ fn persist_delta_via_cache_inner(
     timings.post_commit = post_commit_started.elapsed();
     verified?;
     let committed_metadata_generation = committed_metadata.generation;
+    committed_metadata.fence_metadata_version = Some(PersistFenceMetadataVersion {
+        data_version: committed_transcript_version,
+        schema_version: committed_schema_version,
+        total_changes: committed_total_changes,
+    });
     cache.metadata_units = Some(committed_metadata);
     cache.transcript_data_version = Some(committed_transcript_version);
     cache.federation = if federation_cache_hit {

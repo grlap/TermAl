@@ -441,6 +441,12 @@ pub(crate) struct StateInner {
     /// published what it came to. A run wait that deferred for a look in
     /// flight decides once that look has published (test_run/waits/wait_records.rs).
     pub(crate) test_run_record_look_published: HashMap<String, u64>,
+    /// Process-local: run id to the newest `test_run_look_sequence` mark
+    /// recorded when a run wait scheduled a follow-up look. The verification
+    /// tick invalidates any in-memory backoff for the run when this mark
+    /// advances so the wait receives one prompt post-mark look without
+    /// disabling steady-state backoff or mutating persisted registrations.
+    pub(crate) test_run_record_wait_follow_up_after: HashMap<String, u64>,
     /// Process-local: settled runs whose Settled state file beside the run
     /// (the launcher summary's copy) could not be written; the producer's
     /// ticks write it again. A loaded host starts with every settled run here,
@@ -600,6 +606,7 @@ impl StateInner {
             test_run_record_bodies_built: HashSet::new(),
             test_run_record_looks_in_flight: HashMap::new(),
             test_run_record_look_published: HashMap::new(),
+            test_run_record_wait_follow_up_after: HashMap::new(),
             test_run_unmirrored_settlements: BTreeSet::new(),
             test_run_cards_epoch: None,
             test_run_cards: PersistTracked::default(),

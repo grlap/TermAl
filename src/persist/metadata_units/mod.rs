@@ -216,10 +216,74 @@ pub(crate) struct PersistMetadataUnitCache {
     // second decode; cleared before retaining this cache across commits.
     pub(crate) deferred_checkpoint_ledger: Option<EngramSessionObligationLedger>,
     pub(crate) changed_checkpoint_owners: BTreeSet<String>,
+    pub(crate) fence_index: Option<PersistFenceMetadataIndex>,
+    pub(crate) fence_metadata_version: Option<PersistFenceMetadataVersion>,
 }
 
 mod codec;
 pub(crate) use codec::*;
+mod fence_index;
+use fence_index::PersistFenceMetadataIndex;
+pub(crate) use fence_index::PersistFenceMetadataKey;
+
+/// Captured on this writer connection while it still owns the committed cut.
+#[derive(PartialEq, Eq)]
+pub(crate) struct PersistFenceMetadataVersion {
+    pub(crate) data_version: i64,
+    pub(crate) schema_version: i64,
+    pub(crate) total_changes: u64,
+}
+
+impl PersistMetadataUnitCache {
+    pub(crate) fn initialize_fence_index(
+        &mut self,
+        connection: &rusqlite::Connection,
+    ) -> Result<()> {
+        // Triggers may change units outside the writer's tracked statements.
+        let has_triggers = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='trigger')",
+            [],
+            |row| row.get::<_, bool>(0),
+        )?;
+        if !has_triggers {
+            self.fence_index = PersistFenceMetadataIndex::from_units(&self.units).ok();
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn read_keyed_fence_metadata(
+    connection: &rusqlite::Connection,
+    cache: Option<&PersistMetadataUnitCache>,
+    fields: &[&str],
+    key: PersistFenceMetadataKey<'_>,
+) -> Result<Option<PersistedState>> {
+    if let Some(cache) = cache
+        && let Some(index) = &cache.fence_index
+    {
+        debug_assert!(!connection.is_autocommit());
+        // The first query establishes the deferred read snapshot. Later
+        // queries and any accompanying session proof use that same cut.
+        let generation = metadata_unit_generation(connection)?;
+        let version = PersistFenceMetadataVersion {
+            data_version: connection.pragma_query_value(None, "data_version", |row| row.get(0))?,
+            schema_version: connection
+                .pragma_query_value(None, "schema_version", |row| row.get(0))?,
+            total_changes: connection.total_changes(),
+        };
+        if generation == cache.generation
+            && cache.fence_metadata_version.as_ref() == Some(&version)
+            && matches!(
+                persisted_metadata_storage_version(connection)?.as_str(),
+                crate::persist::SQLITE_SCHEMA_VERSION
+                    | crate::persist::SQLITE_IMPORT_RECONCILIATION_SCHEMA_VERSION
+            )
+        {
+            return codec::read_indexed_fence_metadata(connection, fields, &key, index);
+        }
+    }
+    read_metadata_for_fence(connection, fields)
+}
 
 pub(crate) fn metadata_counter(units: &PersistMetadataUnits, name: &str) -> Result<u64> {
     let Some((kind, encoded)) = units.get(&(name.to_owned(), String::new())) else {
@@ -269,31 +333,35 @@ pub(crate) fn write_metadata_units(
     if let Some(capture) = capture {
         capture.verify(generation)?;
     }
-    let (mut previous_units, previous_field_totals, previous_checkpoint_index, has_warm_cache) =
-        if let Some(cache) = cached.filter(|cache| cache.generation == generation) {
-            (
-                cache.units,
-                cache.field_totals,
-                cache.checkpoint_index,
-                true,
-            )
-        } else {
-            let loaded = read_metadata_units_unchecked(connection)?;
-            if capture.is_some()
-                && loaded.is_empty()
-                && !metadata_units_are_uninitialized(connection)?
-            {
-                return Err(anyhow!(
-                    "missing metadata authority in an initialized store"
-                ));
-            }
-            if capture.is_some() && (!loaded.is_empty() || generation != 0) {
-                validate_metadata_unit_inventory_for_store(connection, &loaded)?;
-                metadata_units_to_value(&loaded)?;
-            }
-            let totals = compute_metadata_unit_field_totals(&loaded);
-            (loaded, totals, None, false)
-        };
+    let (
+        mut previous_units,
+        previous_field_totals,
+        previous_checkpoint_index,
+        mut fence_index,
+        has_warm_cache,
+    ) = if let Some(cache) = cached.filter(|cache| cache.generation == generation) {
+        (
+            cache.units,
+            cache.field_totals,
+            cache.checkpoint_index,
+            cache.fence_index,
+            true,
+        )
+    } else {
+        let loaded = read_metadata_units_unchecked(connection)?;
+        if capture.is_some() && loaded.is_empty() && !metadata_units_are_uninitialized(connection)?
+        {
+            return Err(anyhow!(
+                "missing metadata authority in an initialized store"
+            ));
+        }
+        if capture.is_some() && (!loaded.is_empty() || generation != 0) {
+            validate_metadata_unit_inventory_for_store(connection, &loaded)?;
+            metadata_units_to_value(&loaded)?;
+        }
+        let totals = compute_metadata_unit_field_totals(&loaded);
+        (loaded, totals, None, None, false)
+    };
     let retain_import_reconciliation =
         engram_import_reconciliation_writer_floor_retained(connection, &desired)?;
     let mut retained_fields = BTreeSet::<String>::new();
@@ -462,7 +530,13 @@ pub(crate) fn write_metadata_units(
         for key in to_delete {
             observation.delete(&key.0);
             delete_stmt.execute(rusqlite::params![&key.0, &key.1])?;
-            previous_units.remove(&key);
+            if let Some(previous) = previous_units.remove(&key)
+                && fence_index
+                    .as_mut()
+                    .is_some_and(|index| index.update(&key, &previous, false).is_err())
+            {
+                fence_index = None;
+            }
             changed = true;
         }
     }
@@ -477,6 +551,15 @@ pub(crate) fn write_metadata_units(
                 .expect("upserted metadata unit must exist in desired");
             observation.upsert(&key.0, value.1.len());
             upsert_stmt.execute(rusqlite::params![&key.0, &key.1, &value.0, &value.1])?;
+            if let Some(index) = &mut fence_index {
+                let updated = previous_units
+                    .get(&key)
+                    .map_or(Ok(()), |previous| index.update(&key, previous, false))
+                    .and_then(|()| index.update(&key, &value, true));
+                if updated.is_err() {
+                    fence_index = None;
+                }
+            }
             previous_units.insert(key, value);
             changed = true;
         }
@@ -501,6 +584,8 @@ pub(crate) fn write_metadata_units(
         checkpoint_index,
         deferred_checkpoint_ledger,
         changed_checkpoint_owners,
+        fence_index,
+        fence_metadata_version: None,
     })
 }
 
