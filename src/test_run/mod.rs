@@ -93,7 +93,7 @@ pub(crate) use self::artifacts::is_canonical_test_run_id;
 pub(crate) use self::cards::{
     TestRunCardFailureRead, TestRunCardRef, TestRunCardSnapshot, TestRunFirstSight,
     TestRunPendingCardWork, test_run_card_failure, test_run_card_preview_text,
-    test_run_cards_pending_work, test_run_cold_card_run_ids,
+    test_run_cards_pending_work, test_run_cold_card_run_ids, test_run_cold_card_run_ids_for,
 };
 pub(crate) use self::causal_completion::{CausalTestCompletionSelector, TestRunCausalKey};
 pub(crate) use self::causal_completion_batch::{
@@ -111,9 +111,8 @@ pub(crate) use self::committed_input::{
 pub(crate) use self::compaction::{
     TestRunCompacted, TestRunCompactionPersistence, TestRunHistory,
     test_run_compact_artifact_matches, test_run_compact_is_installed,
-    test_run_compact_is_installed_with, test_run_compacted_summary,
-    test_run_history_from_projection, test_run_indexed_ids, test_run_minimal_summary,
-    test_run_summary_ids,
+    test_run_compact_is_installed_with, test_run_compacted_summary, test_run_indexed_ids,
+    test_run_minimal_summary, test_run_summary_ids,
 };
 pub(crate) use self::disk::{
     TEST_RUN_COLD_DIR_SWEEP_BATCH, TEST_RUN_JSON_MAX_BYTES, TEST_RUN_PATH_MAX_BYTES,
@@ -182,10 +181,10 @@ pub(crate) use self::routes::{
     serialize_test_run_detail_summary,
 };
 pub(crate) use self::scan_cache::{
-    TEST_RUN_COMPACTED_AUDIT_BATCH, TEST_RUN_IDLE_PROBE_COLD_BUDGET,
-    TEST_RUN_REGISTERED_DIR_RETRY_LIMIT, TEST_RUN_TERMINAL_REVALIDATION_BATCH,
-    TEST_RUN_UNKNOWN_PROBE_BUDGET, TestRunCommitCutStamps, TestRunCompactedTargetsCache,
-    TestRunHotSessionWorkdirsCache, TestRunIncrementalScanState,
+    RegisteredTerminalByProjectCache, TEST_RUN_COMPACTED_AUDIT_BATCH,
+    TEST_RUN_IDLE_PROBE_COLD_BUDGET, TEST_RUN_REGISTERED_DIR_RETRY_LIMIT,
+    TEST_RUN_TERMINAL_REVALIDATION_BATCH, TEST_RUN_UNKNOWN_PROBE_BUDGET, TestRunCommitCutStamps,
+    TestRunCompactedTargetsCache, TestRunHotSessionWorkdirsCache, TestRunIncrementalScanState,
 };
 pub(crate) use self::transport_projection::{
     SessionTestRunActivitySnapshot, TestRunActivitiesSnapshot, TestRunHistoryProjection,

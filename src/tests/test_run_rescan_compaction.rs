@@ -5955,7 +5955,7 @@ fn cached_listing_symlink_unsupported_repair_cold_card_unavailable_and_state_onl
     let fixture = RunFixture::new("r4-edges-combined");
     assert!(fixture.state.ensure_test_run_cards_epoch());
     let owner = running_owner(&fixture, "r4-owner");
-    let parent = running_owner(&fixture, "r4-parent");
+    let _parent = running_owner(&fixture, "r4-parent");
     let main_runs = fixture.runs_dir();
     let wt_cached_runs = fixture
         .root
@@ -6171,24 +6171,12 @@ fn cached_listing_symlink_unsupported_repair_cold_card_unavailable_and_state_onl
         .refresh_test_runs_from_with_clock("active", &|| {
             t0 + TEST_RUN_IDLE_RESCAN_INTERVAL + Duration::from_secs(4)
         });
-    // Now push a state-only delegation change without touching disk.
+    // Trigger a state-only invalidation (hiding the referenced owner session)
+    // without touching disk so full off-lock winner collection is exercised.
     {
         let mut inner = fixture.state.inner.lock().unwrap();
-        let delegation = serde_json::from_value::<DelegationRecord>(json!({
-            "id": "delegation-r4-off-lock",
-            "parentSessionId": parent,
-            "childSessionId": owner,
-            "title": "off-lock-check",
-            "prompt": "check",
-            "cwd": fixture.root.to_string_lossy(),
-            "agent": "Codex",
-            "mode": "reviewer",
-            "status": "running",
-            "writePolicy": { "kind": "readOnly" },
-            "createdAt": test_run_timestamp(),
-        }))
-        .unwrap();
-        inner.delegations.push(delegation);
+        let idx = inner.find_session_index(&owner).unwrap();
+        inner.sessions[idx].hidden = true;
     }
     TEST_RUN_COLLECT_SCANNED_OFF_LOCK.with(|c| c.set(0));
     TEST_RUN_PROJECTION_SKIPPED_FAST.with(|c| c.set(0));
@@ -6200,7 +6188,7 @@ fn cached_listing_symlink_unsupported_repair_cold_card_unavailable_and_state_onl
     assert_eq!(
         TEST_RUN_COLLECT_SCANNED_OFF_LOCK.with(|c| c.get()),
         1,
-        "state-only delegation invalidation must collect winners off-lock"
+        "state-only referenced-session invalidation must collect winners off-lock"
     );
     assert_eq!(TEST_RUN_PROJECTION_SKIPPED_FAST.with(|c| c.get()), 0);
 }

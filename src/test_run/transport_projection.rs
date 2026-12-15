@@ -5,9 +5,8 @@
 
 use crate::state::{AppState, ImmutableStateSnapshot, StateInner};
 use crate::test_run::TestRunSummary;
-use crate::test_run::observations::{
-    TestRunProjectionCut, TestRunProjectionSource, test_run_project_history,
-};
+use crate::test_run::compaction::{TestRunHistory, test_run_history_from_counts};
+use crate::test_run::observations::TestRunHistoryCut;
 use crate::test_run::overview::{SessionTestRunActivity, TestRunOverview, test_run_overview};
 use crate::wire::StateSessionSummary;
 use anyhow::Result;
@@ -17,8 +16,13 @@ use std::sync::{Arc, Mutex};
 
 pub(crate) struct TestRunHistoryProjection {
     pub(crate) version: u64,
-    pub(crate) cut: TestRunProjectionCut,
+    pub(crate) cut: TestRunHistoryCut,
     pub(crate) value: std::sync::OnceLock<TestRunHistoryValue>,
+    // Replaced projections with materialized values or replaced base cuts are
+    // retired here under StateInner and dropped off-lock by `value()` or
+    // `drain_retired_off_lock()`, keeping single-run updates from synchronously
+    // freeing full history allocations while holding StateInner.
+    retired: Mutex<Vec<Arc<TestRunHistoryProjection>>>,
     // Derived metadata DTOs only, never SessionRecord/runtime ownership.
     // Retaining the raw Arc prevents pointer reuse from masquerading as a hit.
     activity_rows: Mutex<HashMap<String, (Arc<StateSessionSummary>, Arc<StateSessionSummary>)>>,
@@ -28,17 +32,47 @@ pub(crate) struct TestRunHistoryValue {
     pub(crate) runs: Vec<TestRunSummary>,
     pub(crate) overview: TestRunOverview,
     pub(crate) activity: BTreeMap<String, SessionTestRunActivity>,
+    pub(crate) compacted_history_by_project: BTreeMap<Option<String>, (usize, usize)>,
+}
+
+impl TestRunHistoryValue {
+    pub(crate) fn history(&self, project: Option<&str>) -> TestRunHistory {
+        test_run_history_from_counts(&self.compacted_history_by_project, &self.runs, project)
+    }
 }
 
 impl TestRunHistoryProjection {
+    pub(crate) fn drain_retired_off_lock(&self) {
+        let retired = {
+            let mut slot = self
+                .retired
+                .lock()
+                .expect("test-run retired projection mutex poisoned");
+            std::mem::take(&mut *slot)
+        };
+        drop(retired);
+    }
+
+    fn has_heavy_state_for_off_lock_drop(&self, replacement: &Self) -> bool {
+        self.value.get().is_some()
+            || !self.cut.shares_base(&replacement.cut)
+            || !self
+                .activity_rows
+                .lock()
+                .expect("test-run activity projection mutex poisoned")
+                .is_empty()
+    }
+
     pub(crate) fn value(&self) -> &TestRunHistoryValue {
+        self.drain_retired_off_lock();
         self.value.get_or_init(|| {
-            let mut runs = test_run_project_history(&self.cut, true);
+            let (mut runs, compacted_history_by_project) =
+                self.cut.project_history_with_compacted_counts_off_lock();
             let mut seen = HashSet::new();
             runs.retain(|run| seen.insert(run.run_id.clone()));
             let (overview, activity) = test_run_overview(
                 &runs,
-                self.cut.projection_index().scanned_once,
+                self.cut.scanned_once(),
                 self.version,
                 &self.cut.attention_ids,
             );
@@ -46,6 +80,7 @@ impl TestRunHistoryProjection {
                 runs,
                 overview,
                 activity,
+                compacted_history_by_project,
             }
         })
     }
@@ -92,17 +127,45 @@ impl AppState {
         // Exact row and association validation includes unstamped mutations.
         // Initial capture is O(history) handle/value copying; no summary
         // construction, canonical merge, or sorting runs under this guard.
+        let cut = match &cache.test_runs {
+            Some(saved) => TestRunHistoryCut::capture_from(inner, &saved.cut),
+            None => TestRunHistoryCut::capture(inner),
+        };
         cache.test_run_version = cache
             .test_run_version
             .checked_add(1)
             .expect("test-run projection version exhausted");
         let projection = Arc::new(TestRunHistoryProjection {
             version: cache.test_run_version,
-            cut: TestRunProjectionCut::capture_history(inner),
+            cut,
             value: std::sync::OnceLock::new(),
+            retired: Mutex::new(Vec::new()),
             activity_rows: Mutex::new(HashMap::new()),
         });
-        cache.test_runs = Some(projection.clone());
+        let mut retired = Vec::new();
+        if let Some(old) = cache.test_runs.replace(projection.clone()) {
+            {
+                let mut old_retired = old
+                    .retired
+                    .lock()
+                    .expect("test-run retired projection mutex poisoned");
+                retired.append(&mut *old_retired);
+            }
+            if old.has_heavy_state_for_off_lock_drop(&projection) {
+                retired.push(old);
+            }
+        }
+        const MAX_RETIRED_PROJECTIONS: usize = 4;
+        if retired.len() > MAX_RETIRED_PROJECTIONS {
+            let overflow = retired.len() - MAX_RETIRED_PROJECTIONS;
+            retired.drain(..overflow);
+        }
+        if !retired.is_empty() {
+            *projection
+                .retired
+                .lock()
+                .expect("test-run retired projection mutex poisoned") = retired;
+        }
         projection
     }
 }

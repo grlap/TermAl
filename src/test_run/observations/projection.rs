@@ -7,15 +7,17 @@
 use super::{TestRunCommandObservation, TestRunProjection};
 use crate::federation::mailbox::mailbox_reference_handle;
 use crate::message_sequence::SequenceStamp;
-use crate::persist::{PersistMetadataStamp, PersistTracked};
+use crate::persist::PersistMetadataStamp;
 use crate::state::StateInner;
-use crate::test_run::compaction::TestRunCompacted;
+use crate::test_run::compaction::{TestRunCompacted, test_run_compacted_history_by_project};
+use crate::test_run::history_store::{DirtyKeyEpoch, TrackedStringSet};
+use crate::test_run::observations::test_run_project_history;
 use crate::test_run::overview::test_run_attention_ids;
 use crate::test_run::registration::{TestRunRegistration, test_run_terminal_digest_matches};
 use crate::test_run::{
-    TestRunEntry, TestRunIndex, TestRunScanned, test_run_summary_from_observations,
+    TestRunEntry, TestRunIndex, TestRunScanned, TestRunSummary, test_run_summary_from_observations,
 };
-use crate::test_run::{test_run_display_path, test_run_path_key};
+use crate::test_run::{test_run_display_path, test_run_list_order, test_run_path_key};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -35,6 +37,15 @@ thread_local! {
         const { std::cell::Cell::new(0) };
     /// Number of sessions visited while capturing or validating a projection cut.
     pub(crate) static TEST_PROJECTION_SESSION_SCANS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+    /// Number of history rows (entries, registrations, observations, compacted)
+    /// cloned under `StateInner` during `TestRunHistoryCut::capture` or
+    /// `capture_from` (and `TestRunProjectionCut::capture_history`).
+    pub(crate) static TEST_RUN_HISTORY_CUT_CLONED_ROWS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+    /// Number of off-lock full history materializations performed by
+    /// `TestRunHistoryCut::materialize_source_off_lock`.
+    pub(crate) static TEST_RUN_HISTORY_MATERIALIZATIONS: std::cell::Cell<usize> =
         const { std::cell::Cell::new(0) };
 }
 
@@ -366,12 +377,25 @@ impl TestRunProjectionCut {
         // exact association predicates run. Validation repeats that selection
         // over live rows, so a previously absent/newly relevant association
         // cannot be hidden by retaining only the old candidate keys.
-        let observations: BTreeMap<_, _> = inner
-            .test_run_observations
-            .iter()
-            .filter(|(_, row)| scope.observation(row))
-            .map(|(key, row)| (key.clone(), row.clone()))
-            .collect();
+        let observations: BTreeMap<_, _> = if scope.complete {
+            inner
+                .test_run_observations
+                .iter()
+                .map(|(key, row)| (key.clone(), row.clone()))
+                .collect()
+        } else {
+            let mut selected = BTreeMap::new();
+            for id in &scope.run_ids {
+                for key in inner.test_run_observations.index().artifact_run(id) {
+                    if let Some(row) = inner.test_run_observations.get(key)
+                        && scope.observation(row)
+                    {
+                        selected.entry(key.clone()).or_insert_with(|| row.clone());
+                    }
+                }
+            }
+            selected
+        };
         let compacted: BTreeMap<_, _> = scope
             .run_ids
             .iter()
@@ -418,7 +442,7 @@ impl TestRunProjectionCut {
             .values()
             .filter_map(|row| row.project_id.clone())
             .collect();
-        let run_markers = |markers: &HashSet<String>| -> PersistTracked<HashSet<String>> {
+        let run_markers = |markers: &HashSet<String>| -> TrackedStringSet {
             scope
                 .run_ids
                 .iter()
@@ -426,7 +450,7 @@ impl TestRunProjectionCut {
                 .cloned()
                 .collect()
         };
-        let observation_markers = |markers: &HashSet<String>| -> PersistTracked<HashSet<String>> {
+        let observation_markers = |markers: &HashSet<String>| -> TrackedStringSet {
             observation_ids
                 .iter()
                 .filter(|id| markers.contains(*id))
@@ -435,14 +459,35 @@ impl TestRunProjectionCut {
         };
         // Only fields read by summary/proof projection, never the disk parse
         // cache, cards, scheduling state, mutexes or persistence waiters.
+        let entries_vec: Vec<TestRunEntry> = if scope.complete {
+            inner.test_runs.entries.iter().cloned().collect()
+        } else {
+            let mut positions = Vec::new();
+            for id in &scope.run_ids {
+                if let Some(run_positions) = inner.test_runs.entries.positions.get(id) {
+                    positions.extend(run_positions.iter().copied());
+                }
+            }
+            positions.sort_unstable();
+            positions
+                .into_iter()
+                .filter_map(|pos| inner.test_runs.entries.get(pos).cloned())
+                .collect()
+        };
+        if scope.complete {
+            #[cfg(test)]
+            TEST_RUN_HISTORY_CUT_CLONED_ROWS.with(|count| {
+                count.set(
+                    count.get()
+                        + entries_vec.len()
+                        + registrations.len()
+                        + observations.len()
+                        + compacted.len(),
+                );
+            });
+        }
         let index = TestRunIndex {
-            entries: inner
-                .test_runs
-                .entries
-                .iter()
-                .filter(|row| scope.run_ids.contains(&row.summary.run_id))
-                .cloned()
-                .collect(),
+            entries: entries_vec.into(),
             registered: run_markers(&inner.test_runs.registered),
             registration_failures: run_markers(&inner.test_runs.registration_failures),
             observations_durable: observation_markers(&inner.test_runs.observations_durable),
@@ -690,6 +735,10 @@ impl TestRunProjectionCut {
         }
     }
 
+    pub(crate) fn all_refs_exact_ids(&self) -> bool {
+        self.all_refs_exact_ids
+    }
+
     pub(crate) fn matches(&self, inner: &StateInner) -> bool {
         let live = &inner.test_runs;
         if self.index.scanned_once != live.scanned_once {
@@ -836,46 +885,87 @@ impl TestRunProjectionCut {
             }
         }
         if !entries_same {
-            #[cfg(test)]
-            TEST_PROJECTION_CUT_ROW_CHECKS.with(|c| c.set(c.get() + live.entries.len()));
-            if self.index.entries.len()
-                != live
-                    .entries
-                    .iter()
-                    .filter(|row| self.scope.run_ids.contains(&row.summary.run_id))
-                    .count()
-                || !self
-                    .index
-                    .entries
-                    .iter()
-                    .zip(
-                        live.entries
-                            .iter()
-                            .filter(|row| self.scope.run_ids.contains(&row.summary.run_id)),
-                    )
-                    .all(|(old, current)| {
-                        old.summary == current.summary
-                            && old.discovered_project_id == current.discovered_project_id
-                            && Arc::ptr_eq(&old.disk, &current.disk)
-                    })
-            {
-                return false;
+            if !self.scope.complete {
+                let mut live_positions = BTreeSet::new();
+                for id in &self.scope.run_ids {
+                    if let Some(positions) = live.entries.positions.get(id) {
+                        live_positions.extend(positions.iter().copied());
+                    }
+                }
+                #[cfg(test)]
+                TEST_PROJECTION_CUT_ROW_CHECKS.with(|c| c.set(c.get() + live_positions.len()));
+                if self.index.entries.len() != live_positions.len()
+                    || !self
+                        .index
+                        .entries
+                        .iter()
+                        .zip(live_positions.into_iter().map(|idx| &live.entries[idx]))
+                        .all(|(old, current)| {
+                            old.summary == current.summary
+                                && old.discovered_project_id == current.discovered_project_id
+                                && Arc::ptr_eq(&old.disk, &current.disk)
+                        })
+                {
+                    return false;
+                }
+            } else {
+                #[cfg(test)]
+                TEST_PROJECTION_CUT_ROW_CHECKS.with(|c| c.set(c.get() + live.entries.len()));
+                if self.index.entries.len() != live.entries.len()
+                    || !self
+                        .index
+                        .entries
+                        .iter()
+                        .zip(live.entries.iter())
+                        .all(|(old, current)| {
+                            old.summary == current.summary
+                                && old.discovered_project_id == current.discovered_project_id
+                                && Arc::ptr_eq(&old.disk, &current.disk)
+                        })
+                {
+                    return false;
+                }
             }
         }
         if !observations_same {
-            #[cfg(test)]
-            TEST_PROJECTION_CUT_ROW_CHECKS
-                .with(|c| c.set(c.get() + inner.test_run_observations.len()));
-            if !test_run_selected_map_matches(
-                &self.observations,
-                &inner.test_run_observations,
-                |row| self.scope.observation(row),
-            ) || !self
-                .observation_presence
-                .iter()
-                .all(|(id, present)| *present == inner.test_run_observations.contains_key(id))
-            {
-                return false;
+            if !self.scope.complete {
+                let mut live_selected = BTreeMap::new();
+                for id in &self.scope.run_ids {
+                    for key in inner.test_run_observations.index().artifact_run(id) {
+                        if let Some(row) = inner.test_run_observations.get(key)
+                            && self.scope.observation(row)
+                        {
+                            #[cfg(test)]
+                            TEST_PROJECTION_CUT_ROW_CHECKS.with(|c| c.set(c.get() + 1));
+                            live_selected.insert(key, row);
+                        }
+                    }
+                }
+                if live_selected.len() != self.observations.len()
+                    || !live_selected
+                        .into_iter()
+                        .all(|(key, row)| self.observations.get(key) == Some(row))
+                    || !self.observation_presence.iter().all(|(id, present)| {
+                        *present == inner.test_run_observations.contains_key(id)
+                    })
+                {
+                    return false;
+                }
+            } else {
+                #[cfg(test)]
+                TEST_PROJECTION_CUT_ROW_CHECKS
+                    .with(|c| c.set(c.get() + inner.test_run_observations.len()));
+                if !test_run_selected_map_matches(
+                    &self.observations,
+                    &inner.test_run_observations,
+                    |row| self.scope.observation(row),
+                ) || !self
+                    .observation_presence
+                    .iter()
+                    .all(|(id, present)| *present == inner.test_run_observations.contains_key(id))
+                {
+                    return false;
+                }
             }
         }
         let dirty_sessions = if sessions_same {
@@ -1087,5 +1177,609 @@ impl TestRunProjectionSource for TestRunProjectionCut {
             terminal_conflict: row.terminal_conflict,
             ambiguous: row.ambiguous,
         })
+    }
+}
+
+/// Maximum number of dirty rows held in a `TestRunHistoryCut` delta overlay
+/// before compacting into a fresh immutable base cut.
+const TEST_RUN_HISTORY_OVERLAY_MAX_ENTRIES: usize = 64;
+
+#[derive(Clone, Default)]
+struct TestRunHistoryOverlay {
+    entries: BTreeMap<String, Option<Vec<TestRunEntry>>>,
+    registrations: BTreeMap<String, Option<TestRunRegistration>>,
+    observations: BTreeMap<String, Option<TestRunCommandObservation>>,
+    compacted: BTreeMap<String, Option<TestRunCompacted>>,
+    registered: BTreeMap<String, bool>,
+    registration_failures: BTreeMap<String, bool>,
+    compactions_durable: BTreeMap<String, bool>,
+    compactions_revalidating: BTreeMap<String, bool>,
+    observations_durable: BTreeMap<String, bool>,
+    observations_failed: BTreeMap<String, bool>,
+}
+
+impl TestRunHistoryOverlay {
+    fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+            && self.registrations.is_empty()
+            && self.observations.is_empty()
+            && self.compacted.is_empty()
+            && self.registered.is_empty()
+            && self.registration_failures.is_empty()
+            && self.compactions_durable.is_empty()
+            && self.compactions_revalidating.is_empty()
+            && self.observations_durable.is_empty()
+            && self.observations_failed.is_empty()
+    }
+
+    fn total_len(&self) -> usize {
+        self.entries.len()
+            + self.registrations.len()
+            + self.observations.len()
+            + self.compacted.len()
+            + self.registered.len()
+            + self.registration_failures.len()
+            + self.compactions_durable.len()
+            + self.compactions_revalidating.len()
+            + self.observations_durable.len()
+            + self.observations_failed.len()
+    }
+}
+
+#[derive(Clone)]
+struct TestRunHistoryCutStamps {
+    registrations: PersistMetadataStamp,
+    registrations_dirty: DirtyKeyEpoch,
+    compacted: PersistMetadataStamp,
+    compacted_dirty: DirtyKeyEpoch,
+    observations: PersistMetadataStamp,
+    observations_dirty: DirtyKeyEpoch,
+    entries: PersistMetadataStamp,
+    entries_dirty: DirtyKeyEpoch,
+    registered: PersistMetadataStamp,
+    registered_dirty: DirtyKeyEpoch,
+    registration_failures: PersistMetadataStamp,
+    registration_failures_dirty: DirtyKeyEpoch,
+    compactions_durable: PersistMetadataStamp,
+    compactions_durable_dirty: DirtyKeyEpoch,
+    compactions_revalidating: PersistMetadataStamp,
+    compactions_revalidating_dirty: DirtyKeyEpoch,
+    observations_durable: PersistMetadataStamp,
+    observations_durable_dirty: DirtyKeyEpoch,
+    observations_failed: PersistMetadataStamp,
+    observations_failed_dirty: DirtyKeyEpoch,
+    lifecycle_revalidated: PersistMetadataStamp,
+    projects: PersistMetadataStamp,
+    cards: PersistMetadataStamp,
+    waits: PersistMetadataStamp,
+    sessions: SequenceStamp,
+    session_carried_generation: Option<u64>,
+    observation_persistence_ids: Vec<String>,
+}
+
+impl TestRunHistoryCutStamps {
+    fn capture(inner: &StateInner) -> Self {
+        let live = &inner.test_runs;
+        let live_sessions_stamp = inner.sessions.stamp();
+        let session_carried_generation = live
+            .hot_session_workdirs_cache
+            .is_fresh_for(&live_sessions_stamp)
+            .then_some(live.hot_session_workdirs_cache.carried_generation);
+        Self {
+            registrations: inner.test_run_registrations.stamp(),
+            registrations_dirty: inner.test_run_registrations.dirty_epoch(),
+            compacted: inner.test_run_compacted.stamp(),
+            compacted_dirty: inner.test_run_compacted.dirty_epoch(),
+            observations: inner.test_run_observations.stamp(),
+            observations_dirty: inner.test_run_observations.dirty_epoch(),
+            entries: live.entries.stamp(),
+            entries_dirty: live.entries.dirty_epoch(),
+            registered: live.registered.stamp(),
+            registered_dirty: live.registered.dirty_epoch(),
+            registration_failures: live.registration_failures.stamp(),
+            registration_failures_dirty: live.registration_failures.dirty_epoch(),
+            compactions_durable: live.compactions_durable.stamp(),
+            compactions_durable_dirty: live.compactions_durable.dirty_epoch(),
+            compactions_revalidating: live.compactions_revalidating.stamp(),
+            compactions_revalidating_dirty: live.compactions_revalidating.dirty_epoch(),
+            observations_durable: live.observations_durable.stamp(),
+            observations_durable_dirty: live.observations_durable.dirty_epoch(),
+            observations_failed: live.observations_failed.stamp(),
+            observations_failed_dirty: live.observations_failed.dirty_epoch(),
+            lifecycle_revalidated: live.lifecycle_revalidated.stamp(),
+            projects: inner.projects.stamp(),
+            cards: inner.test_run_cards.stamp(),
+            waits: inner.test_run_waits.stamp(),
+            sessions: live_sessions_stamp,
+            session_carried_generation,
+            observation_persistence_ids: live
+                .observation_persistence
+                .0
+                .lock()
+                .expect("test observation mutex poisoned")
+                .keys()
+                .cloned()
+                .collect(),
+        }
+    }
+}
+
+/// Structurally shared history projection cut for `TestRunHistoryProjection`.
+/// Reuses the previous immutable base cut (`Arc<TestRunProjectionCut>`) under
+/// `StateInner` and clones only the bounded dirty keys into an overlay so a
+/// single-run delta performs O(1) work under the state lock instead of deep-
+/// cloning the full historical run, registration, observation, and compacted
+/// tables. Off-lock `project_history_with_compacted_counts_off_lock` builds
+/// any overlaid source transiently and drops it before returning.
+pub(crate) struct TestRunHistoryCut {
+    base: Arc<TestRunProjectionCut>,
+    live_project_ids: Arc<HashSet<String>>,
+    overlay: TestRunHistoryOverlay,
+    pub(crate) attention_ids: Arc<HashSet<String>>,
+    scanned_once: bool,
+    stamps: Mutex<TestRunHistoryCutStamps>,
+}
+
+fn carried_checks_unchanged(
+    base: &TestRunProjectionCut,
+    prev_stamps: &TestRunHistoryCutStamps,
+    inner: &StateInner,
+    live_sessions_stamp: &SequenceStamp,
+) -> bool {
+    if prev_stamps.sessions == *live_sessions_stamp {
+        return true;
+    }
+    let hot = &inner.test_runs.hot_session_workdirs_cache;
+    if let Some(saved_carried) = prev_stamps.session_carried_generation
+        && hot.is_fresh_for(live_sessions_stamp)
+    {
+        return hot.carried_generation == saved_carried;
+    }
+    match inner.sessions.dirty_indices_since(&prev_stamps.sessions) {
+        Ok(None) => true,
+        Ok(Some(dirty_indices)) => !dirty_indices.iter().any(|&idx| {
+            base.carried_session_indices.contains(&idx)
+                || inner
+                    .sessions
+                    .get(idx)
+                    .is_none_or(|record| !record.engram.carried_checks.is_empty())
+        }),
+        Err(()) => false,
+    }
+}
+
+impl TestRunHistoryCut {
+    pub(crate) fn capture(inner: &StateInner) -> Self {
+        let base = Arc::new(TestRunProjectionCut::capture_history(inner));
+        let live_project_ids = Arc::new(
+            inner
+                .projects
+                .iter()
+                .map(|project| project.id.clone())
+                .collect(),
+        );
+        let attention_ids = Arc::new(base.attention_ids.clone());
+        Self {
+            scanned_once: inner.test_runs.scanned_once,
+            stamps: Mutex::new(TestRunHistoryCutStamps::capture(inner)),
+            base,
+            live_project_ids,
+            overlay: TestRunHistoryOverlay::default(),
+            attention_ids,
+        }
+    }
+
+    pub(crate) fn capture_from(inner: &StateInner, previous: &Self) -> Self {
+        let live = &inner.test_runs;
+        let prev_stamps = previous
+            .stamps
+            .lock()
+            .expect("history cut stamps mutex poisoned")
+            .clone();
+        let live_stamps = TestRunHistoryCutStamps::capture(inner);
+        if previous.scanned_once != live.scanned_once
+            || prev_stamps.projects != live_stamps.projects
+            || prev_stamps.lifecycle_revalidated != live_stamps.lifecycle_revalidated
+            || !carried_checks_unchanged(&previous.base, &prev_stamps, inner, &live_stamps.sessions)
+        {
+            return Self::capture(inner);
+        }
+
+        let mut overlay = previous.overlay.clone();
+        #[cfg(test)]
+        let mut cloned_rows = 0usize;
+
+        if prev_stamps.entries != live_stamps.entries {
+            let Ok(Some(keys)) = live.entries.dirty_keys_since(prev_stamps.entries_dirty) else {
+                return Self::capture(inner);
+            };
+            for id in keys {
+                let rows: Vec<TestRunEntry> = live.entries.with_run_id(&id).cloned().collect();
+                #[cfg(test)]
+                {
+                    cloned_rows += rows.len().max(1);
+                }
+                if rows.is_empty() {
+                    overlay.entries.insert(id, None);
+                } else {
+                    overlay.entries.insert(id, Some(rows));
+                }
+            }
+        }
+        if prev_stamps.registrations != live_stamps.registrations {
+            let Ok(maybe_keys) = inner
+                .test_run_registrations
+                .dirty_keys_since(prev_stamps.registrations_dirty)
+            else {
+                return Self::capture(inner);
+            };
+            if let Some(keys) = maybe_keys {
+                for id in keys {
+                    let row = inner.test_run_registrations.get(&id).cloned();
+                    #[cfg(test)]
+                    {
+                        cloned_rows += 1;
+                    }
+                    overlay.registrations.insert(id, row);
+                }
+            }
+        }
+        if prev_stamps.observations != live_stamps.observations {
+            let Ok(maybe_keys) = inner
+                .test_run_observations
+                .dirty_keys_since(prev_stamps.observations_dirty)
+            else {
+                return Self::capture(inner);
+            };
+            if let Some(keys) = maybe_keys {
+                for id in keys {
+                    let row = inner.test_run_observations.get(&id).cloned();
+                    #[cfg(test)]
+                    {
+                        cloned_rows += 1;
+                    }
+                    overlay.observations.insert(id, row);
+                }
+            }
+        }
+        if prev_stamps.compacted != live_stamps.compacted {
+            let Ok(maybe_keys) = inner
+                .test_run_compacted
+                .dirty_keys_since(prev_stamps.compacted_dirty)
+            else {
+                return Self::capture(inner);
+            };
+            if let Some(keys) = maybe_keys {
+                for id in keys {
+                    let row = inner.test_run_compacted.get(&id).cloned();
+                    #[cfg(test)]
+                    {
+                        cloned_rows += 1;
+                    }
+                    overlay.compacted.insert(id, row);
+                }
+            }
+        }
+
+        let apply_marker = |prev_stamp: &PersistMetadataStamp,
+                            live_stamp: &PersistMetadataStamp,
+                            prev_epoch: DirtyKeyEpoch,
+                            set: &TrackedStringSet,
+                            target: &mut BTreeMap<String, bool>|
+         -> bool {
+            if prev_stamp == live_stamp {
+                return true;
+            }
+            let Ok(maybe_keys) = set.dirty_keys_since(prev_epoch) else {
+                return false;
+            };
+            if let Some(keys) = maybe_keys {
+                for id in keys {
+                    let present = set.contains(&id);
+                    target.insert(id, present);
+                }
+            }
+            true
+        };
+        if !apply_marker(
+            &prev_stamps.registered,
+            &live_stamps.registered,
+            prev_stamps.registered_dirty,
+            &live.registered,
+            &mut overlay.registered,
+        ) || !apply_marker(
+            &prev_stamps.registration_failures,
+            &live_stamps.registration_failures,
+            prev_stamps.registration_failures_dirty,
+            &live.registration_failures,
+            &mut overlay.registration_failures,
+        ) || !apply_marker(
+            &prev_stamps.compactions_durable,
+            &live_stamps.compactions_durable,
+            prev_stamps.compactions_durable_dirty,
+            &live.compactions_durable,
+            &mut overlay.compactions_durable,
+        ) || !apply_marker(
+            &prev_stamps.compactions_revalidating,
+            &live_stamps.compactions_revalidating,
+            prev_stamps.compactions_revalidating_dirty,
+            &live.compactions_revalidating,
+            &mut overlay.compactions_revalidating,
+        ) || !apply_marker(
+            &prev_stamps.observations_durable,
+            &live_stamps.observations_durable,
+            prev_stamps.observations_durable_dirty,
+            &live.observations_durable,
+            &mut overlay.observations_durable,
+        ) || !apply_marker(
+            &prev_stamps.observations_failed,
+            &live_stamps.observations_failed,
+            prev_stamps.observations_failed_dirty,
+            &live.observations_failed,
+            &mut overlay.observations_failed,
+        ) {
+            return Self::capture(inner);
+        }
+
+        if overlay.total_len() > TEST_RUN_HISTORY_OVERLAY_MAX_ENTRIES {
+            return Self::capture(inner);
+        }
+
+        #[cfg(test)]
+        TEST_RUN_HISTORY_CUT_CLONED_ROWS.with(|count| count.set(count.get() + cloned_rows));
+
+        let attention_same = prev_stamps.cards == live_stamps.cards
+            && prev_stamps.waits == live_stamps.waits
+            && prev_stamps.registration_failures == live_stamps.registration_failures
+            && prev_stamps.observations_failed == live_stamps.observations_failed
+            && prev_stamps.observation_persistence_ids == live_stamps.observation_persistence_ids;
+        let attention_ids = if attention_same {
+            previous.attention_ids.clone()
+        } else {
+            Arc::new(test_run_attention_ids(inner))
+        };
+
+        Self {
+            base: previous.base.clone(),
+            live_project_ids: previous.live_project_ids.clone(),
+            overlay,
+            attention_ids,
+            scanned_once: live.scanned_once,
+            stamps: Mutex::new(live_stamps),
+        }
+    }
+
+    pub(crate) fn scanned_once(&self) -> bool {
+        self.scanned_once
+    }
+
+    pub(crate) fn matches(&self, inner: &StateInner) -> bool {
+        let live = &inner.test_runs;
+        if self.scanned_once != live.scanned_once {
+            return false;
+        }
+        let mut stamps = self
+            .stamps
+            .lock()
+            .expect("history cut stamps mutex poisoned");
+        let live_stamps = TestRunHistoryCutStamps::capture(inner);
+        let core_stamps_same = stamps.registrations == live_stamps.registrations
+            && stamps.compacted == live_stamps.compacted
+            && stamps.observations == live_stamps.observations
+            && stamps.entries == live_stamps.entries
+            && stamps.registered == live_stamps.registered
+            && stamps.registration_failures == live_stamps.registration_failures
+            && stamps.compactions_durable == live_stamps.compactions_durable
+            && stamps.compactions_revalidating == live_stamps.compactions_revalidating
+            && stamps.observations_durable == live_stamps.observations_durable
+            && stamps.observations_failed == live_stamps.observations_failed
+            && stamps.lifecycle_revalidated == live_stamps.lifecycle_revalidated
+            && stamps.projects == live_stamps.projects;
+        let attention_stamps_same = stamps.cards == live_stamps.cards
+            && stamps.waits == live_stamps.waits
+            && stamps.registration_failures == live_stamps.registration_failures
+            && stamps.observations_failed == live_stamps.observations_failed
+            && stamps.observation_persistence_ids == live_stamps.observation_persistence_ids;
+        let carried_same =
+            carried_checks_unchanged(&self.base, &stamps, inner, &live_stamps.sessions);
+        if core_stamps_same && carried_same {
+            if attention_stamps_same {
+                stamps.sessions = live_stamps.sessions;
+                stamps.session_carried_generation = live_stamps.session_carried_generation;
+                return true;
+            }
+            if *self.attention_ids == test_run_attention_ids(inner) {
+                *stamps = live_stamps;
+                return true;
+            }
+            return false;
+        }
+        // Only fall back to base equality for no-op metadata/marker stamp bumps
+        // (e.g. a no-op `lifecycle_revalidated` extend) when none of the core
+        // history stores or project catalog changed, and never if `self.attention_ids`
+        // diverged from `self.base.attention_ids` without matching live attention.
+        if self.overlay.is_empty()
+            && stamps.entries == live_stamps.entries
+            && stamps.registrations == live_stamps.registrations
+            && stamps.observations == live_stamps.observations
+            && stamps.compacted == live_stamps.compacted
+            && stamps.projects == live_stamps.projects
+            && *self.attention_ids == self.base.attention_ids
+        {
+            let matched = self.base.matches(inner);
+            if matched {
+                *stamps = live_stamps;
+            }
+            return matched;
+        }
+        false
+    }
+
+    fn materialize_source_off_lock(&self) -> TestRunMaterializedHistorySource {
+        #[cfg(test)]
+        TEST_RUN_HISTORY_MATERIALIZATIONS.with(|count| count.set(count.get() + 1));
+        let mut entries_vec: Vec<TestRunEntry> = if self.overlay.entries.is_empty() {
+            self.base.index.entries.iter().cloned().collect()
+        } else {
+            let mut out: Vec<TestRunEntry> = self
+                .base
+                .index
+                .entries
+                .iter()
+                .filter(|entry| !self.overlay.entries.contains_key(&entry.summary.run_id))
+                .cloned()
+                .collect();
+            for maybe_rows in self.overlay.entries.values() {
+                if let Some(rows) = maybe_rows {
+                    out.extend(rows.iter().cloned());
+                }
+            }
+            out
+        };
+        if !self.overlay.entries.is_empty() {
+            entries_vec.sort_by(|left, right| test_run_list_order(&left.disk, &right.disk));
+        }
+        let apply_set =
+            |base: &TrackedStringSet, delta: &BTreeMap<String, bool>| -> TrackedStringSet {
+                let mut set: HashSet<String> = (**base).clone();
+                for (id, present) in delta {
+                    if *present {
+                        set.insert(id.clone());
+                    } else {
+                        set.remove(id);
+                    }
+                }
+                set.into()
+            };
+        let index = TestRunIndex {
+            entries: entries_vec.into(),
+            registered: apply_set(&self.base.index.registered, &self.overlay.registered),
+            registration_failures: apply_set(
+                &self.base.index.registration_failures,
+                &self.overlay.registration_failures,
+            ),
+            compactions_durable: apply_set(
+                &self.base.index.compactions_durable,
+                &self.overlay.compactions_durable,
+            ),
+            compactions_revalidating: apply_set(
+                &self.base.index.compactions_revalidating,
+                &self.overlay.compactions_revalidating,
+            ),
+            observations_durable: apply_set(
+                &self.base.index.observations_durable,
+                &self.overlay.observations_durable,
+            ),
+            observations_failed: apply_set(
+                &self.base.index.observations_failed,
+                &self.overlay.observations_failed,
+            ),
+            lifecycle_revalidated: self.base.index.lifecycle_revalidated.snapshot_clone(),
+            scanned_once: self.scanned_once,
+            ..TestRunIndex::default()
+        };
+        let mut registrations = self.base.registrations.clone();
+        for (id, maybe_row) in &self.overlay.registrations {
+            match maybe_row {
+                Some(row) => {
+                    registrations.insert(id.clone(), row.clone());
+                }
+                None => {
+                    registrations.remove(id);
+                }
+            }
+        }
+        let mut observations = self.base.observations.clone();
+        for (id, maybe_row) in &self.overlay.observations {
+            match maybe_row {
+                Some(row) => {
+                    observations.insert(id.clone(), row.clone());
+                }
+                None => {
+                    observations.remove(id);
+                }
+            }
+        }
+        let mut compacted = self.base.compacted.clone();
+        for (id, maybe_row) in &self.overlay.compacted {
+            match maybe_row {
+                Some(row) => {
+                    compacted.insert(id.clone(), row.clone());
+                }
+                None => {
+                    compacted.remove(id);
+                }
+            }
+        }
+        TestRunMaterializedHistorySource {
+            base: self.base.clone(),
+            live_project_ids: self.live_project_ids.clone(),
+            index,
+            registrations,
+            observations,
+            compacted,
+        }
+    }
+
+    pub(crate) fn shares_base(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.base, &other.base)
+    }
+
+    /// Materializes the complete run history and per-project compacted counts
+    /// off-lock (called only inside `TestRunHistoryProjection::value`'s
+    /// `OnceLock`). Any overlaid full-history source lives only for this call
+    /// and is dropped off-lock before returning.
+    pub(crate) fn project_history_with_compacted_counts_off_lock(
+        &self,
+    ) -> (
+        Vec<TestRunSummary>,
+        BTreeMap<Option<String>, (usize, usize)>,
+    ) {
+        if self.overlay.is_empty() {
+            return (
+                test_run_project_history(self.base.as_ref(), true),
+                test_run_compacted_history_by_project(self.base.as_ref()),
+            );
+        }
+        let source = self.materialize_source_off_lock();
+        let runs = test_run_project_history(&source, true);
+        let compacted = test_run_compacted_history_by_project(&source);
+        (runs, compacted)
+    }
+}
+
+struct TestRunMaterializedHistorySource {
+    base: Arc<TestRunProjectionCut>,
+    live_project_ids: Arc<HashSet<String>>,
+    index: TestRunIndex,
+    registrations: BTreeMap<String, TestRunRegistration>,
+    observations: BTreeMap<String, TestRunCommandObservation>,
+    compacted: BTreeMap<String, TestRunCompacted>,
+}
+
+impl TestRunProjectionSource for TestRunMaterializedHistorySource {
+    fn projection_index(&self) -> &TestRunIndex {
+        &self.index
+    }
+    fn projection_registrations(&self) -> &BTreeMap<String, TestRunRegistration> {
+        &self.registrations
+    }
+    fn projection_observations(&self) -> &BTreeMap<String, TestRunCommandObservation> {
+        &self.observations
+    }
+    fn projection_compacted(&self) -> &BTreeMap<String, TestRunCompacted> {
+        &self.compacted
+    }
+    fn projection_project_exists(&self, id: &str) -> bool {
+        self.live_project_ids.contains(id)
+    }
+    fn projection_has_observation(&self, id: &str) -> bool {
+        self.observations.contains_key(id)
+    }
+    fn projection_sessions(&self) -> impl Iterator<Item = TestRunProjectionSessionRef<'_>> {
+        self.base.projection_sessions()
+    }
+    fn projection_carried(&self) -> impl Iterator<Item = TestRunProjectionCarriedRef<'_>> {
+        self.base.projection_carried()
     }
 }

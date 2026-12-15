@@ -3,6 +3,8 @@
 // they do not settle runs, own notifications, or discard history or evidence.
 
 use crate::state::StateInner;
+#[cfg(test)]
+use crate::test_run::TEST_RUN_CARD_MAP_FULL_SCANS;
 use crate::test_run::compaction::{test_run_summary_ids, test_run_waited_ids};
 use crate::test_run::{TestRunState, TestRunSummary};
 use serde::{Deserialize, Serialize};
@@ -48,13 +50,19 @@ pub(crate) fn test_run_needs_attention(run: &TestRunSummary, protected: &HashSet
 
 pub(crate) fn test_run_attention_ids(inner: &StateInner) -> HashSet<String> {
     let mut protected = test_run_waited_ids(inner);
-    protected.extend(
-        inner
-            .test_run_cards
-            .iter()
-            .filter(|(_, card)| !card.terminal)
-            .map(|(id, _)| id.clone()),
-    );
+    if inner.test_runs.card_index_cards_stamp == Some(inner.test_run_cards.stamp()) {
+        protected.extend(inner.test_runs.non_terminal_card_ids.iter().cloned());
+    } else {
+        #[cfg(test)]
+        TEST_RUN_CARD_MAP_FULL_SCANS.with(|count| count.set(count.get() + 1));
+        protected.extend(
+            inner
+                .test_run_cards
+                .iter()
+                .filter(|(_, card)| !card.terminal)
+                .map(|(id, _)| id.clone()),
+        );
+    }
     protected.extend(inner.test_runs.registration_failures.iter().cloned());
     protected.extend(inner.test_runs.observations_failed.iter().cloned());
     protected.extend(

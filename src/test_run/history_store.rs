@@ -10,13 +10,195 @@
 use crate::engram::host_adapter::EngramAuthorityStoreKey;
 use crate::engram::verification_record::engram_verification_record_tick_eligible;
 use crate::persist::{PersistMetadataStamp, PersistTracked};
+use crate::test_run::TestRunState;
 use crate::test_run::causal_completion::{TestRunCausalKey, test_run_causal_key};
 use crate::test_run::compaction::TestRunCompacted;
 use crate::test_run::evidence::TestRunEvidenceAssociation;
 use crate::test_run::observations::TestRunCommandObservation;
 use crate::test_run::registration::TestRunRegistration;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::ops::Deref;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Bounded per-store dirty-key ring buffer so steady-state incremental cuts and
+/// fast-commit checks inspect only touched keys in O(dirty) and fall back cleanly
+/// to a full scan if more than `DIRTY_KEY_LOG_CAPACITY` mutations occur between
+/// observations or if the owning store is replaced.
+const DIRTY_KEY_LOG_CAPACITY: usize = 64;
+
+static NEXT_DIRTY_KEY_LOG_ID: AtomicU64 = AtomicU64::new(1);
+
+fn next_dirty_key_log_id() -> u64 {
+    NEXT_DIRTY_KEY_LOG_ID.fetch_add(1, Ordering::Relaxed)
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DirtyKeyEpoch {
+    pub(crate) log_id: u64,
+    pub(crate) epoch: u64,
+    pub(crate) overflow_epoch: u64,
+}
+
+#[derive(Debug)]
+pub(crate) struct DirtyKeyLog {
+    log_id: u64,
+    epoch: u64,
+    overflow_epoch: u64,
+    entries: VecDeque<(u64, String)>,
+}
+
+impl Default for DirtyKeyLog {
+    fn default() -> Self {
+        Self {
+            log_id: next_dirty_key_log_id(),
+            epoch: 0,
+            overflow_epoch: 0,
+            entries: VecDeque::new(),
+        }
+    }
+}
+
+impl Clone for DirtyKeyLog {
+    fn clone(&self) -> Self {
+        Self {
+            log_id: next_dirty_key_log_id(),
+            epoch: self.epoch,
+            overflow_epoch: self.overflow_epoch,
+            entries: self.entries.clone(),
+        }
+    }
+}
+
+impl DirtyKeyLog {
+    pub(crate) fn record(&mut self, key: &str) {
+        self.epoch = self.epoch.wrapping_add(1);
+        if self.entries.len() >= DIRTY_KEY_LOG_CAPACITY {
+            self.entries.pop_front();
+        }
+        self.entries.push_back((self.epoch, key.to_owned()));
+    }
+
+    pub(crate) fn mark_overflow(&mut self) {
+        self.epoch = self.epoch.wrapping_add(1);
+        self.overflow_epoch = self.overflow_epoch.wrapping_add(1);
+        self.entries.clear();
+    }
+
+    pub(crate) fn epoch(&self) -> DirtyKeyEpoch {
+        DirtyKeyEpoch {
+            log_id: self.log_id,
+            epoch: self.epoch,
+            overflow_epoch: self.overflow_epoch,
+        }
+    }
+
+    /// Returns:
+    /// - `Ok(None)` when zero mutations occurred since `since`,
+    /// - `Ok(Some(keys))` with the deduplicated touched keys when all mutations
+    ///   since `since` remain in the bounded ring,
+    /// - `Err(())` when the store was replaced, an overflow/clear occurred, or
+    ///   mutations wrapped off the front of the ring.
+    pub(crate) fn keys_since(&self, since: DirtyKeyEpoch) -> Result<Option<Vec<String>>, ()> {
+        if since.log_id != self.log_id || since.overflow_epoch != self.overflow_epoch {
+            return Err(());
+        }
+        if since.epoch == self.epoch {
+            return Ok(None);
+        }
+        let delta = self.epoch.wrapping_sub(since.epoch);
+        if delta as usize > self.entries.len() {
+            return Err(());
+        }
+        let Some(&(oldest_epoch, _)) = self.entries.front() else {
+            return Err(());
+        };
+        if oldest_epoch > since.epoch.wrapping_add(1) {
+            return Err(());
+        }
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for (entry_epoch, key) in &self.entries {
+            if entry_epoch.wrapping_sub(since.epoch) > 0
+                && entry_epoch.wrapping_sub(since.epoch) <= delta
+                && seen.insert(key.as_str())
+            {
+                out.push(key.clone());
+            }
+        }
+        Ok(Some(out))
+    }
+}
+
+/// A `PersistTracked<HashSet<String>>` wrapper that records mutated keys in a
+/// bounded `DirtyKeyLog`, allowing steady-state scans and history cuts to
+/// ignore mutations on non-indexed runs in O(dirty) without full scans.
+#[derive(Debug, Default)]
+pub(crate) struct TrackedStringSet {
+    inner: PersistTracked<HashSet<String>>,
+    dirty: DirtyKeyLog,
+}
+
+impl Clone for TrackedStringSet {
+    fn clone(&self) -> Self {
+        Self {
+            inner: self.inner.snapshot_clone(),
+            dirty: self.dirty.clone(),
+        }
+    }
+}
+
+impl TrackedStringSet {
+    pub(crate) fn stamp(&self) -> PersistMetadataStamp {
+        self.inner.stamp()
+    }
+
+    pub(crate) fn dirty_epoch(&self) -> DirtyKeyEpoch {
+        self.dirty.epoch()
+    }
+
+    pub(crate) fn dirty_keys_since(&self, since: DirtyKeyEpoch) -> Result<Option<Vec<String>>, ()> {
+        self.dirty.keys_since(since)
+    }
+
+    pub(crate) fn insert(&mut self, value: String) -> bool {
+        self.dirty.record(&value);
+        self.inner.insert(value)
+    }
+
+    pub(crate) fn remove(&mut self, value: &str) -> bool {
+        self.dirty.record(value);
+        self.inner.remove(value)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn clear(&mut self) {
+        self.dirty.mark_overflow();
+        self.inner.clear();
+    }
+}
+
+impl Deref for TrackedStringSet {
+    type Target = HashSet<String>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
+}
+
+impl From<HashSet<String>> for TrackedStringSet {
+    fn from(values: HashSet<String>) -> Self {
+        Self {
+            inner: values.into(),
+            dirty: DirtyKeyLog::default(),
+        }
+    }
+}
+
+impl FromIterator<String> for TrackedStringSet {
+    fn from_iter<T: IntoIterator<Item = String>>(iter: T) -> Self {
+        Self::from(iter.into_iter().collect::<HashSet<String>>())
+    }
+}
 
 // Test-only count of index maintenance operations (one per row whose
 // memberships are removed or added), for zero-maintenance witnesses.
@@ -67,6 +249,12 @@ fn count_maintenance() {
 pub(crate) trait RowIndex<V>: Default {
     fn add(&mut self, key: &str, row: &V);
     fn remove(&mut self, key: &str, row: &V);
+    /// Optional secondary key recorded in `IndexedRows::dirty_hints` (e.g., an
+    /// observation's associated artifact `run_id`, absent for host-observed-only
+    /// rows so unrelated host commands do not invalidate artifact scans).
+    fn dirty_hint(_row: &V) -> Option<&str> {
+        None
+    }
 }
 
 /// A key's membership in one bucket of a derived index.
@@ -100,6 +288,8 @@ where
 pub(crate) struct IndexedRows<V, I> {
     rows: PersistTracked<BTreeMap<String, V>>,
     index: I,
+    dirty_keys: DirtyKeyLog,
+    dirty_hints: DirtyKeyLog,
 }
 
 impl<V, I: RowIndex<V>> IndexedRows<V, I> {
@@ -108,7 +298,12 @@ impl<V, I: RowIndex<V>> IndexedRows<V, I> {
         for (key, row) in rows.iter() {
             index.add(key, row);
         }
-        Self { rows, index }
+        Self {
+            rows,
+            index,
+            dirty_keys: DirtyKeyLog::default(),
+            dirty_hints: DirtyKeyLog::default(),
+        }
     }
 
     pub(crate) fn index(&self) -> &I {
@@ -119,6 +314,25 @@ impl<V, I: RowIndex<V>> IndexedRows<V, I> {
         self.rows.stamp()
     }
 
+    pub(crate) fn dirty_epoch(&self) -> DirtyKeyEpoch {
+        self.dirty_keys.epoch()
+    }
+
+    pub(crate) fn dirty_keys_since(&self, since: DirtyKeyEpoch) -> Result<Option<Vec<String>>, ()> {
+        self.dirty_keys.keys_since(since)
+    }
+
+    pub(crate) fn dirty_hints_epoch(&self) -> DirtyKeyEpoch {
+        self.dirty_hints.epoch()
+    }
+
+    pub(crate) fn dirty_hints_since(
+        &self,
+        since: DirtyKeyEpoch,
+    ) -> Result<Option<Vec<String>>, ()> {
+        self.dirty_hints.keys_since(since)
+    }
+
     /// Takes a mutable borrow of the rows, which stamps them for capture
     /// exactly as a direct mutable borrow of the PersistTracked map did.
     fn rows_mut(&mut self) -> &mut BTreeMap<String, V> {
@@ -127,8 +341,15 @@ impl<V, I: RowIndex<V>> IndexedRows<V, I> {
 
     pub(crate) fn insert(&mut self, key: String, row: V) -> Option<V> {
         count_maintenance();
+        self.dirty_keys.record(&key);
         if let Some(previous) = self.rows.get(&key) {
+            if let Some(hint) = I::dirty_hint(previous) {
+                self.dirty_hints.record(hint);
+            }
             self.index.remove(&key, previous);
+        }
+        if let Some(hint) = I::dirty_hint(&row) {
+            self.dirty_hints.record(hint);
         }
         self.index.add(&key, &row);
         self.rows_mut().insert(key, row)
@@ -137,6 +358,10 @@ impl<V, I: RowIndex<V>> IndexedRows<V, I> {
     pub(crate) fn remove(&mut self, key: &str) -> Option<V> {
         let removed = self.rows_mut().remove(key)?;
         count_maintenance();
+        self.dirty_keys.record(key);
+        if let Some(hint) = I::dirty_hint(&removed) {
+            self.dirty_hints.record(hint);
+        }
         self.index.remove(key, &removed);
         Some(removed)
     }
@@ -148,8 +373,15 @@ impl<V, I: RowIndex<V>> IndexedRows<V, I> {
         let rows: &mut BTreeMap<String, V> = &mut self.rows;
         let row = rows.get_mut(key)?;
         count_maintenance();
+        self.dirty_keys.record(key);
+        if let Some(hint) = I::dirty_hint(row) {
+            self.dirty_hints.record(hint);
+        }
         self.index.remove(key, row);
         let result = change(row);
+        if let Some(hint) = I::dirty_hint(row) {
+            self.dirty_hints.record(hint);
+        }
         self.index.add(key, row);
         Some(result)
     }
@@ -158,7 +390,8 @@ impl<V, I: RowIndex<V>> IndexedRows<V, I> {
     /// must not change any indexed field. Those are, for observations:
     /// each evidence association's store, binding root execution, work,
     /// run and claim ids and producer observation id (and the evidence
-    /// list's membership); summary owner session and run id; monitoring
+    /// list's membership); summary owner session, run id, terminal state,
+    /// ended_at presence, and project_id; monitoring
     /// eligibility (report awaited or launch unconfirmed); grant and
     /// tool identities; artifact presence and artifact run id; and whether
     /// the observation has ended. For
@@ -183,6 +416,10 @@ impl<V, I: RowIndex<V>> IndexedRows<V, I> {
     {
         let rows: &mut BTreeMap<String, V> = &mut self.rows;
         let row = rows.get_mut(key)?;
+        self.dirty_keys.record(key);
+        if let Some(hint) = I::dirty_hint(row) {
+            self.dirty_hints.record(hint);
+        }
         #[cfg(test)]
         let before = (!contract_guard_skipped()).then(|| {
             let mut memberships = I::default();
@@ -223,6 +460,8 @@ impl<V, I: RowIndex<V>> IndexedRows<V, I> {
     pub(crate) fn clear(&mut self) {
         self.rows_mut().clear();
         self.index = I::default();
+        self.dirty_keys.mark_overflow();
+        self.dirty_hints.mark_overflow();
     }
 
     /// Rebuilds the index from scratch, for test-only consistency oracles.
@@ -242,6 +481,10 @@ impl<V, I: RowIndex<V>> IndexedRows<V, I> {
     pub(crate) fn get_mut(&mut self, key: &str) -> Option<RowGuard<'_, V, I>> {
         let row = self.rows.get(key)?;
         count_maintenance();
+        self.dirty_keys.record(key);
+        if let Some(hint) = I::dirty_hint(row) {
+            self.dirty_hints.record(hint);
+        }
         self.index.remove(key, row);
         Some(RowGuard {
             store: self,
@@ -286,6 +529,9 @@ impl<V, I: RowIndex<V>> Drop for RowGuard<'_, V, I> {
     fn drop(&mut self) {
         let store = &mut *self.store;
         if let Some(row) = store.rows.get(&self.key) {
+            if let Some(hint) = I::dirty_hint(row) {
+                store.dirty_hints.record(hint);
+            }
             store.index.add(&self.key, row);
         }
     }
@@ -296,6 +542,8 @@ impl<V: Clone, I: Clone> Clone for IndexedRows<V, I> {
         Self {
             rows: self.rows.snapshot_clone(),
             index: self.index.clone(),
+            dirty_keys: self.dirty_keys.clone(),
+            dirty_hints: self.dirty_hints.clone(),
         }
     }
 }
@@ -421,10 +669,25 @@ pub(crate) struct TestRunObservationIndex {
     summary_run: BTreeMap<String, BTreeSet<String>>,
     artifact_run: BTreeMap<String, BTreeSet<String>>,
     unfinished_artifact_run: BTreeMap<String, BTreeSet<String>>,
+    terminal_by_project: BTreeMap<Option<String>, BTreeSet<String>>,
+    terminal_artifact_run: BTreeMap<String, BTreeSet<String>>,
     monitored: BTreeSet<String>,
 }
 
+fn observation_is_terminal(row: &TestRunCommandObservation) -> bool {
+    matches!(
+        row.summary.state,
+        TestRunState::Passed | TestRunState::Failed
+    ) && row.summary.ended_at.is_some()
+}
+
 impl RowIndex<TestRunCommandObservation> for TestRunObservationIndex {
+    fn dirty_hint(row: &TestRunCommandObservation) -> Option<&str> {
+        row.artifact
+            .as_ref()
+            .map(|artifact| artifact.run_id.as_str())
+    }
+
     fn add(&mut self, key: &str, row: &TestRunCommandObservation) {
         for association in &row.evidence {
             add_member(
@@ -440,11 +703,26 @@ impl RowIndex<TestRunCommandObservation> for TestRunObservationIndex {
         }
         add_member(&mut self.check, check_bucket(row), key);
         add_member(&mut self.summary_run, row.summary.run_id.clone(), key);
+        let terminal = observation_is_terminal(row);
+        if terminal {
+            add_member(
+                &mut self.terminal_by_project,
+                row.summary.project_id.clone(),
+                key,
+            );
+        }
         if let Some(artifact) = &row.artifact {
             add_member(&mut self.artifact_run, artifact.run_id.clone(), key);
             if row.summary.ended_at.is_none() {
                 add_member(
                     &mut self.unfinished_artifact_run,
+                    artifact.run_id.clone(),
+                    key,
+                );
+            }
+            if terminal {
+                add_member(
+                    &mut self.terminal_artifact_run,
                     artifact.run_id.clone(),
                     key,
                 );
@@ -470,10 +748,17 @@ impl RowIndex<TestRunCommandObservation> for TestRunObservationIndex {
         }
         remove_member(&mut self.check, &check_bucket(row), key);
         remove_member(&mut self.summary_run, &row.summary.run_id, key);
+        let terminal = observation_is_terminal(row);
+        if terminal {
+            remove_member(&mut self.terminal_by_project, &row.summary.project_id, key);
+        }
         if let Some(artifact) = &row.artifact {
             remove_member(&mut self.artifact_run, &artifact.run_id, key);
             if row.summary.ended_at.is_none() {
                 remove_member(&mut self.unfinished_artifact_run, &artifact.run_id, key);
+            }
+            if terminal {
+                remove_member(&mut self.terminal_artifact_run, &artifact.run_id, key);
             }
         }
         self.monitored.remove(key);
@@ -495,6 +780,21 @@ impl TestRunObservationIndex {
     }
     pub(crate) fn artifact_run(&self, run_id: &str) -> impl Iterator<Item = &String> {
         members(&self.artifact_run, run_id)
+    }
+    pub(crate) fn terminal_for_project(
+        &self,
+        project_id: &Option<String>,
+    ) -> impl Iterator<Item = &String> {
+        members(&self.terminal_by_project, project_id)
+    }
+    pub(crate) fn all_terminal_keys(&self) -> impl Iterator<Item = &String> {
+        self.terminal_by_project.values().flatten()
+    }
+    pub(crate) fn terminal_artifact_runs(&self) -> impl Iterator<Item = &String> {
+        self.terminal_artifact_run.keys()
+    }
+    pub(crate) fn has_terminal_artifact_run(&self, run_id: &str) -> bool {
+        self.terminal_artifact_run.contains_key(run_id)
     }
 
     pub(crate) fn unfinished_artifact_runs(&self) -> impl Iterator<Item = &String> {

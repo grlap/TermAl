@@ -19,6 +19,9 @@ use crate::message_sequence::SequenceStamp;
 use crate::paths::normalize_user_facing_path;
 use crate::persist::PersistMetadataStamp;
 use crate::state::{SessionRecord, StateInner};
+use crate::test_run::history_store::{
+    DirtyKeyEpoch, DirtyKeyLog, TestRunObservationStore, TestRunRegistrationStore, TrackedStringSet,
+};
 use crate::test_run::{
     TestRunFileStamp, TestRunScanned, test_run_display_path, test_run_list_order, test_run_path_key,
 };
@@ -54,6 +57,8 @@ pub(crate) const TEST_RUN_UNKNOWN_PROBE_BUDGET: usize = 4;
 #[cfg(test)]
 thread_local! {
     pub(crate) static TEST_RUN_LOCK_COMPACTED_SCANS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+    pub(crate) static TEST_RUN_COMPACTED_UNINSTALLED_VISITS: std::cell::Cell<usize> =
         const { std::cell::Cell::new(0) };
     pub(crate) static TEST_RUN_LOCK_TRACKED_OPS: std::cell::Cell<usize> =
         const { std::cell::Cell::new(0) };
@@ -192,6 +197,9 @@ fn extract_session_carried_actionability(
 pub(crate) struct TestRunHotSessionWorkdirsCache {
     pub(crate) sessions_stamp: Option<SequenceStamp>,
     pub(crate) relevant_session_generation: u64,
+    pub(crate) carried_generation: u64,
+    pub(crate) identity_deltas: DirtyKeyLog,
+    pub(crate) transcript_deltas: DirtyKeyLog,
     pub(crate) workdirs: Vec<String>,
     pub(crate) id_to_index: HashMap<String, usize>,
     per_session_meta: Vec<CachedSessionTestRunMeta>,
@@ -216,6 +224,58 @@ impl TestRunHotSessionWorkdirsCache {
             .get(idx)
             .is_some_and(|record| record.session.id == id)
             .then_some(idx)
+    }
+
+    /// Returns `true` when session changes since the saved epochs could affect
+    /// indexed run summaries or persisted test-run cards. Unrelated session
+    /// spawns, renames, hides, and cold-transcript trims return `false`.
+    pub(crate) fn changes_affect_scan(
+        &self,
+        since_identity: DirtyKeyEpoch,
+        since_transcript: DirtyKeyEpoch,
+        since_carried: u64,
+        all_refs_exact_ids: bool,
+        referenced_session_ids: &HashSet<String>,
+        card_owner_counts: &HashMap<String, usize>,
+    ) -> bool {
+        if since_carried != self.carried_generation {
+            return true;
+        }
+        match self.identity_deltas.keys_since(since_identity) {
+            Ok(None) => {}
+            Ok(Some(ids)) => {
+                if !all_refs_exact_ids
+                    || ids.iter().any(|id| {
+                        referenced_session_ids.contains(id) || card_owner_counts.contains_key(id)
+                    })
+                {
+                    return true;
+                }
+            }
+            Err(()) => return true,
+        }
+        match self.transcript_deltas.keys_since(since_transcript) {
+            Ok(None) => false,
+            Ok(Some(ids)) => ids.iter().any(|id| card_owner_counts.contains_key(id)),
+            Err(()) => true,
+        }
+    }
+
+    fn record_meta_diff(&mut self, old: &CachedSessionTestRunMeta, new: &CachedSessionTestRunMeta) {
+        if old.carried != new.carried {
+            self.carried_generation = self.carried_generation.wrapping_add(1);
+        }
+        if old.id != new.id || old.name != new.name || old.hidden != new.hidden {
+            self.identity_deltas.record(&old.id);
+            if old.id != new.id {
+                self.identity_deltas.record(&new.id);
+            }
+        }
+        if old.message_start_index != new.message_start_index
+            || old.transcript_replacement_generation != new.transcript_replacement_generation
+        {
+            self.transcript_deltas.record(&new.id);
+        }
     }
 
     fn set_session_carried_actionability(
@@ -265,10 +325,10 @@ impl TestRunHotSessionWorkdirsCache {
     ) -> bool {
         let new_meta = extract_session_test_run_meta(record);
         if self.per_session_meta[idx] != new_meta {
-            if self.per_session_meta[idx].id != new_meta.id {
-                let old_id = &self.per_session_meta[idx].id;
-                if self.id_to_index.get(old_id) == Some(&idx) {
-                    self.id_to_index.remove(old_id);
+            let old_meta = std::mem::replace(&mut self.per_session_meta[idx], new_meta.clone());
+            if old_meta.id != new_meta.id {
+                if self.id_to_index.get(&old_meta.id) == Some(&idx) {
+                    self.id_to_index.remove(&old_meta.id);
                 }
                 self.id_to_index.entry(new_meta.id.clone()).or_insert(idx);
             }
@@ -277,7 +337,7 @@ impl TestRunHotSessionWorkdirsCache {
             } else {
                 self.sessions_with_carried_checks.insert(idx);
             }
-            self.per_session_meta[idx] = new_meta;
+            self.record_meta_diff(&old_meta, &new_meta);
             self.relevant_session_generation = self.relevant_session_generation.wrapping_add(1);
         }
         self.set_session_carried_actionability(idx, record, now);
@@ -319,6 +379,47 @@ impl TestRunHotSessionWorkdirsCache {
             }
         }
         let meta_changed = !was_initialized || self.per_session_meta != new_meta;
+        if !was_initialized {
+            self.identity_deltas.mark_overflow();
+            self.transcript_deltas.mark_overflow();
+            self.carried_generation = self.carried_generation.wrapping_add(1);
+        } else if meta_changed {
+            let old_meta = std::mem::take(&mut self.per_session_meta);
+            if new_meta.len() >= old_meta.len() && new_meta[..old_meta.len()] == old_meta[..] {
+                // Common append-only session creation path: only the newly
+                // appended sessions changed.
+                for added in &new_meta[old_meta.len()..] {
+                    self.identity_deltas.record(&added.id);
+                    if !added.carried.is_empty() {
+                        self.carried_generation = self.carried_generation.wrapping_add(1);
+                    }
+                }
+            } else {
+                let mut old_by_id: HashMap<&str, &CachedSessionTestRunMeta> =
+                    HashMap::with_capacity(old_meta.len());
+                for old in &old_meta {
+                    old_by_id.insert(old.id.as_str(), old);
+                }
+                for new in &new_meta {
+                    if let Some(old) = old_by_id.remove(new.id.as_str()) {
+                        if old != new {
+                            self.record_meta_diff(old, new);
+                        }
+                    } else {
+                        self.identity_deltas.record(&new.id);
+                        if !new.carried.is_empty() {
+                            self.carried_generation = self.carried_generation.wrapping_add(1);
+                        }
+                    }
+                }
+                for removed in old_by_id.values() {
+                    self.identity_deltas.record(&removed.id);
+                    if !removed.carried.is_empty() {
+                        self.carried_generation = self.carried_generation.wrapping_add(1);
+                    }
+                }
+            }
+        }
         self.per_session_meta = new_meta;
         self.rebuild_workdirs_from_hot();
         if meta_changed {
@@ -446,9 +547,25 @@ pub(crate) struct TestRunIncrementalScanState {
     pub(crate) unsupported_dirs: BTreeMap<PathBuf, PathBuf>,
     pub(crate) unsupported_by_parent: HashMap<PathBuf, HashSet<PathBuf>>,
     pub(crate) unsupported_revalidation_cursor: Option<PathBuf>,
+    /// Winner `run_id`s whose canonical `TestRunScanned` changed during the
+    /// current incremental disk pass (cleared at the start of each scan).
+    pub(crate) dirty_winner_run_ids: HashSet<String>,
+    pub(crate) dirty_winner_overflow: bool,
 }
 
 impl TestRunIncrementalScanState {
+    pub(crate) fn begin_scan_delta(&mut self) {
+        self.dirty_winner_run_ids.clear();
+        self.dirty_winner_overflow = false;
+    }
+
+    pub(crate) fn take_dirty_winners(&mut self) -> Option<HashSet<String>> {
+        let overflow = self.dirty_winner_overflow;
+        self.dirty_winner_overflow = false;
+        let dirty = std::mem::take(&mut self.dirty_winner_run_ids);
+        (!overflow && dirty.len() <= 64).then_some(dirty)
+    }
+
     pub(crate) fn clear_entries(&mut self) {
         self.entries_by_dir.clear();
         self.dirs_by_parent.clear();
@@ -458,6 +575,8 @@ impl TestRunIncrementalScanState {
         self.settled_dirs.clear();
         self.unsupported_dirs.clear();
         self.unsupported_by_parent.clear();
+        self.dirty_winner_run_ids.clear();
+        self.dirty_winner_overflow = true;
     }
 
     pub(crate) fn note_unsupported_dir(&mut self, common_key: PathBuf, run_dir: PathBuf) {
@@ -544,6 +663,10 @@ impl TestRunIncrementalScanState {
                 promoted = set.first().map(|(_, dir)| dir.clone());
             }
         }
+        if winner_changed {
+            self.dirty_winner_run_ids
+                .insert(old.scanned.disk.run_id.clone());
+        }
         (winner_changed, promoted)
     }
 
@@ -624,9 +747,12 @@ impl TestRunIncrementalScanState {
             .entry(run_dir_key)
             .or_default()
             .insert(run_dir.clone());
-        let set = self.dirs_by_run_id.entry(run_id).or_default();
+        let set = self.dirs_by_run_id.entry(run_id.clone()).or_default();
         set.insert((common_key, run_dir.clone()));
         let is_winner = set.first().is_some_and(|(_, dir)| dir == &run_dir);
+        if is_winner {
+            self.dirty_winner_run_ids.insert(run_id);
+        }
         (removed_winner || is_winner, promoted)
     }
 
@@ -660,6 +786,13 @@ impl TestRunIncrementalScanState {
         batch
     }
 
+    pub(crate) fn winner_for_run_id(&self, run_id: &str) -> Option<TestRunScanned> {
+        let (_, winner_dir) = self.dirs_by_run_id.get(run_id)?.first()?;
+        self.entries_by_dir
+            .get(winner_dir)
+            .map(|entry| entry.scanned.clone())
+    }
+
     pub(crate) fn collect_scanned(&self) -> Vec<TestRunScanned> {
         let mut scanned = Vec::with_capacity(self.dirs_by_run_id.len());
         for dirs in self.dirs_by_run_id.values() {
@@ -674,29 +807,58 @@ impl TestRunIncrementalScanState {
     }
 }
 
-/// Exact live `StateInner` stamps from the last clean committed scan so an
-/// unchanged partial scan can verify in O(1) that no projection, test-run-
-/// relevant session field, registration, observation, compaction, project, or
-/// card input changed and skip rebuilding `TestRunProjectionCut` and
-/// `TestRunEntry` projections.
+/// Classification of `StateInner` mutations since the last clean committed scan.
+pub(crate) enum TestRunCommitDelta {
+    /// Zero indexed `TestRunEntry` projections or cards could be affected.
+    /// When `check_transport` is `true`, a non-entry transport input (such as
+    /// `test_run_waits`, `observation_persistence`, or a non-indexed
+    /// observation/registration) changed, so `fast_commit` still verifies
+    /// `transport_version_current` without re-projecting any `TestRunEntry`.
+    Unchanged { check_transport: bool },
+    /// Only these indexed run IDs could have changed their projected summary.
+    DirtyRuns(HashSet<String>),
+    /// A broad or unindexed input changed (projects, cards, carried checks,
+    /// non-exact session/delegation references, or dirty-log overflow).
+    FullFallback,
+}
+
+/// Exact live `StateInner` stamps and bounded dirty epochs from the last clean
+/// committed scan so an unchanged partial scan can fast-commit in O(1)/O(dirty)
+/// even across unrelated delegations, session spawns/trims, waits, or
+/// host-observed-only executions, and localized state changes re-project only
+/// affected run IDs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct TestRunCommitCutStamps {
     pub(crate) registrations: PersistMetadataStamp,
+    pub(crate) registrations_dirty: DirtyKeyEpoch,
     pub(crate) compacted: PersistMetadataStamp,
+    pub(crate) compacted_dirty: DirtyKeyEpoch,
     pub(crate) observations: PersistMetadataStamp,
+    pub(crate) observations_hints_dirty: DirtyKeyEpoch,
     pub(crate) entries: PersistMetadataStamp,
     pub(crate) registered: PersistMetadataStamp,
+    pub(crate) registered_dirty: DirtyKeyEpoch,
     pub(crate) registration_failures: PersistMetadataStamp,
+    pub(crate) registration_failures_dirty: DirtyKeyEpoch,
     pub(crate) compactions_durable: PersistMetadataStamp,
+    pub(crate) compactions_durable_dirty: DirtyKeyEpoch,
     pub(crate) compactions_revalidating: PersistMetadataStamp,
+    pub(crate) compactions_revalidating_dirty: DirtyKeyEpoch,
     pub(crate) observations_durable: PersistMetadataStamp,
+    pub(crate) observations_durable_dirty: DirtyKeyEpoch,
     pub(crate) observations_failed: PersistMetadataStamp,
+    pub(crate) observations_failed_dirty: DirtyKeyEpoch,
     pub(crate) lifecycle_revalidated: PersistMetadataStamp,
     pub(crate) projects: PersistMetadataStamp,
     pub(crate) delegations: PersistMetadataStamp,
     pub(crate) cards: PersistMetadataStamp,
     pub(crate) waits: PersistMetadataStamp,
     pub(crate) relevant_session_generation: u64,
+    pub(crate) session_identity_dirty: DirtyKeyEpoch,
+    pub(crate) session_transcript_dirty: DirtyKeyEpoch,
+    pub(crate) session_carried_generation: u64,
+    pub(crate) all_refs_exact_ids: bool,
+    pub(crate) referenced_session_ids: HashSet<String>,
     pub(crate) observation_persistence: PersistMetadataStamp,
     pub(crate) cards_enabled: bool,
     pub(crate) cards_epoch_set: bool,
@@ -704,27 +866,43 @@ pub(crate) struct TestRunCommitCutStamps {
 }
 
 impl TestRunCommitCutStamps {
-    pub(crate) fn capture(inner: &StateInner) -> Self {
+    pub(crate) fn capture(
+        inner: &StateInner,
+        all_refs_exact_ids: bool,
+        referenced_session_ids: HashSet<String>,
+    ) -> Self {
+        let hot = &inner.test_runs.hot_session_workdirs_cache;
         Self {
             registrations: inner.test_run_registrations.stamp(),
+            registrations_dirty: inner.test_run_registrations.dirty_epoch(),
             compacted: inner.test_run_compacted.stamp(),
+            compacted_dirty: inner.test_run_compacted.dirty_epoch(),
             observations: inner.test_run_observations.stamp(),
+            observations_hints_dirty: inner.test_run_observations.dirty_hints_epoch(),
             entries: inner.test_runs.entries.stamp(),
             registered: inner.test_runs.registered.stamp(),
+            registered_dirty: inner.test_runs.registered.dirty_epoch(),
             registration_failures: inner.test_runs.registration_failures.stamp(),
+            registration_failures_dirty: inner.test_runs.registration_failures.dirty_epoch(),
             compactions_durable: inner.test_runs.compactions_durable.stamp(),
+            compactions_durable_dirty: inner.test_runs.compactions_durable.dirty_epoch(),
             compactions_revalidating: inner.test_runs.compactions_revalidating.stamp(),
+            compactions_revalidating_dirty: inner.test_runs.compactions_revalidating.dirty_epoch(),
             observations_durable: inner.test_runs.observations_durable.stamp(),
+            observations_durable_dirty: inner.test_runs.observations_durable.dirty_epoch(),
             observations_failed: inner.test_runs.observations_failed.stamp(),
+            observations_failed_dirty: inner.test_runs.observations_failed.dirty_epoch(),
             lifecycle_revalidated: inner.test_runs.lifecycle_revalidated.stamp(),
             projects: inner.projects.stamp(),
             delegations: inner.delegations.stamp(),
             cards: inner.test_run_cards.stamp(),
             waits: inner.test_run_waits.stamp(),
-            relevant_session_generation: inner
-                .test_runs
-                .hot_session_workdirs_cache
-                .relevant_session_generation,
+            relevant_session_generation: hot.relevant_session_generation,
+            session_identity_dirty: hot.identity_deltas.epoch(),
+            session_transcript_dirty: hot.transcript_deltas.epoch(),
+            session_carried_generation: hot.carried_generation,
+            all_refs_exact_ids,
+            referenced_session_ids,
             observation_persistence: inner
                 .test_runs
                 .observation_persistence
@@ -737,12 +915,332 @@ impl TestRunCommitCutStamps {
             scanned_once: inner.test_runs.scanned_once,
         }
     }
+
+    pub(crate) fn refresh_stamps_preserving_sets(&mut self, inner: &StateInner) {
+        let referenced = std::mem::take(&mut self.referenced_session_ids);
+        let exact = self.all_refs_exact_ids;
+        *self = Self::capture(inner, exact, referenced);
+    }
+
+    pub(crate) fn classify_state_delta(&self, inner: &StateInner) -> TestRunCommitDelta {
+        let live = &inner.test_runs;
+        if self.projects != inner.projects.stamp()
+            || self.cards != inner.test_run_cards.stamp()
+            || self.entries != live.entries.stamp()
+            || self.lifecycle_revalidated != live.lifecycle_revalidated.stamp()
+            || self.cards_enabled != live.cards_enabled
+            || self.cards_epoch_set != inner.test_run_cards_epoch.is_some()
+            || self.scanned_once != live.scanned_once
+        {
+            return TestRunCommitDelta::FullFallback;
+        }
+        if !self.all_refs_exact_ids && self.delegations != inner.delegations.stamp() {
+            return TestRunCommitDelta::FullFallback;
+        }
+        let hot = &live.hot_session_workdirs_cache;
+        if self.relevant_session_generation != hot.relevant_session_generation {
+            if !inner.test_run_cards.is_empty()
+                && live.card_index_cards_stamp != Some(inner.test_run_cards.stamp())
+            {
+                return TestRunCommitDelta::FullFallback;
+            }
+            if hot.changes_affect_scan(
+                self.session_identity_dirty,
+                self.session_transcript_dirty,
+                self.session_carried_generation,
+                self.all_refs_exact_ids,
+                &self.referenced_session_ids,
+                &live.card_owner_counts,
+            ) {
+                return TestRunCommitDelta::FullFallback;
+            }
+        }
+
+        let mut check_transport = self.waits != inner.test_run_waits.stamp()
+            || self.observation_persistence
+                != live
+                    .observation_persistence
+                    .0
+                    .lock()
+                    .expect("test observation mutex poisoned")
+                    .stamp();
+        let mut dirty_runs = HashSet::<String>::new();
+        let record_if_indexed =
+            |run_id: String, dirty_runs: &mut HashSet<String>, check_transport: &mut bool| {
+                if live.entries.positions.contains_key(&run_id) {
+                    dirty_runs.insert(run_id);
+                } else {
+                    *check_transport = true;
+                }
+            };
+
+        if self.registrations != inner.test_run_registrations.stamp() {
+            match inner
+                .test_run_registrations
+                .dirty_keys_since(self.registrations_dirty)
+            {
+                Ok(Some(keys)) => {
+                    for key in keys {
+                        record_if_indexed(key, &mut dirty_runs, &mut check_transport);
+                    }
+                }
+                Ok(None) => {}
+                Err(()) => return TestRunCommitDelta::FullFallback,
+            }
+        }
+        if self.compacted != inner.test_run_compacted.stamp() {
+            match inner
+                .test_run_compacted
+                .dirty_keys_since(self.compacted_dirty)
+            {
+                Ok(Some(keys)) => {
+                    for key in keys {
+                        record_if_indexed(key, &mut dirty_runs, &mut check_transport);
+                    }
+                }
+                Ok(None) => {}
+                Err(()) => return TestRunCommitDelta::FullFallback,
+            }
+        }
+        if self.observations != inner.test_run_observations.stamp() {
+            check_transport = true;
+            match inner
+                .test_run_observations
+                .dirty_hints_since(self.observations_hints_dirty)
+            {
+                Ok(Some(run_ids)) => {
+                    for run_id in run_ids {
+                        record_if_indexed(run_id, &mut dirty_runs, &mut check_transport);
+                    }
+                }
+                Ok(None) => {}
+                Err(()) => return TestRunCommitDelta::FullFallback,
+            }
+        }
+        let check_run_marker = |saved_stamp: &PersistMetadataStamp,
+                                saved_epoch: DirtyKeyEpoch,
+                                set: &TrackedStringSet,
+                                dirty_runs: &mut HashSet<String>,
+                                check_transport: &mut bool|
+         -> bool {
+            if *saved_stamp == set.stamp() {
+                return true;
+            }
+            match set.dirty_keys_since(saved_epoch) {
+                Ok(Some(keys)) => {
+                    for key in keys {
+                        record_if_indexed(key, dirty_runs, check_transport);
+                    }
+                    true
+                }
+                Ok(None) => true,
+                Err(()) => false,
+            }
+        };
+        if !check_run_marker(
+            &self.registered,
+            self.registered_dirty,
+            &live.registered,
+            &mut dirty_runs,
+            &mut check_transport,
+        ) || !check_run_marker(
+            &self.registration_failures,
+            self.registration_failures_dirty,
+            &live.registration_failures,
+            &mut dirty_runs,
+            &mut check_transport,
+        ) || !check_run_marker(
+            &self.compactions_durable,
+            self.compactions_durable_dirty,
+            &live.compactions_durable,
+            &mut dirty_runs,
+            &mut check_transport,
+        ) || !check_run_marker(
+            &self.compactions_revalidating,
+            self.compactions_revalidating_dirty,
+            &live.compactions_revalidating,
+            &mut dirty_runs,
+            &mut check_transport,
+        ) {
+            return TestRunCommitDelta::FullFallback;
+        }
+        let check_obs_marker = |saved_stamp: &PersistMetadataStamp,
+                                saved_epoch: DirtyKeyEpoch,
+                                set: &TrackedStringSet,
+                                dirty_runs: &mut HashSet<String>,
+                                check_transport: &mut bool|
+         -> bool {
+            if *saved_stamp == set.stamp() {
+                return true;
+            }
+            *check_transport = true;
+            match set.dirty_keys_since(saved_epoch) {
+                Ok(Some(exec_ids)) => {
+                    for exec_id in exec_ids {
+                        if let Some(row) = inner.test_run_observations.get(&exec_id) {
+                            if let Some(artifact) = &row.artifact {
+                                record_if_indexed(
+                                    artifact.run_id.clone(),
+                                    dirty_runs,
+                                    check_transport,
+                                );
+                            }
+                        }
+                    }
+                    true
+                }
+                Ok(None) => true,
+                Err(()) => false,
+            }
+        };
+        if !check_obs_marker(
+            &self.observations_durable,
+            self.observations_durable_dirty,
+            &live.observations_durable,
+            &mut dirty_runs,
+            &mut check_transport,
+        ) || !check_obs_marker(
+            &self.observations_failed,
+            self.observations_failed_dirty,
+            &live.observations_failed,
+            &mut dirty_runs,
+            &mut check_transport,
+        ) {
+            return TestRunCommitDelta::FullFallback;
+        }
+
+        if dirty_runs.is_empty() {
+            TestRunCommitDelta::Unchanged { check_transport }
+        } else {
+            TestRunCommitDelta::DirtyRuns(dirty_runs)
+        }
+    }
+}
+
+/// Stamp-guarded, incrementally maintained map from `registration.project_id`
+/// to registered run IDs that currently have at least one terminal artifact
+/// observation. Covers cross-project observation/registration pairs in
+/// project-scoped compaction without traversing unrelated projects' terminal
+/// artifact runs under `StateInner`.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct RegisteredTerminalByProjectCache {
+    registrations_stamp: Option<PersistMetadataStamp>,
+    registrations_dirty: DirtyKeyEpoch,
+    observations_stamp: Option<PersistMetadataStamp>,
+    observations_hints_dirty: DirtyKeyEpoch,
+    by_project: HashMap<Option<String>, HashSet<String>>,
+    project_by_run: HashMap<String, Option<String>>,
+}
+
+impl RegisteredTerminalByProjectCache {
+    pub(crate) fn refresh_if_needed(
+        &mut self,
+        registrations: &TestRunRegistrationStore,
+        observations: &TestRunObservationStore,
+    ) -> usize {
+        let reg_stamp = registrations.stamp();
+        let obs_stamp = observations.stamp();
+        if self.registrations_stamp.as_ref() == Some(&reg_stamp)
+            && self.observations_stamp.as_ref() == Some(&obs_stamp)
+        {
+            return 0;
+        }
+        if self.registrations_stamp.is_some() && self.observations_stamp.is_some() {
+            let mut dirty_runs = HashSet::<String>::new();
+            let mut ok = true;
+            if self.registrations_stamp.as_ref() != Some(&reg_stamp) {
+                match registrations.dirty_keys_since(self.registrations_dirty) {
+                    Ok(Some(keys)) => dirty_runs.extend(keys),
+                    Ok(None) | Err(()) => ok = false,
+                }
+            }
+            if ok && self.observations_stamp.as_ref() != Some(&obs_stamp) {
+                match observations.dirty_hints_since(self.observations_hints_dirty) {
+                    Ok(Some(hints)) => dirty_runs.extend(hints),
+                    Ok(None) => {}
+                    Err(()) => ok = false,
+                }
+            }
+            if ok {
+                let visited = dirty_runs.len();
+                for run_id in dirty_runs {
+                    self.reconcile_run(&run_id, registrations, observations);
+                }
+                self.registrations_stamp = Some(reg_stamp);
+                self.registrations_dirty = registrations.dirty_epoch();
+                self.observations_stamp = Some(obs_stamp);
+                self.observations_hints_dirty = observations.dirty_hints_epoch();
+                return visited;
+            }
+        }
+        self.rebuild(registrations, observations)
+    }
+
+    fn reconcile_run(
+        &mut self,
+        run_id: &str,
+        registrations: &TestRunRegistrationStore,
+        observations: &TestRunObservationStore,
+    ) {
+        if let Some(old_project) = self.project_by_run.remove(run_id)
+            && let Some(bucket) = self.by_project.get_mut(&old_project)
+        {
+            bucket.remove(run_id);
+            if bucket.is_empty() {
+                self.by_project.remove(&old_project);
+            }
+        }
+        if observations.index().has_terminal_artifact_run(run_id)
+            && let Some(reg) = registrations.get(run_id)
+        {
+            self.by_project
+                .entry(reg.project_id.clone())
+                .or_default()
+                .insert(run_id.to_owned());
+            self.project_by_run
+                .insert(run_id.to_owned(), reg.project_id.clone());
+        }
+    }
+
+    fn rebuild(
+        &mut self,
+        registrations: &TestRunRegistrationStore,
+        observations: &TestRunObservationStore,
+    ) -> usize {
+        self.by_project.clear();
+        self.project_by_run.clear();
+        let mut visited = 0usize;
+        for run_id in observations.index().terminal_artifact_runs() {
+            visited += 1;
+            if let Some(reg) = registrations.get(run_id) {
+                self.by_project
+                    .entry(reg.project_id.clone())
+                    .or_default()
+                    .insert(run_id.clone());
+                self.project_by_run
+                    .insert(run_id.clone(), reg.project_id.clone());
+            }
+        }
+        self.registrations_stamp = Some(registrations.stamp());
+        self.registrations_dirty = registrations.dirty_epoch();
+        self.observations_stamp = Some(observations.stamp());
+        self.observations_hints_dirty = observations.dirty_hints_epoch();
+        visited
+    }
+
+    pub(crate) fn for_project(&self, project_id: &Option<String>) -> impl Iterator<Item = &String> {
+        self.by_project
+            .get(project_id)
+            .into_iter()
+            .flat_map(|bucket| bucket.iter())
+    }
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct CompactedDirTarget {
     pub(crate) run_id: String,
     pub(crate) run_dir: String,
+    pub(crate) observation_ids: Vec<String>,
     pub(crate) request_stamp: TestRunFileStamp,
     pub(crate) results_stamp: TestRunFileStamp,
     pub(crate) artifact_unavailable: bool,
@@ -780,11 +1278,16 @@ pub(crate) struct TestRunCompactedTargetsCache {
     /// queueing their parent directory or evaluating unchanged siblings.
     pub(crate) prune_run_ids: HashSet<String>,
     /// Cached uninstalled compacted runs/dirs invalidated in O(1) by
-    /// `entries`, `test_run_registrations`, and `test_run_observations` stamps.
+    /// `entries`, `test_run_registrations`, and `test_run_observations` stamps
+    /// and updated incrementally from their bounded dirty-key logs.
     pub(crate) uninstalled_entries_stamp: Option<PersistMetadataStamp>,
     pub(crate) uninstalled_registrations_stamp: Option<PersistMetadataStamp>,
     pub(crate) uninstalled_observations_stamp: Option<PersistMetadataStamp>,
+    pub(crate) uninstalled_entries_dirty: DirtyKeyEpoch,
+    pub(crate) uninstalled_registrations_dirty: DirtyKeyEpoch,
+    pub(crate) uninstalled_observations_dirty: DirtyKeyEpoch,
     pub(crate) uninstalled_run_ids: HashSet<String>,
+    pub(crate) uninstalled_dir_counts: HashMap<PathBuf, usize>,
     pub(crate) uninstalled_dirs: HashSet<PathBuf>,
 }
 
@@ -808,6 +1311,34 @@ impl TestRunCompactedTargetsCache {
         !self.uninstalled_run_ids.contains(&target.run_id)
     }
 
+    fn normalized_parent_dir(target: &CompactedDirTarget) -> Option<PathBuf> {
+        FsPath::new(&target.run_dir)
+            .parent()
+            .map(normalize_user_facing_path)
+    }
+
+    fn add_uninstalled_dir_ref(&mut self, parent: PathBuf) {
+        let count = self
+            .uninstalled_dir_counts
+            .entry(parent.clone())
+            .or_insert(0);
+        *count += 1;
+        if *count == 1 {
+            self.uninstalled_dirs.insert(parent);
+        }
+    }
+
+    fn remove_uninstalled_dir_ref(&mut self, parent: &PathBuf) {
+        if let Some(count) = self.uninstalled_dir_counts.get_mut(parent) {
+            if *count <= 1 {
+                self.uninstalled_dir_counts.remove(parent);
+                self.uninstalled_dirs.remove(parent);
+            } else {
+                *count -= 1;
+            }
+        }
+    }
+
     pub(crate) fn refresh_uninstalled_if_needed(&mut self, inner: &StateInner) {
         let entries_stamp = inner.test_runs.entries.stamp();
         let registrations_stamp = inner.test_run_registrations.stamp();
@@ -818,28 +1349,187 @@ impl TestRunCompactedTargetsCache {
         {
             return;
         }
-        let previous_uninstalled_run_ids = std::mem::take(&mut self.uninstalled_run_ids);
-        self.uninstalled_dirs.clear();
-        if !self.targets.is_empty() {
-            let mut mark_uninstalled = |run_id: &str| {
-                if let Some(dir_key) = self.dir_key_by_run_id.get(run_id) {
-                    self.uninstalled_run_ids.insert(run_id.to_owned());
-                    if let Some(target) = self.targets.get(dir_key) {
-                        if let Some(parent) = FsPath::new(&target.run_dir).parent() {
-                            self.uninstalled_dirs
-                                .insert(normalize_user_facing_path(parent));
+        let entries_dirty = inner.test_runs.entries.dirty_epoch();
+        let registrations_dirty = inner.test_run_registrations.dirty_epoch();
+        let observations_dirty = inner.test_run_observations.dirty_epoch();
+
+        if self.targets.is_empty() {
+            self.uninstalled_run_ids.clear();
+            self.uninstalled_dir_counts.clear();
+            self.uninstalled_dirs.clear();
+            self.uninstalled_entries_stamp = Some(entries_stamp);
+            self.uninstalled_registrations_stamp = Some(registrations_stamp);
+            self.uninstalled_observations_stamp = Some(observations_stamp);
+            self.uninstalled_entries_dirty = entries_dirty;
+            self.uninstalled_registrations_dirty = registrations_dirty;
+            self.uninstalled_observations_dirty = observations_dirty;
+            return;
+        }
+
+        let initialized = self.uninstalled_entries_stamp.is_some()
+            && self.uninstalled_registrations_stamp.is_some()
+            && self.uninstalled_observations_stamp.is_some();
+
+        if initialized {
+            let mut candidate_run_ids = HashSet::new();
+            let mut need_full_rebuild = false;
+
+            if self.uninstalled_entries_stamp.as_ref() != Some(&entries_stamp) {
+                match inner
+                    .test_runs
+                    .entries
+                    .dirty_keys_since(self.uninstalled_entries_dirty)
+                {
+                    Ok(Some(keys)) => {
+                        for run_id in keys {
+                            if self.dir_key_by_run_id.contains_key(&run_id) {
+                                candidate_run_ids.insert(run_id);
+                            }
                         }
+                    }
+                    Ok(None) => {}
+                    Err(()) => need_full_rebuild = true,
+                }
+            }
+
+            if !need_full_rebuild
+                && self.uninstalled_registrations_stamp.as_ref() != Some(&registrations_stamp)
+            {
+                match inner
+                    .test_run_registrations
+                    .dirty_keys_since(self.uninstalled_registrations_dirty)
+                {
+                    Ok(Some(keys)) => {
+                        for run_id in keys {
+                            if self.dir_key_by_run_id.contains_key(&run_id) {
+                                candidate_run_ids.insert(run_id);
+                            }
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(()) => need_full_rebuild = true,
+                }
+            }
+
+            if !need_full_rebuild
+                && self.uninstalled_observations_stamp.as_ref() != Some(&observations_stamp)
+            {
+                match inner
+                    .test_run_observations
+                    .dirty_keys_since(self.uninstalled_observations_dirty)
+                {
+                    Ok(Some(keys)) => {
+                        for obs_id in keys {
+                            if let Some(dir_keys) = self.by_observation_id.get(&obs_id) {
+                                for dir_key in dir_keys {
+                                    if let Some(target) = self.targets.get(dir_key) {
+                                        candidate_run_ids.insert(target.run_id.clone());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(()) => need_full_rebuild = true,
+                }
+            }
+
+            if !need_full_rebuild {
+                for run_id in candidate_run_ids {
+                    let Some(dir_key) = self.dir_key_by_run_id.get(&run_id) else {
+                        continue;
+                    };
+                    let Some(target) = self.targets.get(dir_key) else {
+                        continue;
+                    };
+                    #[cfg(test)]
+                    TEST_RUN_COMPACTED_UNINSTALLED_VISITS.with(|count| count.set(count.get() + 1));
+                    let in_entries = inner.test_runs.entries.positions.contains_key(&run_id);
+                    let in_registrations = if in_entries {
+                        false
+                    } else {
+                        #[cfg(test)]
+                        TEST_RUN_COMPACTED_UNINSTALLED_VISITS
+                            .with(|count| count.set(count.get() + 1));
+                        inner.test_run_registrations.contains_key(&run_id)
+                    };
+                    let in_observations = if in_entries || in_registrations {
+                        false
+                    } else if target.run_id == run_id {
+                        target.observation_ids.iter().any(|obs_id| {
+                            #[cfg(test)]
+                            TEST_RUN_COMPACTED_UNINSTALLED_VISITS
+                                .with(|count| count.set(count.get() + 1));
+                            inner.test_run_observations.contains_key(obs_id)
+                        })
+                    } else {
+                        false
+                    };
+                    let now_uninstalled = in_entries || in_registrations || in_observations;
+                    let was_uninstalled = self.uninstalled_run_ids.contains(&run_id);
+                    if !was_uninstalled && now_uninstalled {
+                        let parent = Self::normalized_parent_dir(target);
+                        self.uninstalled_run_ids.insert(run_id.clone());
+                        if let Some(parent) = parent {
+                            self.add_uninstalled_dir_ref(parent.clone());
+                            if !self.prune_run_ids.contains(&run_id) {
+                                self.reconcile_parent_dirs.insert(parent);
+                            }
+                        }
+                    } else if was_uninstalled && !now_uninstalled {
+                        let parent = Self::normalized_parent_dir(target);
+                        self.uninstalled_run_ids.remove(&run_id);
+                        if let Some(parent) = parent {
+                            self.remove_uninstalled_dir_ref(&parent);
+                        }
+                        self.prune_run_ids.insert(run_id);
+                    }
+                }
+                self.uninstalled_entries_stamp = Some(entries_stamp);
+                self.uninstalled_registrations_stamp = Some(registrations_stamp);
+                self.uninstalled_observations_stamp = Some(observations_stamp);
+                self.uninstalled_entries_dirty = entries_dirty;
+                self.uninstalled_registrations_dirty = registrations_dirty;
+                self.uninstalled_observations_dirty = observations_dirty;
+                return;
+            }
+        }
+
+        let previous_uninstalled_run_ids = std::mem::take(&mut self.uninstalled_run_ids);
+        self.uninstalled_dir_counts.clear();
+        self.uninstalled_dirs.clear();
+        {
+            let mut mark_uninstalled = |run_id: &str| {
+                if let Some(dir_key) = self.dir_key_by_run_id.get(run_id)
+                    && self.uninstalled_run_ids.insert(run_id.to_owned())
+                    && let Some(target) = self.targets.get(dir_key)
+                    && let Some(parent) = Self::normalized_parent_dir(target)
+                {
+                    let count = self
+                        .uninstalled_dir_counts
+                        .entry(parent.clone())
+                        .or_insert(0);
+                    *count += 1;
+                    if *count == 1 {
+                        self.uninstalled_dirs.insert(parent);
                     }
                 }
             };
             for entry in &inner.test_runs.entries {
+                #[cfg(test)]
+                TEST_RUN_COMPACTED_UNINSTALLED_VISITS.with(|count| count.set(count.get() + 1));
                 mark_uninstalled(&entry.summary.run_id);
             }
             if self.dir_key_by_run_id.len() <= inner.test_run_registrations.len() {
                 let ids: Vec<String> = self
                     .dir_key_by_run_id
                     .keys()
-                    .filter(|id| inner.test_run_registrations.contains_key(id.as_str()))
+                    .filter(|id| {
+                        #[cfg(test)]
+                        TEST_RUN_COMPACTED_UNINSTALLED_VISITS
+                            .with(|count| count.set(count.get() + 1));
+                        inner.test_run_registrations.contains_key(id.as_str())
+                    })
                     .cloned()
                     .collect();
                 for id in ids {
@@ -847,6 +1537,8 @@ impl TestRunCompactedTargetsCache {
                 }
             } else {
                 for id in inner.test_run_registrations.keys() {
+                    #[cfg(test)]
+                    TEST_RUN_COMPACTED_UNINSTALLED_VISITS.with(|count| count.set(count.get() + 1));
                     mark_uninstalled(id);
                 }
             }
@@ -854,6 +1546,9 @@ impl TestRunCompactedTargetsCache {
                 let mut obs_run_ids = Vec::new();
                 if self.by_observation_id.len() <= inner.test_run_observations.len() {
                     for (obs_id, dir_keys) in &self.by_observation_id {
+                        #[cfg(test)]
+                        TEST_RUN_COMPACTED_UNINSTALLED_VISITS
+                            .with(|count| count.set(count.get() + 1));
                         if inner.test_run_observations.contains_key(obs_id) {
                             for dir_key in dir_keys {
                                 if let Some(target) = self.targets.get(dir_key) {
@@ -864,6 +1559,9 @@ impl TestRunCompactedTargetsCache {
                     }
                 } else {
                     for obs_id in inner.test_run_observations.keys() {
+                        #[cfg(test)]
+                        TEST_RUN_COMPACTED_UNINSTALLED_VISITS
+                            .with(|count| count.set(count.get() + 1));
                         if let Some(dir_keys) = self.by_observation_id.get(obs_id) {
                             for dir_key in dir_keys {
                                 if let Some(target) = self.targets.get(dir_key) {
@@ -883,10 +1581,9 @@ impl TestRunCompactedTargetsCache {
                 && !self.prune_run_ids.contains(run_id)
                 && let Some(dir_key) = self.dir_key_by_run_id.get(run_id)
                 && let Some(target) = self.targets.get(dir_key)
-                && let Some(parent) = FsPath::new(&target.run_dir).parent()
+                && let Some(parent) = Self::normalized_parent_dir(target)
             {
-                self.reconcile_parent_dirs
-                    .insert(normalize_user_facing_path(parent));
+                self.reconcile_parent_dirs.insert(parent);
             }
         }
         for run_id in &previous_uninstalled_run_ids {
@@ -899,6 +1596,9 @@ impl TestRunCompactedTargetsCache {
         self.uninstalled_entries_stamp = Some(entries_stamp);
         self.uninstalled_registrations_stamp = Some(registrations_stamp);
         self.uninstalled_observations_stamp = Some(observations_stamp);
+        self.uninstalled_entries_dirty = entries_dirty;
+        self.uninstalled_registrations_dirty = registrations_dirty;
+        self.uninstalled_observations_dirty = observations_dirty;
     }
 
     pub(crate) fn rebuild(&mut self, inner: &StateInner) {
@@ -933,12 +1633,11 @@ impl TestRunCompactedTargetsCache {
                     .or_default()
                     .push(key.clone());
             }
-            for obs in &row.observations {
-                self.by_observation_id
-                    .entry(obs.execution_id.clone())
-                    .or_default()
-                    .push(key.clone());
-            }
+            let observation_ids: Vec<String> = row
+                .observations
+                .iter()
+                .map(|obs| obs.execution_id.clone())
+                .collect();
             self.dir_key_by_run_id
                 .insert(row.summary.run_id.clone(), key.clone());
             self.audit_order.push(key.clone());
@@ -947,12 +1646,21 @@ impl TestRunCompactedTargetsCache {
                 CompactedDirTarget {
                     run_id: row.summary.run_id.clone(),
                     run_dir: row.summary.run_dir.clone(),
+                    observation_ids,
                     request_stamp: row.request_stamp,
                     results_stamp: row.results_stamp,
                     artifact_unavailable: row.artifact_unavailable,
                     artifact_conflict: row.artifact_conflict,
                 },
             );
+        }
+        for (dir_key, target) in &self.targets {
+            for obs_id in &target.observation_ids {
+                self.by_observation_id
+                    .entry(obs_id.clone())
+                    .or_default()
+                    .push(dir_key.clone());
+            }
         }
         self.audit_order.sort();
         if self.audit_order.is_empty() {

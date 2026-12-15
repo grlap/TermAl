@@ -66,6 +66,8 @@ thread_local! {
     pub(crate) static TEST_TEST_RUN_ASSOCIATION_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     // Full-history summary projections built on this thread.
     pub(crate) static TEST_TEST_RUN_FULL_PROJECTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    // Lock-held full summary rebuilds (`test_run_full_summaries_locked`) on this thread.
+    pub(crate) static TEST_RUN_LOCKED_FULL_SUMMARIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     // Rows, entries and retained records a single-identity lookup examines,
     // counted before any predicate filters them.
     pub(crate) static TEST_TEST_RUN_IDENTITY_CANDIDATES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -78,12 +80,21 @@ thread_local! {
     pub(crate) static TEST_TEST_RUN_INDEX_FINDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     // Run wait records read by compaction eligibility on this thread.
     pub(crate) static TEST_TEST_RUN_WAIT_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    // Candidate observations visited by `test_run_artifact_fallback`.
+    pub(crate) static TEST_RUN_FALLBACK_OBSERVATION_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum LauncherOutputOwner {
     Recorder,
     CodexItem,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BatchCompactionMode {
+    Inline,
+    DeferUnscoped,
+    ScopedToCaller,
 }
 
 /// Drops `unclassified_commands` placeholders belonging to finished turns of
@@ -1348,7 +1359,7 @@ impl AppState {
             inner,
             observations,
             compacted,
-            true,
+            BatchCompactionMode::Inline,
         );
     }
 
@@ -1366,7 +1377,24 @@ impl AppState {
             inner,
             observations,
             compacted,
-            false,
+            BatchCompactionMode::DeferUnscoped,
+        );
+    }
+
+    // Scanner-driven terminal retention already runs inside `refresh_test_runs_at_from`
+    // immediately before its project-scoped compaction pass. Publish only the
+    // changed observation summaries and let the caller's scoped pass compact the
+    // affected project(s) without forcing an unscoped full-history sweep.
+    pub(crate) fn persist_test_run_evidence_batch_scoped_compaction_locked(
+        &self,
+        inner: &mut StateInner,
+        observations: Vec<TestRunCommandObservation>,
+    ) {
+        self.persist_test_run_evidence_batch_with_compaction_locked(
+            inner,
+            observations,
+            Vec::new(),
+            BatchCompactionMode::ScopedToCaller,
         );
     }
 
@@ -1375,7 +1403,7 @@ impl AppState {
         inner: &mut StateInner,
         observations: Vec<TestRunCommandObservation>,
         compacted: Vec<TestRunCompacted>,
-        compact_inline: bool,
+        compaction: BatchCompactionMode,
     ) {
         if observations.is_empty() && compacted.is_empty() {
             return;
@@ -1502,12 +1530,14 @@ impl AppState {
         for row in compacted {
             self.publish_test_run_compact_risk_locked(inner, &row);
         }
-        if compact_inline {
-            self.compact_test_runs_locked(inner);
-        } else {
-            // Force the next idle step to select, even where this batch
-            // published no revision of its own (a compacted-only proof).
-            inner.test_runs.compaction_examined_revision = None;
+        match compaction {
+            BatchCompactionMode::Inline => self.compact_test_runs_locked(inner),
+            BatchCompactionMode::DeferUnscoped => {
+                // Force the next idle step to select, even where this batch
+                // published no revision of its own (a compacted-only proof).
+                inner.test_runs.compaction_examined_revision = None;
+            }
+            BatchCompactionMode::ScopedToCaller => {}
         }
     }
 
@@ -1698,15 +1728,24 @@ impl AppState {
                         continue;
                     }
                     let (expected, _) = pending.remove(&id).expect("same fence checked above");
-                    inner.test_runs.compaction_examined_revision = None;
-                    if inner.test_run_observations.get(&id) != Some(&expected) {
-                        continue;
+                    match inner.test_run_observations.get(&id).cloned() {
+                        Some(live_row) if live_row == expected => {}
+                        Some(live_row) => {
+                            record_observation_compaction_projects_locked(&mut inner, &expected);
+                            record_observation_compaction_projects_locked(&mut inner, &live_row);
+                            continue;
+                        }
+                        None => {
+                            record_observation_compaction_projects_locked(&mut inner, &expected);
+                            continue;
+                        }
                     }
                     if result.is_ok() {
                         inner.test_runs.observations_durable.insert(id.clone());
                     } else {
                         inner.test_runs.observations_failed.insert(id.clone());
                     }
+                    record_observation_compaction_projects_locked(&mut inner, &expected);
                     settled.push(id);
                 }
             }
@@ -1723,6 +1762,52 @@ impl AppState {
                 "test runs> observation persistence | capture monitored={monitored} unclassified={unclassified} native={native} fences={fences} | probe completed={completed_count} | apply repairs={repairs} settled={settled} obsolete={obsolete} runtimeLookups={runtime_lookups}"
             );
         }
+    }
+}
+
+fn record_observation_compaction_projects_locked(
+    inner: &mut StateInner,
+    row: &TestRunCommandObservation,
+) {
+    let mut projects = HashSet::new();
+    collect_observation_compaction_projects_locked(inner, row, &mut projects);
+    inner.test_runs.pending_compaction_projects.extend(projects);
+}
+
+pub(crate) fn collect_observation_compaction_projects_locked(
+    inner: &StateInner,
+    row: &TestRunCommandObservation,
+    target: &mut HashSet<Option<String>>,
+) {
+    let is_terminal = matches!(
+        row.summary.state,
+        TestRunState::Passed | TestRunState::Failed
+    ) && row.summary.ended_at.is_some();
+    let Some(artifact) = &row.artifact else {
+        // An artifact-free non-terminal observation cannot enter the terminal
+        // compaction population or merge into a launcher run.
+        if is_terminal {
+            target.insert(row.summary.project_id.clone());
+        }
+        return;
+    };
+    if !is_terminal && row.evidence.is_empty() {
+        return;
+    }
+    if let Some(entry) = inner.test_runs.entries.with_run_id(&artifact.run_id).next() {
+        // Resolve the canonical effective project (registration authority
+        // before scanner discovery) instead of blindly queuing an overridden
+        // overlapping worktree's discovered project.
+        target.insert(test_run_effective_project_id(inner, entry));
+    } else if let Some(reg) = inner.test_run_registrations.get(&artifact.run_id) {
+        target.insert(reg.project_id.clone());
+    } else if let Some(compacted) = inner.test_run_compacted.get(&artifact.run_id) {
+        target.insert(compacted.summary.project_id.clone());
+    }
+    // Queue the observation's own project only when it remains standalone in
+    // the compaction population (not merged into its canonical artifact run).
+    if is_terminal && test_run_compaction_summary(inner, &row.execution_id).is_some() {
+        target.insert(row.summary.project_id.clone());
     }
 }
 
@@ -1919,12 +2004,13 @@ pub(crate) fn test_run_enrich_artifact_summary(
     run: &mut TestRunSummary,
     disk: Option<&TestRunDisk>,
 ) -> HashSet<String> {
-    test_run_enrich_artifact_summary_from_observations(
-        inner,
-        run,
-        disk,
-        inner.test_run_observations.values(),
-    )
+    let observations: Vec<_> = inner
+        .test_run_observations
+        .index()
+        .artifact_run(&run.run_id)
+        .filter_map(|key| inner.test_run_observations.get(key))
+        .collect();
+    test_run_enrich_artifact_summary_from_observations(inner, run, disk, observations)
 }
 
 pub(crate) fn test_run_enrich_artifact_summary_from_observations<'a>(
@@ -2036,12 +2122,22 @@ pub(crate) fn test_run_artifact_fallback(
     inner: &StateInner,
     run_id: &str,
 ) -> Option<TestRunSummary> {
-    test_run_artifact_fallback_from_observations(
-        inner,
-        run_id,
-        inner.test_run_observations.values(),
-        |id| inner.test_runs.find(id).is_some(),
-    )
+    let target_run_id = inner
+        .test_run_registrations
+        .get(run_id)
+        .map_or(run_id, |row| row.run_id.as_str());
+    let observations = inner
+        .test_run_observations
+        .index()
+        .artifact_run(target_run_id)
+        .filter_map(|key| inner.test_run_observations.get(key))
+        .inspect(|_| {
+            #[cfg(test)]
+            TEST_RUN_FALLBACK_OBSERVATION_VISITS.with(|count| count.set(count.get() + 1));
+        });
+    test_run_artifact_fallback_from_observations(inner, run_id, observations, |id| {
+        inner.test_runs.entries.with_run_id(id).next().is_some()
+    })
 }
 
 /// `indexed(run_id)` answers whether the run is an indexed entry, as
@@ -2078,40 +2174,49 @@ pub(crate) fn test_run_compaction_summary(
     run_id: &str,
 ) -> Option<TestRunSummary> {
     // Artifact-run index candidates, in map key order; the predicate stays.
-    let observations = || {
+    fn artifact_observations<'a>(
+        inner: &'a StateInner,
+        target_id: &'a str,
+    ) -> impl Iterator<Item = &'a TestRunCommandObservation> {
         inner
             .test_run_observations
             .index()
-            .artifact_run(run_id)
+            .artifact_run(target_id)
             .map(|key| &inner.test_run_observations[key])
-            .filter(|row| {
+            .filter(move |row| {
                 row.artifact
                     .as_ref()
-                    .is_some_and(|artifact| artifact.run_id == run_id)
+                    .is_some_and(|artifact| artifact.run_id == target_id)
             })
-    };
-    let artifact = if let Some(entry) = inner.test_runs.find(run_id) {
+    }
+    let artifact = if let Some(entry) = inner.test_runs.entries.with_run_id(run_id).next() {
         let mut run = entry.summary.clone();
-        run.registration =
-            test_run_registration_view_from_observations(inner, &entry.disk, observations());
+        run.registration = test_run_registration_view_from_observations(
+            inner,
+            &entry.disk,
+            artifact_observations(inner, run_id),
+        );
         run.project_id = test_run_effective_project_id(inner, entry);
         test_run_enrich_artifact_summary_from_observations(
             inner,
             &mut run,
             Some(&entry.disk),
-            observations(),
+            artifact_observations(inner, run_id),
         );
         Some(run)
     } else {
-        test_run_artifact_fallback_from_observations(inner, run_id, observations(), |id| {
-            inner.test_runs.find(id).is_some()
-        })
+        test_run_artifact_fallback_from_observations(
+            inner,
+            run_id,
+            artifact_observations(inner, run_id),
+            |id| inner.test_runs.entries.with_run_id(id).next().is_some(),
+        )
         .map(|mut run| {
             test_run_enrich_artifact_summary_from_observations(
                 inner,
                 &mut run,
                 None,
-                observations(),
+                artifact_observations(inner, run_id),
             );
             run
         })
@@ -2124,10 +2229,15 @@ pub(crate) fn test_run_compaction_summary(
         // An observation merged into an artifact is absent from full summaries.
         // Artifact ids are distinct from execution ids; do not recurse through
         // an arbitrary user-supplied/corrupt observation association chain.
-        let indexed = inner.test_runs.find(&artifact.run_id);
-        let target = indexed
-            .map(|entry| entry.summary.clone())
-            .or_else(|| test_run_artifact_fallback(inner, &artifact.run_id));
+        let indexed = inner.test_runs.entries.with_run_id(&artifact.run_id).next();
+        let target = indexed.map(|entry| entry.summary.clone()).or_else(|| {
+            test_run_artifact_fallback_from_observations(
+                inner,
+                &artifact.run_id,
+                artifact_observations(inner, &artifact.run_id),
+                |id| inner.test_runs.entries.with_run_id(id).next().is_some(),
+            )
+        });
         if target.as_ref().is_some_and(|run| {
             test_run_observation_matches_run(
                 inner,
@@ -2143,6 +2253,8 @@ pub(crate) fn test_run_compaction_summary(
 }
 
 pub(crate) fn test_run_full_summaries_locked(inner: &StateInner) -> Vec<TestRunSummary> {
+    #[cfg(test)]
+    TEST_RUN_LOCKED_FULL_SUMMARIES.with(|count| count.set(count.get() + 1));
     test_run_project_history(inner, false)
 }
 

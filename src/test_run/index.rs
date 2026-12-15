@@ -21,9 +21,15 @@ use crate::test_run::TEST_HISTORY_SCAN_READY;
 use crate::test_run::TEST_RUN_HOT_REVIEW_DIR_WINDOW_OVERRIDE;
 #[cfg(test)]
 use crate::test_run::TEST_TEST_RUN_INDEX_FINDS;
+#[cfg(test)]
+use crate::test_run::compaction::TEST_RUN_COMPACTION_RETIRE_PARSED_VISITS;
+use crate::test_run::history_store::{DirtyKeyEpoch, DirtyKeyLog, TrackedStringSet};
+use crate::test_run::scan_cache::TestRunCommitDelta;
 use crate::test_run::serialize_test_run_detail_summary;
+use crate::test_run::transport_projection::TestRunHistoryProjection;
 use crate::test_run::{
-    TEST_RUN_COLD_DIR_SWEEP_BATCH, TEST_RUN_COMPACTED_AUDIT_BATCH, TEST_RUN_IDLE_PROBE_COLD_BUDGET,
+    RegisteredTerminalByProjectCache, TEST_RUN_COLD_DIR_SWEEP_BATCH,
+    TEST_RUN_COMPACTED_AUDIT_BATCH, TEST_RUN_IDLE_PROBE_COLD_BUDGET,
     TEST_RUN_REGISTERED_DIR_RETRY_LIMIT, TEST_RUN_SAME_STAMP_REENUM_BUDGET,
     TEST_RUN_TERMINAL_REVALIDATION_BATCH, TEST_RUN_UNKNOWN_PROBE_BUDGET, TestRunCommitCutStamps,
     TestRunCompactedTargetsCache, TestRunDirAdmission, TestRunDirCache, TestRunDirectoryScan,
@@ -47,8 +53,8 @@ use crate::test_run::{
     TestRunPendingCardWork, TestRunProjectionCut, TestRunProjectionScope, TestRunProjectionSource,
     TestRunRegistrationView, TestRunRescanTrace, TestRunUnclassifiedCommand, TypedTestLaunchTurn,
     test_run_artifact_fallback, test_run_card_failure, test_run_cards_pending_work,
-    test_run_cold_card_run_ids, test_run_compact_artifact_matches, test_run_compact_is_installed,
-    test_run_compacted_summary, test_run_enrich_artifact_summary,
+    test_run_cold_card_run_ids, test_run_cold_card_run_ids_for, test_run_compact_artifact_matches,
+    test_run_compact_is_installed, test_run_compacted_summary, test_run_enrich_artifact_summary,
     test_run_enrich_artifact_summary_from_observations, test_run_matching_registration,
     test_run_minimal_summary, test_run_observation_summary, test_run_project_entries,
     test_run_registration_view_from_observations, test_run_summaries_locked,
@@ -56,8 +62,12 @@ use crate::test_run::{
 use crate::turns::LOCAL_REMOTE_ID;
 use crate::wire::DeltaEvent;
 use serde::{Deserialize, Serialize};
+use std::collections::hash_map::Iter as HashMapIter;
+#[cfg(test)]
+use std::collections::hash_map::ValuesMut as HashMapValuesMut;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
+use std::ops::Deref;
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -69,7 +79,10 @@ thread_local! {
     pub(crate) static TEST_RUN_PROJECTION_STARTED: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
     pub(crate) static TEST_RUN_SUMMARY_STARTED: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
     pub(crate) static TEST_RUN_PROJECTION_PREPARED: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+    pub(crate) static TEST_RUN_DELTA_PROJECTION_PREPARED: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
     pub(crate) static TEST_RUN_PROJECTION_FALLBACKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static TEST_RUN_CARD_MAP_FULL_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static TEST_RUN_ALIAS_RESTORE_ENTRY_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The background thread's tick: it rescans on every tick while some indexed
@@ -284,6 +297,15 @@ pub(crate) struct TestRunEntries {
     pub(crate) entries: PersistTracked<Vec<TestRunEntry>>,
     pub(crate) positions: HashMap<String, Vec<usize>>,
     pub(crate) running_count: usize,
+    pub(crate) terminal_by_project: HashMap<Option<String>, BTreeSet<String>>,
+    dirty_keys: DirtyKeyLog,
+}
+
+fn entry_is_terminal(entry: &TestRunEntry) -> bool {
+    matches!(
+        entry.summary.state,
+        TestRunState::Passed | TestRunState::Failed
+    ) && entry.summary.ended_at.is_some()
 }
 
 impl Clone for TestRunEntries {
@@ -292,6 +314,8 @@ impl Clone for TestRunEntries {
             entries: (*self.entries).clone().into(),
             positions: self.positions.clone(),
             running_count: self.running_count,
+            terminal_by_project: self.terminal_by_project.clone(),
+            dirty_keys: self.dirty_keys.clone(),
         }
     }
 }
@@ -301,18 +325,146 @@ impl TestRunEntries {
         self.entries.stamp()
     }
 
+    pub(crate) fn dirty_epoch(&self) -> DirtyKeyEpoch {
+        self.dirty_keys.epoch()
+    }
+
+    pub(crate) fn dirty_keys_since(&self, since: DirtyKeyEpoch) -> Result<Option<Vec<String>>, ()> {
+        self.dirty_keys.keys_since(since)
+    }
+
+    pub(crate) fn terminal_for_project(
+        &self,
+        project_id: &Option<String>,
+    ) -> impl Iterator<Item = &String> {
+        self.terminal_by_project
+            .get(project_id)
+            .into_iter()
+            .flatten()
+    }
+
+    pub(crate) fn all_terminal_run_ids(&self) -> impl Iterator<Item = &String> {
+        self.terminal_by_project.values().flatten()
+    }
+
+    fn record_terminal_entry(
+        terminal_by_project: &mut HashMap<Option<String>, BTreeSet<String>>,
+        entry: &TestRunEntry,
+    ) {
+        if entry_is_terminal(entry) {
+            terminal_by_project
+                .entry(entry.summary.project_id.clone())
+                .or_default()
+                .insert(entry.summary.run_id.clone());
+        }
+    }
+
     fn reposition(&mut self) {
         self.positions.clear();
         self.running_count = 0;
+        self.terminal_by_project.clear();
         for (position, entry) in self.entries.iter().enumerate() {
             if entry.summary.state == TestRunState::Running {
                 self.running_count += 1;
             }
+            Self::record_terminal_entry(&mut self.terminal_by_project, entry);
             self.positions
                 .entry(entry.summary.run_id.clone())
                 .or_default()
                 .push(position);
         }
+    }
+
+    /// Replaces the full entry vector while preserving the dirty-key log by
+    /// marking overflow so incremental consumers rebuild cleanly.
+    pub(crate) fn replace_all(&mut self, entries: Vec<TestRunEntry>) {
+        self.entries = entries.into();
+        self.reposition();
+        self.dirty_keys.mark_overflow();
+    }
+
+    /// Applies localized single-run updates/removals in canonical list order,
+    /// updating existing unique entries in place in O(1) when their sort order
+    /// is unchanged so steady active ticks avoid O(N) cloning and repositioning.
+    pub(crate) fn apply_delta_entries(
+        &mut self,
+        updated: Vec<TestRunEntry>,
+        removed: &[String],
+    ) -> bool {
+        let mut mutated = false;
+        let mut needs_insert_or_reorder = Vec::new();
+        for entry in updated {
+            let run_id = entry.summary.run_id.clone();
+            if let Some(positions) = self.positions.get(&run_id)
+                && positions.len() == 1
+            {
+                let pos = positions[0];
+                let old = &self.entries[pos];
+                if old.summary == entry.summary
+                    && old.discovered_project_id == entry.discovered_project_id
+                    && Arc::ptr_eq(&old.disk, &entry.disk)
+                {
+                    continue;
+                }
+                let order_unchanged =
+                    test_run_list_order(&old.disk, &entry.disk) == std::cmp::Ordering::Equal;
+                if order_unchanged {
+                    let was_running = old.summary.state == TestRunState::Running;
+                    let is_running = entry.summary.state == TestRunState::Running;
+                    let old_terminal = entry_is_terminal(old);
+                    let old_project = old.summary.project_id.clone();
+                    let new_terminal = entry_is_terminal(&entry);
+                    let new_project = entry.summary.project_id.clone();
+                    self.entries[pos] = entry;
+                    if was_running && !is_running {
+                        self.running_count = self.running_count.saturating_sub(1);
+                    } else if !was_running && is_running {
+                        self.running_count += 1;
+                    }
+                    if old_terminal != new_terminal || old_project != new_project {
+                        if old_terminal
+                            && let Some(bucket) = self.terminal_by_project.get_mut(&old_project)
+                        {
+                            bucket.remove(&run_id);
+                            if bucket.is_empty() {
+                                self.terminal_by_project.remove(&old_project);
+                            }
+                        }
+                        if new_terminal {
+                            self.terminal_by_project
+                                .entry(new_project)
+                                .or_default()
+                                .insert(run_id.clone());
+                        }
+                    }
+                    self.dirty_keys.record(&run_id);
+                    mutated = true;
+                    continue;
+                }
+            }
+            needs_insert_or_reorder.push(entry);
+        }
+        if !removed.is_empty() || !needs_insert_or_reorder.is_empty() {
+            let mut drop_ids: HashSet<String> = removed.iter().cloned().collect();
+            for entry in &needs_insert_or_reorder {
+                drop_ids.insert(entry.summary.run_id.clone());
+            }
+            for id in &drop_ids {
+                self.dirty_keys.record(id);
+            }
+            self.entries
+                .retain(|entry| !drop_ids.contains(&entry.summary.run_id));
+            for entry in needs_insert_or_reorder {
+                let insert_at = self
+                    .entries
+                    .binary_search_by(|existing| test_run_list_order(&existing.disk, &entry.disk))
+                    .unwrap_or_else(|pos| pos);
+                self.entries.insert(insert_at, entry);
+            }
+            self.reposition();
+            mutated = true;
+        }
+        mutated
     }
 
     /// The entries with this run id, in vector order, duplicates included.
@@ -329,6 +481,8 @@ impl TestRunEntries {
         if entry.summary.state == TestRunState::Running {
             self.running_count += 1;
         }
+        Self::record_terminal_entry(&mut self.terminal_by_project, &entry);
+        self.dirty_keys.record(&entry.summary.run_id);
         self.positions
             .entry(entry.summary.run_id.clone())
             .or_default()
@@ -341,12 +495,23 @@ impl TestRunEntries {
     #[cfg(test)]
     pub(crate) fn remove(&mut self, position: usize) -> TestRunEntry {
         let removed = self.entries.remove(position);
+        self.dirty_keys.record(&removed.summary.run_id);
         self.reposition();
         removed
     }
 
-    pub(crate) fn retain(&mut self, keep: impl FnMut(&TestRunEntry) -> bool) {
-        self.entries.retain(keep);
+    pub(crate) fn retain(&mut self, mut keep: impl FnMut(&TestRunEntry) -> bool) {
+        let mut removed_ids = Vec::new();
+        self.entries.retain(|entry| {
+            let kept = keep(entry);
+            if !kept {
+                removed_ids.push(entry.summary.run_id.clone());
+            }
+            kept
+        });
+        for id in removed_ids {
+            self.dirty_keys.record(&id);
+        }
         self.reposition();
     }
 
@@ -355,6 +520,8 @@ impl TestRunEntries {
         self.entries.clear();
         self.positions.clear();
         self.running_count = 0;
+        self.terminal_by_project.clear();
+        self.dirty_keys.mark_overflow();
     }
 
     /// Test-only change of one entry in place; the lookup follows its run id.
@@ -364,7 +531,13 @@ impl TestRunEntries {
         position: usize,
         change: impl FnOnce(&mut TestRunEntry) -> R,
     ) -> R {
+        let old_id = self.entries[position].summary.run_id.clone();
         let result = change(&mut self.entries[position]);
+        let new_id = self.entries[position].summary.run_id.clone();
+        self.dirty_keys.record(&old_id);
+        if new_id != old_id {
+            self.dirty_keys.record(&new_id);
+        }
         self.reposition();
         result
     }
@@ -376,6 +549,8 @@ impl TestRunEntries {
             entries: self.entries.clone().into(),
             positions: HashMap::new(),
             running_count: 0,
+            terminal_by_project: HashMap::new(),
+            dirty_keys: DirtyKeyLog::default(),
         };
         rebuilt.reposition();
         rebuilt.positions
@@ -393,6 +568,8 @@ impl From<Vec<TestRunEntry>> for TestRunEntries {
             entries: entries.into(),
             positions: HashMap::new(),
             running_count: 0,
+            terminal_by_project: HashMap::new(),
+            dirty_keys: DirtyKeyLog::default(),
         };
         indexed.reposition();
         indexed
@@ -842,6 +1019,96 @@ impl TestRunTrackedDirs {
     }
 }
 
+/// Parse cache keyed by native run directory with a secondary `run_id` index
+/// so compaction detail retirement evicts all cached directories for a run in
+/// O(1) without scanning unrelated history under `StateInner`.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct TestRunParsedCache {
+    by_dir: HashMap<PathBuf, Arc<TestRunDisk>>,
+    dirs_by_run_id: HashMap<String, HashSet<PathBuf>>,
+}
+
+impl TestRunParsedCache {
+    pub(crate) fn with_capacity(capacity: usize) -> Self {
+        Self {
+            by_dir: HashMap::with_capacity(capacity),
+            dirs_by_run_id: HashMap::with_capacity(capacity),
+        }
+    }
+
+    pub(crate) fn insert(
+        &mut self,
+        dir: PathBuf,
+        disk: Arc<TestRunDisk>,
+    ) -> Option<Arc<TestRunDisk>> {
+        let run_id = disk.run_id.clone();
+        let previous = self.by_dir.insert(dir.clone(), disk);
+        if let Some(prev) = &previous {
+            if prev.run_id != run_id {
+                self.remove_dir_from_run_id(&prev.run_id, &dir);
+                self.dirs_by_run_id.entry(run_id).or_default().insert(dir);
+            }
+        } else {
+            self.dirs_by_run_id.entry(run_id).or_default().insert(dir);
+        }
+        previous
+    }
+
+    pub(crate) fn remove(&mut self, dir: &FsPath) -> Option<Arc<TestRunDisk>> {
+        let removed = self.by_dir.remove(dir)?;
+        self.remove_dir_from_run_id(&removed.run_id, dir);
+        Some(removed)
+    }
+
+    pub(crate) fn remove_run_id(&mut self, run_id: &str) -> usize {
+        let Some(dirs) = self.dirs_by_run_id.remove(run_id) else {
+            return 0;
+        };
+        let mut removed = 0;
+        for dir in dirs {
+            #[cfg(test)]
+            TEST_RUN_COMPACTION_RETIRE_PARSED_VISITS.with(|count| count.set(count.get() + 1));
+            if self.by_dir.remove(&dir).is_some() {
+                removed += 1;
+            }
+        }
+        removed
+    }
+
+    /// Test-only mutable access for non-key fields (`locator_identity`, etc.).
+    /// Callers must not mutate `disk.run_id`, which keys `dirs_by_run_id`.
+    #[cfg(test)]
+    pub(crate) fn values_mut(&mut self) -> HashMapValuesMut<'_, PathBuf, Arc<TestRunDisk>> {
+        self.by_dir.values_mut()
+    }
+
+    fn remove_dir_from_run_id(&mut self, run_id: &str, dir: &FsPath) {
+        if let Some(dirs) = self.dirs_by_run_id.get_mut(run_id) {
+            dirs.remove(dir);
+            if dirs.is_empty() {
+                self.dirs_by_run_id.remove(run_id);
+            }
+        }
+    }
+}
+
+impl Deref for TestRunParsedCache {
+    type Target = HashMap<PathBuf, Arc<TestRunDisk>>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.by_dir
+    }
+}
+
+impl<'a> IntoIterator for &'a TestRunParsedCache {
+    type Item = (&'a PathBuf, &'a Arc<TestRunDisk>);
+    type IntoIter = HashMapIter<'a, PathBuf, Arc<TestRunDisk>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.by_dir.iter()
+    }
+}
+
 /// The runtime-only test-run index kept in `StateInner`, in list order. It
 /// mirrors disk and is never persisted.
 #[derive(Debug, Default)]
@@ -855,15 +1122,23 @@ pub(crate) struct TestRunIndex {
     /// selection runs. A writer that changes a selection input clears it; a
     /// rescan selects only when it changed the index or this is cleared.
     pub(crate) compaction_examined_revision: Option<u64>,
-    pub(crate) compactions_durable: PersistTracked<HashSet<String>>,
-    pub(crate) compactions_revalidating: PersistTracked<HashSet<String>>,
+    /// Projects queued for project-scoped compaction when an observation fence
+    /// settles on the background persistence path without clearing the global
+    /// `compaction_examined_revision` marker.
+    pub(crate) pending_compaction_projects: HashSet<Option<String>>,
+    /// `inner.projects.stamp()` at the last full compaction pass so project
+    /// additions/removals fall back to examining all projects once.
+    pub(crate) last_compaction_projects_stamp: Option<PersistMetadataStamp>,
+    pub(crate) compactions_durable: TrackedStringSet,
+    pub(crate) compactions_revalidating: TrackedStringSet,
     pub(crate) compaction_persistence: TestRunCompactionPersistence,
     pub(crate) compaction_stamps: HashMap<String, (TestRunFileStamp, TestRunFileStamp, bool)>,
     pub(crate) compacted_targets_cache: TestRunCompactedTargetsCache,
-    pub(crate) registered: PersistTracked<HashSet<String>>,
-    pub(crate) registration_failures: PersistTracked<HashSet<String>>,
-    pub(crate) observations_durable: PersistTracked<HashSet<String>>,
-    pub(crate) observations_failed: PersistTracked<HashSet<String>>,
+    pub(crate) registered_terminal_by_project_cache: RegisteredTerminalByProjectCache,
+    pub(crate) registered: TrackedStringSet,
+    pub(crate) registration_failures: TrackedStringSet,
+    pub(crate) observations_durable: TrackedStringSet,
+    pub(crate) observations_failed: TrackedStringSet,
     pub(crate) observation_persistence: TestRunObservationPersistence,
     pub(crate) observation_cursors: TestRunObservationCursors,
     pub(crate) lifecycle_revalidated: PersistTracked<BTreeSet<(String, String)>>,
@@ -877,7 +1152,7 @@ pub(crate) struct TestRunIndex {
     /// Every run directory the last rescan parsed, listed or aged out, so a
     /// run whose files did not change is never parsed again. Aged-out runs
     /// outnumber listed ones as run directories accumulate.
-    pub(crate) parsed: HashMap<PathBuf, Arc<TestRunDisk>>,
+    pub(crate) parsed: TestRunParsedCache,
     /// The directories whose change means a run appeared or became readable,
     /// partitioned by repository common dir, hot/essential set, pending run
     /// dirs, and a bounded round-robin cold slice for O(1) idle probing.
@@ -912,6 +1187,48 @@ pub(crate) struct TestRunIndex {
     /// whether a run already terminal then still gets a card
     /// (`test_run/cards.rs`).
     pub(crate) first_sight: HashMap<String, TestRunFirstSight>,
+    /// True after a full card-sync pass has seeded `first_sight`,
+    /// `unindexed_card_ids`, and `cards_needing_excerpt` for the current
+    /// index so single-run delta scans avoid O(N) entry/card traversals.
+    pub(crate) card_sync_initialized: bool,
+    /// `inner.test_run_cards.stamp()` after the last card sync so external
+    /// mutations to `test_run_cards` trigger a full sync once.
+    pub(crate) card_sync_cards_stamp: Option<PersistMetadataStamp>,
+    /// Stamp of `inner.test_run_cards` matching `non_terminal_card_ids` and
+    /// `card_owner_counts`. When equal to `inner.test_run_cards.stamp()`,
+    /// attention and card-owner queries avoid scanning `inner.test_run_cards`.
+    pub(crate) card_index_cards_stamp: Option<PersistMetadataStamp>,
+    /// Run IDs in `inner.test_run_cards` whose `terminal` flag is `false`.
+    pub(crate) non_terminal_card_ids: HashSet<String>,
+    /// Reference counts of `card.session_id` across `inner.test_run_cards`.
+    pub(crate) card_owner_counts: HashMap<String, usize>,
+    /// Persisted cards whose `run_id` is currently absent from `entries` and
+    /// still need active processing (unsettled non-terminal orphans or terminal
+    /// cards awaiting late-sight cleanup).
+    pub(crate) unindexed_card_ids: HashSet<String>,
+    /// Non-terminal unindexed cards already settled to `Unknown(NotIndexed)`
+    /// (or `Cold`), grouped by owner `session_id` so unrelated stage updates do
+    /// not revisit them.
+    pub(crate) settled_orphan_cards_by_owner: HashMap<String, HashSet<String>>,
+    /// Reverse index `run_id -> session_id` for O(1) removal from
+    /// `settled_orphan_cards_by_owner` when an orphaned run returns.
+    pub(crate) settled_orphan_owner_by_run: HashMap<String, String>,
+    /// Whether `settled_orphan_*_dirty` epochs were captured from a fresh
+    /// `hot_session_workdirs_cache`.
+    pub(crate) settled_orphan_epochs_valid: bool,
+    pub(crate) settled_orphan_identity_dirty: DirtyKeyEpoch,
+    pub(crate) settled_orphan_transcript_dirty: DirtyKeyEpoch,
+    /// Persisted cards whose indexed run is `Failed`, whose stored failure
+    /// excerpt digest differs from the run's current `results.digest`, and
+    /// whose card is not currently known to be `Cold`.
+    pub(crate) cards_needing_excerpt: HashSet<String>,
+    /// `Cold` failed cards whose stored excerpt digest is stale, grouped by
+    /// owner `session_id` so unrelated running-stage deltas do not probe them
+    /// until their owner's transcript window or identity changes.
+    pub(crate) cold_excerpt_cards_by_owner: HashMap<String, HashSet<String>>,
+    /// Reverse index `run_id -> session_id` for O(1) removal from
+    /// `cold_excerpt_cards_by_owner`.
+    pub(crate) cold_excerpt_owner_by_run: HashMap<String, String>,
     /// Whether the card epoch is durable, so cards may be created.
     pub(crate) cards_enabled: bool,
     /// Set when cards become enabled in this process: the next scan
@@ -943,6 +1260,151 @@ impl TestRunIndex {
     /// does not count: nothing it does needs the fast rescan.
     fn any_running(&self) -> bool {
         self.entries.running_count > 0
+    }
+
+    pub(crate) fn rebuild_card_index(
+        &mut self,
+        cards: &PersistTracked<BTreeMap<String, TestRunCardRef>>,
+    ) {
+        self.non_terminal_card_ids.clear();
+        self.card_owner_counts.clear();
+        for (run_id, card) in cards.iter() {
+            if !card.terminal {
+                self.non_terminal_card_ids.insert(run_id.clone());
+            }
+            *self
+                .card_owner_counts
+                .entry(card.session_id.clone())
+                .or_default() += 1;
+        }
+        self.card_index_cards_stamp = Some(cards.stamp());
+    }
+
+    pub(crate) fn note_card_inserted(
+        &mut self,
+        stamp_before: PersistMetadataStamp,
+        stamp_after: PersistMetadataStamp,
+        run_id: &str,
+        session_id: &str,
+        terminal: bool,
+        replaced: Option<&TestRunCardRef>,
+    ) {
+        if self.card_index_cards_stamp != Some(stamp_before) {
+            return;
+        }
+        if let Some(old) = replaced {
+            self.decrement_card_owner(&old.session_id);
+        }
+        if terminal {
+            self.non_terminal_card_ids.remove(run_id);
+        } else {
+            self.non_terminal_card_ids.insert(run_id.to_owned());
+        }
+        *self
+            .card_owner_counts
+            .entry(session_id.to_owned())
+            .or_default() += 1;
+        self.card_index_cards_stamp = Some(stamp_after);
+    }
+
+    pub(crate) fn note_card_terminal_updated(
+        &mut self,
+        stamp_before: PersistMetadataStamp,
+        stamp_after: PersistMetadataStamp,
+        run_id: &str,
+        terminal: bool,
+    ) {
+        if self.card_index_cards_stamp != Some(stamp_before) {
+            return;
+        }
+        if terminal {
+            self.non_terminal_card_ids.remove(run_id);
+        } else {
+            self.non_terminal_card_ids.insert(run_id.to_owned());
+        }
+        self.card_index_cards_stamp = Some(stamp_after);
+    }
+
+    pub(crate) fn note_card_removed(
+        &mut self,
+        stamp_before: PersistMetadataStamp,
+        stamp_after: PersistMetadataStamp,
+        run_id: &str,
+        removed: &TestRunCardRef,
+    ) {
+        if self.card_index_cards_stamp != Some(stamp_before) {
+            return;
+        }
+        self.non_terminal_card_ids.remove(run_id);
+        self.decrement_card_owner(&removed.session_id);
+        self.card_index_cards_stamp = Some(stamp_after);
+    }
+
+    fn decrement_card_owner(&mut self, session_id: &str) {
+        if let Some(count) = self.card_owner_counts.get_mut(session_id) {
+            if *count <= 1 {
+                self.card_owner_counts.remove(session_id);
+            } else {
+                *count -= 1;
+            }
+        }
+    }
+
+    pub(crate) fn insert_settled_orphan_card(&mut self, run_id: &str, session_id: &str) {
+        self.remove_settled_orphan_card(run_id);
+        self.settled_orphan_cards_by_owner
+            .entry(session_id.to_owned())
+            .or_default()
+            .insert(run_id.to_owned());
+        self.settled_orphan_owner_by_run
+            .insert(run_id.to_owned(), session_id.to_owned());
+    }
+
+    pub(crate) fn remove_settled_orphan_card(&mut self, run_id: &str) {
+        if let Some(owner) = self.settled_orphan_owner_by_run.remove(run_id)
+            && let Some(bucket) = self.settled_orphan_cards_by_owner.get_mut(&owner)
+        {
+            bucket.remove(run_id);
+            if bucket.is_empty() {
+                self.settled_orphan_cards_by_owner.remove(&owner);
+            }
+        }
+    }
+
+    pub(crate) fn clear_settled_orphan_cards(&mut self) {
+        self.settled_orphan_cards_by_owner.clear();
+        self.settled_orphan_owner_by_run.clear();
+    }
+
+    pub(crate) fn insert_cold_excerpt_card(&mut self, run_id: &str, session_id: &str) {
+        self.remove_cold_excerpt_card(run_id);
+        self.cold_excerpt_cards_by_owner
+            .entry(session_id.to_owned())
+            .or_default()
+            .insert(run_id.to_owned());
+        self.cold_excerpt_owner_by_run
+            .insert(run_id.to_owned(), session_id.to_owned());
+    }
+
+    pub(crate) fn remove_cold_excerpt_card(&mut self, run_id: &str) {
+        if let Some(owner) = self.cold_excerpt_owner_by_run.remove(run_id)
+            && let Some(bucket) = self.cold_excerpt_cards_by_owner.get_mut(&owner)
+        {
+            bucket.remove(run_id);
+            if bucket.is_empty() {
+                self.cold_excerpt_cards_by_owner.remove(&owner);
+            }
+        }
+    }
+
+    pub(crate) fn clear_cold_excerpt_cards(&mut self) {
+        self.cold_excerpt_cards_by_owner.clear();
+        self.cold_excerpt_owner_by_run.clear();
+    }
+
+    pub(crate) fn remove_excerpt_need(&mut self, run_id: &str) {
+        self.cards_needing_excerpt.remove(run_id);
+        self.remove_cold_excerpt_card(run_id);
     }
 }
 
@@ -1458,6 +1920,7 @@ impl AppState {
             )
         };
         let forced_full_scan = matches!(origin, "direct" | "wait-forced" | "initial");
+        incremental.begin_scan_delta();
         let direct_directory_change = origin == "directory-change" && dirty_probe_dirs.is_empty();
         let audit_compacted_due = forced_full_scan
             || last_compacted_audit.is_none_or(|at| {
@@ -1879,9 +2342,9 @@ impl AppState {
         // deterministic across rotated sweeps.
         repo_scans.sort_by_key(|(repo_idx, _)| *repo_idx);
         let mut full_parsed = if incremental_mode {
-            HashMap::new()
+            TestRunParsedCache::default()
         } else {
-            HashMap::with_capacity(previous.len())
+            TestRunParsedCache::with_capacity(previous.len())
         };
         for (repo_idx, dir_scan) in repo_scans {
             let (common_key, common_dir) = &common_dir_list[repo_idx];
@@ -2923,23 +3386,52 @@ impl AppState {
             && !reevaluate_cards
             && !last_scan_pending_card_work.is_due(now)
             && !test_projection_hooks_armed;
-        // Build the sorted winner list and projection scope off-lock whenever
-        // this scan already knows it cannot fast-commit, keeping the StateInner
-        // lock free of O(N log N) sorting and cloning on active/changed ticks.
-        let pre_collected_projection = (!eligible_for_fast_commit
+        let disk_dirty_winners = incremental.take_dirty_winners();
+        let can_delta_project = !forced_full_scan
+            && incremental_mode
+            && !reevaluate_cards
+            && !last_scan_pending_card_work.is_due(now)
+            && !test_projection_hooks_armed
+            && compacted_unavailable_updates.is_empty()
+            && compacted_conflict_updates.is_empty();
+        // Build only the dirty winners off-lock when a bounded set of disk runs
+        // changed; otherwise fall back to collecting the full sorted winner list
+        // off-lock whenever this scan already knows it cannot fast-commit.
+        let mut pre_collected_delta: Option<(
+            HashSet<String>,
+            Vec<TestRunScanned>,
+            TestRunProjectionScope,
+        )> = None;
+        let mut pre_collected_projection: Option<(Vec<TestRunScanned>, TestRunProjectionScope)> =
+            None;
+        if !eligible_for_fast_commit
             || !compacted_unavailable_updates.is_empty()
-            || !compacted_conflict_updates.is_empty())
-        .then(|| {
-            let scanned = incremental.collect_scanned();
-            let scope = TestRunProjectionScope::new(&scanned);
-            (scanned, scope)
-        });
+            || !compacted_conflict_updates.is_empty()
+        {
+            if can_delta_project
+                && let Some(dirty_ids) = disk_dirty_winners.filter(|ids| !ids.is_empty())
+            {
+                let mut scanned: Vec<TestRunScanned> = dirty_ids
+                    .iter()
+                    .filter_map(|id| incremental.winner_for_run_id(id))
+                    .collect();
+                scanned.sort_by(|left, right| test_run_list_order(&left.disk, &right.disk));
+                let scope = TestRunProjectionScope::new(&scanned);
+                pre_collected_delta = Some((dirty_ids, scanned, scope));
+            } else {
+                let scanned = incremental.collect_scanned();
+                let scope = TestRunProjectionScope::new(&scanned);
+                pre_collected_projection = Some((scanned, scope));
+            }
+        }
 
         points.mark("projection_cut_requested");
         enum CutOutcome {
-            FastCommitted(bool),
+            FastCommitted(bool, Option<Arc<TestRunHistoryProjection>>),
             CollectOffLock(TestRunIncrementalScanState),
+            CollectDeltaOffLock(TestRunIncrementalScanState, HashSet<String>),
             NeedsProjection {
+                delta_run_ids: Option<HashSet<String>>,
                 scanned: Vec<TestRunScanned>,
                 projection_cut: TestRunProjectionCut,
                 card_refs: BTreeMap<String, TestRunCardRef>,
@@ -2951,21 +3443,49 @@ impl AppState {
         let capture_projection_inputs =
             |inner: &StateInner,
              scanned: &[TestRunScanned],
-             projection_scope: TestRunProjectionScope| {
+             projection_scope: TestRunProjectionScope,
+             delta_run_ids: Option<&HashSet<String>>| {
                 let projection_cut = TestRunProjectionCut::capture(inner, projection_scope);
-                let card_refs = (*inner.test_run_cards).clone();
-                let cold_card_run_ids = test_run_cold_card_run_ids(inner);
-                let published_versions: HashMap<String, Option<String>> = inner
-                    .test_runs
-                    .entries
-                    .iter()
-                    .map(|entry| {
-                        (
-                            entry.summary.run_id.clone(),
-                            entry.summary.detail_version.clone(),
-                        )
-                    })
-                    .collect();
+                let (card_refs, cold_card_run_ids, published_versions) =
+                    if let Some(dirty_ids) = delta_run_ids {
+                        let card_refs: BTreeMap<String, TestRunCardRef> = dirty_ids
+                            .iter()
+                            .filter_map(|id| {
+                                inner
+                                    .test_run_cards
+                                    .get(id)
+                                    .map(|card| (id.clone(), card.clone()))
+                            })
+                            .collect();
+                        let cold_card_run_ids = test_run_cold_card_run_ids_for(inner, dirty_ids);
+                        let published_versions: HashMap<String, Option<String>> = dirty_ids
+                            .iter()
+                            .filter_map(|id| {
+                                inner.test_runs.entries.with_run_id(id).next().map(|entry| {
+                                    (
+                                        entry.summary.run_id.clone(),
+                                        entry.summary.detail_version.clone(),
+                                    )
+                                })
+                            })
+                            .collect();
+                        (card_refs, cold_card_run_ids, published_versions)
+                    } else {
+                        let card_refs = (*inner.test_run_cards).clone();
+                        let cold_card_run_ids = test_run_cold_card_run_ids(inner);
+                        let published_versions: HashMap<String, Option<String>> = inner
+                            .test_runs
+                            .entries
+                            .iter()
+                            .map(|entry| {
+                                (
+                                    entry.summary.run_id.clone(),
+                                    entry.summary.detail_version.clone(),
+                                )
+                            })
+                            .collect();
+                        (card_refs, cold_card_run_ids, published_versions)
+                    };
                 let compacted_dir_keys: HashSet<String> = scanned
                     .iter()
                     .filter_map(|run| {
@@ -3127,10 +3647,17 @@ impl AppState {
                 hot_session_cache.refresh_if_needed(&inner, wall_clock());
                 inner.test_runs.hot_session_workdirs_cache = hot_session_cache;
             }
-            let current_commit_stamps = TestRunCommitCutStamps::capture(&inner);
+            let state_delta = inner
+                .test_runs
+                .last_commit_stamps
+                .as_ref()
+                .map(|saved| saved.classify_state_delta(&inner));
+            let delta_entries_eligible = can_delta_project
+                && !compact_metadata_changed
+                && inner.test_runs.entries.positions.len() == inner.test_runs.entries.len();
             if eligible_for_fast_commit
                 && !compact_metadata_changed
-                && inner.test_runs.last_commit_stamps.as_ref() == Some(&current_commit_stamps)
+                && let Some(TestRunCommitDelta::Unchanged { check_transport }) = state_delta
             {
                 inner.test_runs.incremental_scan = incremental;
                 #[cfg(test)]
@@ -3141,16 +3668,37 @@ impl AppState {
                 work.observations = inner.test_run_observations.len();
                 work.compacted = inner.test_run_compacted.len();
                 let transport_revision = inner.revision;
-                let mut compacted_or_retained = false;
-                self.retain_test_command_artifact_terminals_locked(&mut inner);
+                let mut compacted_or_retained = check_transport;
+                let entries_stamp_before_tail = inner.test_runs.entries.stamp();
+                let cards_stamp_before_tail = inner.test_run_cards.stamp();
+                let registrations_stamp_before_tail = inner.test_run_registrations.stamp();
+                let observations_stamp_before_tail = inner.test_run_observations.stamp();
+                let mut retained_projects = HashSet::new();
+                self.retain_test_command_artifact_terminals_for_projects_locked(
+                    &mut inner,
+                    &mut retained_projects,
+                );
                 work.persistence.unobserved_helpers += 1;
                 inner.test_run_scan_generation += 1;
                 if inner.test_runs.compaction_examined_revision.is_none() {
+                    inner.test_runs.pending_compaction_projects.clear();
                     let compaction = self.compact_test_runs_traced_locked(&mut inner);
                     work.compaction_population = compaction.population;
                     work.compaction_eligible = compaction.eligible;
                     work.persistence.merge(compaction.persistence);
                     compacted_or_retained = true;
+                } else {
+                    retained_projects.extend(inner.test_runs.pending_compaction_projects.drain());
+                    if !retained_projects.is_empty() {
+                        let compaction = self.compact_test_runs_for_projects_traced_locked(
+                            &mut inner,
+                            Some(&retained_projects),
+                        );
+                        work.compaction_population = compaction.population;
+                        work.compaction_eligible = compaction.eligible;
+                        work.persistence.merge(compaction.persistence);
+                        compacted_or_retained = true;
+                    }
                 }
                 {
                     let mut hot_session_cache =
@@ -3158,8 +3706,11 @@ impl AppState {
                     hot_session_cache.refresh_if_needed(&inner, wall_clock());
                     inner.test_runs.hot_session_workdirs_cache = hot_session_cache;
                 }
-                let post_commit_stamps = TestRunCommitCutStamps::capture(&inner);
-                if post_commit_stamps != current_commit_stamps {
+                if inner.test_runs.entries.stamp() != entries_stamp_before_tail
+                    || inner.test_run_cards.stamp() != cards_stamp_before_tail
+                    || inner.test_run_registrations.stamp() != registrations_stamp_before_tail
+                    || inner.test_run_observations.stamp() != observations_stamp_before_tail
+                {
                     compacted_or_retained = true;
                 }
                 let transport_version_current = !compacted_or_retained
@@ -3174,6 +3725,7 @@ impl AppState {
                             saved.version
                                 == inner.test_runs.transport_version.load(Ordering::Relaxed)
                         });
+                let mut fast_projection = None;
                 if !transport_version_current {
                     let projection = self.test_run_history_projection_locked(&inner);
                     if projection.version
@@ -3191,9 +3743,62 @@ impl AppState {
                             self.publish_state_locked(&inner);
                         }
                     }
+                    fast_projection = Some(projection);
                 }
-                inner.test_runs.last_commit_stamps = Some(TestRunCommitCutStamps::capture(&inner));
-                CutOutcome::FastCommitted(inner.test_runs.any_running())
+                if let Some(mut saved_stamps) = inner.test_runs.last_commit_stamps.take() {
+                    saved_stamps.refresh_stamps_preserving_sets(&inner);
+                    inner.test_runs.last_commit_stamps = Some(saved_stamps);
+                }
+                CutOutcome::FastCommitted(inner.test_runs.any_running(), fast_projection)
+            } else if eligible_for_fast_commit
+                && delta_entries_eligible
+                && matches!(
+                    &state_delta,
+                    Some(TestRunCommitDelta::DirtyRuns(state_dirty)) if state_dirty.len() <= 64
+                )
+            {
+                let Some(TestRunCommitDelta::DirtyRuns(state_dirty)) = state_delta else {
+                    unreachable!();
+                };
+                CutOutcome::CollectDeltaOffLock(incremental, state_dirty)
+            } else if let Some((disk_dirty, scanned, projection_scope)) = pre_collected_delta {
+                if delta_entries_eligible {
+                    match state_delta {
+                        Some(TestRunCommitDelta::Unchanged { .. }) => {
+                            inner.test_runs.incremental_scan = incremental;
+                            let (
+                                projection_cut,
+                                card_refs,
+                                cold_card_run_ids,
+                                published_versions,
+                                compacted_dir_keys,
+                            ) = capture_projection_inputs(
+                                &inner,
+                                &scanned,
+                                projection_scope,
+                                Some(&disk_dirty),
+                            );
+                            CutOutcome::NeedsProjection {
+                                delta_run_ids: Some(disk_dirty),
+                                scanned,
+                                projection_cut,
+                                card_refs,
+                                cold_card_run_ids,
+                                published_versions,
+                                compacted_dir_keys,
+                            }
+                        }
+                        Some(TestRunCommitDelta::DirtyRuns(mut merged))
+                            if merged.len() + disk_dirty.len() <= 64 =>
+                        {
+                            merged.extend(disk_dirty);
+                            CutOutcome::CollectDeltaOffLock(incremental, merged)
+                        }
+                        _ => CutOutcome::CollectOffLock(incremental),
+                    }
+                } else {
+                    CutOutcome::CollectOffLock(incremental)
+                }
             } else if let Some((scanned, projection_scope)) = pre_collected_projection {
                 inner.test_runs.incremental_scan = incremental;
                 let (
@@ -3202,8 +3807,9 @@ impl AppState {
                     cold_card_run_ids,
                     published_versions,
                     compacted_dir_keys,
-                ) = capture_projection_inputs(&inner, &scanned, projection_scope);
+                ) = capture_projection_inputs(&inner, &scanned, projection_scope, None);
                 CutOutcome::NeedsProjection {
+                    delta_run_ids: None,
                     scanned,
                     projection_cut,
                     card_refs,
@@ -3212,13 +3818,14 @@ impl AppState {
                     compacted_dir_keys,
                 }
             } else {
-                // State-only invalidation (e.g. delegations/session metadata
-                // changed with unchanged disk): release `StateInner` before
-                // sorting winners and building `TestRunProjectionScope`.
+                // State-only invalidation (e.g. non-exact delegations/session
+                // metadata changed with unchanged disk): release `StateInner`
+                // before sorting winners and building `TestRunProjectionScope`.
                 CutOutcome::CollectOffLock(incremental)
             }
         };
         let (
+            mut delta_run_ids,
             scanned,
             projection_cut,
             card_refs,
@@ -3226,11 +3833,53 @@ impl AppState {
             published_versions,
             compacted_dir_keys,
         ) = match cut_outcome {
-            CutOutcome::FastCommitted(running) => {
+            CutOutcome::FastCommitted(running, projection) => {
+                if let Some(projection) = projection {
+                    projection.drain_retired_off_lock();
+                }
                 points.mark("commit_released");
                 work.published_events = published_events.get();
                 trace.flush(&mut points, Some(&work));
                 return running;
+            }
+            CutOutcome::CollectDeltaOffLock(incremental, dirty_ids) => {
+                #[cfg(test)]
+                {
+                    debug_assert!(
+                        !TEST_RUN_SCAN_HOLDS_STATE_LOCK.with(std::cell::Cell::get),
+                        "CollectDeltaOffLock must run after releasing this scan's StateInner guard"
+                    );
+                }
+                let mut scanned: Vec<TestRunScanned> = dirty_ids
+                    .iter()
+                    .filter_map(|id| incremental.winner_for_run_id(id))
+                    .collect();
+                scanned.sort_by(|left, right| test_run_list_order(&left.disk, &right.disk));
+                let projection_scope = TestRunProjectionScope::new(&scanned);
+                let mut inner = self.inner.lock().expect("state mutex poisoned");
+                inner.test_runs.incremental_scan = incremental;
+                {
+                    let mut hot_session_cache =
+                        std::mem::take(&mut inner.test_runs.hot_session_workdirs_cache);
+                    hot_session_cache.refresh_if_needed(&inner, wall_clock());
+                    inner.test_runs.hot_session_workdirs_cache = hot_session_cache;
+                }
+                let (
+                    projection_cut,
+                    card_refs,
+                    cold_card_run_ids,
+                    published_versions,
+                    compacted_dir_keys,
+                ) = capture_projection_inputs(&inner, &scanned, projection_scope, Some(&dirty_ids));
+                (
+                    Some(dirty_ids),
+                    scanned,
+                    projection_cut,
+                    card_refs,
+                    cold_card_run_ids,
+                    published_versions,
+                    compacted_dir_keys,
+                )
             }
             CutOutcome::CollectOffLock(incremental) => {
                 #[cfg(test)]
@@ -3257,8 +3906,9 @@ impl AppState {
                     cold_card_run_ids,
                     published_versions,
                     compacted_dir_keys,
-                ) = capture_projection_inputs(&inner, &scanned, projection_scope);
+                ) = capture_projection_inputs(&inner, &scanned, projection_scope, None);
                 (
+                    None,
                     scanned,
                     projection_cut,
                     card_refs,
@@ -3268,6 +3918,7 @@ impl AppState {
                 )
             }
             CutOutcome::NeedsProjection {
+                delta_run_ids,
                 scanned,
                 projection_cut,
                 card_refs,
@@ -3275,6 +3926,7 @@ impl AppState {
                 published_versions,
                 compacted_dir_keys,
             } => (
+                delta_run_ids,
                 scanned,
                 projection_cut,
                 card_refs,
@@ -3330,8 +3982,14 @@ impl AppState {
         if let Some(ready) = TEST_RUN_PROJECTION_PREPARED.with(|slot| slot.borrow_mut().take()) {
             ready();
         }
+        #[cfg(test)]
+        if let Some(ready) =
+            TEST_RUN_DELTA_PROJECTION_PREPARED.with(|slot| slot.borrow_mut().take())
+        {
+            ready();
+        }
         points.mark("commit_requested");
-        let running = {
+        let (running, tail_projection) = {
             let mut inner = self.inner.lock().expect("state mutex poisoned");
             points.mark("commit_acquired");
             work.indexed_before = inner.test_runs.entries.len();
@@ -3351,15 +4009,76 @@ impl AppState {
             }
             let matches = projection_cut.matches(&inner);
             points.mark("validation_done");
-            let entries = if matches {
+            let mut entries = if matches {
                 points.mark("projection_cut_reused");
                 prepared
             } else {
                 points.mark("projection_cut_changed");
                 #[cfg(test)]
                 TEST_RUN_PROJECTION_FALLBACKS.with(|count| count.set(count.get() + 1));
-                test_run_project_entries(&inner, &scanned)
+                if delta_run_ids.is_some() {
+                    let live_cut = TestRunProjectionCut::capture(
+                        &inner,
+                        TestRunProjectionScope::new(&scanned),
+                    );
+                    test_run_project_entries(&live_cut, &scanned)
+                } else {
+                    test_run_project_entries(&inner, &scanned)
+                }
             };
+            // Re-classify live state against the previous clean commit baseline
+            // so concurrent mutations outside `delta_run_ids` (e.g. another run's
+            // registration completing while this delta scan ran off-lock) are never
+            // silently absorbed into `last_commit_stamps`.
+            let mut delta_baseline_covered = true;
+            let mut extra_all_refs_exact_ids = true;
+            let mut extra_references: Vec<String> = Vec::new();
+            if let Some(selected_ids) = delta_run_ids.as_mut() {
+                match inner
+                    .test_runs
+                    .last_commit_stamps
+                    .as_ref()
+                    .map(|saved| saved.classify_state_delta(&inner))
+                {
+                    Some(TestRunCommitDelta::Unchanged { .. }) => {}
+                    Some(TestRunCommitDelta::DirtyRuns(live_dirty)) => {
+                        let extra_ids: Vec<String> = live_dirty
+                            .into_iter()
+                            .filter(|id| !selected_ids.contains(id))
+                            .collect();
+                        if !extra_ids.is_empty() {
+                            let mut extra_scanned = Vec::new();
+                            for id in &extra_ids {
+                                if let Some(winner) =
+                                    inner.test_runs.incremental_scan.winner_for_run_id(id)
+                                {
+                                    extra_scanned.push(winner);
+                                    selected_ids.insert(id.clone());
+                                } else {
+                                    delta_baseline_covered = false;
+                                }
+                            }
+                            if !extra_scanned.is_empty() {
+                                extra_scanned.sort_by(|left, right| {
+                                    test_run_list_order(&left.disk, &right.disk)
+                                });
+                                let extra_scope = TestRunProjectionScope::new(&extra_scanned);
+                                let extra_cut = TestRunProjectionCut::capture(&inner, extra_scope);
+                                extra_all_refs_exact_ids = extra_cut.all_refs_exact_ids();
+                                extra_references.extend(extra_cut.scope.references.iter().cloned());
+                                entries
+                                    .extend(test_run_project_entries(&extra_cut, &extra_scanned));
+                                entries.sort_by(|left, right| {
+                                    test_run_list_order(&left.disk, &right.disk)
+                                });
+                            }
+                        }
+                    }
+                    Some(TestRunCommitDelta::FullFallback) | None => {
+                        delta_baseline_covered = false;
+                    }
+                }
+            }
             points.mark("fallback_done");
             work.projected = entries.len();
             for entry in &entries {
@@ -3442,12 +4161,26 @@ impl AppState {
                 }
             }
             points.mark("unresolved_retained");
-            let before: HashMap<String, TestRunEntry> = inner
-                .test_runs
-                .entries
-                .iter()
-                .map(|entry| (entry.summary.run_id.clone(), entry.clone()))
-                .collect();
+            let before: HashMap<String, TestRunEntry> = if let Some(dirty_ids) = &delta_run_ids {
+                dirty_ids
+                    .iter()
+                    .filter_map(|id| {
+                        inner
+                            .test_runs
+                            .entries
+                            .with_run_id(id)
+                            .next()
+                            .map(|entry| (id.clone(), entry.clone()))
+                    })
+                    .collect()
+            } else {
+                inner
+                    .test_runs
+                    .entries
+                    .iter()
+                    .map(|entry| (entry.summary.run_id.clone(), entry.clone()))
+                    .collect()
+            };
             points.mark("before_copied");
             let removed = test_run_removed_ids(
                 before.keys().map(String::as_str),
@@ -3472,23 +4205,61 @@ impl AppState {
                 .flat_map(|entry| &entry.summary.registration.superseded_run_ids)
                 .map(String::as_str)
                 .collect();
-            let restored: std::collections::BTreeSet<&str> = before
+            let mut restored_ids: BTreeSet<&str> = before
                 .values()
                 .flat_map(|entry| &entry.summary.registration.superseded_run_ids)
                 .map(String::as_str)
                 .filter(|id| !merged.contains(id))
                 .collect();
-            let restored: Vec<TestRunSummary> = restored
+            if let Some(dirty_ids) = &delta_run_ids
+                && !restored_ids.is_empty()
+            {
+                restored_ids.retain(|id| {
+                    let Some(artifact) = inner
+                        .test_run_observations
+                        .get(*id)
+                        .and_then(|row| row.artifact.as_ref())
+                    else {
+                        return true;
+                    };
+                    !inner
+                        .test_runs
+                        .entries
+                        .with_run_id(&artifact.run_id)
+                        .any(|entry| {
+                            #[cfg(test)]
+                            TEST_RUN_ALIAS_RESTORE_ENTRY_VISITS
+                                .with(|count| count.set(count.get() + 1));
+                            !dirty_ids.contains(&entry.summary.run_id)
+                                && entry
+                                    .summary
+                                    .registration
+                                    .superseded_run_ids
+                                    .iter()
+                                    .any(|sup| sup == *id)
+                        })
+                });
+            }
+            let restored: Vec<TestRunSummary> = restored_ids
                 .into_iter()
                 .filter_map(|id| inner.test_run_observations.get(id))
                 .map(|row| test_run_observation_summary(&inner, row))
                 .collect();
+            let mut compaction_affected_projects = HashSet::<Option<String>>::new();
+            for run in changed.iter().chain(restored.iter()) {
+                if matches!(run.state, TestRunState::Passed | TestRunState::Failed)
+                    && run.ended_at.is_some()
+                {
+                    compaction_affected_projects.insert(run.project_id.clone());
+                }
+            }
             work.removed = removed.len();
             work.changed = changed.len();
             work.restored = restored.len();
             points.mark("diff_alias_done");
             let mut removed = removed;
             removed.sort();
+            let removed_for_install = removed.clone();
             // Once a commit fails, nothing after it is sent; those runs keep
             // their previous entries so the next rescan sends them.
             let mut failed = false;
@@ -3525,7 +4296,14 @@ impl AppState {
                 match self.commit_delta_locked(&mut inner) {
                     Ok(revision) => {
                         let event = match retained {
-                            Some(run) => DeltaEvent::TestRunChanged { revision, run },
+                            Some(run) => {
+                                if matches!(run.state, TestRunState::Passed | TestRunState::Failed)
+                                    && run.ended_at.is_some()
+                                {
+                                    compaction_affected_projects.insert(run.project_id.clone());
+                                }
+                                DeltaEvent::TestRunChanged { revision, run }
+                            }
                             None => DeltaEvent::TestRunRemoved { revision, run_id },
                         };
                         publish(&inner, &event);
@@ -3568,22 +4346,41 @@ impl AppState {
             // Preserve the existing `TestRunEntries` stamp when the settled
             // entry list is unchanged so O(1) projection cache validation skips
             // re-scanning historical rows under `StateInner`.
-            let entries_unchanged = inner.test_runs.entries.len() == entries.len()
-                && inner
+            let settled_removed: Vec<String> = if failed {
+                let unsent_set: HashSet<&str> = unsent_removed.iter().map(String::as_str).collect();
+                removed_for_install
+                    .into_iter()
+                    .filter(|id| !unsent_set.contains(id.as_str()))
+                    .collect()
+            } else {
+                removed_for_install
+            };
+            let mut entries_replaced_all = false;
+            if delta_run_ids.is_some() {
+                inner
                     .test_runs
                     .entries
-                    .iter()
-                    .zip(entries.iter())
-                    .all(|(old, current)| {
-                        old.summary == current.summary
-                            && old.discovered_project_id == current.discovered_project_id
-                            && Arc::ptr_eq(&old.disk, &current.disk)
-                    });
-            if !entries_unchanged {
-                inner.test_runs.entries = entries.clone().into();
+                    .apply_delta_entries(entries.clone(), &settled_removed);
+            } else {
+                let entries_unchanged =
+                    inner.test_runs.entries.len() == entries.len()
+                        && inner.test_runs.entries.iter().zip(entries.iter()).all(
+                            |(old, current)| {
+                                old.summary == current.summary
+                                    && old.discovered_project_id == current.discovered_project_id
+                                    && Arc::ptr_eq(&old.disk, &current.disk)
+                            },
+                        );
+                if !entries_unchanged {
+                    inner.test_runs.entries.replace_all(entries.clone());
+                    entries_replaced_all = true;
+                }
             }
             points.mark("index_installed");
-            self.retain_test_command_artifact_terminals_locked(&mut inner);
+            self.retain_test_command_artifact_terminals_for_projects_locked(
+                &mut inner,
+                &mut compaction_affected_projects,
+            );
             work.persistence.unobserved_helpers += 1;
             points.mark("terminals_retained");
             // Run waits may settle from here on (`refresh_test_run_waits`).
@@ -3597,29 +4394,54 @@ impl AppState {
                     .store(projection.version, Ordering::Relaxed);
                 self.publish_state_locked(&inner);
             }
+            points.mark("transport_published");
             // The cut precedes these body deltas in the existing broadcaster
             // mailbox. Their revisions therefore remain directly admissible.
             work.cards = inner.test_run_cards.len();
-            let card_persistence = self.sync_test_run_cards_traced_locked(
-                &mut inner,
-                &entries,
-                &published_changed,
-                &failures,
-                publish,
-            );
+            let card_persistence = if let Some(dirty_ids) = &delta_run_ids {
+                self.sync_test_run_cards_delta_traced_locked(
+                    &mut inner,
+                    dirty_ids,
+                    &settled_removed,
+                    &published_changed,
+                    &failures,
+                    &mut compaction_affected_projects,
+                    publish,
+                )
+            } else {
+                self.sync_test_run_cards_traced_locked(
+                    &mut inner,
+                    &entries,
+                    &published_changed,
+                    &failures,
+                    publish,
+                )
+            };
             work.persistence.merge(card_persistence);
             points.mark("cards_done");
-            // Select only when this pass changed the index or a writer cleared
-            // the examined revision after changing a selection input. An
-            // unchanged pass would rebuild every terminal summary to select
-            // nothing; a deferred selection never removes detail.
-            if inner.test_runs.compaction_examined_revision.is_none()
-                || work.removed + work.changed + work.restored > 0
-            {
+            // Select only when a writer cleared the examined revision after
+            // changing a selection input or when this pass produced a terminal
+            // run delta (`Passed`/`Failed` with `ended_at`). Non-terminal
+            // stage updates (`Running`/`Unknown`) and removals cannot make any
+            // run newly compaction-eligible.
+            if inner.test_runs.compaction_examined_revision.is_none() {
+                inner.test_runs.pending_compaction_projects.clear();
                 let compaction = self.compact_test_runs_traced_locked(&mut inner);
                 work.compaction_population = compaction.population;
                 work.compaction_eligible = compaction.eligible;
                 work.persistence.merge(compaction.persistence);
+            } else {
+                compaction_affected_projects
+                    .extend(inner.test_runs.pending_compaction_projects.drain());
+                if !compaction_affected_projects.is_empty() {
+                    let compaction = self.compact_test_runs_for_projects_traced_locked(
+                        &mut inner,
+                        Some(&compaction_affected_projects),
+                    );
+                    work.compaction_population = compaction.population;
+                    work.compaction_eligible = compaction.eligible;
+                    work.persistence.merge(compaction.persistence);
+                }
             }
             points.mark("compaction_done");
             inner.test_runs.transport_batch_pending = false;
@@ -3652,16 +4474,48 @@ impl AppState {
                     hot_session_cache.refresh_if_needed(&inner, tail_now);
                     inner.test_runs.hot_session_workdirs_cache = hot_session_cache;
                 }
+                if entries_replaced_all && inner.test_runs.compacted_targets_cache.is_valid(&inner)
+                {
+                    let mut compacted_cache =
+                        std::mem::take(&mut inner.test_runs.compacted_targets_cache);
+                    compacted_cache.refresh_uninstalled_if_needed(&inner);
+                    inner.test_runs.compacted_targets_cache = compacted_cache;
+                }
                 inner.test_runs.last_scan_pending_card_work =
                     test_run_cards_pending_work(&inner, &failures, tail_now);
-                inner.test_runs.last_commit_stamps = Some(TestRunCommitCutStamps::capture(&inner));
+                if delta_run_ids.is_some() {
+                    if matches
+                        && delta_baseline_covered
+                        && let Some(mut saved_stamps) = inner.test_runs.last_commit_stamps.take()
+                    {
+                        saved_stamps.all_refs_exact_ids &=
+                            projection_cut.all_refs_exact_ids() && extra_all_refs_exact_ids;
+                        saved_stamps
+                            .referenced_session_ids
+                            .extend(projection_cut.scope.references.iter().cloned());
+                        saved_stamps.referenced_session_ids.extend(extra_references);
+                        saved_stamps.refresh_stamps_preserving_sets(&inner);
+                        inner.test_runs.last_commit_stamps = Some(saved_stamps);
+                    } else {
+                        inner.test_runs.last_commit_stamps = None;
+                    }
+                } else if matches {
+                    inner.test_runs.last_commit_stamps = Some(TestRunCommitCutStamps::capture(
+                        &inner,
+                        projection_cut.all_refs_exact_ids(),
+                        projection_cut.scope.references.clone(),
+                    ));
+                } else {
+                    inner.test_runs.last_commit_stamps = None;
+                }
             } else {
                 inner.test_runs.last_commit_stamps = None;
             }
             let running = inner.test_runs.any_running();
             points.mark("tail_done");
-            running
+            (running, projection)
         };
+        tail_projection.drain_retired_off_lock();
         // Includes guard/local destruction and the final any_running traversal.
         // The shared trace ring is touched only after the state guard is gone.
         points.mark("commit_released");

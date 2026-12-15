@@ -18,8 +18,8 @@ use crate::test_run::{
     CreateTestRunWaitRequest, TestRunCompacted, TestRunRegistrationDiagnostics,
     TestRunWaitResponse, test_run_compact_is_installed, test_run_compacted_summary,
     test_run_diagnostic_id, test_run_enrich_artifact_summary, test_run_exact_query,
-    test_run_history_from_projection, test_run_native_completion_refusal_for_detail,
-    test_run_needs_attention, test_run_summaries_locked, test_run_summary_ids,
+    test_run_native_completion_refusal_for_detail, test_run_needs_attention,
+    test_run_summaries_locked, test_run_summary_ids,
 };
 use crate::test_run::{
     TestRunDetail, TestRunDetailResponse, TestRunListResponse, TestRunLogTail, TestRunState,
@@ -176,8 +176,9 @@ fn test_run_list_page(
     let project = query.project_id.as_deref();
     // The capture is immutable. Projection, canonical association merging,
     // filtering and sorting all run after releasing StateInner.
-    let history_runs = &cut.value().runs;
-    let history = test_run_history_from_projection(&cut.cut, history_runs, project);
+    let history_value = cut.value();
+    let history_runs = &history_value.runs;
+    let history = history_value.history(project);
     let matches = |run: &&TestRunSummary| {
         project.is_none_or(|id| run.project_id.as_deref() == Some(id))
             && query.session_id.as_deref().is_none_or(|id| {

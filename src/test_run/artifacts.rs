@@ -20,14 +20,15 @@ use crate::test_run::native_completion::{
 };
 use crate::test_run::observations::{
     LauncherOutputOwner, TestRunCommandObservation, TestRunObservedArtifact,
-    test_run_observation_matches_run, test_run_runtime_identity,
+    collect_observation_compaction_projects_locked, test_run_observation_matches_run,
+    test_run_runtime_identity,
 };
 use crate::test_run::{
     TEST_RUN_PATH_MAX_BYTES, TestRunDisk, test_run_display_path, test_run_path_key,
 };
 use crate::test_run::{TestRunPreset, TestRunState, TestRunUnknownReason};
 use anyhow::Result;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::path::{Path as FsPath, PathBuf};
 use uuid::Uuid;
@@ -102,7 +103,27 @@ impl AppState {
     // Retain factual terminal results before artifacts can disappear. Use the
     // same positive association as API/SSE alias suppression, with no I/O or
     // evidence settlement here. A native terminal proof is never rewritten.
+    #[cfg(test)]
     pub(crate) fn retain_test_command_artifact_terminals_locked(&self, inner: &mut StateInner) {
+        self.retain_test_command_artifact_terminals_with_projects_locked(inner, None);
+    }
+
+    pub(crate) fn retain_test_command_artifact_terminals_for_projects_locked(
+        &self,
+        inner: &mut StateInner,
+        affected_projects: &mut HashSet<Option<String>>,
+    ) {
+        self.retain_test_command_artifact_terminals_with_projects_locked(
+            inner,
+            Some(affected_projects),
+        );
+    }
+
+    fn retain_test_command_artifact_terminals_with_projects_locked(
+        &self,
+        inner: &mut StateInner,
+        affected_projects: Option<&mut HashSet<Option<String>>>,
+    ) {
         // Use maintained row indexes and preserve the entry vector order.
         // The same exact predicates still decide each candidate's outcome.
         let observations = &inner.test_run_observations;
@@ -236,7 +257,8 @@ impl AppState {
                 }
             });
         }
-        let observation_changed = !terminal.is_empty();
+        let mut retained_rows = Vec::with_capacity(terminal.len());
+        let mut retained_ids = Vec::with_capacity(terminal.len());
         for (id, terminal, digest) in terminal {
             let Some(row) = inner.test_run_observations.update(&id, |row| {
                 // Keep original execution identity, provenance and authority.
@@ -258,7 +280,21 @@ impl AppState {
             }) else {
                 continue;
             };
-            self.persist_test_command_observation_locked(inner, row);
+            retained_ids.push(row.execution_id.clone());
+            retained_rows.push(row);
+        }
+        let observation_changed = !retained_rows.is_empty();
+        if observation_changed {
+            if let Some(projects) = affected_projects {
+                self.persist_test_run_evidence_batch_scoped_compaction_locked(inner, retained_rows);
+                for id in &retained_ids {
+                    if let Some(row) = inner.test_run_observations.get(id) {
+                        collect_observation_compaction_projects_locked(inner, row, projects);
+                    }
+                }
+            } else {
+                self.persist_test_run_evidence_batch_locked(inner, retained_rows, Vec::new());
+            }
         }
         if native_changed && !observation_changed {
             // A foreground provider may already have persisted its terminal.

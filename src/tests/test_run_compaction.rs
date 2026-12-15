@@ -3,6 +3,8 @@
 // discriminators through real persistence/API fixtures; does not mint credit.
 use super::*;
 
+#[path = "test_run_delta_bounds.rs"]
+mod delta_bounds;
 #[path = "test_run_rescan_compaction.rs"]
 mod rescan_compaction;
 #[path = "test_run_same_stamp_audit.rs"]

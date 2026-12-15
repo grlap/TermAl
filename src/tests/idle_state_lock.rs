@@ -771,8 +771,8 @@ fn compaction_selection_and_list_work_is_linear_in_compacted_history() {
     let [selection, unrelated, list] = compacted_history_work(64);
     let [selection_4x, unrelated_4x, list_4x] = compacted_history_work(256);
     assert_eq!(
-        selection.projections, 1,
-        "a requested pass projects history once"
+        selection.projections, 0,
+        "a requested pass projects only terminal candidates rather than full history"
     );
     assert_eq!(
         selection.wait_visits, 8,

@@ -18,21 +18,37 @@ use crate::test_run::observations::TEST_TEST_RUN_WAIT_VISITS;
 use crate::test_run::observations::test_run_summaries_locked;
 use crate::test_run::observations::{
     TestRunCommandObservation, TestRunProjectionSource, test_run_compaction_summary,
-    test_run_full_summaries_locked, test_run_observation_risk,
+    test_run_observation_risk,
 };
 use crate::test_run::phase_trace::TestRunTracePersistence;
 use crate::test_run::registration::TestRunRegistration;
 use crate::test_run::{
     TEST_RUN_TERMINAL_RUNS_PER_PROJECT, TestRunIndex, TestRunState, TestRunSummary,
-    TestRunUnknownReason,
+    TestRunUnknownReason, test_run_effective_project_id,
 };
 use crate::test_run::{TestRunDisk, TestRunFileStamp, test_run_display_path, test_run_path_key};
 use crate::wire::DeltaEvent;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+#[cfg(test)]
+thread_local! {
+    /// Number of candidate run IDs examined under `StateInner` by
+    /// `compact_test_runs_for_projects_traced_locked`.
+    pub(crate) static TEST_RUN_COMPACTION_CANDIDATES_EXAMINED: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+    /// Number of registered-terminal intersection entries refreshed or visited
+    /// during project-scoped compaction candidate selection.
+    pub(crate) static TEST_RUN_COMPACTION_INTERSECTION_VISITS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+    /// Number of `parsed` cache entries visited during compaction detail
+    /// retirement under `StateInner`.
+    pub(crate) static TEST_RUN_COMPACTION_RETIRE_PARSED_VISITS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -321,33 +337,48 @@ pub(crate) fn test_run_history_locked(inner: &StateInner, project: Option<&str>)
     test_run_history_from_projection(inner, &test_run_summaries_locked(inner), project)
 }
 
-pub(crate) fn test_run_history_from_projection(
+pub(crate) fn test_run_compacted_history_by_project(
     inner: &impl TestRunProjectionSource,
-    runs: &[TestRunSummary],
-    project: Option<&str>,
-) -> TestRunHistory {
-    let included = |summary: &TestRunSummary| {
-        project.is_none_or(|id| summary.project_id.as_deref() == Some(id))
-    };
-    let mut compacted_count = 0;
-    let mut omitted_count = 0;
+) -> BTreeMap<Option<String>, (usize, usize)> {
+    let mut by_project: BTreeMap<Option<String>, (usize, usize)> = BTreeMap::new();
     let indexed = test_run_indexed_ids(inner.projection_index());
     for row in inner.projection_compacted().values().filter(|row| {
-        row.compacted
-            && test_run_compact_is_installed_with(inner, row, |id| indexed.contains(id))
-            && included(&row.summary)
+        row.compacted && test_run_compact_is_installed_with(inner, row, |id| indexed.contains(id))
     }) {
-        compacted_count += 1;
-        omitted_count += usize::from(
+        let entry = by_project
+            .entry(row.summary.project_id.clone())
+            .or_default();
+        entry.0 += 1;
+        entry.1 += usize::from(
             test_run_compacted_summary(inner, row)
                 .registration
                 .restart_would_void_evidence
                 == Some(false),
         );
     }
+    by_project
+}
+
+pub(crate) fn test_run_history_from_counts(
+    by_project: &BTreeMap<Option<String>, (usize, usize)>,
+    runs: &[TestRunSummary],
+    project: Option<&str>,
+) -> TestRunHistory {
+    let (compacted_count, omitted_count) = match project {
+        Some(id) => by_project
+            .get(&Some(id.to_owned()))
+            .copied()
+            .unwrap_or((0, 0)),
+        None => by_project
+            .values()
+            .fold((0, 0), |(c, o), &(dc, do_)| (c + dc, o + do_)),
+    };
     let unresolved_backlog = runs
         .iter()
-        .filter(|run| included(run) && run.registration.restart_would_void_evidence != Some(false))
+        .filter(|run| {
+            project.is_none_or(|id| run.project_id.as_deref() == Some(id))
+                && run.registration.restart_would_void_evidence != Some(false)
+        })
         .count();
     TestRunHistory {
         detail_history_limit: TEST_RUN_TERMINAL_RUNS_PER_PROJECT,
@@ -355,6 +386,16 @@ pub(crate) fn test_run_history_from_projection(
         omitted_count,
         unresolved_backlog,
     }
+}
+
+#[cfg(test)]
+pub(crate) fn test_run_history_from_projection(
+    inner: &impl TestRunProjectionSource,
+    runs: &[TestRunSummary],
+    project: Option<&str>,
+) -> TestRunHistory {
+    let by_project = test_run_compacted_history_by_project(inner);
+    test_run_history_from_counts(&by_project, runs, project)
 }
 
 #[derive(Default)]
@@ -418,9 +459,108 @@ impl AppState {
         &self,
         inner: &mut StateInner,
     ) -> TestRunCompactionTrace {
+        self.compact_test_runs_for_projects_traced_locked(inner, None)
+    }
+
+    pub(crate) fn compact_test_runs_for_projects_traced_locked(
+        &self,
+        inner: &mut StateInner,
+        affected_projects: Option<&HashSet<Option<String>>>,
+    ) -> TestRunCompactionTrace {
         // One canonical population, terminal time + stable identity, including
         // the explicit null-project bucket. Unknown obligations are unbounded.
-        let mut runs = test_run_full_summaries_locked(inner);
+        // Narrow to terminal candidates (and, when a rescan only touched
+        // specific projects after a prior full examination on the same project
+        // set, only those project buckets) instead of rebuilding and sorting
+        // every non-terminal or unrelated historical run under `StateInner`.
+        let projects_stamp = inner.projects.stamp();
+        let scoped_projects = affected_projects.filter(|_| {
+            inner.test_runs.last_compaction_projects_stamp.as_ref() == Some(&projects_stamp)
+        });
+        #[cfg_attr(not(test), allow(unused_variables))]
+        let intersection_refresh_visits = {
+            let mut cache =
+                std::mem::take(&mut inner.test_runs.registered_terminal_by_project_cache);
+            let visits = cache
+                .refresh_if_needed(&inner.test_run_registrations, &inner.test_run_observations);
+            inner.test_runs.registered_terminal_by_project_cache = cache;
+            visits
+        };
+        let mut candidate_ids = BTreeSet::<String>::new();
+        if let Some(projects) = scoped_projects {
+            #[cfg(test)]
+            TEST_RUN_COMPACTION_INTERSECTION_VISITS
+                .with(|count| count.set(count.get() + intersection_refresh_visits));
+            let obs_index = inner.test_run_observations.index();
+            for project in projects {
+                for run_id in inner.test_runs.entries.terminal_for_project(project) {
+                    candidate_ids.insert(run_id.clone());
+                }
+                for obs_key in obs_index.terminal_for_project(project) {
+                    candidate_ids.insert(obs_key.clone());
+                    if let Some(artifact) = inner
+                        .test_run_observations
+                        .get(obs_key)
+                        .and_then(|row| row.artifact.as_ref())
+                    {
+                        candidate_ids.insert(artifact.run_id.clone());
+                    }
+                }
+                for reg_id in inner
+                    .test_runs
+                    .registered_terminal_by_project_cache
+                    .for_project(project)
+                {
+                    #[cfg(test)]
+                    TEST_RUN_COMPACTION_INTERSECTION_VISITS
+                        .with(|count| count.set(count.get() + 1));
+                    candidate_ids.insert(reg_id.clone());
+                }
+            }
+        } else {
+            for run_id in inner.test_runs.entries.all_terminal_run_ids() {
+                candidate_ids.insert(run_id.clone());
+            }
+            for obs_key in inner.test_run_observations.index().all_terminal_keys() {
+                candidate_ids.insert(obs_key.clone());
+                if let Some(artifact) = inner
+                    .test_run_observations
+                    .get(obs_key)
+                    .and_then(|row| row.artifact.as_ref())
+                {
+                    candidate_ids.insert(artifact.run_id.clone());
+                }
+            }
+            for run_id in inner.test_run_observations.index().terminal_artifact_runs() {
+                candidate_ids.insert(run_id.clone());
+            }
+            if inner.test_run_compacted.len() > inner.test_runs.compactions_durable.len() {
+                for (id, row) in inner.test_run_compacted.iter() {
+                    if row.compacted
+                        && !inner.test_runs.compactions_durable.contains(id)
+                        && matches!(
+                            row.summary.state,
+                            TestRunState::Passed | TestRunState::Failed
+                        )
+                        && row.summary.ended_at.is_some()
+                    {
+                        candidate_ids.insert(id.clone());
+                    }
+                }
+            }
+        }
+        let mut runs = Vec::with_capacity(candidate_ids.len());
+        for run_id in candidate_ids {
+            #[cfg(test)]
+            TEST_RUN_COMPACTION_CANDIDATES_EXAMINED.with(|count| count.set(count.get() + 1));
+            let Some(run) = test_run_compaction_summary(inner, &run_id) else {
+                continue;
+            };
+            if scoped_projects.is_some_and(|projects| !projects.contains(&run.project_id)) {
+                continue;
+            }
+            runs.push(run);
+        }
         let mut trace = TestRunCompactionTrace {
             population: runs.len(),
             ..Default::default()
@@ -453,7 +593,7 @@ impl AppState {
             {
                 continue;
             }
-            let ids: std::collections::BTreeSet<_> = test_run_summary_ids(&run).collect();
+            let ids: BTreeSet<_> = test_run_summary_ids(&run).collect();
             // Preserve the canonical execution order in the durable proof.
             let observations = ids
                 .iter()
@@ -461,7 +601,12 @@ impl AppState {
                 .cloned()
                 .map(test_run_minimal_observation)
                 .collect();
-            let disk = inner.test_runs.find(&run.run_id).map(|entry| &entry.disk);
+            let disk = inner
+                .test_runs
+                .entries
+                .with_run_id(&run.run_id)
+                .next()
+                .map(|entry| &entry.disk);
             let compacted = TestRunCompacted {
                 compacted: true,
                 request_identity: disk.and_then(|disk| disk.request_identity.clone()),
@@ -504,6 +649,10 @@ impl AppState {
                     }
                 }
             }
+        }
+        if scoped_projects.is_none() && !retry {
+            inner.test_runs.last_compaction_projects_stamp = Some(projects_stamp);
+            inner.test_runs.pending_compaction_projects.clear();
         }
         inner.test_runs.compaction_examined_revision = (!retry).then_some(inner.revision);
         trace
@@ -574,10 +723,17 @@ impl AppState {
             }
             return false;
         }
+        let has_card = inner.test_run_cards.contains_key(id);
         let index = &mut inner.test_runs;
-        index.entries.retain(|entry| &entry.summary.run_id != id);
-        index.parsed.retain(|_, disk| &disk.run_id != id);
+        if index.entries.positions.contains_key(id) {
+            index.entries.retain(|entry| &entry.summary.run_id != id);
+        }
+        index.parsed.remove_run_id(id);
         index.first_sight.remove(id);
+        index.remove_excerpt_need(id);
+        if has_card {
+            index.unindexed_card_ids.insert(id.clone());
+        }
         for row in &expected.observations {
             index.observations_durable.remove(&row.execution_id);
             index.observations_failed.remove(&row.execution_id);
@@ -599,13 +755,22 @@ impl AppState {
                     .map(|result| (id.clone(), row.clone(), result))
             })
             .collect();
-        let had_completions = !completed.is_empty();
         for (id, row, result) in completed {
             pending
                 .0
                 .lock()
                 .expect("test compaction mutex poisoned")
                 .remove(&id);
+            let mut affected = vec![row.summary.project_id.clone()];
+            if let Some(entry) = inner.test_runs.entries.with_run_id(&id).next() {
+                affected.push(test_run_effective_project_id(&inner, entry));
+            } else if let Some(reg) = inner.test_run_registrations.get(&id) {
+                affected.push(reg.project_id.clone());
+            }
+            if let Some(live_compacted) = inner.test_run_compacted.get(&id) {
+                affected.push(live_compacted.summary.project_id.clone());
+            }
+            inner.test_runs.pending_compaction_projects.extend(affected);
             if result.is_ok() && inner.test_run_compacted.get(&id) == Some(&row) {
                 inner.test_runs.compactions_revalidating.remove(&id);
                 inner.test_runs.compactions_durable.insert(id);
@@ -615,18 +780,16 @@ impl AppState {
                 self.publish_test_run_compact_risk_locked(&mut inner, &row);
             }
         }
-        // Select again only after a completion or when a writer or a failed
-        // pass asked for it (`compaction_examined_revision` cleared). Fences
-        // are polled above on every tick. Another subsystem's revision does
-        // not select. A rescan selects only when it changed the index or the
-        // examined revision is cleared (index.rs). An input an indexed
-        // run's summary shows (state, restart risk, project, durability) is
-        // caught by the rescan's summary diff; every other input that can make
-        // a run eligible (waits, cards, registration failures, observation
-        // fences) is cleared by its writer. Deferring a selection never
-        // removes detail.
-        if had_completions || inner.test_runs.compaction_examined_revision.is_none() {
+        // Select again only for the affected project(s) queued by fence
+        // settlement, or globally when a writer or failed pass cleared
+        // `compaction_examined_revision`. Fences are polled above on every
+        // tick. Another subsystem's revision does not select. Deferring a
+        // selection never removes detail.
+        if inner.test_runs.compaction_examined_revision.is_none() {
             self.compact_test_runs_locked(&mut inner);
+        } else if !inner.test_runs.pending_compaction_projects.is_empty() {
+            let projects = std::mem::take(&mut inner.test_runs.pending_compaction_projects);
+            self.compact_test_runs_for_projects_traced_locked(&mut inner, Some(&projects));
         }
     }
 
