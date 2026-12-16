@@ -814,6 +814,108 @@ fn held_fence_keeps_the_state_lock_free_and_completes_only_after_sql_write() {
 }
 
 #[test]
+fn small_write_after_board_commit_does_not_decode_validated_global_history() {
+    let mut fixture = FenceFixture::new();
+    let id = {
+        let mut inner = fixture.inner.lock().unwrap();
+        inner
+            .ignored_discovered_codex_thread_ids
+            .insert("unrelated-retired-thread".to_owned());
+        inner
+            .create_session(
+                Agent::Codex,
+                None,
+                fixture.root.path().to_string_lossy().into_owned(),
+                None,
+                None,
+            )
+            .session
+            .id
+    };
+    fixture.write(&fixture.collect()).unwrap();
+    let path = fixture.root.path().join("termal.sqlite");
+    let board = open_sqlite_state_connection_unconfigured(&path).unwrap();
+    let edit_board = |name: &str| {
+        assert_eq!(
+            board
+                .execute(
+                    "UPDATE response_board_tabs SET name = ?1 WHERE id = ?2",
+                    rusqlite::params![name, crate::response_board::RESPONSE_BOARD_DEFAULT_TAB_ID],
+                )
+                .unwrap(),
+            1
+        );
+    };
+    edit_board("First board edit");
+    let first = measure_metadata_unit_query(|| {
+        fixture.write(&fixture.collect())?;
+        Ok(true)
+    });
+    assert!(first.collection_values_decoded > 0);
+
+    edit_board("Second board edit");
+    {
+        let mut inner = fixture.inner.lock().unwrap();
+        let index = inner.find_session_index(&id).unwrap();
+        push_message_on_record(
+            inner.session_mut_by_index(index).unwrap(),
+            Message::Text {
+                id: "small-update".into(),
+                timestamp: "2026-10-01T01:02:03Z".into(),
+                author: Author::Assistant,
+                text: "durable reply".into(),
+                expanded_text: None,
+                source: None,
+                attachments: Vec::new(),
+            },
+        );
+    }
+    let delta = fixture.collect();
+    assert_eq!(delta.changed_sessions.len(), 1);
+    assert!(delta.removed_session_ids.is_empty());
+    let repeated = measure_metadata_unit_query(|| {
+        fixture.write(&delta)?;
+        Ok(true)
+    });
+    eprintln!("metadata revalidation after board commits: {first:?} -> {repeated:?}");
+    assert!(
+        repeated.rows_decoded > 0,
+        "the second edit still requires a fresh metadata cut"
+    );
+    assert_eq!(
+        repeated.collection_values_decoded, 0,
+        "the isolated board commit changed none of the validated collection values"
+    );
+
+    let restored = load_state(&path).unwrap().unwrap();
+    assert!(
+        restored
+            .ignored_discovered_codex_thread_ids
+            .contains("unrelated-retired-thread")
+    );
+    let index = restored.find_session_index(&id).unwrap();
+    assert!(matches!(
+        &restored.sessions[index].session.messages[0],
+        Message::Text { id, text, .. } if id == "small-update" && text == "durable reply"
+    ));
+
+    // A different predecessor can also carry new metadata bytes. An unchanged
+    // generation and descriptor cannot vouch for a changed collection member.
+    assert_eq!(
+        board
+            .execute(
+                "UPDATE state_metadata_units SET value_json = 'malformed'
+                 WHERE field_name = 'ignoredDiscoveredCodexThreadIds' AND item_key <> ''",
+                [],
+            )
+            .unwrap(),
+        1
+    );
+    let error = fixture.write(&fixture.collect()).unwrap_err();
+    assert!(error.downcast_ref::<serde_json::Error>().is_some());
+}
+
+#[test]
 fn predecessor_change_keeps_the_same_fences_pending_until_retry_commits() {
     let mut fixture = FenceFixture::new();
     let id = {
@@ -846,6 +948,24 @@ fn predecessor_change_keeps_the_same_fences_pending_until_retry_commits() {
     let baseline = fixture.collect();
     fixture.write(&baseline).unwrap();
     assert!(!fixture.cache.transcripts.is_empty());
+    {
+        let mut inner = fixture.inner.lock().unwrap();
+        let index = inner.find_session_index(&id).unwrap();
+        let record = inner.session_mut_by_index(index).unwrap();
+        push_message_on_record(
+            record,
+            Message::Text {
+                id: "retry-message".into(),
+                timestamp: "2026-10-01T01:02:04Z".into(),
+                author: Author::Assistant,
+                text: "new body".into(),
+                expanded_text: None,
+                source: None,
+                attachments: Vec::new(),
+            },
+        );
+        record.session.preview = "preview from the retried write".into();
+    }
 
     let targets = ["first-predecessor-retry", "second-predecessor-retry"]
         .map(|id| PersistFenceTarget::WaitRegistration(fixture.wait_record(id)));
@@ -916,6 +1036,17 @@ fn predecessor_change_keeps_the_same_fences_pending_until_retry_commits() {
             .to_owned()
     };
     assert_eq!(body(&stored), "external body");
+    let old_count: usize = stored
+        .query_row(
+            "SELECT count(*) FROM messages WHERE session_id = ?1",
+            [&id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        old_count, 1,
+        "the stale write cannot append its new message"
+    );
     for waiter in &waiters {
         assert_eq!(
             poll(waiter),
@@ -955,7 +1086,21 @@ fn predecessor_change_keeps_the_same_fences_pending_until_retry_commits() {
                 .unwrap()
         );
     }
-    assert_eq!(body(&stored), "original body");
+    drop(stored);
+    let restored = load_state(&path).unwrap().unwrap();
+    let index = restored.find_session_index(&id).unwrap();
+    let saved = &restored.sessions[index].session;
+    assert_eq!(saved.preview, "preview from the retried write");
+    assert_eq!(saved.messages.len(), 2);
+    for (message, (expected_id, expected_text)) in saved.messages.iter().zip([
+        ("retained-body", "original body"),
+        ("retry-message", "new body"),
+    ]) {
+        assert!(matches!(
+            message,
+            Message::Text { id, text, .. } if id == expected_id && text == expected_text
+        ));
+    }
 }
 
 #[test]

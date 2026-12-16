@@ -210,6 +210,8 @@ pub(crate) struct PersistMetadataUnitCache {
     pub(crate) generation: u64,
     pub(crate) units: PersistMetadataUnits,
     pub(crate) field_totals: BTreeMap<String, PersistMetadataFieldTotals>,
+    // Payload validation applies only to the exact cached field entries.
+    pub(crate) validated_payload_fields: BTreeSet<String>,
     // Derived from the exact encoded ledger unit, never an authority source.
     // `None` means either no ledger is present or digest-index construction was
     // deferred on an unchanged cut until a fallback check needs it.
@@ -329,6 +331,37 @@ pub(crate) fn reserve_metadata_identity(
     Ok(())
 }
 
+fn validate_reloaded_metadata_payloads(
+    loaded: &PersistMetadataUnits,
+    previous: Option<&PersistMetadataUnitCache>,
+) -> Result<BTreeSet<String>> {
+    let mut unchanged = BTreeSet::new();
+    if let Some(previous) = previous {
+        for field in &previous.validated_payload_fields {
+            let start = (field.clone(), String::new());
+            let old_entries = previous
+                .units
+                .range(start.clone()..)
+                .take_while(|((name, _), _)| name == field);
+            let new_entries = loaded
+                .range(start..)
+                .take_while(|((name, _), _)| name == field);
+            // Another connection can commit to an unrelated table, or can
+            // alter a unit without advancing the generation. Reuse only a
+            // full field match, including the descriptor and every entry.
+            if old_entries.eq(new_entries) {
+                unchanged.insert(field.as_str());
+            }
+        }
+    }
+    codec::validate_metadata_unit_payloads(loaded, &unchanged)?;
+    Ok(loaded
+        .keys()
+        .filter(|(_, key)| key.is_empty())
+        .map(|(field, _)| field.clone())
+        .collect())
+}
+
 pub(crate) fn write_metadata_units(
     connection: &rusqlite::Connection,
     mut desired: PersistMetadataUnits,
@@ -344,6 +377,7 @@ pub(crate) fn write_metadata_units(
     let (
         mut previous_units,
         previous_field_totals,
+        mut validated_payload_fields,
         previous_checkpoint_index,
         mut fence_index,
         has_validated_checkpoint_ledger,
@@ -351,11 +385,16 @@ pub(crate) fn write_metadata_units(
         Some(PersistMetadataWriteCache::Current(cache)) if cache.generation == generation => (
             cache.units,
             cache.field_totals,
+            cache.validated_payload_fields,
             cache.checkpoint_index,
             cache.fence_index,
             true,
         ),
         cached => {
+            let cached = cached.map(|cached| match cached {
+                PersistMetadataWriteCache::Current(cache)
+                | PersistMetadataWriteCache::Revalidate(cache) => cache,
+            });
             let loaded = read_metadata_units_unchecked(connection)?;
             if capture.is_some()
                 && loaded.is_empty()
@@ -365,20 +404,19 @@ pub(crate) fn write_metadata_units(
                     "missing metadata authority in an initialized store"
                 ));
             }
-            if capture.is_some() && (!loaded.is_empty() || generation != 0) {
-                validate_metadata_unit_inventory_for_store(connection, &loaded)?;
-                metadata_units_to_value(&loaded)?;
-            }
+            let validated_payload_fields =
+                if capture.is_some() && (!loaded.is_empty() || generation != 0) {
+                    validate_metadata_unit_inventory_for_store(connection, &loaded)?;
+                    validate_reloaded_metadata_payloads(&loaded, cached.as_ref())?
+                } else {
+                    BTreeSet::new()
+                };
             // A foreign write invalidates fence addresses. The checkpoint
             // index remains valid if every encoded ledger unit still matches
             // the ledger that produced it.
             let checkpoint_index = cached.and_then(|cached| {
-                let cache = match cached {
-                    PersistMetadataWriteCache::Current(cache)
-                    | PersistMetadataWriteCache::Revalidate(cache) => cache,
-                };
-                cache.checkpoint_index.filter(|_| {
-                    checkpoint_ledger_units(&cache.units).eq(checkpoint_ledger_units(&loaded))
+                cached.checkpoint_index.filter(|_| {
+                    checkpoint_ledger_units(&cached.units).eq(checkpoint_ledger_units(&loaded))
                 })
             });
             let has_validated_checkpoint_ledger = checkpoint_index.is_some();
@@ -386,6 +424,7 @@ pub(crate) fn write_metadata_units(
             (
                 loaded,
                 totals,
+                validated_payload_fields,
                 checkpoint_index,
                 None,
                 has_validated_checkpoint_ledger,
@@ -560,6 +599,7 @@ pub(crate) fn write_metadata_units(
         for key in to_delete {
             observation.delete(&key.0);
             delete_stmt.execute(rusqlite::params![&key.0, &key.1])?;
+            validated_payload_fields.remove(&key.0);
             if let Some(previous) = previous_units.remove(&key)
                 && fence_index
                     .as_mut()
@@ -581,6 +621,7 @@ pub(crate) fn write_metadata_units(
                 .expect("upserted metadata unit must exist in desired");
             observation.upsert(&key.0, value.1.len());
             upsert_stmt.execute(rusqlite::params![&key.0, &key.1, &value.0, &value.1])?;
+            validated_payload_fields.remove(&key.0);
             if let Some(index) = &mut fence_index {
                 let updated = previous_units
                     .get(&key)
@@ -611,6 +652,7 @@ pub(crate) fn write_metadata_units(
         generation,
         units: previous_units,
         field_totals: next_field_totals,
+        validated_payload_fields,
         checkpoint_index,
         deferred_checkpoint_ledger,
         changed_checkpoint_owners,

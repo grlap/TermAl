@@ -139,6 +139,7 @@ impl CutRow {
             checkpoint_index: checkpoint_index_from_units(&units).unwrap(),
             deferred_checkpoint_ledger: None,
             field_totals: compute_metadata_unit_field_totals(&units),
+            validated_payload_fields: BTreeSet::new(),
             units,
             changed_checkpoint_owners: match route {
                 Route::LedgerOwner => BTreeSet::from([self.row_id.clone()]),
@@ -1056,6 +1057,7 @@ fn checkpoint_cut_fallback_preserves_changed_retired_rejected_repeated_and_missi
         deferred_checkpoint_ledger: None,
         changed_checkpoint_owners: BTreeSet::new(),
         field_totals: BTreeMap::new(),
+        validated_payload_fields: BTreeSet::new(),
     };
     reset_test_checkpoint_write_cut_stats();
     let missing_err = validate_sqlite_checkpoint_write_cut_with_writes(

@@ -7,7 +7,10 @@
 // include!() before.
 
 use super::fence_index::{PersistFenceMetadataIndex, PersistFenceMetadataKey};
-use super::{PersistMetadataUnitValue, PersistMetadataUnits, legacy_metadata_units_to_value};
+use super::{
+    PersistMetadataUnitKey, PersistMetadataUnitValue, PersistMetadataUnits,
+    legacy_metadata_units_to_value,
+};
 use crate::engram::import::EngramImportReconciliationState;
 use crate::engram::session_obligations::EngramSessionObligationLedger;
 use crate::persist::PersistedState;
@@ -27,7 +30,7 @@ use crate::persist::{
 use anyhow::{Context, Result, anyhow};
 use rusqlite::OptionalExtension;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 // Frozen units-2/handoff inventory. Later safety fields are never accepted
 // merely because the current writer knows how to project them.
@@ -364,9 +367,27 @@ pub(crate) fn read_metadata_units_unchecked(
 }
 
 pub(crate) fn metadata_units_to_value(units: &PersistMetadataUnits) -> Result<Value> {
+    metadata_unit_entries_to_value(units.iter())
+}
+
+pub(super) fn validate_metadata_unit_payloads(
+    units: &PersistMetadataUnits,
+    validated_fields: &BTreeSet<&str>,
+) -> Result<()> {
+    metadata_unit_entries_to_value(
+        units
+            .iter()
+            .filter(|((field, _), _)| !validated_fields.contains(field.as_str())),
+    )?;
+    Ok(())
+}
+
+fn metadata_unit_entries_to_value<'a>(
+    units: impl Iterator<Item = (&'a PersistMetadataUnitKey, &'a PersistMetadataUnitValue)> + Clone,
+) -> Result<Value> {
     let mut fields = serde_json::Map::new();
     let mut counts = BTreeMap::new();
-    for ((field, key), (kind, encoded)) in units {
+    for ((field, key), (kind, encoded)) in units.clone() {
         if !key.is_empty() {
             continue;
         }
@@ -399,6 +420,12 @@ pub(crate) fn metadata_units_to_value(units: &PersistMetadataUnits) -> Result<Va
         let key = key
             .strip_prefix('/')
             .ok_or_else(|| anyhow!("invalid metadata entry key"))?;
+        #[cfg(test)]
+        TEST_METADATA_UNIT_QUERY_STATS.with(|cell| {
+            let mut stats = cell.get();
+            stats.collection_values_decoded += 1;
+            cell.set(stats);
+        });
         let value = serde_json::from_str(encoded)?;
         match fields.get_mut(field) {
             Some(Value::Object(entries)) => {
@@ -532,6 +559,7 @@ pub(crate) fn read_persisted_metadata_json(
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct TestMetadataUnitQueryStats {
+    pub(crate) collection_values_decoded: usize,
     /// Number of `state_metadata_units` rows decoded into Rust by metadata-unit
     /// read paths (companion to the SQLite VM/fullscan counters below).
     pub(crate) rows_decoded: usize,
@@ -547,6 +575,7 @@ pub(crate) struct TestMetadataUnitQueryStats {
 thread_local! {
     pub(crate) static TEST_METADATA_UNIT_QUERY_STATS: std::cell::Cell<TestMetadataUnitQueryStats> =
         const { std::cell::Cell::new(TestMetadataUnitQueryStats {
+            collection_values_decoded: 0,
             rows_decoded: 0,
             fullscan_steps: 0,
             vm_steps: 0,
