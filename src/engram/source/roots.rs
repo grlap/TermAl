@@ -2164,14 +2164,18 @@ impl AppState {
             let index = inner
                 .find_session_index(session_id)
                 .expect("current session");
-            let state = &mut inner.sessions[index].engram;
-            if state.source_root_bind_owner.is_some() {
-                return Err(ApiError::conflict(
-                    "source-root naming already has an owner",
-                ));
-            }
-            state.source_root_bind_owner = Some(owner);
-            state.work_binding.clone()
+            let prior = {
+                let state = &mut inner.sessions[index].engram;
+                if state.source_root_bind_owner.is_some() {
+                    return Err(ApiError::conflict(
+                        "source-root naming already has an owner",
+                    ));
+                }
+                state.source_root_bind_owner = Some(owner);
+                state.work_binding.clone()
+            };
+            inner.hidden_retention_dirty = true;
+            prior
         };
         let result = (|| {
             // These reads validate the ordinary child and exact held claim

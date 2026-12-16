@@ -310,8 +310,8 @@ fn metadata_collection_capture_skips_unchanged_collections() {
             .copied()
             .filter(|field| root_values.contains(field))
             .collect::<Vec<_>>(),
-        root_values,
-        "eager root values retain the federation guard snapshot and checkpoint custody"
+        vec!["testRunCardsEpoch"],
+        "unchanged federation, codex, preferences, and engramSessionObligations stay omitted on locked capture"
     );
     assert_eq!(
         cloned
@@ -1078,7 +1078,11 @@ fn persist_delta_skips_federation_reads_and_omitted_metadata_work_on_unchanged_t
             fixture.cache.metadata_units.as_ref().unwrap().field_totals,
             compute_metadata_unit_field_totals(&full)
         );
-        verify_federation_write(metadata_units_connection(&fixture), &delta.metadata).unwrap();
+        verify_federation_write(
+            metadata_units_connection(&fixture),
+            &PersistedState::metadata_from_inner(&fixture.inner.lock().unwrap()),
+        )
+        .unwrap();
 
         // Changing an unrelated preference (theme) still hits the federation cache.
         {
@@ -1094,7 +1098,11 @@ fn persist_delta_skips_federation_reads_and_omitted_metadata_work_on_unchanged_t
         assert_eq!(pref_query_stats.rows_decoded, 0);
         assert_eq!(pref_write_stats.federation_cache_hits, 1);
         assert_eq!(pref_write_stats.federation_full_checks, 0);
-        verify_federation_write(metadata_units_connection(&fixture), &pref_delta.metadata).unwrap();
+        verify_federation_write(
+            metadata_units_connection(&fixture),
+            &PersistedState::metadata_from_inner(&fixture.inner.lock().unwrap()),
+        )
+        .unwrap();
 
         (query_stats, write_stats, changes_delta, tick)
     };
@@ -1247,4 +1255,711 @@ fn persist_federation_cache_fails_closed_on_payload_external_and_same_connection
             .federation_full_checks,
         1
     );
+}
+
+fn sample_stage2_obligation(root: &FsPath, id: &str) -> EngramSessionObligation {
+    let connection = EngramConnectionConfig {
+        binary_path: PathBuf::from("engram"),
+        project_file: root.join(".engram-project"),
+        home: root.to_path_buf(),
+        project_root: root.to_path_buf(),
+        actor_id: "stage2-actor".to_owned(),
+        actor_context: None,
+        session_id: "producer-session".to_owned(),
+    };
+    EngramSessionObligation {
+        id: id.to_owned(),
+        project_id: "stage2-project".to_owned(),
+        authority: EngramAuthorityStoreKey {
+            database_path: root.join("historical.sqlite"),
+            project_id: "historical-project".into(),
+        },
+        authority_confirmed: true,
+        connection,
+        external_ref: "termal:session:old-local-session".to_owned(),
+        local_session_id: "old-local-session".to_owned(),
+        owner_generation: 1,
+        prompt_id: None,
+        routing_token: "old-token".to_owned(),
+        grant_id: "old-grant".to_owned(),
+        kind: EngramSessionObligationKind::CheckpointContainment,
+        phase: EngramSessionObligationPhase::Sent,
+        basis: EngramSessionObligationBasis::CheckpointUnsettled,
+        reason_code: "GrantScopeMismatch".to_owned(),
+        frozen_request: json!({
+            "operation": "turn_checkpoint",
+            "routing_token": "old-token",
+            "grant_id": "old-grant",
+            "next_intent": "exit",
+            "idempotency_key": format!("frozen-checkpoint-key-{id}"),
+        }),
+        settlement_evidence: Value::Null,
+    }
+}
+
+#[test]
+fn revision_only_persist_tick_skips_historical_scans_and_unchanged_metadata_cloning_and_serialization()
+ {
+    let run_population = |history_count: usize| {
+        let mut fixture = FenceFixture::new();
+        let host_id = read_federation_host_identity(metadata_units_connection(&fixture)).unwrap();
+        let obligation_root = fixture.root.path.clone();
+        let (
+            target_session_id,
+            target_delegation_id,
+            leaf_child_session_id,
+            leaf_child_delegation_id,
+        ) = {
+            let mut inner = fixture.inner.lock().unwrap();
+            inner.federation.local = Some(host_id);
+            inner.federation.version = 3;
+            inner.federation.store_binding = "C:/example/termal.sqlite".into();
+            inner.preferences.default_codex_model = "gpt-5.4-initial".into();
+            inner.codex.notices.push(CodexNotice {
+                kind: crate::wire::CodexNoticeKind::RuntimeNotice,
+                level: crate::wire::CodexNoticeLevel::Info,
+                title: "Initial notice".into(),
+                detail: "Populated codex metadata".into(),
+                timestamp: "2026-12-15T00:00:00Z".into(),
+                code: None,
+            });
+            inner
+                .engram_session_obligations
+                .entries
+                .push(sample_stage2_obligation(&obligation_root, "obl-1"));
+            let mut first_session = String::new();
+            let mut first_delegation = String::new();
+            let mut leaf_child_session = String::new();
+            let mut leaf_child_delegation = String::new();
+            for i in 0..history_count {
+                let sid = inner
+                    .create_session(
+                        Agent::Codex,
+                        Some(format!("Hist {i}")),
+                        "C:/example".into(),
+                        None,
+                        None,
+                    )
+                    .session
+                    .id
+                    .clone();
+                if i == 0 {
+                    first_session = sid.clone();
+                }
+                let del_id = format!("delegation-hist-{i:04}");
+                if i == 0 {
+                    first_delegation = del_id.clone();
+                } else if i == 1 {
+                    leaf_child_session = sid.clone();
+                    leaf_child_delegation = del_id.clone();
+                }
+                inner.delegations.push(
+                    serde_json::from_value(json!({
+                        "id": del_id,
+                        "parentSessionId": first_session,
+                        "childSessionId": sid,
+                        "mode": "reviewer",
+                        "status": "completed",
+                        "title": format!("Historical {i}"),
+                        "prompt": "Review",
+                        "cwd": "C:/example",
+                        "agent": "Codex",
+                        "model": "gpt-6.2-sol",
+                        "writePolicy": { "kind": "readOnly" },
+                        "createdAt": "2026-12-15T00:00:00Z",
+                        "startedAt": "2026-12-15T00:00:01Z",
+                        "completedAt": "2026-12-15T00:00:02Z"
+                    }))
+                    .unwrap(),
+                );
+                let idx = inner.delegations.len() - 1;
+                inner.mark_delegation_mutated(idx);
+            }
+            (
+                first_session,
+                first_delegation,
+                leaf_child_session,
+                leaf_child_delegation,
+            )
+        };
+
+        // Tick 1 warms cache.metadata_units, cache.federation, and watermarks.
+        let mut watermark = 0;
+        let tick1_delta = {
+            let mut inner = fixture.inner.lock().unwrap();
+            let delta = inner.collect_persist_delta(watermark);
+            watermark = delta.watermark;
+            delta
+        };
+        fixture.write(&tick1_delta).unwrap();
+
+        let tracked_four = [
+            "federation",
+            "engramSessionObligations",
+            "codex",
+            "preferences",
+        ];
+
+        // Tick 2: unchanged revision-only persist tick.
+        fixture.inner.lock().unwrap().revision += 1;
+        let observer = Arc::new(PersistObserver::default());
+        let scope = observer.begin_at(std::time::Instant::now());
+        crate::state::TEST_PERSIST_DELTA_PLAN_STATS
+            .with(|cell| cell.set(crate::state::TestPersistDeltaPlanStats::default()));
+        crate::persist::TEST_METADATA_SERIALIZED_FIELDS.with(|fields| fields.borrow_mut().clear());
+        TEST_METADATA_UNIT_QUERY_STATS.with(|cell| cell.set(TestMetadataUnitQueryStats::default()));
+        TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.set(TestMetadataUnitWriteStats::default()));
+        reset_test_checkpoint_write_cut_stats();
+
+        let rev_only_delta = {
+            let mut inner = fixture.inner.lock().unwrap();
+            let delta = inner.collect_persist_delta(watermark);
+            watermark = delta.watermark;
+            delta
+        };
+        fixture.write(&rev_only_delta).unwrap();
+        scope.finish(true, &PersistTickTimings::default());
+
+        let rev_plan_stats = crate::state::TEST_PERSIST_DELTA_PLAN_STATS.with(|cell| cell.get());
+        let rev_cloned = observer.snapshot_at(std::time::Instant::now()).recent[0]
+            .counts
+            .metadata_cloned_fields
+            .clone();
+        let rev_serialized =
+            crate::persist::TEST_METADATA_SERIALIZED_FIELDS.with(|fields| fields.borrow().clone());
+        let rev_query = TEST_METADATA_UNIT_QUERY_STATS.with(|cell| cell.get());
+        let rev_write = TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.get());
+        let rev_checkpoint = test_checkpoint_write_cut_stats();
+
+        assert_eq!(rev_plan_stats.session_scans, 0);
+        assert_eq!(rev_plan_stats.delegation_scans, 0);
+        assert_eq!(rev_plan_stats.hidden_retention_passes, 0);
+        assert_eq!(rev_plan_stats.session_index_rebuilds, 0);
+        assert!(rev_only_delta.changed_sessions.is_empty());
+        assert!(
+            rev_only_delta
+                .changed_delegations
+                .as_ref()
+                .is_none_or(Vec::is_empty)
+        );
+        for field in tracked_four {
+            assert!(
+                !rev_cloned.contains(&field),
+                "unchanged revision-only tick must not clone {field}: {rev_cloned:?}"
+            );
+            assert!(
+                !rev_serialized.contains(&field),
+                "unchanged revision-only tick must not JSON-serialize {field}: {rev_serialized:?}"
+            );
+        }
+        assert_eq!(rev_query.rows_decoded, 0);
+        assert_eq!(rev_write.federation_cache_hits, 1);
+        assert_eq!(rev_write.federation_full_checks, 0);
+        assert_eq!(rev_checkpoint.ledger_parses, 0);
+
+        let full = project_metadata_units(&PersistedState::metadata_from_inner(
+            &fixture.inner.lock().unwrap(),
+        ))
+        .unwrap();
+        assert_eq!(
+            read_metadata_units_unchecked(metadata_units_connection(&fixture)).unwrap(),
+            full
+        );
+        verify_federation_write(
+            metadata_units_connection(&fixture),
+            &PersistedState::metadata_from_inner(&fixture.inner.lock().unwrap()),
+        )
+        .unwrap();
+
+        // Tick 3: mutate 1 single session -> scans exactly 1 session, 0 delegations,
+        // and still clones/serializes none of the 4 unchanged metadata fields.
+        {
+            let mut inner = fixture.inner.lock().unwrap();
+            inner
+                .session_mut(&target_session_id)
+                .unwrap()
+                .session
+                .preview = "updated preview".into();
+        }
+        let observer = Arc::new(PersistObserver::default());
+        let scope = observer.begin_at(std::time::Instant::now());
+        crate::state::TEST_PERSIST_DELTA_PLAN_STATS
+            .with(|cell| cell.set(crate::state::TestPersistDeltaPlanStats::default()));
+        crate::persist::TEST_METADATA_SERIALIZED_FIELDS.with(|fields| fields.borrow_mut().clear());
+        let sess_delta = {
+            let mut inner = fixture.inner.lock().unwrap();
+            let delta = inner.collect_persist_delta(watermark);
+            watermark = delta.watermark;
+            delta
+        };
+        fixture.write(&sess_delta).unwrap();
+        scope.finish(true, &PersistTickTimings::default());
+        let sess_plan_stats = crate::state::TEST_PERSIST_DELTA_PLAN_STATS.with(|cell| cell.get());
+        let sess_cloned = observer.snapshot_at(std::time::Instant::now()).recent[0]
+            .counts
+            .metadata_cloned_fields
+            .clone();
+        let sess_serialized =
+            crate::persist::TEST_METADATA_SERIALIZED_FIELDS.with(|fields| fields.borrow().clone());
+        assert_eq!(sess_plan_stats.session_scans, 1);
+        assert_eq!(sess_plan_stats.delegation_scans, 0);
+        assert_eq!(sess_plan_stats.session_index_rebuilds, 0);
+        assert_eq!(sess_delta.changed_sessions.len(), 1);
+        for field in tracked_four {
+            assert!(!sess_cloned.contains(&field));
+            assert!(!sess_serialized.contains(&field));
+        }
+
+        // Tick 3b: appending 1 new ordinary session and removing 1 session
+        // must stay indexed with 0 full session_index_cache rebuilds.
+        let appended_id = {
+            let mut inner = fixture.inner.lock().unwrap();
+            inner
+                .create_session(
+                    Agent::Codex,
+                    Some("Appended".into()),
+                    "C:/example".into(),
+                    None,
+                    None,
+                )
+                .session
+                .id
+                .clone()
+        };
+        crate::state::TEST_PERSIST_DELTA_PLAN_STATS
+            .with(|cell| cell.set(crate::state::TestPersistDeltaPlanStats::default()));
+        let append_delta = {
+            let mut inner = fixture.inner.lock().unwrap();
+            let delta = inner.collect_persist_delta(watermark);
+            watermark = delta.watermark;
+            delta
+        };
+        fixture.write(&append_delta).unwrap();
+        let append_plan_stats = crate::state::TEST_PERSIST_DELTA_PLAN_STATS.with(|cell| cell.get());
+        assert_eq!(append_plan_stats.session_scans, 1);
+        assert_eq!(append_plan_stats.session_index_rebuilds, 0);
+        assert_eq!(append_delta.changed_sessions.len(), 1);
+        assert_eq!(append_delta.changed_sessions[0].session.id, appended_id);
+
+        {
+            let mut inner = fixture.inner.lock().unwrap();
+            let remove_idx = inner.indexed_session(&appended_id).unwrap();
+            assert!(inner.remove_session_at(remove_idx).is_some());
+            inner
+                .session_mut(&target_session_id)
+                .unwrap()
+                .session
+                .preview = "after removal".into();
+        }
+        crate::state::TEST_PERSIST_DELTA_PLAN_STATS
+            .with(|cell| cell.set(crate::state::TestPersistDeltaPlanStats::default()));
+        let remove_delta = {
+            let mut inner = fixture.inner.lock().unwrap();
+            let delta = inner.collect_persist_delta(watermark);
+            watermark = delta.watermark;
+            delta
+        };
+        fixture.write(&remove_delta).unwrap();
+        let remove_plan_stats = crate::state::TEST_PERSIST_DELTA_PLAN_STATS.with(|cell| cell.get());
+        assert_eq!(remove_plan_stats.session_scans, 1);
+        assert_eq!(remove_plan_stats.session_index_rebuilds, 0);
+
+        // Tick 3c: production post-commit cold-transcript recheck on a retained
+        // finished leaf child must use indexed delegation lookups regardless of
+        // historical delegation count.
+        let cold_recheck_stats = {
+            let mut inner = fixture.inner.lock().unwrap();
+            let now = std::time::Instant::now();
+            let child_idx = inner.indexed_session(&leaf_child_session_id).unwrap();
+            inner.sessions[child_idx].session.parent_delegation_id =
+                Some(leaf_child_delegation_id.clone());
+            inner.sessions[child_idx].session.status = SessionStatus::Idle;
+            inner.sessions[child_idx].active_turn_file_change_grace_deadline =
+                Some(now + std::time::Duration::from_secs(60));
+            inner.enroll_cold_transcript_recheck(&leaf_child_session_id);
+            crate::state::TEST_PERSIST_DELTA_PLAN_STATS
+                .with(|cell| cell.set(crate::state::TestPersistDeltaPlanStats::default()));
+            let _ = inner.trim_cold_transcript_candidates_at(watermark, now);
+            inner.sessions[child_idx].active_turn_file_change_grace_deadline = None;
+            inner.sessions[child_idx].session.parent_delegation_id = None;
+            crate::state::TEST_PERSIST_DELTA_PLAN_STATS.with(|cell| cell.get())
+        };
+        assert_eq!(cold_recheck_stats.session_index_rebuilds, 0);
+        assert_eq!(
+            cold_recheck_stats.cold_trim_delegation_visits, 1,
+            "cold-transcript recheck must visit only the target child's delegation"
+        );
+
+        // Tick 4: mutate 1 single delegation -> scans 0 sessions, 1 delegation,
+        // and still clones/serializes none of the 4 unchanged metadata fields.
+        {
+            let mut inner = fixture.inner.lock().unwrap();
+            let idx = inner.indexed_delegation(&target_delegation_id).unwrap();
+            inner.delegations[idx].title = "Updated delegation title".into();
+            inner.mark_delegation_mutated(idx);
+        }
+        let observer = Arc::new(PersistObserver::default());
+        let scope = observer.begin_at(std::time::Instant::now());
+        crate::state::TEST_PERSIST_DELTA_PLAN_STATS
+            .with(|cell| cell.set(crate::state::TestPersistDeltaPlanStats::default()));
+        crate::persist::TEST_METADATA_SERIALIZED_FIELDS.with(|fields| fields.borrow_mut().clear());
+        let del_delta = {
+            let mut inner = fixture.inner.lock().unwrap();
+            let delta = inner.collect_persist_delta(watermark);
+            watermark = delta.watermark;
+            delta
+        };
+        fixture.write(&del_delta).unwrap();
+        scope.finish(true, &PersistTickTimings::default());
+        let del_plan_stats = crate::state::TEST_PERSIST_DELTA_PLAN_STATS.with(|cell| cell.get());
+        let del_cloned = observer.snapshot_at(std::time::Instant::now()).recent[0]
+            .counts
+            .metadata_cloned_fields
+            .clone();
+        let del_serialized =
+            crate::persist::TEST_METADATA_SERIALIZED_FIELDS.with(|fields| fields.borrow().clone());
+        assert_eq!(del_plan_stats.session_scans, 0);
+        assert_eq!(del_plan_stats.delegation_scans, 1);
+        assert_eq!(del_delta.changed_delegations.as_ref().unwrap().len(), 1);
+        for field in tracked_four {
+            assert!(!del_cloned.contains(&field));
+            assert!(!del_serialized.contains(&field));
+        }
+
+        // Tick 5: mutating one of the four metadata fields clones & serializes ONLY that field.
+        for changed in tracked_four {
+            {
+                let mut inner = fixture.inner.lock().unwrap();
+                match changed {
+                    "codex" => inner.codex.notices[0].detail = "Updated codex detail".into(),
+                    "preferences" => {
+                        inner.preferences.default_codex_model = "gpt-5.4-updated".into();
+                    }
+                    "engramSessionObligations" => {
+                        inner.engram_session_obligations.entries[0].owner_generation += 1;
+                    }
+                    "federation" => {
+                        inner.federation.version += 1;
+                    }
+                    _ => unreachable!(),
+                }
+            }
+            let observer = Arc::new(PersistObserver::default());
+            let scope = observer.begin_at(std::time::Instant::now());
+            crate::persist::TEST_METADATA_SERIALIZED_FIELDS
+                .with(|fields| fields.borrow_mut().clear());
+            let delta = {
+                let mut inner = fixture.inner.lock().unwrap();
+                let delta = inner.collect_persist_delta(watermark);
+                watermark = delta.watermark;
+                delta
+            };
+            fixture.write(&delta).unwrap();
+            scope.finish(true, &PersistTickTimings::default());
+            let cloned = observer.snapshot_at(std::time::Instant::now()).recent[0]
+                .counts
+                .metadata_cloned_fields
+                .clone();
+            let serialized = crate::persist::TEST_METADATA_SERIALIZED_FIELDS
+                .with(|fields| fields.borrow().clone());
+            assert!(
+                cloned.contains(&changed),
+                "changed field {changed} must be cloned"
+            );
+            assert!(
+                serialized.contains(&changed),
+                "changed field {changed} must be serialized"
+            );
+            for other in tracked_four {
+                if other != changed {
+                    assert!(
+                        !cloned.contains(&other),
+                        "mutating {changed} must not clone unchanged {other}"
+                    );
+                    assert!(
+                        !serialized.contains(&other),
+                        "mutating {changed} must not serialize unchanged {other}"
+                    );
+                }
+            }
+        }
+        let full_final = project_metadata_units(&PersistedState::metadata_from_inner(
+            &fixture.inner.lock().unwrap(),
+        ))
+        .unwrap();
+        assert_eq!(
+            read_metadata_units_unchecked(metadata_units_connection(&fixture)).unwrap(),
+            full_final
+        );
+        verify_federation_write(
+            metadata_units_connection(&fixture),
+            &PersistedState::metadata_from_inner(&fixture.inner.lock().unwrap()),
+        )
+        .unwrap();
+        (rev_plan_stats, sess_plan_stats, del_plan_stats)
+    };
+
+    let (small_rev, small_sess, small_del) = run_population(4);
+    let (large_rev, large_sess, large_del) = run_population(64);
+    assert_eq!(small_rev, large_rev);
+    assert_eq!(small_sess, large_sess);
+    assert_eq!(small_del, large_del);
+}
+
+#[test]
+fn omitted_federation_preferences_and_obligations_preserve_cold_cache_and_partial_safety_guards() {
+    let mut fixture = FenceFixture::new();
+    let host_id = read_federation_host_identity(metadata_units_connection(&fixture)).unwrap();
+    let obligation_root = fixture.root.path.clone();
+    {
+        let mut inner = fixture.inner.lock().unwrap();
+        inner.federation.local = Some(host_id);
+        inner.federation.version = 2;
+        inner.federation.store_binding = "C:/example/termal.sqlite".into();
+        inner
+            .engram_session_obligations
+            .entries
+            .push(sample_stage2_obligation(&obligation_root, "obl-cold"));
+    }
+    fixture.write(&fixture.collect()).unwrap();
+
+    // 1. Clean cold cache with omitted engramSessionObligations proves the
+    //    stored ledger against the adopted binding, runs full federation and
+    //    cold ledger schema validation once, and re-warms both caches.
+    fixture.cache.metadata_units = None;
+    fixture.cache.federation = None;
+    fixture.inner.lock().unwrap().revision += 1;
+    let cold_omitted = fixture.collect();
+    assert!(
+        cold_omitted
+            .metadata
+            .metadata_collection_is_omitted("engramSessionObligations")
+    );
+    TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.set(TestMetadataUnitWriteStats::default()));
+    reset_test_checkpoint_write_cut_stats();
+    fixture.write(&cold_omitted).unwrap();
+    let cold_stats = TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.get());
+    assert_eq!(cold_stats.federation_full_checks, 1);
+    assert_eq!(cold_stats.federation_cache_hits, 0);
+    assert_eq!(test_checkpoint_write_cut_stats().ledger_parses, 1);
+
+    fixture.inner.lock().unwrap().revision += 1;
+    TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.set(TestMetadataUnitWriteStats::default()));
+    reset_test_checkpoint_write_cut_stats();
+    fixture.write(&fixture.collect()).unwrap();
+    let rewarmed_stats = TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.get());
+    assert_eq!(rewarmed_stats.federation_cache_hits, 1);
+    assert_eq!(rewarmed_stats.federation_full_checks, 0);
+    assert_eq!(test_checkpoint_write_cut_stats().ledger_parses, 0);
+
+    // 2. Same-connection mutation that alters engramSessionObligations without
+    //    bumping metadata_generation triggers Revalidate; the omitted-ledger
+    //    tick must refuse with PersistMetadataSnapshotStale instead of comparing
+    //    the diverged store with itself, then recapture the authoritative ledger.
+    {
+        let connection = metadata_units_connection(&fixture);
+        let updated = connection
+            .execute(
+                "UPDATE state_metadata_units SET value_json = '[]' WHERE field_name = 'engramSessionObligations' AND item_key = '/entries'",
+                [],
+            )
+            .unwrap();
+        assert_eq!(updated, 1);
+    }
+    fixture.inner.lock().unwrap().revision += 1;
+    let diverged_omitted = fixture.collect();
+    assert!(
+        diverged_omitted
+            .metadata
+            .metadata_collection_is_omitted("engramSessionObligations")
+    );
+    let err = fixture.write(&diverged_omitted).unwrap_err();
+    assert!(
+        err.downcast_ref::<PersistMetadataSnapshotStale>().is_some(),
+        "diverged obligations on Revalidate must refuse omitted capture: {err:#}"
+    );
+    let repaired = fixture.collect();
+    assert!(
+        !repaired
+            .metadata
+            .metadata_collection_is_omitted("engramSessionObligations")
+    );
+    fixture.write(&repaired).unwrap();
+    let full_after_repair = project_metadata_units(&PersistedState::metadata_from_inner(
+        &fixture.inner.lock().unwrap(),
+    ))
+    .unwrap();
+    assert_eq!(
+        read_metadata_units_unchecked(metadata_units_connection(&fixture)).unwrap(),
+        full_after_repair
+    );
+
+    // 3. Same divergence with a cold cache (cache.metadata_units = None) must
+    //    also fail closed against the adopted obligation binding and force an
+    //    authoritative recapture.
+    {
+        let connection = metadata_units_connection(&fixture);
+        let updated = connection
+            .execute(
+                "UPDATE state_metadata_units SET value_json = '[]' WHERE field_name = 'engramSessionObligations' AND item_key = '/entries'",
+                [],
+            )
+            .unwrap();
+        assert_eq!(updated, 1);
+    }
+    fixture.cache.metadata_units = None;
+    fixture.inner.lock().unwrap().revision += 1;
+    let diverged_cold = fixture.collect();
+    assert!(
+        diverged_cold
+            .metadata
+            .metadata_collection_is_omitted("engramSessionObligations")
+    );
+    let err = fixture.write(&diverged_cold).unwrap_err();
+    assert!(
+        err.downcast_ref::<PersistMetadataSnapshotStale>().is_some(),
+        "diverged obligations on cold cache must refuse omitted capture: {err:#}"
+    );
+    let repaired_cold = fixture.collect();
+    assert!(
+        !repaired_cold
+            .metadata
+            .metadata_collection_is_omitted("engramSessionObligations")
+    );
+    fixture.write(&repaired_cold).unwrap();
+    let full_after_cold_repair = project_metadata_units(&PersistedState::metadata_from_inner(
+        &fixture.inner.lock().unwrap(),
+    ))
+    .unwrap();
+    assert_eq!(
+        read_metadata_units_unchecked(metadata_units_connection(&fixture)).unwrap(),
+        full_after_cold_repair
+    );
+
+    // 3. Changing preferences.federation while federation is omitted (same version)
+    //    must miss the cache and fail closed with stale federation content.
+    {
+        let mut inner = fixture.inner.lock().unwrap();
+        inner.preferences.federation.enabled = !inner.preferences.federation.enabled;
+    }
+    TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.set(TestMetadataUnitWriteStats::default()));
+    let err = fixture.write(&fixture.collect()).unwrap_err();
+    assert!(
+        format!("{err:#}").contains("stale federation content"),
+        "unexpected error: {err:#}"
+    );
+    assert_eq!(
+        TEST_METADATA_UNIT_WRITE_STATS
+            .with(|cell| cell.get())
+            .federation_full_checks,
+        1
+    );
+}
+
+#[test]
+fn stage2_rollback_and_bind_owner_preserve_dirty_sessions_and_hidden_ancestors() {
+    // 1. Remote rollback restores removed dirty session rows AND their dirty
+    //    indexes so the next range-based persist plan does not drop pending writes.
+    let mut inner = StateInner::new();
+    let proxy_id = inner
+        .create_session(
+            Agent::Codex,
+            Some("Dirty Proxy".into()),
+            "C:/example".into(),
+            None,
+            None,
+        )
+        .session
+        .id
+        .clone();
+    let watermark = inner.collect_persist_delta(0).watermark;
+    inner.session_mut(&proxy_id).unwrap().session.preview = "pending-before-rollback".into();
+    let rollback = crate::RemoteSyncRollback::capture(&inner);
+    inner.retain_sessions(|record| record.session.id != proxy_id);
+    assert!(inner.indexed_session(&proxy_id).is_none());
+    rollback.restore(&mut inner);
+    let plan_delta = inner.collect_persist_delta(watermark);
+    assert_eq!(
+        plan_delta
+            .changed_sessions
+            .iter()
+            .map(|row| row.session.id.as_str())
+            .collect::<Vec<_>>(),
+        vec![proxy_id.as_str()],
+        "restored dirty session must remain scheduled after rollback"
+    );
+
+    // 2. Acquiring source_root_bind_owner without bumping a session mutation
+    //    stamp still runs hidden-ancestor retention on the next persist plan,
+    //    and a subsequent unchanged tick runs 0 retention passes.
+    let mut inner = StateInner::new();
+    let parent_id = inner
+        .create_session(
+            Agent::Codex,
+            Some("Hidden Ancestor".into()),
+            "C:/example".into(),
+            None,
+            None,
+        )
+        .session
+        .id
+        .clone();
+    let child_id = inner
+        .create_session(
+            Agent::Codex,
+            Some("Child Owner".into()),
+            "C:/example".into(),
+            None,
+            None,
+        )
+        .session
+        .id
+        .clone();
+    inner.delegations.push(
+        serde_json::from_value(json!({
+            "id": "delegation-bind-ancestor",
+            "parentSessionId": parent_id,
+            "childSessionId": child_id,
+            "mode": "reviewer",
+            "status": "completed",
+            "title": "Child",
+            "prompt": "Review",
+            "cwd": "C:/example",
+            "agent": "Codex",
+            "model": "gpt-6.2-sol",
+            "writePolicy": { "kind": "readOnly" },
+            "createdAt": "2026-12-15T00:00:00Z",
+            "startedAt": "2026-12-15T00:00:01Z",
+            "completedAt": "2026-12-15T00:00:02Z"
+        }))
+        .unwrap(),
+    );
+    inner.mark_delegation_mutated(0);
+    let parent_idx = inner.indexed_session(&parent_id).unwrap();
+    inner.sessions[parent_idx].hidden = true;
+    let watermark = inner.collect_persist_delta(0).watermark;
+    assert!(inner.sessions[parent_idx].hidden);
+
+    // Install source_root_bind_owner directly (without stamping the child),
+    // mirroring the ordinary source-root naming path.
+    let child_idx = inner.indexed_session(&child_id).unwrap();
+    inner.sessions[child_idx].engram.source_root_bind_owner = Some(Uuid::new_v4());
+    inner.hidden_retention_dirty = true;
+    crate::state::TEST_PERSIST_DELTA_PLAN_STATS
+        .with(|cell| cell.set(crate::state::TestPersistDeltaPlanStats::default()));
+    let delta_after_bind = inner.collect_persist_delta(watermark);
+    let bind_stats = crate::state::TEST_PERSIST_DELTA_PLAN_STATS.with(|cell| cell.get());
+    assert_eq!(bind_stats.hidden_retention_passes, 1);
+    assert!(
+        !inner.sessions[parent_idx].hidden,
+        "hidden ancestor must be unhidden when child acquires source_root_bind_owner"
+    );
+
+    // Next unchanged revision-only tick runs 0 retention passes.
+    inner.revision += 1;
+    crate::state::TEST_PERSIST_DELTA_PLAN_STATS
+        .with(|cell| cell.set(crate::state::TestPersistDeltaPlanStats::default()));
+    let _ = inner.collect_persist_delta(delta_after_bind.watermark);
+    let quiet_stats = crate::state::TEST_PERSIST_DELTA_PLAN_STATS.with(|cell| cell.get());
+    assert_eq!(quiet_stats.hidden_retention_passes, 0);
 }

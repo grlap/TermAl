@@ -46,7 +46,7 @@ use crate::federation::diagnostics::{
 use crate::federation::mailbox::FederationCatalogChildren;
 use crate::federation::registry::FederationState;
 use crate::orchestrators::OrchestratorInstance;
-use crate::persist::{PersistMetadataWatermarks, PersistTracked};
+use crate::persist::{PersistMetadataWatermarkState, PersistTracked};
 #[cfg(test)]
 use crate::state::app_state::AppState;
 use crate::state::broadcast_worker::StateProjectionCache;
@@ -107,7 +107,7 @@ pub(crate) enum RuntimeMatchOutcome {
 /// Represents state inner.
 pub(crate) struct StateInner {
     pub(crate) metadata_predecessor: Arc<std::sync::atomic::AtomicU64>,
-    pub(crate) metadata_watermarks: Arc<Mutex<PersistMetadataWatermarks>>,
+    pub(crate) metadata_watermarks: Arc<Mutex<PersistMetadataWatermarkState>>,
     /// Process-local projections; a restored/replaced StateInner starts cold.
     /// Lock only under StateInner. Its session summary handle is the one part
     /// cut consumers use after release (`broadcast_worker.rs`).
@@ -115,12 +115,12 @@ pub(crate) struct StateInner {
     // Runtime identity of this whole value, refreshed by construction/restore.
     // Never persisted; replacing it cannot join observations across reloads.
     pub(crate) state_lock_epoch: u64,
-    pub(crate) federation: FederationState,
+    pub(crate) federation: PersistTracked<FederationState>,
     pub(crate) federation_durable: bool,
     pub(crate) federation_durability_diagnostics: FederationDurabilityDiagnostics,
     pub(crate) federation_continuity_lost: bool,
     pub(crate) federation_attestation: HashMap<String, FederationAttestationObservation>,
-    pub(crate) codex: CodexState,
+    pub(crate) codex: PersistTracked<CodexState>,
     /// Process/runtime side of the optional Engram host adapter. Callers may
     /// clone this handle while holding `inner`, but must release the state
     /// mutex before invoking any control operation.
@@ -156,7 +156,7 @@ pub(crate) struct StateInner {
     /// the old sidecars. It prevents newly-created delegations from binding to
     /// the old connection between the reset snapshot and commit.
     pub(crate) engram_project_resets: EngramProjectResetFences,
-    pub(crate) preferences: AppPreferences,
+    pub(crate) preferences: PersistTracked<AppPreferences>,
     /// Runtime retry marker for settings mutations that changed memory but
     /// failed synchronous persistence. An identical request must retry the
     /// write instead of reporting success merely because the values already
@@ -180,7 +180,7 @@ pub(crate) struct StateInner {
     /// so recreating the same Engram store cannot reuse a retired credential.
     pub(crate) engram_retired_work_authority_grants:
         PersistTracked<Vec<EngramRetiredWorkAuthorityGrant>>,
-    pub(crate) engram_session_obligations: EngramSessionObligationLedger,
+    pub(crate) engram_session_obligations: PersistTracked<EngramSessionObligationLedger>,
     // Lazily activated import-reconciliation journal: NotActivated until the
     // first enrollment or hold intent (persist/import_reconciliation.rs).
     // Tracked so an unchanged journal is omitted from delta captures.
@@ -474,6 +474,24 @@ pub(crate) struct StateInner {
     /// worker compares these with its watermark to upsert only delegation rows
     /// that changed since the last successful write.
     pub(crate) delegation_mutation_stamps: BTreeMap<String, u64>,
+    /// Secondary `(mutation_stamp, delegation_id)` index over
+    /// `delegation_mutation_stamps` so `collect_persist_delta_plan` selects
+    /// only delegations with `mutation_stamp > watermark` in O(changed + log N)
+    /// instead of scanning every historical delegation on every tick.
+    pub(crate) delegation_stamps_by_stamp: BTreeSet<(u64, String)>,
+    /// Runtime-only session mutation stamp lookup paired with
+    /// `session_stamps_by_stamp` so `collect_persist_delta_plan` selects only
+    /// sessions with `mutation_stamp > watermark` without scanning all
+    /// historical sessions.
+    pub(crate) session_mutation_stamps: HashMap<String, u64>,
+    pub(crate) session_stamps_by_stamp: BTreeSet<(u64, String)>,
+    /// Self-healing leaf index mapping session id -> current `sessions` index.
+    /// Lock only under `StateInner` and never call out while held.
+    pub(crate) session_index_cache: Mutex<HashMap<String, usize>>,
+    /// Set whenever a transition relevant to hidden-ancestor retention occurs
+    /// (such as acquiring `source_root_bind_owner` without a session stamp) and
+    /// cleared once `retain_hidden_source_observation_sessions` runs.
+    pub(crate) hidden_retention_dirty: bool,
     /// Maintains bounded native-catalog child exclusion without status churn.
     pub(crate) delegation_catalog_children: Mutex<FederationCatalogChildren>,
     /// Runtime-only delegation tombstones drained by the persist thread and
@@ -513,7 +531,7 @@ impl StateInner {
             metadata_watermarks: Arc::default(),
             state_projection_cache: Mutex::new(StateProjectionCache::default()),
             state_lock_epoch: next_state_lock_epoch(),
-            federation: FederationState::default(),
+            federation: PersistTracked::default(),
             federation_durable: false,
             federation_durability_diagnostics: FederationDurabilityDiagnostics::new(
                 false,
@@ -521,7 +539,7 @@ impl StateInner {
             ),
             federation_continuity_lost: false,
             federation_attestation: HashMap::new(),
-            codex: CodexState::default(),
+            codex: PersistTracked::default(),
             engram_host_adapter: Arc::new(EngramHostAdapter::default()),
             engram_budget_clock: EngramBudgetClock::default(),
             #[cfg(test)]
@@ -535,7 +553,7 @@ impl StateInner {
             engram_declared_project_ids: HashSet::new(),
             engram_declaration_checked_project_ids: HashSet::new(),
             engram_project_resets: EngramProjectResetFences::default(),
-            preferences: AppPreferences::default(),
+            preferences: PersistTracked::default(),
             settings_persist_dirty: false,
             remote_settings_persist_dirty: false,
             remote_delta_persist_dirty: false,
@@ -551,7 +569,7 @@ impl StateInner {
             engram_work_naming_history: PersistTracked::default(),
             engram_named_root_release_audit: PersistTracked::default(),
             engram_source_sightings: PersistTracked::default(),
-            engram_session_obligations: EngramSessionObligationLedger::empty(),
+            engram_session_obligations: EngramSessionObligationLedger::empty().into(),
             engram_import_reconciliation: PersistTracked::default(),
             engram_root_read_cursor: BTreeMap::new(),
             engram_authority_read_cursor: BTreeMap::new(),
@@ -620,6 +638,11 @@ impl StateInner {
             delegation_inventory: DelegationInventoryState::Ready,
             delegation_waits: PersistTracked::default(),
             delegation_mutation_stamps: BTreeMap::new(),
+            delegation_stamps_by_stamp: BTreeSet::new(),
+            session_mutation_stamps: HashMap::new(),
+            session_stamps_by_stamp: BTreeSet::new(),
+            session_index_cache: Mutex::new(HashMap::new()),
+            hidden_retention_dirty: false,
             delegation_catalog_children: Mutex::new(FederationCatalogChildren::default()),
             removed_delegation_ids: BTreeMap::new(),
             running_read_only_delegations: BTreeSet::new(),

@@ -34,7 +34,7 @@ fn ordinary_with_history(label: &str) -> (OrdinaryRoot, Value) {
     let expected = serde_json::to_value(&ledger).unwrap();
     {
         let mut inner = turn.state.inner.lock().unwrap();
-        inner.engram_session_obligations = ledger;
+        *inner.engram_session_obligations = ledger;
         turn.state.commit_locked(&mut inner).unwrap();
     }
     (turn, expected)

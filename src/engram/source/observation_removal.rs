@@ -251,6 +251,7 @@ impl StateInner {
         if !self.delegation_inventory_complete() {
             return;
         }
+        self.hidden_retention_dirty = false;
         let duty: Vec<&str> = self
             .sessions
             .iter()

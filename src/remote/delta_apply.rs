@@ -1745,7 +1745,7 @@ impl AppState {
                         Ok(changed) => changed,
                         Err(err) => {
                             inner.next_session_number = rollback_state.0;
-                            inner.sessions = rollback_state.1;
+                            inner.replace_sessions_for_rollback(rollback_state.1);
                             inner.orchestrator_instances = rollback_state.2.into();
                             return Err(err);
                         }

@@ -388,7 +388,7 @@ async fn intent_sqlite_round_trip_and_invalid_maps_fail_validation() {
             .unwrap();
         let mut snapshot = PersistedState::from_inner(&restored);
         invalid.version += 1;
-        snapshot.federation = invalid;
+        *snapshot.federation = invalid;
         let mut connection = rusqlite::Connection::open(&path).unwrap();
         let transaction = connection.transaction().unwrap();
         write_federation_host_generation(&transaction, &snapshot).unwrap();

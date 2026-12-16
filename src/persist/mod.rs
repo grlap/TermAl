@@ -47,11 +47,12 @@ pub(crate) use federation::{
     bind_loaded_federation, ensure_federation_host_identity, prepare_federation_boot,
     read_federation_host_identity, seed_federation_host_identity,
     validate_optional_federation_host_identity, write_federation_host_generation,
+    write_federation_host_generation_values,
 };
 pub(crate) use federation_image::{
     federation_committed_image_matches, federation_meta_version, federation_persist_image,
-    normalize_federation_persist_image, read_federation_persist_image,
-    verify_federation_image_marker, verify_federation_write,
+    federation_persist_image_values, normalize_federation_persist_image,
+    read_federation_persist_image, verify_federation_image_marker, verify_federation_write,
 };
 pub(crate) use federation_reference_publication::{
     FederationReferencePublication, federation_reference_publication_busy,
@@ -2008,7 +2009,7 @@ fn persist_state_parts_via_connection(
         .map_err(PersistCommitUnverified::annotate)?;
     metadata
         .metadata_capture
-        .committed(committed_metadata.generation);
+        .committed(committed_metadata.generation, &committed_metadata.units);
     if adopt_locked_source {
         // Publish while writer admission is still held, even if the following
         // integrity checks fail. The receipt still fails; only a fresh coherent
@@ -2420,6 +2421,7 @@ fn persist_delta_via_cache_inner(
     let (
         mut committed_metadata,
         federation_cache_hit,
+        checked_federation,
         committed_transcript_version,
         committed_schema_version,
         committed_total_changes,
@@ -2472,26 +2474,107 @@ fn persist_delta_via_cache_inner(
                             PersistMetadataWriteCache::Current(cached)
                         }
                     });
-                    let federation_cache_hit =
-                        !delta.metadata.metadata_collection_is_omitted("federation")
-                            && !delta.metadata.metadata_collection_is_omitted("preferences")
-                            && previous_federation.as_ref().is_some_and(|cached| {
-                                cached.data_version == tx_data_version
-                                    && cached.schema_version == tx_schema_version
-                                    && cached.total_changes == tx_total_changes
-                                    && cached.metadata_generation == tx_metadata_generation
-                                    && cached.federation == delta.metadata.federation
-                                    && cached.preferences_federation
-                                        == delta.metadata.preferences.federation
-                            });
-                    if federation_cache_hit {
+                    let federation_omitted =
+                        delta.metadata.metadata_collection_is_omitted("federation");
+                    let preferences_omitted =
+                        delta.metadata.metadata_collection_is_omitted("preferences");
+                    let federation_cache_version_matches =
+                        previous_federation.as_ref().is_some_and(|cached| {
+                            cached.data_version == tx_data_version
+                                && cached.schema_version == tx_schema_version
+                                && cached.total_changes == tx_total_changes
+                                && cached.metadata_generation == tx_metadata_generation
+                        });
+                    let capture_predecessor_matches = delta
+                        .metadata
+                        .metadata_capture
+                        .verify(tx_metadata_generation)
+                        .is_ok();
+                    let federation_cache_hit = federation_cache_version_matches
+                        && (!(federation_omitted || preferences_omitted)
+                            || capture_predecessor_matches)
+                        && previous_federation.as_ref().is_some_and(|cached| {
+                            (federation_omitted || cached.federation == *delta.metadata.federation)
+                                && (preferences_omitted
+                                    || cached.preferences_federation
+                                        == delta.metadata.preferences.federation)
+                        });
+                    let checked_federation = if federation_cache_hit {
                         #[cfg(test)]
                         record_test_metadata_write_stat(|stats| stats.federation_cache_hits += 1);
+                        None
                     } else {
                         #[cfg(test)]
                         record_test_metadata_write_stat(|stats| stats.federation_full_checks += 1);
-                        write_federation_host_generation(&tx, &delta.metadata)?;
-                    }
+                        if !federation_omitted && !preferences_omitted {
+                            write_federation_host_generation(&tx, &delta.metadata)?;
+                            Some((
+                                (*delta.metadata.federation).clone(),
+                                delta.metadata.preferences.federation.clone(),
+                            ))
+                        } else {
+                            delta
+                                .metadata
+                                .metadata_capture
+                                .verify(tx_metadata_generation)?;
+                            let effective_federation = if federation_omitted {
+                                if federation_cache_version_matches {
+                                    previous_federation
+                                        .as_ref()
+                                        .expect("version-matched federation cache must exist")
+                                        .federation
+                                        .clone()
+                                } else {
+                                    let stored =
+                                        read_persisted_metadata_fields(&tx, &["federation"])?
+                                            .and_then(|mut fields| fields.remove("federation"));
+                                    match stored {
+                                        Some(value) => serde_json::from_value(value)?,
+                                        None if federation_meta_version(&tx)? == 0 => {
+                                            FederationState::default()
+                                        }
+                                        None => {
+                                            return Err(anyhow!(
+                                                "missing committed federation image"
+                                            ));
+                                        }
+                                    }
+                                }
+                            } else {
+                                (*delta.metadata.federation).clone()
+                            };
+                            let effective_preferences_federation = if preferences_omitted {
+                                if federation_cache_version_matches {
+                                    previous_federation
+                                        .as_ref()
+                                        .expect("version-matched federation cache must exist")
+                                        .preferences_federation
+                                        .clone()
+                                } else {
+                                    let stored =
+                                        read_persisted_metadata_fields(&tx, &["preferences"])?
+                                            .and_then(|mut fields| fields.remove("preferences"))
+                                            .and_then(|mut prefs| {
+                                                prefs
+                                                    .as_object_mut()
+                                                    .and_then(|o| o.remove("federation"))
+                                            });
+                                    match stored {
+                                        Some(value) => serde_json::from_value(value)?,
+                                        None => FederationSettings::default(),
+                                    }
+                                }
+                            } else {
+                                delta.metadata.preferences.federation.clone()
+                            };
+                            write_federation_host_generation_values(
+                                &tx,
+                                &effective_federation,
+                                &effective_preferences_federation,
+                            )?;
+                            Some((effective_federation, effective_preferences_federation))
+                        }
+                    };
                     let mut committed_metadata = {
                         let _group =
                             persist_statement_group_scope(PersistStatementGroup::MetadataUnits);
@@ -2547,11 +2630,16 @@ fn persist_delta_via_cache_inner(
                         checkpoint_writes,
                     )
                     .context("refusing incoherent checkpoint persistence cut")?;
-                    Ok((tx, committed_metadata, federation_cache_hit))
+                    Ok((
+                        tx,
+                        committed_metadata,
+                        federation_cache_hit,
+                        checked_federation,
+                    ))
                 })
         };
         timings.statements = statements_started.elapsed();
-        let (tx, committed_metadata, federation_cache_hit) = written?;
+        let (tx, committed_metadata, federation_cache_hit, checked_federation) = written?;
         persist_observe_phase("commit");
         let commit_started = std::time::Instant::now();
         // Anchor the body snapshot while this transaction still owns SQLite's
@@ -2570,6 +2658,7 @@ fn persist_delta_via_cache_inner(
         Ok::<_, anyhow::Error>((
             committed_metadata,
             federation_cache_hit,
+            checked_federation,
             committed_transcript_version,
             committed_schema_version,
             committed_total_changes,
@@ -2582,7 +2671,7 @@ fn persist_delta_via_cache_inner(
     delta
         .metadata
         .metadata_capture
-        .committed(committed_metadata.generation);
+        .committed(committed_metadata.generation, &committed_metadata.units);
     persist_observe_metadata_commit();
     // This source produced the committed transaction. Cache and fence success
     // still wait for integrity verification; failure requires a fresh capture.
@@ -2616,17 +2705,14 @@ fn persist_delta_via_cache_inner(
             cached.metadata_generation = committed_metadata_generation;
             cached
         })
-    } else if delta.metadata.federation.local.is_some()
-        && !delta.metadata.metadata_collection_is_omitted("federation")
-        && !delta.metadata.metadata_collection_is_omitted("preferences")
-    {
+    } else if let Some((federation, preferences_federation)) = checked_federation {
         Some(PersistFederationCache {
             data_version: committed_transcript_version,
             schema_version: committed_schema_version,
             total_changes: committed_total_changes,
             metadata_generation: committed_metadata_generation,
-            federation: delta.metadata.federation.clone(),
-            preferences_federation: delta.metadata.preferences.federation.clone(),
+            federation,
+            preferences_federation,
         })
     } else {
         None

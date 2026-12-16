@@ -24,9 +24,10 @@ pub(crate) const FEDERATION_CATALOG_PAGE: usize = 32;
 // Cold bulk fixture lookup and test-only vector removal may rebuild O(n) here;
 // production lookup is warm and production does not remove delegation rows.
 pub(crate) struct FederationCatalogChildren {
-    by_delegation: BTreeMap<String, (String, usize)>,
+    by_delegation: BTreeMap<String, (String, String, usize)>,
     pub(crate) children: BTreeMap<String, usize>,
     child_positions: BTreeMap<String, BTreeSet<usize>>,
+    parent_positions: BTreeMap<String, BTreeSet<usize>>,
     pub(crate) scan: Option<usize>,
     pub(crate) progress: usize,
 }
@@ -36,7 +37,12 @@ impl FederationCatalogChildren {
     pub(crate) fn from_records(rows: &[DelegationRecord]) -> Self {
         let mut index = Self::default();
         for (position, row) in rows.iter().enumerate() {
-            index.observe(&row.id, &row.child_session_id, position);
+            index.observe(
+                &row.id,
+                &row.parent_session_id,
+                &row.child_session_id,
+                position,
+            );
         }
         index
     }
@@ -49,17 +55,22 @@ impl FederationCatalogChildren {
         if let Some(id) = self
             .by_delegation
             .iter()
-            .find_map(|(id, (_, at))| (*at == position).then(|| id.clone()))
+            .find_map(|(id, (_, _, at))| (*at == position).then(|| id.clone()))
         {
             self.remove(&id);
         }
         self.child_positions.clear();
-        for (child, at) in self.by_delegation.values_mut() {
+        self.parent_positions.clear();
+        for (parent, child, at) in self.by_delegation.values_mut() {
             if *at > position {
                 *at -= 1;
             }
             self.child_positions
                 .entry(child.clone())
+                .or_default()
+                .insert(*at);
+            self.parent_positions
+                .entry(parent.clone())
                 .or_default()
                 .insert(*at);
         }
@@ -70,30 +81,44 @@ impl FederationCatalogChildren {
         }
     }
 
-    pub(crate) fn observe(&mut self, id: &str, child: &str, position: usize) {
+    pub(crate) fn observe(&mut self, id: &str, parent: &str, child: &str, position: usize) {
         if self
             .by_delegation
             .get(id)
-            .is_some_and(|(old, at)| old == child && *at == position)
+            .is_some_and(|(old_parent, old_child, at)| {
+                old_parent == parent && old_child == child && *at == position
+            })
         {
             return;
         }
         self.remove(id);
-        self.by_delegation
-            .insert(id.to_owned(), (child.to_owned(), position));
+        self.by_delegation.insert(
+            id.to_owned(),
+            (parent.to_owned(), child.to_owned(), position),
+        );
         *self.children.entry(child.to_owned()).or_default() += 1;
         self.child_positions
             .entry(child.to_owned())
             .or_default()
             .insert(position);
+        self.parent_positions
+            .entry(parent.to_owned())
+            .or_default()
+            .insert(position);
     }
 
     pub(crate) fn remove(&mut self, id: &str) {
-        if let Some((child, position)) = self.by_delegation.remove(id) {
+        if let Some((parent, child, position)) = self.by_delegation.remove(id) {
             if let Some(positions) = self.child_positions.get_mut(&child) {
                 positions.remove(&position);
                 if positions.is_empty() {
                     self.child_positions.remove(&child);
+                }
+            }
+            if let Some(positions) = self.parent_positions.get_mut(&parent) {
+                positions.remove(&position);
+                if positions.is_empty() {
+                    self.parent_positions.remove(&parent);
                 }
             }
             if let Some(count) = self.children.get_mut(&child) {
@@ -136,12 +161,48 @@ impl FederationCatalogChildren {
         if !self.ready(rows.len()) {
             *self = Self::from_records(rows);
         }
-        let position = self.by_delegation.get(id)?.1;
+        let position = self.by_delegation.get(id)?.2;
         if rows.get(position).is_some_and(|row| row.id == id) {
             return Some(position);
         }
         *self = Self::from_records(rows);
-        self.by_delegation.get(id).map(|(_, position)| *position)
+        self.by_delegation.get(id).map(|(_, _, position)| *position)
+    }
+
+    pub(crate) fn delegation_positions_for_session(
+        &mut self,
+        rows: &[DelegationRecord],
+        session_id: &str,
+    ) -> (Vec<usize>, Vec<usize>) {
+        if !self.ready(rows.len()) {
+            *self = Self::from_records(rows);
+        }
+        let read_pair = |this: &Self| {
+            let as_parent = this
+                .parent_positions
+                .get(session_id)
+                .map(|set| set.iter().copied().collect::<Vec<_>>())
+                .unwrap_or_default();
+            let as_child = this
+                .child_positions
+                .get(session_id)
+                .map(|set| set.iter().copied().collect::<Vec<_>>())
+                .unwrap_or_default();
+            (as_parent, as_child)
+        };
+        let (as_parent, as_child) = read_pair(self);
+        let valid = as_parent.iter().all(|&position| {
+            rows.get(position)
+                .is_some_and(|row| row.parent_session_id == session_id)
+        }) && as_child.iter().all(|&position| {
+            rows.get(position)
+                .is_some_and(|row| row.child_session_id == session_id)
+        });
+        if valid {
+            return (as_parent, as_child);
+        }
+        *self = Self::from_records(rows);
+        read_pair(self)
     }
 
     // Direct bulk construction can start cold. Production insertions update
@@ -157,7 +218,12 @@ impl FederationCatalogChildren {
             .saturating_add(FEDERATION_CATALOG_SCAN)
             .min(rows.len());
         for (offset, row) in rows[start..end].iter().enumerate() {
-            self.observe(&row.id, &row.child_session_id, start + offset);
+            self.observe(
+                &row.id,
+                &row.parent_session_id,
+                &row.child_session_id,
+                start + offset,
+            );
         }
         self.progress = self.progress.saturating_add(end - start);
         if end == rows.len() {

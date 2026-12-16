@@ -27,7 +27,7 @@ pub(super) fn install_passive_original(turn: &OrdinaryRoot) -> Value {
     ledger.validate().unwrap();
     let expected = serde_json::to_value(&ledger).unwrap();
     let mut inner = turn.state.inner.lock().unwrap();
-    inner.engram_session_obligations = ledger;
+    *inner.engram_session_obligations = ledger;
     turn.state.commit_locked(&mut inner).unwrap();
     expected
 }

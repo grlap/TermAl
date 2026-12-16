@@ -233,30 +233,41 @@ pub(crate) fn cold_trim_decision(
         return ColdTrimDecision::Retry;
     }
     let session_id = record.session.id.as_str();
+    let (as_parent, as_child) = inner.indexed_delegations_for_session(session_id);
     let mut child_links = 0;
     let mut settled = true;
     let mut card_pending = false;
-    for delegation in &inner.delegations {
+    for position in as_parent {
+        #[cfg(test)]
+        crate::state::record_persist_delta_plan_stat(|stats| {
+            stats.cold_trim_delegation_visits += 1;
+        });
+        let delegation = &inner.delegations[position];
+        if !delegation_is_terminal(delegation.status) {
+            return ColdTrimDecision::Never;
+        }
+        // Its card is rewritten in this window when a pending submission
+        // settles, which pins the window and wakes the recheck when the pin
+        // drops (acceptance/evaluation_api.rs), or when the recorded result
+        // is refreshed, which queues it (acceptance/evaluation_cards.rs).
+        card_pending |= acceptance_card_may_still_change(
+            delegation,
+            inner
+                .acceptance_evaluation_submissions_in_flight
+                .contains_key(&delegation.id),
+        );
+    }
+    for position in as_child {
+        #[cfg(test)]
+        crate::state::record_persist_delta_plan_stat(|stats| {
+            stats.cold_trim_delegation_visits += 1;
+        });
+        let delegation = &inner.delegations[position];
         if delegation.parent_session_id == session_id {
-            if !delegation_is_terminal(delegation.status) {
-                return ColdTrimDecision::Never;
-            }
-            // Its card is rewritten in this window when a pending submission
-            // settles, which pins the window and wakes the recheck when the pin
-            // drops (acceptance/evaluation_api.rs), or when the recorded result
-            // is refreshed, which queues it (acceptance/evaluation_cards.rs).
-            card_pending |= acceptance_card_may_still_change(
-                delegation,
-                inner
-                    .acceptance_evaluation_submissions_in_flight
-                    .contains_key(&delegation.id),
-            );
             continue;
         }
-        if delegation.child_session_id == session_id {
-            child_links += 1;
-            settled &= delegation_is_terminal(delegation.status);
-        }
+        child_links += 1;
+        settled &= delegation_is_terminal(delegation.status);
     }
     if child_links != 1 {
         return ColdTrimDecision::Never;
@@ -345,7 +356,7 @@ impl StateInner {
             .cloned()
             .collect::<Vec<_>>();
         for session_id in candidates {
-            let Some(index) = self.find_session_index(&session_id) else {
+            let Some(index) = self.indexed_session(&session_id) else {
                 self.cold_transcripts.candidates.remove(&session_id);
                 continue;
             };

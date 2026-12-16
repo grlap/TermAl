@@ -6,7 +6,7 @@ fn publish_original_at_settings_commit(turn: &OrdinaryRoot) -> Value {
     let ledger: EngramSessionObligationLedger = serde_json::from_value(expected.clone()).unwrap();
     {
         let mut inner = turn.state.inner.lock().unwrap();
-        inner.engram_session_obligations = EngramSessionObligationLedger::empty();
+        *inner.engram_session_obligations = EngramSessionObligationLedger::empty();
         turn.state.commit_locked(&mut inner).unwrap();
     }
     let state = turn.state.clone();
@@ -15,7 +15,7 @@ fn publish_original_at_settings_commit(turn: &OrdinaryRoot) -> Value {
             "before_commit",
             Box::new(move || {
                 let mut inner = state.inner.lock().unwrap();
-                inner.engram_session_obligations = ledger;
+                *inner.engram_session_obligations = ledger;
                 turn_settings_publish_commit(&state, &mut inner);
             }),
         ));

@@ -79,6 +79,37 @@ use std::path::Path as FsPath;
 use std::sync::Arc;
 use uuid::Uuid;
 
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TestPersistDeltaPlanStats {
+    pub(crate) session_scans: usize,
+    pub(crate) delegation_scans: usize,
+    pub(crate) hidden_retention_passes: usize,
+    pub(crate) session_index_rebuilds: usize,
+    pub(crate) cold_trim_delegation_visits: usize,
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_PERSIST_DELTA_PLAN_STATS: std::cell::Cell<TestPersistDeltaPlanStats> =
+        const { std::cell::Cell::new(TestPersistDeltaPlanStats {
+            session_scans: 0,
+            delegation_scans: 0,
+            hidden_retention_passes: 0,
+            session_index_rebuilds: 0,
+            cold_trim_delegation_visits: 0,
+        }) };
+}
+
+#[cfg(test)]
+pub(crate) fn record_persist_delta_plan_stat(update: impl FnOnce(&mut TestPersistDeltaPlanStats)) {
+    TEST_PERSIST_DELTA_PLAN_STATS.with(|cell| {
+        let mut stats = cell.get();
+        update(&mut stats);
+        cell.set(stats);
+    });
+}
+
 /// Returns the privacy-safe default label for a session id. Keeping this
 /// contract next to `create_session` lets startup import/migration paths reuse
 /// the exact same label instead of reconstructing `{agent} {number}`.
@@ -494,13 +525,26 @@ impl StateInner {
         self.delegation_catalog_children
             .get_mut()
             .expect("catalog child index poisoned")
-            .observe(&delegation_id, &record.child_session_id, delegation_index);
+            .observe(
+                &delegation_id,
+                &record.parent_session_id,
+                &record.child_session_id,
+                delegation_index,
+            );
         Some(self.mark_delegation_id_mutated(delegation_id))
     }
 
     pub(crate) fn mark_delegation_id_mutated(&mut self, delegation_id: String) -> u64 {
         let stamp = self.next_mutation_stamp();
-        self.delegation_mutation_stamps.insert(delegation_id, stamp);
+        if let Some(previous) = self
+            .delegation_mutation_stamps
+            .insert(delegation_id.clone(), stamp)
+        {
+            self.delegation_stamps_by_stamp
+                .remove(&(previous, delegation_id.clone()));
+        }
+        self.delegation_stamps_by_stamp
+            .insert((stamp, delegation_id));
         stamp
     }
 
@@ -510,7 +554,10 @@ impl StateInner {
             .expect("catalog child index poisoned")
             .remove(&delegation_id);
         let stamp = self.next_mutation_stamp();
-        self.delegation_mutation_stamps.remove(&delegation_id);
+        if let Some(previous) = self.delegation_mutation_stamps.remove(&delegation_id) {
+            self.delegation_stamps_by_stamp
+                .remove(&(previous, delegation_id.clone()));
+        }
         self.review_packet_retention_failures
             .retain(|(_, delegation, _), _| *delegation != delegation_id);
         self.removed_delegation_ids.insert(delegation_id, stamp);
@@ -550,6 +597,60 @@ impl StateInner {
     /// then re-stamps the slot so the SQLite
     /// delta persist picks up the row. Returns the assigned stamp,
     /// or `None` if the index is out of bounds.
+    /// Records a session's mutation stamp in both the record and the secondary
+    /// dirty-stamp index so `collect_persist_delta_plan` selects only sessions
+    /// that advanced past its watermark.
+    pub(crate) fn set_session_mutation_stamp_at_index(&mut self, index: usize, stamp: u64) {
+        let Some(record) = self.sessions.get_mut(index) else {
+            return;
+        };
+        let session_id = record.session.id.clone();
+        record.mutation_stamp = stamp;
+        self.last_mutation_stamp = self.last_mutation_stamp.max(stamp);
+        if let Some(previous) = self.session_mutation_stamps.remove(&session_id) {
+            self.session_stamps_by_stamp
+                .remove(&(previous, session_id.clone()));
+        }
+        if stamp > 0 {
+            self.session_mutation_stamps
+                .insert(session_id.clone(), stamp);
+            self.session_stamps_by_stamp.insert((stamp, session_id));
+        }
+    }
+
+    fn clear_session_mutation_stamp(&mut self, session_id: &str) {
+        if let Some(previous) = self.session_mutation_stamps.remove(session_id) {
+            self.session_stamps_by_stamp
+                .remove(&(previous, session_id.to_owned()));
+        }
+    }
+
+    /// Replaces the session sequence on rollback and rebuilds the dirty-stamp
+    /// and positional indexes together so restored pending writes are never
+    /// dropped by range-based persist delta planning.
+    pub(crate) fn replace_sessions_for_rollback(&mut self, sessions: crate::SessionSequence) {
+        self.sessions = sessions;
+        self.session_mutation_stamps.clear();
+        self.session_stamps_by_stamp.clear();
+        let index_cache = self
+            .session_index_cache
+            .get_mut()
+            .expect("session index cache poisoned");
+        index_cache.clear();
+        index_cache.reserve(self.sessions.len());
+        for (index, record) in self.sessions.iter().enumerate() {
+            let id = record.session.id.clone();
+            index_cache.insert(id.clone(), index);
+            if record.mutation_stamp > 0 {
+                self.last_mutation_stamp = self.last_mutation_stamp.max(record.mutation_stamp);
+                self.session_mutation_stamps
+                    .insert(id.clone(), record.mutation_stamp);
+                self.session_stamps_by_stamp
+                    .insert((record.mutation_stamp, id));
+            }
+        }
+    }
+
     pub(crate) fn stamp_session_at_index(&mut self, index: usize) -> Option<u64> {
         // Bounds check before the stamp so an OOB miss does not burn a
         // mutation stamp with no record to attach it to. Advancing
@@ -560,8 +661,7 @@ impl StateInner {
             return None;
         }
         let stamp = self.next_mutation_stamp();
-        let record = &mut self.sessions[index];
-        record.mutation_stamp = stamp;
+        self.set_session_mutation_stamp_at_index(index, stamp);
         Some(stamp)
     }
 
@@ -577,9 +677,8 @@ impl StateInner {
     pub(crate) fn session_mut(&mut self, session_id: &str) -> Option<&mut SessionRecord> {
         let index = self.find_session_index(session_id)?;
         let stamp = self.next_mutation_stamp();
-        let record = self.sessions.get_mut(index)?;
-        record.mutation_stamp = stamp;
-        Some(record)
+        self.set_session_mutation_stamp_at_index(index, stamp);
+        self.sessions.get_mut(index)
     }
 
     /// Read-only indexed access, the mirror of
@@ -617,9 +716,8 @@ impl StateInner {
             return None;
         }
         let stamp = self.next_mutation_stamp();
-        let record = &mut self.sessions[index];
-        record.mutation_stamp = stamp;
-        Some(record)
+        self.set_session_mutation_stamp_at_index(index, stamp);
+        self.sessions.get_mut(index)
     }
 
     /// Records that a session id has been removed from `sessions` since
@@ -628,6 +726,7 @@ impl StateInner {
     /// SQLite after the move to delta persistence.
     pub(crate) fn record_removed_session(&mut self, session_id: String) {
         if !session_id.is_empty() {
+            self.clear_session_mutation_stamp(&session_id);
             self.invalidate_workspace_watch_roots();
             let retired_bindings = self
                 .engram_work_source_roots
@@ -721,12 +820,22 @@ impl StateInner {
             self.note_workspace_watch_root(FsPath::new(&record.session.workdir));
         }
         let stamp = self.next_mutation_stamp();
-        record.mutation_stamp = stamp;
         if record.prompt_history_mutation_stamp == 0 && !record.session.prompt_history.is_empty() {
             record.prompt_history_mutation_stamp = stamp;
         }
+        let is_hidden = record.hidden;
+        let session_id = record.session.id.clone();
         self.sessions.push(record);
-        self.sessions.len() - 1
+        let index = self.sessions.len() - 1;
+        self.session_index_cache
+            .get_mut()
+            .expect("session index cache poisoned")
+            .insert(session_id, index);
+        if is_hidden {
+            self.hidden_retention_dirty = true;
+        }
+        self.set_session_mutation_stamp_at_index(index, stamp);
+        index
     }
 
     /// Removes the session at `index`, recording its id in
@@ -741,6 +850,16 @@ impl StateInner {
             return None;
         }
         let record = self.sessions.remove(index);
+        {
+            let index_cache = self
+                .session_index_cache
+                .get_mut()
+                .expect("session index cache poisoned");
+            index_cache.remove(&record.session.id);
+            for (shifted_index, shifted) in self.sessions.iter().enumerate().skip(index) {
+                index_cache.insert(shifted.session.id.clone(), shifted_index);
+            }
+        }
         self.retain_named_root_sighting_settlements(
             record
                 .engram
@@ -831,6 +950,17 @@ impl StateInner {
             self.orphan_claude_work(session_id, work);
             EngramHost::reconcile_orphaned_claude_work(self, session_id);
         }
+        if !removed_ids.is_empty() {
+            let index_cache = self
+                .session_index_cache
+                .get_mut()
+                .expect("session index cache poisoned");
+            index_cache.clear();
+            index_cache.reserve(self.sessions.len());
+            for (index, record) in self.sessions.iter().enumerate() {
+                index_cache.insert(record.session.id.clone(), index);
+            }
+        }
         for id in removed_ids {
             self.record_removed_session(id);
         }
@@ -859,7 +989,6 @@ impl StateInner {
     /// concurrent mutations are deferred rather than mixed across revisions.
     #[cfg_attr(test, allow(dead_code))]
     pub(crate) fn collect_persist_delta_plan(&mut self, watermark: u64) -> PersistDeltaPlan {
-        self.retain_hidden_source_observation_sessions();
         let mut changed_sessions = Vec::new();
         let complete = self.delegation_inventory_complete();
         let retry_removed_ids = if complete {
@@ -873,38 +1002,98 @@ impl StateInner {
             BTreeMap::new()
         };
         let mut removed_ids = retry_removed_ids.clone();
-        for record in &self.sessions {
-            if record.mutation_stamp <= watermark {
-                continue;
+        let lower_bound = watermark.saturating_add(1);
+        if complete {
+            let mut needs_hidden_retention = self.hidden_retention_dirty;
+            if !needs_hidden_retention && self.last_mutation_stamp > watermark {
+                let mut stale_sessions = Vec::new();
+                for (stamp, session_id) in self
+                    .session_stamps_by_stamp
+                    .range((lower_bound, String::new())..)
+                {
+                    if let Some(index) = self.indexed_session(session_id) {
+                        let record = &self.sessions[index];
+                        if record.mutation_stamp > watermark
+                            && (record.hidden
+                                || crate::engram::source::runtime_observation_has_removal_duty(
+                                    record,
+                                )
+                                || record.engram.source_root_bind_owner.is_some())
+                        {
+                            needs_hidden_retention = true;
+                            break;
+                        }
+                    } else {
+                        stale_sessions.push((*stamp, session_id.clone()));
+                    }
+                }
+                for (stamp, session_id) in stale_sessions {
+                    self.session_stamps_by_stamp
+                        .remove(&(stamp, session_id.clone()));
+                    if self.session_mutation_stamps.get(&session_id).copied() == Some(stamp) {
+                        self.session_mutation_stamps.remove(&session_id);
+                    }
+                }
             }
-            if record.hidden && complete {
-                // A session that changed and is now hidden must not
-                // stay in SQLite, so ensure any prior visible row is
-                // removed.
-                removed_ids.push(record.session.id.clone());
-            } else {
-                changed_sessions.push(PersistSessionCandidate {
-                    session_id: record.session.id.clone(),
-                    mutation_stamp: record.mutation_stamp,
-                    persist_prompt_history: record.prompt_history_mutation_stamp > watermark,
-                });
+            if needs_hidden_retention {
+                #[cfg(test)]
+                record_persist_delta_plan_stat(|stats| stats.hidden_retention_passes += 1);
+                self.retain_hidden_source_observation_sessions();
             }
         }
-        let changed_delegations = self
-            .delegations
-            .iter()
-            .filter(|_| complete)
-            .filter_map(|delegation| {
-                let mutation_stamp = self
-                    .delegation_mutation_stamps
-                    .get(&delegation.id)
-                    .copied()?;
-                (mutation_stamp > watermark).then(|| PersistDelegationCandidate {
-                    delegation_id: delegation.id.clone(),
-                    mutation_stamp,
+        if self.last_mutation_stamp > watermark {
+            let mut stale_sessions = Vec::new();
+            for (stamp, session_id) in self
+                .session_stamps_by_stamp
+                .range((lower_bound, String::new())..)
+            {
+                #[cfg(test)]
+                record_persist_delta_plan_stat(|stats| stats.session_scans += 1);
+                let Some(index) = self.indexed_session(session_id) else {
+                    stale_sessions.push((*stamp, session_id.clone()));
+                    continue;
+                };
+                let record = &self.sessions[index];
+                if record.mutation_stamp <= watermark {
+                    continue;
+                }
+                if record.hidden && complete {
+                    // A session that changed and is now hidden must not
+                    // stay in SQLite, so ensure any prior visible row is
+                    // removed.
+                    removed_ids.push(record.session.id.clone());
+                } else {
+                    changed_sessions.push(PersistSessionCandidate {
+                        session_id: record.session.id.clone(),
+                        mutation_stamp: record.mutation_stamp,
+                        persist_prompt_history: record.prompt_history_mutation_stamp > watermark,
+                    });
+                }
+            }
+            for (stamp, session_id) in stale_sessions {
+                self.session_stamps_by_stamp
+                    .remove(&(stamp, session_id.clone()));
+                if self.session_mutation_stamps.get(&session_id).copied() == Some(stamp) {
+                    self.session_mutation_stamps.remove(&session_id);
+                }
+            }
+        }
+        let changed_delegations = if complete && self.last_mutation_stamp > watermark {
+            self.delegation_stamps_by_stamp
+                .range((lower_bound, String::new())..)
+                .filter_map(|(mutation_stamp, delegation_id)| {
+                    #[cfg(test)]
+                    record_persist_delta_plan_stat(|stats| stats.delegation_scans += 1);
+                    self.indexed_delegation(delegation_id)
+                        .map(|_| PersistDelegationCandidate {
+                            delegation_id: delegation_id.clone(),
+                            mutation_stamp: *mutation_stamp,
+                        })
                 })
-            })
-            .collect::<Vec<_>>();
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
         let removed_delegation_ids = retry_removed_delegation_ids
             .iter()
             .filter_map(|(delegation_id, stamp)| {
@@ -935,9 +1124,8 @@ impl StateInner {
             plan,
             |candidate| {
                 let Some(record) = self
-                    .sessions
-                    .iter()
-                    .find(|record| record.session.id == candidate.session_id)
+                    .indexed_session(&candidate.session_id)
+                    .map(|index| &self.sessions[index])
                 else {
                     return PersistCandidateMaterialization::Changed;
                 };
@@ -950,9 +1138,8 @@ impl StateInner {
             },
             |candidate| {
                 let Some(delegation) = self
-                    .delegations
-                    .iter()
-                    .find(|delegation| delegation.id == candidate.delegation_id)
+                    .indexed_delegation(&candidate.delegation_id)
+                    .map(|index| &self.delegations[index])
                 else {
                     return PersistCandidateMaterialization::Changed;
                 };
@@ -1011,6 +1198,35 @@ impl StateInner {
         // transcript is durable; it is read from SQLite on demand.
         let limit = self.cold_trim_limit(index);
         detach_retained_session_messages(&mut self.sessions[index], limit)
+    }
+
+    /// Self-healing O(1) indexed lookup for any session by id, falling back
+    /// to a single cache rebuild on miss so raw test vector mutations stay safe.
+    pub(crate) fn indexed_session(&self, session_id: &str) -> Option<usize> {
+        let mut cache = self
+            .session_index_cache
+            .lock()
+            .expect("session index cache poisoned");
+        if let Some(&index) = cache.get(session_id)
+            && self
+                .sessions
+                .get(index)
+                .is_some_and(|record| record.session.id == session_id)
+        {
+            return Some(index);
+        }
+        #[cfg(test)]
+        record_persist_delta_plan_stat(|stats| stats.session_index_rebuilds += 1);
+        cache.clear();
+        cache.reserve(self.sessions.len());
+        let mut found = None;
+        for (index, record) in self.sessions.iter().enumerate() {
+            cache.insert(record.session.id.clone(), index);
+            if record.session.id == session_id {
+                found = Some(index);
+            }
+        }
+        found
     }
 
     /// Returns the index of any session, including internal records, by
@@ -1499,11 +1715,7 @@ pub(crate) fn collect_persist_delta_pass_from_shared_state(
         plan,
         |candidate| {
             persist_collect_locked(inner, |state| {
-                let Some(index) = state
-                    .sessions
-                    .iter()
-                    .position(|record| record.session.id == candidate.session_id)
-                else {
+                let Some(index) = state.indexed_session(&candidate.session_id) else {
                     return PersistCandidateMaterialization::Changed;
                 };
                 if state.sessions[index].hidden
@@ -1528,9 +1740,8 @@ pub(crate) fn collect_persist_delta_pass_from_shared_state(
         |candidate| {
             persist_collect_locked(inner, |state| {
                 let Some(delegation) = state
-                    .delegations
-                    .iter()
-                    .find(|delegation| delegation.id == candidate.delegation_id)
+                    .indexed_delegation(&candidate.delegation_id)
+                    .map(|index| &state.delegations[index])
                 else {
                     return PersistCandidateMaterialization::Changed;
                 };
