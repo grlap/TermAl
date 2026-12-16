@@ -784,6 +784,7 @@ export function updateAppSettings(payload: {
   defaultKimiModel?: string;
   defaultKimiApprovalMode?: KimiApprovalMode;
   defaultKimiEffort?: string;
+  defaultGeminiApprovalMode?: GeminiApprovalMode;
   defaultGeminiEffort?: string;
   defaultOpenCodeModel?: string;
   defaultOpenCodeApprovalMode?: OpenCodeApprovalMode;

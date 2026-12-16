@@ -2839,6 +2839,7 @@ fn assert_remote_session_create_forwards_defaults(
             default_opencode_approval_mode: None,
             default_kimi_approval_mode: None,
             default_kimi_effort: None,
+            default_gemini_approval_mode: None,
             default_gemini_effort: gemini_effort.map(str::to_owned),
             default_codex_model: (agent == Agent::Codex).then(|| model.to_owned()),
             default_claude_model: None,

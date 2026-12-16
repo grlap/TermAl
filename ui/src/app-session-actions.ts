@@ -87,7 +87,6 @@ import type {
   ClaudeEffortLevel,
   CodexReasoningEffort,
   CursorMode,
-  GeminiApprovalMode,
   JsonValue,
   McpElicitationAction,
   PendingPrompt,
@@ -196,7 +195,6 @@ export function useAppSessionActions(
       defaultClaudeModel,
       defaultCursorModel,
       defaultCursorMode,
-      defaultGeminiApprovalMode,
       defaultGeminiModel,
       defaultKimiModel,
       defaultKimiApprovalMode = "ask",
@@ -742,6 +740,7 @@ export function useAppSessionActions(
     opencodeApprovalMode,
     kimiApprovalMode,
     kimiMode,
+    geminiApprovalMode,
     preferredPaneId = null,
     projectSelectionId = CREATE_SESSION_WORKSPACE_ID,
   }: HandleNewSessionArgs) {
@@ -807,7 +806,7 @@ export function useAppSessionActions(
           agent === "Claude" ? defaultClaudeApprovalMode : undefined,
         claudeEffort: agent === "Claude" ? defaultClaudeEffort : undefined,
         geminiApprovalMode:
-          agent === "Gemini" ? defaultGeminiApprovalMode : undefined,
+          agent === "Gemini" ? geminiApprovalMode : undefined,
         // Ordinary Codex creates intentionally omit persisted prompt defaults.
         // The target backend is authoritative, including for remote projects.
         // Clone requests below still send the source session's explicit values.
@@ -882,7 +881,7 @@ export function useAppSessionActions(
             : undefined,
         geminiApprovalMode:
           session.agent === "Gemini"
-            ? (session.geminiApprovalMode ?? defaultGeminiApprovalMode)
+            ? (session.geminiApprovalMode ?? undefined)
             : undefined,
         geminiInheritedEffort:
           session.agent === "Gemini"

@@ -14,6 +14,7 @@ import type {
   AgentReadiness,
   ApprovalPolicy,
   ClaudeApprovalMode,
+  GeminiApprovalMode,
   ClaudeEffortLevel,
   CodexReasoningEffort,
   CodexState,
@@ -170,6 +171,7 @@ export type UseAppLiveStatePreferenceSetters = {
   setDefaultClaudeModel: Dispatch<SetStateAction<string>>;
   setDefaultCursorModel: Dispatch<SetStateAction<string>>;
   setDefaultGeminiModel: Dispatch<SetStateAction<string>>;
+  setDefaultGeminiApprovalMode: Dispatch<SetStateAction<GeminiApprovalMode>>;
   setDefaultGeminiEffort: Dispatch<SetStateAction<string>>;
   setDefaultKimiModel: Dispatch<SetStateAction<string>>;
   setDefaultKimiApprovalMode: Dispatch<SetStateAction<KimiApprovalMode>>;

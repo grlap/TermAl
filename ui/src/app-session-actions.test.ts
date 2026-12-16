@@ -156,7 +156,6 @@ function makeSessionActionsParams(
       defaultClaudeModel: "default",
       defaultCursorModel: "default",
       defaultCursorMode: "agent",
-      defaultGeminiApprovalMode: "default",
       defaultGeminiModel: "default",
       defaultKimiModel: "default",
       defaultOpenCodeModel: "default",
@@ -282,6 +281,27 @@ describe("useAppSessionActions", () => {
   });
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it("lets the Gemini session host apply its approval preference unless creation supplies an override", async () => {
+    const createSessionSpy = vi.spyOn(api, "createSession").mockResolvedValue({
+      revision: 6,
+      serverInstanceId: "server-a",
+      session: makeSession("session-new", { agent: "Gemini" }),
+    } as Awaited<ReturnType<typeof api.createSession>>);
+    const actions = useAppSessionActions(makeSessionActionsParams());
+
+    await actions.handleNewSession({ agent: "Gemini" });
+    await actions.handleNewSession({ agent: "Gemini", geminiApprovalMode: "default" });
+
+    expect(createSessionSpy).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ agent: "Gemini", geminiApprovalMode: undefined }),
+    );
+    expect(createSessionSpy).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ agent: "Gemini", geminiApprovalMode: "default" }),
+    );
   });
 
   it("requests tail follow before awaiting an approval decision response", async () => {

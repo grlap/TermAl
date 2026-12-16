@@ -1737,9 +1737,11 @@ impl AppState {
                 record.session.gemini_reasoning.inherited =
                     (effort != GEMINI_PROVIDER_DEFAULT_EFFORT).then_some(effort);
             }
-            if let Some(gemini_approval_mode) = request.gemini_approval_mode {
-                record.session.gemini_approval_mode = Some(gemini_approval_mode);
-            }
+            record.session.gemini_approval_mode = Some(
+                request
+                    .gemini_approval_mode
+                    .unwrap_or(inner.preferences.default_gemini_approval_mode),
+            );
         }
         if let Some(index) = inner.find_session_index(&record.session.id) {
             if let Some(slot) = inner.sessions.get_mut(index) {
@@ -1894,6 +1896,13 @@ impl AppState {
         if let Some(mode) = request.default_kimi_approval_mode {
             if preferences.default_kimi_approval_mode != mode {
                 preferences.default_kimi_approval_mode = mode;
+                changed = true;
+            }
+        }
+
+        if let Some(mode) = request.default_gemini_approval_mode {
+            if preferences.default_gemini_approval_mode != mode {
+                preferences.default_gemini_approval_mode = mode;
                 changed = true;
             }
         }
