@@ -1,0 +1,40 @@
+{
+  "id": "01a26c38-d3a7-7f63-bbe8-5b80bfcfc8da",
+  "external_ref": null,
+  "title": "Run DL560 compile and three focused Rust filters on author test commit a01dc018",
+  "outcome": "Return the exact candidate's Linux compile result and three focused filter counts, including the two received-notice tests and all source comparisons. No FULL.",
+  "acceptance": [
+    "The exact DL560 candidate and requested check dispositions are reported with available per-filter and source evidence.",
+    "Author's landing or supersession releases any retained private worktree and run artifacts."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 1,
+  "labels": [
+    "dl560",
+    "greg-directed",
+    "load-dependent",
+    "no-elapsed-time",
+    "remote-test",
+    "review-follow-up",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": "01a24887-17e6-71a3-a90e-64467b2b4a04",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Reported both passing Linux checks on a01dc018, 15 tests and all three filter counts. Native verification settled. The author withdrew the candidate and explicitly released the worktree.",
+    "completed_at": "2026-12-12T22:11:37.603267809Z",
+    "actor": {
+      "actor_id": "dev/codex",
+      "actor_kind": "agent"
+    }
+  }
+}

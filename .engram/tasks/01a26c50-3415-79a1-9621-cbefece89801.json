@@ -1,0 +1,40 @@
+{
+  "id": "01a26c50-3415-79a1-9621-cbefece89801",
+  "external_ref": null,
+  "title": "Run DL560 compile and three focused Rust filters on author test commit bad6aa44",
+  "outcome": "Return the replacement candidate's Linux compile result and affected-path warnings, focused results, two named tests and complete source ID match.",
+  "acceptance": [
+    "The requested Linux check results, including any affected-path warnings or terminal failure diagnostics, are reported with the requested test and source evidence.",
+    "Author confirms release of the private worktree and run after landing or supersession."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 1,
+  "labels": [
+    "dl560",
+    "greg-directed",
+    "load-dependent",
+    "no-elapsed-time",
+    "remote-test",
+    "review-follow-up",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": "01a24887-17e6-71a3-a90e-64467b2b4a04",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Reported warning-free Linux compile and 15 passing focused tests on bad6aa44 with exact source and settled verification. The author superseded the candidate and released the private worktree.",
+    "completed_at": "2026-12-12T22:33:25.314396119Z",
+    "actor": {
+      "actor_id": "dev/codex",
+      "actor_kind": "agent"
+    }
+  }
+}

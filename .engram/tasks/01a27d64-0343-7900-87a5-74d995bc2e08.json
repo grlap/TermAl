@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a27d57-0dcb-7bf2-b30d-81100a12fe92",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Recorded single read-only observation evidence note (23a646032e5543e8a5fef3b971b24432) for w-74d995bc2e08 per Termal::Architect (session-27955 #1) and Termal::Coordinator (session-26640 #6): Central 2026-12-16T06:01:11Z sequential DB/WAL/SHM file-size samples (termal.sqlite 15153127424 B / -wal 79425392 B / -shm 163840 B; coordination.sqlite 2006261760 B / -wal 15462392 B / -shm 32768 B), explicit UNAVAILABLE markings/reasons and observation boundaries for page_size/page_count/freelist_count/auto_vacuum and per-table counts/payloads across all 11 termal.sqlite and 24 coordination.sqlite production tables, reused historical retention report w-d4d6ddff0145 with explicit open gap for w-923c41f0c72c, reclaimable free-page amount explicitly UNKNOWN (no free-space estimation from file sizes), zero raw live-store access/copies/writes/vacuum. Completes child available-measures report only; parent w-81100a12fe92 C1 remains OPEN.",
+    "completed_at": "2026-12-16T06:05:13.593189670Z",
+    "actor": {
+      "actor_id": "dev/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

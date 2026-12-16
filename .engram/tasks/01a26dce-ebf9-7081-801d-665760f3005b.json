@@ -1,0 +1,35 @@
+{
+  "id": "01a26dce-ebf9-7081-801d-665760f3005b",
+  "external_ref": "Central TermAl w-faa236eb8b74",
+  "title": "Execute DL560 FULL on exact integration candidate 3efe27fe",
+  "outcome": "Run one eligible detached FULL on exact integration test input 3efe27fe, return the native registration receipt and original terminal result with complete source and verification evidence to Merger-Central.",
+  "acceptance": [
+    "The exact candidate receives the requested FULL attempt or a documented concrete refusal, with the outcome delivered to the requester.",
+    "The Merger releases retained evidence no longer needed for the integration decision."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 1,
+  "labels": [
+    "dl560",
+    "remote-full"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "DL560 exact 3efe27fe FULL passed all six stages and all six verification records settled. Original result was delivered as Merger-Central END #5. Merger-Central #6 confirmed delivery closure and released the local worktree and sole raw run.",
+    "completed_at": "2026-12-15T08:00:23.440581916Z",
+    "actor": {
+      "actor_id": "dev/codex",
+      "actor_kind": "agent"
+    }
+  }
+}

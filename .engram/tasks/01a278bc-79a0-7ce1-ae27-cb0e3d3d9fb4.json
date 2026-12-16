@@ -1,0 +1,37 @@
+{
+  "id": "01a278bc-79a0-7ce1-ae27-cb0e3d3d9fb4",
+  "external_ref": null,
+  "title": "Remove redundant TermAl archive copies on DL560",
+  "outcome": "Remove verified old redundant copies, transfer encodings and eligible archives from TermAl .evidence, .logs and .tmp while preserving sole evidence and unresolved verification; deliver an exact measured END to Coordinator2.",
+  "acceptance": [
+    "Each removed archive path had verified independent custody or ended retention and passed safe path/use checks.",
+    "Report lists exact deletions and measured bytes, initial and final df, and concrete custody blockers to Coordinator2."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 0,
+  "labels": [
+    "cleanup",
+    "disk",
+    "dl560",
+    "greg-directed"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Removed 26 verified transfer encodings and four closed gzip-log archive directories within the coordinated window. Recovered 6,766,592 bytes attributable to this task. Preserved all original bundles and unresolved verification packages, reported all paths and concrete blockers, and closed the window with both owners.",
+    "completed_at": "2026-12-15T08:13:03.936322151Z",
+    "actor": {
+      "actor_id": "dev/codex",
+      "actor_kind": "agent"
+    }
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "id": "01a26c8c-17a3-7061-a5e6-531d81dc184f",
+  "external_ref": "Central TermAl w-1ea1c86fb58a",
+  "title": "Run DL560 focused Rust checks for federation fixture candidate dbcd8887",
+  "outcome": "Return exact compile and focused results for the three mailbox test filters, with UTC timings, source comparisons and host record. Retain private source and artifacts until the author's disposition.",
+  "acceptance": [
+    "The requested Linux compile and focused dispositions and available source and run evidence are reported to TestSpeedup.",
+    "The author releases the private dbcd8887 worktree after landing or supersession."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 1,
+  "labels": [
+    "dl560",
+    "remote-test"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "The exact DL560 compile and focused check passed on dbcd8887; 25 tests, source identity matched and native verification settled. The author released the source and run upon completion of successor checks.",
+    "completed_at": "2026-12-12T23:56:00.881501290Z",
+    "actor": {
+      "actor_id": "dev/codex",
+      "actor_kind": "agent"
+    }
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "id": "01a27221-77eb-71f1-89b6-1aa95cc91fd7",
+  "external_ref": null,
+  "title": "Run four Unix guard-wait checks on exact author candidate fead4e4c",
+  "outcome": "Report the Linux focused launcher START and END, exact source identities, and outcomes of the four requested cases while distinguishing direct fixture entry from its parent-driven scenarios.",
+  "acceptance": [
+    "The exact Linux focused test verdict and original per-filter/source evidence have been reported to Coordinator2.",
+    "Any retained source and run are released on the candidate's disposition."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 1,
+  "labels": [
+    "dl560",
+    "greg-directed",
+    "load-dependent",
+    "no-elapsed-time",
+    "remote-test",
+    "review-follow-up",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": "01a24887-17e6-71a3-a90e-64467b2b4a04",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Exact author-focused Linux fead4e4c passed all four rows, source identities matched, native verification settled; Coordinator2 received START/END and confirmed disposition. Origin observed absent at 01:30:09Z; owner retains exact remote deletion timestamp.",
+    "completed_at": "2026-12-14T01:30:36.494071223Z",
+    "actor": {
+      "actor_id": "dev/codex",
+      "actor_kind": "agent"
+    }
+  }
+}

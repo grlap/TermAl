@@ -1,0 +1,40 @@
+{
+  "id": "01a26bd7-3abd-7331-a1e5-1d85c1824b6f",
+  "external_ref": null,
+  "title": "Run DL560 compile and eight focused Rust filters on author test commit 1d7b3e9f",
+  "outcome": "Return the one-shot Linux compile and focused check of the exact Unix fixture candidate, per-filter counts, source identity and process observations. Retain worktree to author release.",
+  "acceptance": [
+    "The exact DL560 candidate and requested build/test dispositions are reported with available stage, fixture, filter and source evidence.",
+    "The author confirms the candidate landed or was superseded and releases the private worktree."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 1,
+  "labels": [
+    "dl560",
+    "greg-directed",
+    "load-dependent",
+    "no-elapsed-time",
+    "remote-test",
+    "review-follow-up",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": "01a24887-17e6-71a3-a90e-64467b2b4a04",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Reported both exact passing Linux checks, 239 tests and all eight filter counts, plus settled verification. The author superseded the candidate and explicitly released the private worktree.",
+    "completed_at": "2026-12-12T20:23:59.867156259Z",
+    "actor": {
+      "actor_id": "dev/codex",
+      "actor_kind": "agent"
+    }
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "id": "01a26b89-ad01-7572-896c-f4b338bf3b17",
+  "external_ref": "Central TermAl w-033867a3f8de",
+  "title": "Enable isolated opt-in Rust sccache for TermAl on DL560",
+  "outcome": "Provide a TermAl-only local Rust cache activation on DL560 and measure miss, hit and bypass on isolated targets without changing the maintained gate.",
+  "acceptance": [
+    "TermAl's explicit local activation uses its own loopback cache endpoint and 2 GiB limit, preserves normal Cargo jobs, and supports ordinary and cache-unavailable local builds.",
+    "Two fresh isolated Cargo targets on the same TermAl source show Rust miss then hit, and the report records exact source, version, cache path, limit, bypass, and the launcher wrapper classification."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 0,
+  "labels": [
+    "build",
+    "dl560",
+    "sccache"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Activated the opt-in dedicated DL560 TermAl sccache process profile and verified Rust miss-to-hit across fresh targets, ordinary bypass, cache-outage fallback and the existing launcher toolchain classification. Four TermAl cargo checks passed; launcher probes were diagnostic.",
+    "completed_at": "2026-12-12T18:43:15.844708636Z",
+    "actor": {
+      "actor_id": "dev/codex",
+      "actor_kind": "agent"
+    }
+  }
+}

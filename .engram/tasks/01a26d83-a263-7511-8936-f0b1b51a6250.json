@@ -1,0 +1,36 @@
+{
+  "id": "01a26d83-a263-7511-8936-f0b1b51a6250",
+  "external_ref": null,
+  "title": "Reclaim inactive TermAl Cargo target storage for DL560 FULL capacity",
+  "outcome": "Restore at least 50 GiB available on the TermAl filesystem when supported by eligible worktree targets and report the measured result.",
+  "acceptance": [
+    "Remove only eligible inactive worktree target directories after exact claim, process, run, link and mount checks, respecting protected paths.",
+    "Record exact removed paths, measured disk delta, ending capacity and FULL threshold status in the native Coordinator report."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 1,
+  "labels": [
+    "cleanup",
+    "disk",
+    "dl560"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Removed nine individually verified inactive Cargo target directories from TermAl worktrees. Reclaimed 45.99 GiB and confirmed 53.76 GiB available against the 50 GiB FULL floor. Native report with exact paths sent to Coordinator. No tests or gates started.",
+    "completed_at": "2026-12-13T03:52:19.575270922Z",
+    "actor": {
+      "actor_id": "dev/codex",
+      "actor_kind": "agent"
+    }
+  }
+}

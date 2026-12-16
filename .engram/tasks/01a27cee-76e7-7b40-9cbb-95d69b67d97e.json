@@ -1,0 +1,30 @@
+{
+  "id": "01a27cee-76e7-7b40-9cbb-95d69b67d97e",
+  "external_ref": "Central TermAl w-7184af21ec8d",
+  "title": "Run the exact DL560 author focused check on baf5d09b",
+  "outcome": "Return the original verdict and verification disposition for the one requested Linux focused Cargo test on the exact author-test input.",
+  "acceptance": [
+    "Run the single specified launcher command in a fresh detached private DL560 worktree for exact author input, or record the concrete refusal from the supported route.",
+    "Return the original run and artifact locators, UTC boundaries, exact three source identities, verdict and test counts, and separate native verification disposition to the requesting Central author. Preserve the original pending author readback."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 0,
+  "labels": [
+    "author-test",
+    "dl560",
+    "focused",
+    "remote-runner"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

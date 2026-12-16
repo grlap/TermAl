@@ -1,0 +1,42 @@
+{
+  "id": "01a2722c-97f7-7902-880e-2fe5a08abb9f",
+  "external_ref": null,
+  "title": "Run four Unix guard-wait checks on exact author candidate e84f0d07",
+  "outcome": "Return the exact Linux focused verdict and original per-selector and source evidence for guard-waits f r2, with verification and ref disposition tracked separately.",
+  "acceptance": [
+    "The exact Linux focused verdict, full original source identities and per-selector evidence have been reported to Coordinator2.",
+    "The candidate's ref and retained local inputs are accounted for on disposition."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 1,
+  "labels": [
+    "dl560",
+    "greg-directed",
+    "guard-waits",
+    "load-dependent",
+    "no-elapsed-time",
+    "review-follow-up",
+    "rust",
+    "testing",
+    "verification"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": "01a24887-17e6-71a3-a90e-64467b2b4a04",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Exact e84f0d07 DL560 focused run passed all four requested rows; COMMIT input identity matched at all three observations, native verification settled, and Coordinator2 acknowledged END. Author ref deleted at 01:40:06Z and absence independently observed. Merger READY still uses original evidence on the open parent, with retention and DL560 cleanup trigger recorded there.",
+    "completed_at": "2026-12-14T01:42:03.430281973Z",
+    "actor": {
+      "actor_id": "dev/codex",
+      "actor_kind": "agent"
+    }
+  }
+}

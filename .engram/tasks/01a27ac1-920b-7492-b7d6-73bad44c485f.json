@@ -1,0 +1,30 @@
+{
+  "id": "01a27ac1-920b-7492-b7d6-73bad44c485f",
+  "external_ref": "Central TermAl w-73c5a565c756",
+  "title": "Run the exact DL560 POSIX launcher check on add02394d",
+  "outcome": "Run Gemini 26662's exact committed POSIX focused test command in a fresh isolated DL560 worktree and report the immutable input, outcome, selection counts and original result locator.",
+  "acceptance": [
+    "The exact focused launcher ran on the requested clean committed input, and the requester receives the run ID, actual verdict/counts and before/after source identities with the original result path.",
+    "The runner records the author-ref disposition and releases completed local artifacts when no open work still depends on them."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 0,
+  "labels": [
+    "author-test",
+    "dl560",
+    "rust",
+    "verification"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,40 @@
+{
+  "id": "01a26c64-2782-7cf1-b8c0-134246539969",
+  "external_ref": null,
+  "title": "Run DL560 compile and three focused Rust filters on author test commit 02ef0b30",
+  "outcome": "Return the Linux compile exit/warnings and focused test outcomes for the exact replacement author input, with source identities and UTC run boundaries.",
+  "acceptance": [
+    "All requested Linux compile and focused dispositions are reported with available warnings, exact sources and test evidence.",
+    "The author confirms landing or supersession and releases the expressly retained private worktree and run."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 1,
+  "labels": [
+    "dl560",
+    "greg-directed",
+    "load-dependent",
+    "no-elapsed-time",
+    "remote-test",
+    "review-follow-up",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": "01a24887-17e6-71a3-a90e-64467b2b4a04",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "DL560 compile and focused checks passed on 02ef0b30; sent the original results and verified native check settlement. The author released the worktree after landing as b46ebc65.",
+    "completed_at": "2026-12-13T05:58:05.718410658Z",
+    "actor": {
+      "actor_id": "dev/codex",
+      "actor_kind": "agent"
+    }
+  }
+}

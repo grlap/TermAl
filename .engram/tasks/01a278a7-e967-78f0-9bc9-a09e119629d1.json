@@ -1,0 +1,37 @@
+{
+  "id": "01a278a7-e967-78f0-9bc9-a09e119629d1",
+  "external_ref": null,
+  "title": "Deep-clean released TermAl workspace artifacts on DL560",
+  "outcome": "Remove all verifiably eligible TermAl artifacts and unused integrated local branches in the approved scope, measure actual recovery, and report exact removals and retained owners/release conditions.",
+  "acceptance": [
+    "Each deleted path or branch was individually qualified and all retained or unique evidence protected.",
+    "Coordinator2 received per-item removal measurements, before/after df and remaining retention or authority blockers."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 0,
+  "labels": [
+    "cleanup",
+    "disk",
+    "dl560",
+    "greg-directed"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Removed 38 separately qualified TermAl paths, reclaiming 185808257024 bytes attributable to TermAl. Final df 460040663040 bytes available on the shared volume. Preserved active inputs, unique Git source, original retained results and live data. Closed approved window with measured END to Coordinator2.",
+    "completed_at": "2026-12-15T07:58:29.331116248Z",
+    "actor": {
+      "actor_id": "dev/codex",
+      "actor_kind": "agent"
+    }
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "id": "01a26b9c-745e-7bf2-b753-5bd59a0ba120",
+  "external_ref": null,
+  "title": "Run DL560 compile and focused Rust checks on author test commit 74a2fc6f",
+  "outcome": "Return the two requested Linux checks on the exact detached author-test input to TestSpeedup, with bounded diagnostics and the requested evidence. Retain the worktree until author confirms landing or supersession.",
+  "acceptance": [
+    "The exact DL560 candidate and dispositions of the requested commands, including any terminal failure, are reported with the requested available log and source evidence.",
+    "The author confirms the candidate landed or was superseded and the held worktree can be cleaned up."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 1,
+  "labels": [
+    "dl560",
+    "greg-directed",
+    "load-dependent",
+    "no-elapsed-time",
+    "remote-test",
+    "review-follow-up",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": "01a24887-17e6-71a3-a90e-64467b2b4a04",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Reported the successful exact 74a2fc6f Linux check and 372 passing Rust tests. Recorded the separate host association outcome. The author superseded this candidate and explicitly released the private worktree and run.",
+    "completed_at": "2026-12-12T19:15:49.436625894Z",
+    "actor": {
+      "actor_id": "dev/codex",
+      "actor_kind": "agent"
+    }
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "id": "01a26ca5-ad43-77d2-85f1-0fb456f1cf73",
+  "external_ref": "Central TermAl w-1ea1c86fb58a",
+  "title": "Run DL560 focused Rust checks for federation fixture candidate eba90ea7",
+  "outcome": "Return the requested exact successor Linux compile and focused results with UTC boundaries and source IDs, then clean the two released predecessors.",
+  "acceptance": [
+    "The requested Linux compile and focused dispositions are reported with exact source and UTC evidence.",
+    "The author releases the eba90ea7 source and run after landing or supersession."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 1,
+  "labels": [
+    "dl560",
+    "remote-test"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "DL560 compile and focused checks passed on eba90ea7; sent the original results and verified native check settlement. The author released the worktree after landing as 7d540d96.",
+    "completed_at": "2026-12-13T05:58:05.398487799Z",
+    "actor": {
+      "actor_id": "dev/codex",
+      "actor_kind": "agent"
+    }
+  }
+}

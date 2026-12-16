@@ -1,0 +1,40 @@
+{
+  "id": "01a26bff-28b1-7cc3-90c9-9b8c83a257b5",
+  "external_ref": null,
+  "title": "Run DL560 compile and eight focused Rust filters on author test commit 0866a1bb",
+  "outcome": "Return the one-shot compile and focused check on the exact replacement candidate, per-filter counts, five requested verdicts, source comparison and observation of shell descendants.",
+  "acceptance": [
+    "The exact DL560 candidate and requested build/test dispositions are reported with available stage, fixture, filter and source evidence.",
+    "The author confirms landing or supersession and releases the private worktree."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 1,
+  "labels": [
+    "dl560",
+    "greg-directed",
+    "load-dependent",
+    "no-elapsed-time",
+    "remote-test",
+    "review-follow-up",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": "01a24887-17e6-71a3-a90e-64467b2b4a04",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Reported both passing DL560 checks with 239 tests and eight filter counts on 0866a1bb. Host verification settled. The author confirmed landing as 714a92bb and released private artifacts.",
+    "completed_at": "2026-12-12T21:36:47.038001229Z",
+    "actor": {
+      "actor_id": "dev/codex",
+      "actor_kind": "agent"
+    }
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "id": "01a26d7d-8318-7563-9d96-8e2d9361abd5",
+  "external_ref": "Central TermAl w-faa236eb8b74",
+  "title": "Report the DL560 FULL preflight disposition for 2fd35300",
+  "outcome": "Give the remote integration requester the measured capacity and maintained FULL refusal for the exact requested input.",
+  "acceptance": [
+    "The exact live integration ref and the measured disk-space refusal are returned to the native requester."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 1,
+  "labels": [
+    "disk",
+    "dl560",
+    "full-gate"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Confirmed the exact live test ref, tree and base. The candidate launcher disk preflight returned a measured refusal (7.77 GiB free, 50 GiB required). Reported the refusal natively to Merger-Central. No gate was launched.",
+    "completed_at": "2026-12-13T03:41:45.233953134Z",
+    "actor": {
+      "actor_id": "dev/codex",
+      "actor_kind": "agent"
+    }
+  }
+}

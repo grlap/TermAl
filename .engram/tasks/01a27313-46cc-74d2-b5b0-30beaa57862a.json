@@ -1,0 +1,37 @@
+{
+  "id": "01a27313-46cc-74d2-b5b0-30beaa57862a",
+  "external_ref": "Central TermAl w-1a805e566827",
+  "title": "Reclaim released TermAl build output on DL560",
+  "outcome": "Reclaim safe workspace space immediately within the TermAl checkout, protecting active paths and retained evidence; send measured byte and df results to Coordinator2.",
+  "acceptance": [
+    "Only checked, released TermAl build output or closed-task artifacts are removed.",
+    "The before/after filesystem and per-path bytes, exact paths and retained blockers are sent to Coordinator2."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 0,
+  "labels": [
+    "cleanup",
+    "disk",
+    "dl560",
+    "greg-directed"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Reclaimed 28,467,118,080 B from four individually validated TermAl Cargo targets. Final filesystem readback 65,566,326,784 B free. Original run evidence and worktrees verified present, protected Engram test still PASS and settled. Complete measurements and concrete exclusions sent to Coordinator2.",
+    "completed_at": "2026-12-14T05:46:58.000321200Z",
+    "actor": {
+      "actor_id": "dev/codex",
+      "actor_kind": "agent"
+    }
+  }
+}
