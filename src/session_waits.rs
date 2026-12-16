@@ -662,6 +662,11 @@ fn project_test_run_member_locked(
             ),
             Some(_) => match other {
                 Some(summary) => project_local_summary_state(summary),
+                None if !inner.test_runs.scanned_once => (
+                    SessionWaitMemberCondition::Outstanding,
+                    "pending".to_owned(),
+                    SessionWaitRunVerdict::None,
+                ),
                 None => (
                     SessionWaitMemberCondition::Unknown,
                     "recordMissing".to_owned(),
@@ -680,6 +685,11 @@ fn project_test_run_member_locked(
                         SessionWaitRunVerdict::None,
                     )
                 }
+                None if !inner.test_runs.scanned_once => (
+                    SessionWaitMemberCondition::Outstanding,
+                    "pending".to_owned(),
+                    SessionWaitRunVerdict::None,
+                ),
                 None => (
                     SessionWaitMemberCondition::Unknown,
                     "recordMissing".to_owned(),
