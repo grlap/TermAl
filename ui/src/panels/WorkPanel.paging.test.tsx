@@ -28,8 +28,15 @@ function deferred<T>() {
 const mount = () => render(<WorkPanel projects={projects} focusedProjectId="project" />);
 const loaded = (count: number, total = 40) => screen.findByText(new RegExp(`${count} of ${total} Engram items loaded`));
 
+function firstTaskButton(viewport: HTMLElement) {
+  const triggers = viewport.querySelectorAll('[data-work-ref="item-0"]');
+  expect(triggers).toHaveLength(1);
+  return within(triggers[0].parentElement!).getByRole("button", { name: "item-0 — Task 0" });
+}
+
 function openTasksIn(view: string) {
-  fireEvent.click(screen.getByRole("button", { name: view }));
+  const switcher = screen.getByRole("group", { name: "Work view" });
+  fireEvent.click(within(switcher).getByRole("button", { name: view }));
   if (view === "Labels") {
     const group = screen.getByRole("region", { name: "Label group: topic" });
     fireEvent.click(within(group).getByRole("button", { expanded: false }));
@@ -61,17 +68,18 @@ describe("Work serial paging", () => {
     expect(readProjectWork).toHaveBeenCalledTimes(2);
     vi.mocked(readWorkDetail).mockResolvedValue({ status: null, holder: null, heldUntil: null, notes: [],
       notesWindow: { total: 0, shown: 0, newer: 0, older: 0, after: null, readCut: { projectPosition: 1, observedAt: "now", validUntilMs: null } } });
-    const existing = screen.getByRole("button", { name: "item-0 — Task 0" });
+    const viewport = screen.getByRole("region", { name: "Work list" });
+    const existing = firstTaskButton(viewport);
     fireEvent.click(existing);
     await screen.findByRole("complementary", { name: "Work item details" });
-    const viewport = screen.getByRole("region", { name: "Work list" });
     viewport.scrollTop = 300;
     fireEvent.scroll(viewport);
     expect(readProjectWork).toHaveBeenCalledTimes(2);
     expect(screen.getByText("Loading more work…")).toBeInTheDocument();
     await act(async () => second.resolve(page(20)));
-    expect(viewport.scrollTop).toBe(300);
-    expect(screen.getByRole("button", { name: "item-0 — Task 0" })).toBe(existing);
+    const updatedViewport = screen.getByRole("region", { name: "Work list" });
+    expect(updatedViewport.scrollTop).toBe(300);
+    expect(firstTaskButton(updatedViewport)).toBe(existing);
     expect(existing).toHaveAttribute("aria-current", "true");
     expect(screen.getByRole("complementary", { name: "Work item details" })).toBeInTheDocument();
     // Source order shows how the pages merged: the second page follows the
@@ -115,7 +123,8 @@ describe("Work serial paging", () => {
       notesWindow: { total: 0, shown: 0, newer: 0, older: 0, after: null, readCut: { projectPosition: 1, observedAt: "now", validUntilMs: null } } });
     mount(); await loaded(55, 80);
     openTasksIn(presentation);
-    const existing = screen.getByRole("button", { name: "item-0 — Task 0" });
+    const viewport = screen.getByRole("region", { name: "Work list" });
+    const existing = firstTaskButton(viewport);
     const metadata = existing.closest("li, td")!.querySelector(".work-row-secondary .work-row-updated")!;
     expect(metadata).toHaveAttribute("title", updated);
     expect(metadata).toHaveTextContent(/Last updated \d{4}-\d{2}-\d{2} \d{2}:\d{2}/);
@@ -123,15 +132,15 @@ describe("Work serial paging", () => {
     expect(metadata.querySelector("time")).toHaveAttribute("title", updated);
     fireEvent.click(existing);
     await screen.findByRole("complementary", { name: "Work item details" });
-    const viewport = screen.getByRole("region", { name: "Work list" });
     viewport.scrollTop = 300; fireEvent.scroll(viewport);
     await act(async () => continuation.resolve(next));
     await loaded(80, 80);
-    expect(screen.getByRole("button", { name: "item-0 — Task 0" })).toBe(existing);
+    const updatedViewport = screen.getByRole("region", { name: "Work list" });
+    expect(firstTaskButton(updatedViewport)).toBe(existing);
     expect(existing.closest("li, td")!.querySelector(".work-row-updated")).toBe(metadata);
     expect(existing).toHaveAttribute("aria-current", "true");
     expect(screen.getByRole("complementary", { name: "Work item details" })).toBeInTheDocument();
-    expect(viewport.scrollTop).toBe(300);
+    expect(updatedViewport.scrollTop).toBe(300);
   });
 
   it("shows a changed-catalog reload state and never silently restarts", async () => {
