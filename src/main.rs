@@ -112,12 +112,11 @@ fn main() {
     run_main();
 }
 
-#[tokio::main]
-async fn run_main() {
+fn run_main() {
     capture_federation_process_image();
     process_limits::configure_process_open_file_limit();
     ignore_sigpipe();
-    if let Err(err) = run().await {
+    if let Err(err) = run() {
         eprintln!("fatal: {err:#}");
         // Usage errors of the coordination CLI exit with 2; every other
         // failure keeps the historical exit code 1.
@@ -134,9 +133,9 @@ async fn run_main() {
 /// cleanup paths and respawn the child.
 #[cfg(unix)]
 fn ignore_sigpipe() {
-    // SAFETY: setting a process-wide signal disposition once, immediately
-    // after tokio starts and before any code writes to a child pipe. No
-    // thread inspects the previous handler so the return value is ignored.
+    // SAFETY: setting a process-wide signal disposition once, before any
+    // runtime thread starts or any code writes to a child pipe. No thread
+    // inspects the previous handler so the return value is ignored.
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_IGN);
     }
@@ -148,30 +147,66 @@ fn ignore_sigpipe() {}
 /// Runs the selected entry-point mode: the HTTP server (default), an
 /// interactive REPL, the stdio delegation MCP bridge, or the one-shot
 /// coordination CLI (`sessions` / `mailbox`) that talks to a running server.
-async fn run() -> Result<()> {
+/// Only server mode constructs a multi-threaded Tokio runtime; the other modes
+/// run synchronously on the calling thread.
+fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match Mode::parse(args)? {
-        Mode::Server => run_server().await,
-        Mode::Repl { agent } => run_repl(agent),
+    run_args(args)
+}
+
+fn run_args(args: Vec<String>) -> Result<()> {
+    run_mode(Mode::parse(args)?)
+}
+
+fn run_mode(mode: Mode) -> Result<()> {
+    dispatch_mode(
+        mode,
+        run_server,
+        run_repl,
+        run_delegation_mcp_bridge_with_options,
+        run_coordination_cli,
+    )
+}
+
+fn dispatch_mode<FServer, ServerFut, FRepl, FMcp, FCli>(
+    mode: Mode,
+    server: FServer,
+    repl: FRepl,
+    delegation_mcp: FMcp,
+    coordination_cli: FCli,
+) -> Result<()>
+where
+    FServer: FnOnce() -> ServerFut,
+    ServerFut: std::future::Future<Output = Result<()>>,
+    FRepl: FnOnce(Agent) -> Result<()>,
+    FMcp: FnOnce(String, String, bool) -> Result<()>,
+    FCli: FnOnce(CoordinationCliInvocation) -> Result<()>,
+{
+    match mode {
+        Mode::Server => run_in_server_runtime(server()),
+        Mode::Repl { agent } => repl(agent),
         Mode::DelegationMcp {
             parent_session_id,
             base_url,
             compact_tools,
-        } => tokio::task::spawn_blocking(move || {
-            run_delegation_mcp_bridge_with_options(
-                parent_session_id,
-                base_url.unwrap_or_else(default_termal_http_base_url),
-                compact_tools,
-            )
-        })
-        .await
-        .map_err(|err| anyhow!("delegation MCP bridge task failed: {err}"))?,
-        Mode::CoordinationCli(invocation) => {
-            tokio::task::spawn_blocking(move || run_coordination_cli(invocation))
-                .await
-                .map_err(|err| anyhow!("coordination CLI task failed: {err}"))?
-        }
+        } => delegation_mcp(
+            parent_session_id,
+            base_url.unwrap_or_else(default_termal_http_base_url),
+            compact_tools,
+        ),
+        Mode::CoordinationCli(invocation) => coordination_cli(invocation),
     }
+}
+
+fn run_in_server_runtime<F>(future: F) -> Result<()>
+where
+    F: std::future::Future<Output = Result<()>>,
+{
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("failed to build Tokio runtime")?;
+    runtime.block_on(future)
 }
 
 /// Runs the backend server.
