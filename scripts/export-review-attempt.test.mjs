@@ -37,8 +37,13 @@ function host(attempt, output, corrupt = (p) => p, instance = "host-1", resultId
     return Response.json(corrupt(page));
   };
 }
+const yieldTurn = () => new Promise((resolve) => setImmediate(resolve));
+// Default helper publish options avoid real setTimeout and wall-clock retry
+// budgets across all tests (including competing inner exports); tests that
+// assert retry backoff or budgets pass their own sharingClock() in `publish`.
 const options = (outputRoot, attempt, fetcher) => ({ baseUrl: "http://fixture.invalid", parentSessionId: "parent-1",
-  delegationId: "delegation-1", submissionAttempt: attempt, outputRoot, repositoryRoot: repository, fetcher });
+  delegationId: "delegation-1", submissionAttempt: attempt, outputRoot, repositoryRoot: repository, fetcher,
+  publish: { now: () => 0, sleep: yieldTurn } });
 
 test("live attempt observations never rewrite or invalidate the original immutable export", async (t) => {
   const root = await fixture(t);
@@ -177,10 +182,11 @@ test("a real handle inside staging refuses the rename, and publication waits for
       await held.close();
       held = undefined;
     } else {
-      // A later one means another process (a scanner) briefly holds the new
-      // file too. It waits as the real sleep would and moves no clock, so
-      // this test sets no limit on that holder; the runner's hang guard does.
-      await new Promise((resolve) => setTimeout(resolve, milliseconds));
+      // A later refusal means another process (such as a scanner) briefly
+      // holds the new file too. Yield an event-loop turn without real
+      // setTimeout and move no clock, so this test sets no time limit on
+      // that holder; the runner's hang guard bounds hangs.
+      await yieldTurn();
     }
   };
   const rename = async (staging, destination) => {
@@ -290,6 +296,7 @@ test("a refusal because another export published first settles without waiting",
 
 test("a held staging file cannot fail an export whose identical copy is published", async (t) => {
   const root = await fixture(t);
+  const clock = sharingClock();
   const realUnlink = fs.unlink;
   t.after(() => { fs.unlink = realUnlink; });
   const rename = async (staging) => {
@@ -302,8 +309,9 @@ test("a held staging file cannot fail an export whose identical copy is publishe
     throw sharingError("EPERM");
   };
   const result = await exportReviewAttempt({ ...options(root, 1, host(1, "held and raced")),
-    publish: { platform: "win32", rename } });
+    publish: { platform: "win32", rename, now: clock.now, sleep: clock.sleep } });
   fs.unlink = realUnlink;
+  assert.deepEqual(clock.sleeps, []);
   assert.equal(result.unchanged, true);
   assert.equal(await fs.readFile(path.join(result.directory, "full-output.txt"), "utf8"), "held and raced");
 });
@@ -329,7 +337,7 @@ test("fixture removal waits out a refusal on Windows and reports the first error
 test("fixture removal fails at once on other errors and other platforms", () => {
   for (const [platform, code] of [["win32", "ENOSPC"], ["linux", "EPERM"]]) {
     let calls = 0;
-    assert.throws(() => removeFixture("fixture", { platform,
+    assert.throws(() => removeFixture("fixture", { platform, now: () => 0,
       sleep: () => assert.fail("no wait"), remove: () => { calls += 1; throw sharingError(code); } }),
     (error) => error.code === code);
     assert.equal(calls, 1);
