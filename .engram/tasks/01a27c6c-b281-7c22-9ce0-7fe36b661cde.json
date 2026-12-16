@@ -1,0 +1,29 @@
+{
+  "id": "01a27c6c-b281-7c22-9ce0-7fe36b661cde",
+  "external_ref": null,
+  "title": "Clarify whether a host rollback notice should count as Last response in the session tab",
+  "outcome": "Resolve which timestamp the session tab should show when a Codex rollback without history appends a host notice after a provider reply. Preserve the actual stamps of both messages.",
+  "acceptance": [
+    "Record the intended meaning of Last response for an assistant-authored host notice following a provider reply, including the no-provider-reply case.",
+    "The tooltip follows that decision after a rollback without history, including a provider reply and a later host notice on different dates. The original reply retains its timestamp."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "codex",
+    "review-low",
+    "session-summary"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

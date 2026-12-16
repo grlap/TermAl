@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Published the autonomous Coder hiring profile and first-use verification procedure in TermAl on exact Markdown commit f28dedd47d832387b1cdea5f26a8d6691282814f. Provider-specific High and automatic approval settings, current-turn evidence, authorized sandbox, original-session recovery, and delegation/publishing bounds documented in the two reviewed files. Engram cross-read d0740c4d427e47e49c4f939a535243f7 found no operative mismatch.",
+    "completed_at": "2026-12-15T23:27:16.897450500Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }

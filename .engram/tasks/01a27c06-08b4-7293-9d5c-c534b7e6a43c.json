@@ -1,0 +1,27 @@
+{
+  "id": "01a27c06-08b4-7293-9d5c-c534b7e6a43c",
+  "external_ref": null,
+  "title": "Update docs/test.md Check-in after an unrelated test failure prose after FULL stage continuation lands",
+  "outcome": "docs/test.md Check-in after an unrelated test failure guidance matches the shipped FULL continuation launcher behavior without conflicting fail-fast/planned wording.",
+  "acceptance": [
+    "The Check-in after an unrelated test failure paragraph in docs/test.md is updated from future tense (planned) to present tense reflecting that completed node-helper-tests and rust-tests failures continue later FULL stages while keeping the caveat that Cargo stops at the first failing test binary.",
+    "Coordinator/authority review is confirmed if the wording touches commit/push/approval authority text, and node scripts/check-doc-links.mjs passes with zero unresolved links."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "docs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

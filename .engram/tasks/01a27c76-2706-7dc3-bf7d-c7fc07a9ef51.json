@@ -1,0 +1,28 @@
+{
+  "id": "01a27c76-2706-7dc3-bf7d-c7fc07a9ef51",
+  "external_ref": null,
+  "title": "Skip rebuilding session ID index in retain_sessions when no rows are removed",
+  "outcome": "Avoid rebuilding the entire session ID index map in StateInner::retain_sessions when zero rows were removed (e.g., routine full remote peer snapshots).",
+  "acceptance": [
+    "StateInner::retain_sessions skips rebuilding the session ID index when no session rows were removed during the pass.",
+    "A focused deterministic test proves routine remote snapshot sync with no removed rows leaves the session ID index intact and skips the full rebuild while still updating the index when rows are removed."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "performance",
+    "remote-sync"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

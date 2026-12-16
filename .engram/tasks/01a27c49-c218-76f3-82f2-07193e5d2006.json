@@ -1,0 +1,28 @@
+{
+  "id": "01a27c49-c218-76f3-82f2-07193e5d2006",
+  "external_ref": null,
+  "title": "Treat unindexed local test-run wait members as pending before the first startup scan completes",
+  "outcome": "Pre-first-scan startup wait projection treats unindexed local non-observation wait members as pending until the initial scan completes.",
+  "acceptance": [
+    "While inner.test_runs.scanned_once is false after startup and no live summary exists, local non-observation non-remote test-run wait members project as Outstanding/pending (matching the wait consumer deferral in src/test_run/waits.rs) instead of transient unknown/recordMissing.",
+    "A focused deterministic regression test verifies pre-first-scan boot projection keeps running discovery/local wait members Outstanding until the first scan confirms absence or presence."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "review-followup",
+    "session-waits"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

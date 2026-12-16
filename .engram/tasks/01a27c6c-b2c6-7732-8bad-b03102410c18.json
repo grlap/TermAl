@@ -1,0 +1,30 @@
+{
+  "id": "01a27c6c-b2c6-7732-8bad-b03102410c18",
+  "external_ref": null,
+  "title": "Codex rollback treats an explicitly empty turn list as unavailable history",
+  "outcome": "Handle a successful rollback of the last turn according to the Codex history contract. Distinguish a confirmed empty thread from absent or unusable history without discarding local history on an ambiguous result.",
+  "acceptance": [
+    "Establish when the Codex rollback response proves an empty thread, including the meaning of an explicit empty turns array.",
+    "When the response confirms zero remaining turns, the session no longer presents discarded messages as current after reload.",
+    "Missing or unprojectable history still preserves the local transcript, its timestamps and the existing fallback notice."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "codex",
+    "review-low",
+    "rollback"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

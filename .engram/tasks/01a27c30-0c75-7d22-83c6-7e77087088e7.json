@@ -1,0 +1,27 @@
+{
+  "id": "01a27c30-0c75-7d22-83c6-7e77087088e7",
+  "external_ref": null,
+  "title": "Clarify statements.measured lifecycle wording in docs/features/persistence-diagnostics.md",
+  "outcome": "Clarify in docs/features/persistence-diagnostics.md when statements.measured becomes true (pre-attachment failure and in-flight current sample vs traced BEGIN failure).",
+  "acceptance": [
+    "docs/features/persistence-diagnostics.md accurately describes statements.measured as reflecting whether the SQLite tracing snapshot was attached and published (distinguishing pre-attachment failure and in-flight current samples from a traced BEGIN failure)."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "diagnostics",
+    "documentation"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

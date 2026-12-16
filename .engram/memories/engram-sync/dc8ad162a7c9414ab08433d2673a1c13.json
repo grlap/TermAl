@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "engram-sync",
+    "revision_id": "dc8ad162a7c9414ab08433d2673a1c13",
+    "previous": "4b3c387a08234fe2bc3a115d7464fb3b",
+    "body_sha256": "92d33c3b32480d353e9685d2b9211c18a36e4f645d0b1f2d317a02c451bef0e2",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.3-astra;reasoning=xhigh",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-12-16T00:43:04.320838600Z"
+    }
+  },
+  "body": "Engram owns exchange of project data. Keep provenance of results and verification. Live claims and authority stay on their owning host. Defer or refuse import changes for live host responsibility. Use the project’s local Engram integration on Windows B and explicit import/export for memory-capable branches. Use a clean .engram-data worktree, the project’s agreed notes profile, HTTPS and a fast-forward push to engram-data only.\n\nFetch and integrate the remote tip. Before applying an import on an enrolled host, use --dry-run: omitting an eligible task can cancel it and permanently retire its exchange ID. Import the peer tip before ordinary export with --include-memories. Stop on a hold, refusal or partial result. Stage only the export paths, check the disclosure and explain the delta. Preserve tasks and heads; ordinary sync grants no deletions. Commit if changed, confirm by ordinary import at that commit, push and verify the remote. On Central record the confirmed commit in target/task-sync/central-imported-commit.txt. Rebuild is for recovery only. Resolve substantive divergences explicitly and preserve both parents where required. Never combine feed anchors numerically. On Windows use repository-local LF attributes for .engram/** when needed.\n\nFor task_sync_divergent_planning on a locally revised item with a reconciliation hold, capture the dry-run/envelope and save the full item. Revert any set-aside commit forward, have the holder temporarily restore the planning text at the basis, import normally, then reapply the exact revision and export, confirm and verify. A sealed item cannot take this route. Use the Engram owner’s supported recovery. For an unbound rebuild, use the documented recovery with the preserved basis and peer data. Never reset a branch or release a claim to make an import pass. A two-host S3 pilot uses fresh pilot stores, native federation mail for every handoff and the approved Engram target/s3-pilot/ write boundary. Coordinate resumption with Engram’s coordinator. Leave operational stores out of the pilot.\n\nOn Central only the assigned integration owner operates the shared data worktree. Follow .agents/skills/termal-integration/references/task-data-sync.md. When a divergence is routed to the task-sync protocol owner, that agent resolves it and returns the result to the integration owner. The agent responsible for the sync resolves ordinary conflicts as it would a source merge. Pause the affected operation and record the conflict. Compare the common base, local changes and incoming changes. Preserve independent edits and both histories. Validate the resolved task graph and memory history, preview the exact result and verify it after applying. Continue within the original scope without asking for routine approval. Escalate a specific unresolved choice, a missing basis, a risk of data loss or an action outside existing authority. Keep unrelated work moving. A hold, partial import or refusal still stops the affected sequence until its cause is resolved. All publication and disclosure rules still apply."
+}

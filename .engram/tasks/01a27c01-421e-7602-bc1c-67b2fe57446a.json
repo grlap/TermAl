@@ -1,0 +1,29 @@
+{
+  "id": "01a27c01-421e-7602-bc1c-67b2fe57446a",
+  "external_ref": null,
+  "title": "Give terminal pending acceptance submissions a supported recovery path",
+  "outcome": "A completed evaluator whose submission remains Pending shows its actual state and an actionable supported recovery path. It never directs the caller to replay while replay refuses that state.",
+  "acceptance": [
+    "For a terminal evaluator with an unresolved Pending submission, the completion summary and status agree on the submission state and expose the next supported action. Unconfirmed retains its existing guarded replay behavior and distinct guidance.",
+    "A supported recovery path either settles the original retained attempt or reports why it cannot be settled and what can safely follow, without duplicate verdicts, evaluator impersonation, silent state replacement, or weakening exact replay authorization."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "acceptance-evaluation",
+    "durability",
+    "recovery"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

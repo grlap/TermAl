@@ -1,0 +1,28 @@
+{
+  "id": "01a27c01-2985-7a12-af8c-03bb2df80e73",
+  "external_ref": null,
+  "title": "Preserve the owner’s response timestamp when a remote command or parallel-agents update reconstructs a missing card",
+  "outcome": "A proxy that first sees an assistant card via CommandUpdate or ParallelAgentsUpdate can retain the owning host's creation timestamp when available. Do not present the receiving host's calendar date as the response date.",
+  "acceptance": [
+    "A remote command or parallel-agents card reconstructed from an update before the next full snapshot keeps the original creation timestamp when supplied by the owner. Later updates do not replace it.",
+    "Older senders and histories that lack a creation date remain supported without inventing a date. Cover both kinds of update and the fallback with deterministic checks."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "remote",
+    "session-summary"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,27 @@
+{
+  "id": "01a27c06-085b-7573-aa90-5238f5c6992c",
+  "external_ref": null,
+  "title": "Clarify hard-stop terminalization after closing source observation in docs/features/test-runs.md",
+  "outcome": "docs/features/test-runs.md accurately describes that a hard stop skips later stages immediately and writes terminal results after closing source observation.",
+  "acceptance": [
+    "The Failure taxonomy stage-exit row in docs/features/test-runs.md clarifies that a hard stop skips later stages immediately and writes terminal results.json (state failed, ended, exitCode) after closing source observation / finalization.",
+    "node scripts/check-doc-links.mjs passes with zero unresolved links."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "docs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

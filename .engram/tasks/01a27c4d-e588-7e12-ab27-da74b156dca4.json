@@ -1,0 +1,31 @@
+{
+  "id": "01a27c4d-e588-7e12-ab27-da74b156dca4",
+  "external_ref": null,
+  "title": "Clarify how the TermAl sync owner resolves ordinary Engram data conflicts",
+  "outcome": "Give TermAl sessions the complete conflict resolution path in .agents/skills/termal-integration/references/task-data-sync.md. Remove the impression that the handoff or a failed Git step requires a routine human decision.",
+  "acceptance": [
+    "The Central sync procedure says which agent compares the common base, local and incoming versions, preserves independent changes and both histories, and returns the resolution for validation and resumption by the assigned integration owner.",
+    "The procedure distinguishes an ordinary resolvable conflict from an unresolved semantic choice, missing basis, data loss or disclosure risk and an authority limit. It keeps existing holds, exact preview and confirmation, disclosure checks, and fast-forward-only publication intact.",
+    "The landed Markdown retains the sole Central data-worktree executor and existing source and tracker authority. The normal Markdown review and landing procedure records its result."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "agent-instructions",
+    "coordination",
+    "cross-project",
+    "greg-directed"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

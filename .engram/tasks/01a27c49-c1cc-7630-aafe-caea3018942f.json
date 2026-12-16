@@ -1,0 +1,28 @@
+{
+  "id": "01a27c49-c1cc-7630-aafe-caea3018942f",
+  "external_ref": null,
+  "title": "Honor project removal in session wait projection for observation-backed members of pending mixed waits",
+  "outcome": "Observation-backed members in pending mixed waits project unknown/recordMissing after owning project deletion, matching the wait producer.",
+  "acceptance": [
+    "Session wait projection passes the owning session's current project availability (project_removed) to test_run_wait_observation_verdict instead of hardcoded false when projecting observation-backed members.",
+    "A focused deterministic regression test covers deleting the owning project of a pending mixed all-mode wait (local observation + remote member) and verifies the published local member becomes unknown/recordMissing in snapshot and SSE delta."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "review-followup",
+    "session-waits"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

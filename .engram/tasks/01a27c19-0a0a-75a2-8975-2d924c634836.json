@@ -1,0 +1,29 @@
+{
+  "id": "01a27c19-0a0a-75a2-8975-2d924c634836",
+  "external_ref": null,
+  "title": "Codex refuses a non-forced Central cleanup script before launch",
+  "outcome": "Document and triage the unexpected Codex command-safety classification that refuses an authorized non-forced cleanup on Central before process creation, while preserving all existing command, sandbox and filesystem safeguards.",
+  "acceptance": [
+    "Establish the refusing layer and describe the supported diagnostic or vendor-reporting route from the retained original command and error. Distinguish confirmed facts from any unverified trigger in the installed version.",
+    "Record the disposition for the already-refused paths and the accountable policy owner. Preserve command safeguards and stop handling. No alternate execution to bypass the refusal and no policy or sandbox widening."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "cleanup",
+    "codex",
+    "execution-policy"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
