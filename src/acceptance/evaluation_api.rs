@@ -552,7 +552,7 @@ pub(crate) fn acceptance_evaluation_submit_authority_locked(
     }
     let target = delegation
         .acceptance_evaluation
-        .as_ref()
+        .as_deref()
         .ok_or_else(|| ApiError::conflict("this evaluator delegation has no evaluation target"))?;
     if target.mode == AcceptanceEvaluationMode::SubAgent {
         if target.parent_session.as_deref() != Some(delegation.parent_session_id.as_str())
@@ -1278,7 +1278,12 @@ impl AppState {
             {
                 let authority = AcceptanceEvaluationSubmitAuthority {
                     delegation_id: reservation.previous.id.clone(),
-                    target: reservation.previous.acceptance_evaluation.clone().unwrap(),
+                    target: reservation
+                        .previous
+                        .acceptance_evaluation
+                        .as_deref()
+                        .unwrap()
+                        .clone(),
                 };
                 self.confirm_acceptance_evaluation_submission_durable(&authority, &reservation.previous)
                     .map_err(|e| ApiError::internal(format!("retained host brief remains withheld until its exact target is durable: {e}")))?;

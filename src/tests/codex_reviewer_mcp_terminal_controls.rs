@@ -210,7 +210,7 @@ fn temporary_revocation_finishes(startup: bool, invalidate: Option<&str>) {
     drop(response_tx);
     if invalidate == Some("submission") {
         assert_eq!(buffered, 1, "submission preserves its payload, not an abandoned completion duty");
-        assert_eq!(archive_and_result(&fixture), submitted.unwrap());
+        assert_eq!(archive_and_result(&fixture), *submitted.unwrap());
         let saved = saved_delegation(&fixture);
         assert_eq!(saved.status, DelegationStatus::Completed);
         assert!(saved.submitted_review_result.is_none());
@@ -347,7 +347,7 @@ fn reset_during_status_wait(startup: bool) {
     let saved = saved_delegation(&fixture);
     let mut expected_saved = result.clone();
     expected_saved.original_output_unavailable = None;
-    assert_eq!(saved.result.as_ref(), Some(&expected_saved));
+    assert_eq!(saved.result.as_deref(), Some(&expected_saved));
     {
         let inner = fixture.state.inner.lock().unwrap();
         assert_eq!(
@@ -453,11 +453,11 @@ fn codex_reviewer_mcp_preexisting_reset_keeps_prior_submission_without_finish_qu
     mark_reset_before_finish(&fixture);
     fixture.complete();
     let result = archive_and_result(&fixture);
-    assert_eq!(result, submitted, "the full immutable payload must survive the marker");
+    assert_eq!(result, *submitted, "the full immutable payload must survive the marker");
     assert_eq!(result.status, DelegationStatus::Completed);
     assert!(result.reviewer_mcp_observations.is_empty());
     let saved = saved_delegation(&fixture);
-    assert_eq!(saved.result.as_ref(), Some(&result));
+    assert_eq!(saved.result.as_deref(), Some(&result));
     assert!(saved.submitted_review_result.is_none());
     assert_eq!(saved.review_result_schema_version, Some(DELEGATION_REVIEW_RESULT_SCHEMA_VERSION));
     assert!(fixture.pending.lock().unwrap().is_empty());
@@ -477,7 +477,7 @@ fn codex_reviewer_mcp_preexisting_reset_refuses_initial_model_start() {
     assert_eq!(result.status, DelegationStatus::Failed);
     assert_eq!(result.summary, "Reviewer MCP startup scope is unavailable; model work was not started.");
     assert!(result.reviewer_mcp_observations.is_empty());
-    assert_eq!(saved_delegation(&fixture).result.as_ref(), Some(&result));
+    assert_eq!(saved_delegation(&fixture).result.as_deref(), Some(&result));
     assert!(fixture.pending.lock().unwrap().is_empty());
     assert!(fixture.input_rx.try_recv().is_err());
     let inner = fixture.state.inner.lock().unwrap();

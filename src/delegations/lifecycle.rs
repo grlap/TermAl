@@ -335,7 +335,7 @@ pub(super) fn mark_delegation_failed_with_details_locked(
     }
     if let Some(result) = delegation
         .submitted_review_result
-        .as_ref()
+        .as_deref()
         .filter(|result| {
             matches!(
                 result.status,
@@ -438,7 +438,7 @@ pub(super) fn mark_delegation_failed_with_details_locked(
     record.attempt.failed_without_output = confirmed_no_output;
     record.attempt.original_output_unavailable =
         tracks_transcript_completeness && original_output_unavailable;
-    record.result = Some(result.clone());
+    record.result = Some(Box::new(result.clone()));
     record.submitted_review_result = None;
     record.post_submission_transport_error = None;
     record.review_result_schema_version = None;
@@ -583,7 +583,7 @@ pub(crate) fn mark_delegation_canceled_with_options_and_submission_locked(
     record.attempt.original_output_unavailable = tracks_transcript_completeness
         && (canceled_before_start
             || ((child_absent || provisional_only_no_prose) && !confirmed_no_output));
-    record.result = Some(result);
+    record.result = Some(Box::new(result));
     // Explicit user cancellation wins the lifecycle status, but an accepted
     // structured submission remains persisted for diagnostics and future
     // recovery; cancellation does not promote it into the terminal result.

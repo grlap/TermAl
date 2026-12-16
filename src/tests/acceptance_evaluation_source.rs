@@ -619,7 +619,7 @@ fn acceptance_request_retains_the_complete_owner_identity_across_reload() {
     let inner = state.inner.lock().unwrap();
     let stored = inner.delegations[inner.find_delegation_index(&record.id).unwrap()]
         .acceptance_evaluation
-        .as_ref()
+        .as_deref()
         .unwrap();
     assert_eq!(stored.source_id, Some(expected));
     assert!(stored.source_fingerprint.is_none());
@@ -1109,7 +1109,7 @@ fn retained_revision_submissions_retire_without_sending_or_rewriting_history() {
                 let inner = state.inner.lock().unwrap();
                 inner.delegations[inner.find_delegation_index(&delegation).unwrap()]
                     .acceptance_evaluation
-                    .as_ref()
+                    .as_deref()
                     .unwrap()
                     .clone()
             };

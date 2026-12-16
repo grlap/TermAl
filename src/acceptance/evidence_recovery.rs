@@ -703,7 +703,7 @@ impl AppState {
             })?;
         let target = inner.delegations[index]
             .acceptance_evaluation
-            .as_mut()
+            .as_deref_mut()
             .filter(|target| **target == authority.target)
             .ok_or_else(|| {
                 ApiError::conflict("the evaluator target changed during evidence recovery")
@@ -793,7 +793,7 @@ impl AppState {
             })?;
         let target = inner.delegations[index]
             .acceptance_evaluation
-            .as_mut()
+            .as_deref_mut()
             .filter(|t| **t == authority.target)
             .ok_or_else(|| ApiError::conflict("the evaluator changed before acknowledgement"))?;
         target

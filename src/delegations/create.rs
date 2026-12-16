@@ -419,7 +419,7 @@ impl AppState {
                     ))),
                 );
             }
-            target
+            Box::new(target)
         });
         let record = DelegationRecord {
             original_project_id: parent_project_id.clone(),
@@ -495,7 +495,7 @@ impl AppState {
         drop(inner);
         if let Some(target) = record
             .acceptance_evaluation
-            .as_ref()
+            .as_deref()
             .filter(|t| t.attempt_history.is_some())
         {
             if let Err(reason) = self.confirm_acceptance_evaluation_submission_durable(

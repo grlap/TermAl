@@ -412,7 +412,7 @@ pub(crate) fn refresh_delegation_from_child_locked(
     if !matches!(&child_outcome, DelegationChildOutcome::Running) {
         if let Some(result) = delegation
             .submitted_review_result
-            .as_ref()
+            .as_deref()
             .filter(|result| {
                 matches!(
                     result.status,
@@ -581,7 +581,7 @@ pub(crate) fn refresh_delegation_from_child_locked(
                         };
                     record.attempt.failed_without_output = false;
                     record.attempt.original_output_unavailable = false;
-                    record.result = Some(result.clone());
+                    record.result = Some(Box::new(result.clone()));
                     record.submitted_review_result = None;
                     record.review_result_schema_version = None;
                 }
@@ -637,7 +637,7 @@ pub(crate) fn refresh_delegation_from_child_locked(
                 record.attempt.failed_output_message_id = None;
                 record.attempt.failed_without_output = false;
                 record.attempt.original_output_unavailable = false;
-                record.result = Some(result.clone());
+                record.result = Some(Box::new(result.clone()));
                 record.submitted_review_result = None;
                 record.post_submission_transport_error = None;
                 record.review_result_recovery_probe_attempt = None;

@@ -2530,7 +2530,7 @@ fn delegation_wait_fan_in_keeps_findings_and_freeze_notes_without_evidence_lists
             "Inspected the freeze manifest; verification unavailable because the fingerprint was missing"],
         "suggestedTrackerUpdates": ["investigate finding"]
     })).unwrap();
-    record.result = Some(delegation_result_from_review_envelope(&envelope));
+    record.result = Some(Box::new(delegation_result_from_review_envelope(&envelope)));
     let result_json = serde_json::to_value(record.result.as_ref().unwrap()).unwrap();
     assert_eq!(
         result_json["filesInspected"],
@@ -3084,7 +3084,7 @@ fn removing_delegation_parent_consumes_already_satisfied_wait_with_parent_remove
             .expect("delegation index should be valid");
         delegation.status = DelegationStatus::Completed;
         delegation.completed_at = Some(stamp_now());
-        delegation.result = Some(DelegationResult {
+        delegation.result = Some(Box::new(DelegationResult {
             base_revision: None,
             worktree_path: None,
             worker_output_unavailable: None,
@@ -3102,7 +3102,7 @@ fn removing_delegation_parent_consumes_already_satisfied_wait_with_parent_remove
             files_inspected: Vec::new(),
             commands_run: Vec::new(),
             notes: Vec::new(),
-        });
+        }));
         inner.mark_delegation_mutated(delegation_index);
     }
 
@@ -5317,7 +5317,7 @@ fn fan_in_preserves_later_delegation_findings_unavailability_and_holds_within_bu
         record.status = DelegationStatus::Completed;
         record.review_result_submission_attempt = 1;
         record.completed_at = Some(stamp_now());
-        record.result = Some(DelegationResult {
+        record.result = Some(Box::new(DelegationResult {
             base_revision: None,
             worktree_path: None,
             worker_output_unavailable: None,
@@ -5340,7 +5340,7 @@ fn fan_in_preserves_later_delegation_findings_unavailability_and_holds_within_bu
             files_inspected: Vec::new(),
             commands_run: Vec::new(),
             notes: (0..5).map(|i| format!("Note {i}: {large_note}")).collect(),
-        });
+        }));
     }
 
     let second = state
@@ -5556,7 +5556,7 @@ fn fan_in_preserves_later_delegation_findings_unavailability_and_holds_within_bu
             record.status = DelegationStatus::Completed;
             record.review_result_submission_attempt = (reviewer_slot as u32) + 1;
             record.completed_at = Some(stamp_now());
-            record.result = Some(DelegationResult {
+            record.result = Some(Box::new(DelegationResult {
                 base_revision: None,
                 worktree_path: None,
                 worker_output_unavailable: None,
@@ -5588,7 +5588,7 @@ fn fan_in_preserves_later_delegation_findings_unavailability_and_holds_within_bu
                 files_inspected: Vec::new(),
                 commands_run: Vec::new(),
                 notes: Vec::new(),
-            });
+            }));
         }
     }
     let mut multi_ids = multi_reviewers.clone();
@@ -6295,7 +6295,7 @@ fn unstructured_reviewer_cancel_and_failure_preserve_incompleteness_and_unavaila
         record.review_result_schema_version = None;
         record.attempt.failed_without_output = false;
         record.attempt.original_output_unavailable = false;
-        record.result = Some(DelegationResult {
+        record.result = Some(Box::new(DelegationResult {
             base_revision: None,
             worktree_path: None,
             worker_output_unavailable: None,
@@ -6313,7 +6313,7 @@ fn unstructured_reviewer_cancel_and_failure_preserve_incompleteness_and_unavaila
             files_inspected: Vec::new(),
             commands_run: Vec::new(),
             notes: Vec::new(),
-        });
+        }));
     }
     let legacy_default = legacy_state
         .get_delegation_result(&legacy_parent, &legacy_id)
@@ -6405,7 +6405,7 @@ fn unstructured_reviewer_cancel_and_failure_preserve_incompleteness_and_unavaila
         sibling_record.status = DelegationStatus::Completed;
         sibling_record.review_result_submission_attempt = 1;
         sibling_record.completed_at = Some(stamp_now());
-        sibling_record.result = Some(DelegationResult {
+        sibling_record.result = Some(Box::new(DelegationResult {
             base_revision: None,
             worktree_path: None,
             worker_output_unavailable: None,
@@ -6423,7 +6423,7 @@ fn unstructured_reviewer_cancel_and_failure_preserve_incompleteness_and_unavaila
             files_inspected: Vec::new(),
             commands_run: Vec::new(),
             notes: (0..5).map(|i| format!("Note {i}: {large_note}")).collect(),
-        });
+        }));
         let failed_child_index = inner
             .find_session_index(&unstructured_failed.delegation.child_session_id)
             .expect("failed child should exist");
@@ -6930,7 +6930,7 @@ fn unstructured_reviewer_cancel_and_failure_preserve_incompleteness_and_unavaila
         let index = inner
             .find_delegation_index(&queued_id)
             .expect("queued delegation should exist");
-        inner.delegations[index].submitted_review_result = Some(DelegationResult {
+        inner.delegations[index].submitted_review_result = Some(Box::new(DelegationResult {
             base_revision: None,
             worktree_path: None,
             worker_output_unavailable: None,
@@ -6953,7 +6953,7 @@ fn unstructured_reviewer_cancel_and_failure_preserve_incompleteness_and_unavaila
             files_inspected: Vec::new(),
             commands_run: Vec::new(),
             notes: Vec::new(),
-        });
+        }));
         let _ = mark_delegation_canceled_with_options_locked(
             &mut inner,
             index,
@@ -7318,7 +7318,7 @@ fn unstructured_reviewer_cancel_and_failure_preserve_incompleteness_and_unavaila
         record.review_result_schema_version = None;
         record.attempt.failed_without_output = false;
         record.attempt.original_output_unavailable = false;
-        record.submitted_review_result = Some(DelegationResult {
+        record.submitted_review_result = Some(Box::new(DelegationResult {
             base_revision: None,
             worktree_path: None,
             worker_output_unavailable: None,
@@ -7341,8 +7341,8 @@ fn unstructured_reviewer_cancel_and_failure_preserve_incompleteness_and_unavaila
             files_inspected: Vec::new(),
             commands_run: Vec::new(),
             notes: Vec::new(),
-        });
-        record.result = Some(DelegationResult {
+        }));
+        record.result = Some(Box::new(DelegationResult {
             base_revision: None,
             worktree_path: None,
             worker_output_unavailable: None,
@@ -7360,7 +7360,7 @@ fn unstructured_reviewer_cancel_and_failure_preserve_incompleteness_and_unavaila
             files_inspected: Vec::new(),
             commands_run: Vec::new(),
             notes: Vec::new(),
-        });
+        }));
     }
     let legacy_prov_compact = legacy_prov_state
         .get_delegation_result(&legacy_prov_parent, &legacy_prov_id)
@@ -7496,7 +7496,7 @@ fn unstructured_reviewer_cancel_and_failure_preserve_incompleteness_and_unavaila
         record.submitted_review_result = None;
         record.attempt.failed_without_output = false;
         record.attempt.original_output_unavailable = false;
-        record.result = Some(DelegationResult {
+        record.result = Some(Box::new(DelegationResult {
             base_revision: None,
             worktree_path: None,
             worker_output_unavailable: None,
@@ -7514,7 +7514,7 @@ fn unstructured_reviewer_cancel_and_failure_preserve_incompleteness_and_unavaila
             files_inspected: Vec::new(),
             commands_run: Vec::new(),
             notes: Vec::new(),
-        });
+        }));
     }
     let unstarted_rec_paged = unstarted_rec_state
         .get_delegation_result_output(&unstarted_rec_parent, &unstarted_rec_id, 0, 4096)
@@ -7608,7 +7608,7 @@ fn unstructured_reviewer_cancel_and_failure_preserve_incompleteness_and_unavaila
         record.submitted_review_result = None;
         record.attempt.failed_without_output = false;
         record.attempt.original_output_unavailable = false;
-        record.result = Some(DelegationResult {
+        record.result = Some(Box::new(DelegationResult {
             base_revision: None,
             worktree_path: None,
             worker_output_unavailable: None,
@@ -7626,7 +7626,7 @@ fn unstructured_reviewer_cancel_and_failure_preserve_incompleteness_and_unavaila
             files_inspected: Vec::new(),
             commands_run: Vec::new(),
             notes: Vec::new(),
-        });
+        }));
     }
     let direct_rec_paged = direct_rec_state
         .get_delegation_result_output(&direct_rec_parent, &direct_rec_id, 0, 4096)
@@ -8088,7 +8088,7 @@ fn unstructured_reviewer_cancel_and_failure_preserve_incompleteness_and_unavaila
         record.attempt.failed_output_message_id = None;
         record.attempt.failed_without_output = false;
         record.attempt.original_output_unavailable = false;
-        record.result = Some(DelegationResult {
+        record.result = Some(Box::new(DelegationResult {
             base_revision: None,
             worktree_path: None,
             worker_output_unavailable: None,
@@ -8106,7 +8106,7 @@ fn unstructured_reviewer_cancel_and_failure_preserve_incompleteness_and_unavaila
             files_inspected: Vec::new(),
             commands_run: Vec::new(),
             notes: Vec::new(),
-        });
+        }));
     }
     let legacy_fup_compact = legacy_fup_state
         .get_delegation_result(&legacy_fup_parent, &legacy_fup_id)
@@ -8322,7 +8322,7 @@ fn unstructured_reviewer_cancel_and_failure_preserve_incompleteness_and_unavaila
         record.attempt.failed_output_message_id = None;
         record.attempt.failed_without_output = false;
         record.attempt.original_output_unavailable = false;
-        record.result = Some(DelegationResult {
+        record.result = Some(Box::new(DelegationResult {
             base_revision: None,
             worktree_path: None,
             worker_output_unavailable: None,
@@ -8340,7 +8340,7 @@ fn unstructured_reviewer_cancel_and_failure_preserve_incompleteness_and_unavaila
             files_inspected: Vec::new(),
             commands_run: Vec::new(),
             notes: Vec::new(),
-        });
+        }));
     }
     let legacy_started_paged = legacy_started_state
         .get_delegation_result_output(&legacy_started_parent, &legacy_started_id, 0, 4096)
@@ -8470,7 +8470,7 @@ fn unstructured_reviewer_cancel_and_failure_preserve_incompleteness_and_unavaila
         record.attempt.failed_output_message_id = None;
         record.attempt.failed_without_output = false;
         record.attempt.original_output_unavailable = false;
-        record.result = Some(DelegationResult {
+        record.result = Some(Box::new(DelegationResult {
             base_revision: None,
             worktree_path: None,
             worker_output_unavailable: None,
@@ -8488,7 +8488,7 @@ fn unstructured_reviewer_cancel_and_failure_preserve_incompleteness_and_unavaila
             files_inspected: Vec::new(),
             commands_run: Vec::new(),
             notes: Vec::new(),
-        });
+        }));
     }
     let legacy_rec_env_body = serde_json::to_string(&DelegationReviewMailboxResult {
         schema_version: DELEGATION_REVIEW_RESULT_SCHEMA_VERSION,
@@ -8667,7 +8667,7 @@ fn unstructured_reviewer_cancel_and_failure_preserve_incompleteness_and_unavaila
         let index = inner
             .find_delegation_index(&direct_promo_id)
             .expect("delegation should exist");
-        inner.delegations[index].submitted_review_result = Some(DelegationResult {
+        inner.delegations[index].submitted_review_result = Some(Box::new(DelegationResult {
             base_revision: None,
             worktree_path: None,
             worker_output_unavailable: None,
@@ -8690,7 +8690,7 @@ fn unstructured_reviewer_cancel_and_failure_preserve_incompleteness_and_unavaila
             files_inspected: vec!["src/delegations.rs".to_owned()],
             commands_run: Vec::new(),
             notes: Vec::new(),
-        });
+        }));
         let generation = inner
             .engram_project_resets
             .owners

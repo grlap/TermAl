@@ -461,8 +461,9 @@ fn sub_agent_attestation_survives_persistence_and_legacy_load_is_unattested() {
         .find(|record| record.id == delegation)
         .unwrap()
         .acceptance_evaluation
-        .clone()
-        .unwrap();
+        .as_deref()
+        .unwrap()
+        .clone();
     let value = serde_json::to_value(&target).unwrap();
     let restored: DelegationAcceptanceEvaluation = serde_json::from_value(value.clone()).unwrap();
     assert_eq!(restored, target);

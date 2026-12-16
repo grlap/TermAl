@@ -1755,7 +1755,7 @@ fn failed_followup_restore_preserves_structured_review_and_polling_cannot_finish
             observed, before,
             "polling during restore must retain the prior terminal attempt"
         );
-        assert_eq!(observed_result.unwrap().result, before.result.unwrap());
+        assert_eq!(observed_result.unwrap().result, *before.result.unwrap());
     }
 }
 

@@ -223,7 +223,7 @@ impl AppState {
                 .map(std::borrow::Cow::into_owned);
             let acceptance_evaluation = inner.delegations[index]
                 .acceptance_evaluation
-                .as_ref()
+                .as_deref()
                 .map(DelegationAcceptanceEvaluation::client_view);
             let submission_attempt = (record.mode == DelegationMode::Reviewer)
                 .then_some(record.review_result_submission_attempt);

@@ -401,5 +401,5 @@ fn codex_reviewer_mcp_authoritative_submission_keeps_precedence() {
         .iter()
         .find(|record| record.id == fixture.delegation)
         .unwrap();
-    assert_eq!(delegation.result.as_ref().unwrap(), &result);
+    assert_eq!(delegation.result.as_deref().unwrap(), &result);
 }

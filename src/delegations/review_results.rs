@@ -648,7 +648,7 @@ impl AppState {
                 let record = &mut inner.delegations[delegation_index];
                 let mut mutated = false;
                 if record.submitted_review_result.is_none() {
-                    record.submitted_review_result = Some(result);
+                    record.submitted_review_result = Some(Box::new(result));
                     mutated = true;
                 }
                 if record.attempt.failed_without_output {
@@ -685,7 +685,7 @@ impl AppState {
                     "delegation completed before its structured result could be recorded",
                 ));
             }
-            if let Some(existing) = delegation.submitted_review_result.as_ref() {
+            if let Some(existing) = delegation.submitted_review_result.as_deref() {
                 if existing == &result {
                     return Ok(());
                 }
@@ -730,7 +730,7 @@ impl AppState {
             let record = &mut inner.delegations[delegation_index];
             record.review_result_recovery_probe_attempt = None;
             record.review_result_recovery_error = None;
-            record.submitted_review_result = Some(result);
+            record.submitted_review_result = Some(Box::new(result));
             inner.mark_delegation_mutated(delegation_index);
 
             let deferred_refresh = inner
@@ -990,7 +990,7 @@ pub(crate) fn terminalize_submitted_review_result_locked(
         record.completed_at = Some(terminal_at.clone());
         clear_delegation_attempt_presentation(record);
         record.queued_followup_prompt_id = None;
-        record.result = Some(result.clone());
+        record.result = Some(Box::new(result.clone()));
         record.submitted_review_result = None;
         record.post_submission_transport_error = post_submission_transport_error;
         record.review_result_recovery_probe_attempt = None;

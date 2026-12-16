@@ -779,8 +779,9 @@ fn current_target(state: &AppState, id: &str) -> DelegationAcceptanceEvaluation 
     let inner = state.inner.lock().unwrap();
     inner.delegations[inner.find_delegation_index(id).unwrap()]
         .acceptance_evaluation
-        .clone()
+        .as_deref()
         .unwrap()
+        .clone()
 }
 
 #[test]

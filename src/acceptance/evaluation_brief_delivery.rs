@@ -79,7 +79,12 @@ impl AppState {
         let (reservation, prompt) = reserved;
         let authority = AcceptanceEvaluationSubmitAuthority {
             delegation_id: reservation.previous.id.clone(),
-            target: reservation.previous.acceptance_evaluation.clone().unwrap(),
+            target: reservation
+                .previous
+                .acceptance_evaluation
+                .as_deref()
+                .unwrap()
+                .clone(),
         };
         self.confirm_acceptance_evaluation_submission_durable(&authority, &reservation.previous)
             .map_err(|e| {
@@ -196,7 +201,7 @@ impl AppState {
             (guard, written, dispatch)
         };
         if dispatch != PersistDispatch::Synchronous {
-            if let Some(target) = written.acceptance_evaluation.as_ref() {
+            if let Some(target) = written.acceptance_evaluation.as_deref() {
                 self.confirm_acceptance_evaluation_submission_durable(
                     &AcceptanceEvaluationSubmitAuthority {
                         delegation_id: id.to_owned(),
@@ -272,7 +277,7 @@ impl AppState {
             self.confirm_acceptance_evaluation_submission_durable(
                 &AcceptanceEvaluationSubmitAuthority {
                     delegation_id: written.id.clone(),
-                    target: written.acceptance_evaluation.clone().unwrap(),
+                    target: written.acceptance_evaluation.as_deref().unwrap().clone(),
                 },
                 &written,
             )

@@ -172,7 +172,7 @@ impl AppState {
             }
             let evaluation = delegation
                 .acceptance_evaluation
-                .as_ref()
+                .as_deref()
                 .ok_or_else(|| ApiError::conflict("acceptance_replay_missing_target"))?;
             if matches!(
                 evaluation.submission,

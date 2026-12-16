@@ -214,7 +214,7 @@ where
         .acceptance_evaluation
         .as_ref()
         .map(|target| DelegationRecord {
-            acceptance_evaluation: Some(target.client_view()),
+            acceptance_evaluation: Some(Box::new(target.client_view())),
             ..record.clone()
         });
     // A stored `running` attempt that is held or has not started is reported
@@ -240,7 +240,7 @@ where
         client.attempt.original_output_unavailable = false;
     }
     if let Some(std::borrow::Cow::Owned(result)) = delegation_result_for_record(record) {
-        client_record.get_or_insert_with(|| record.clone()).result = Some(result);
+        client_record.get_or_insert_with(|| record.clone()).result = Some(Box::new(result));
     }
     if let Some(submitted) = &record.submitted_review_result
         && let std::borrow::Cow::Owned(result) =
@@ -248,7 +248,7 @@ where
     {
         client_record
             .get_or_insert_with(|| record.clone())
-            .submitted_review_result = Some(result);
+            .submitted_review_result = Some(Box::new(result));
     }
     ApiDelegationRecord {
         record: client_record.as_ref().unwrap_or(record),

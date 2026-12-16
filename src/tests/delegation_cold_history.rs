@@ -1447,10 +1447,10 @@ fn fail_as_evaluator_with_unconfirmed_result(
     let delegation = &mut inner.delegations[index];
     delegation.mode = DelegationMode::Evaluator;
     delegation.status = DelegationStatus::Failed;
-    delegation.acceptance_evaluation = Some(DelegationAcceptanceEvaluation {
+    delegation.acceptance_evaluation = Some(Box::new(DelegationAcceptanceEvaluation {
         submission: open_write(),
         ..evaluation_target(delegation_id, 1)
-    });
+    }));
     let (summary, finding) = acceptance_evaluator_unavailable_result(delegation).unwrap();
     delegation.result = Some(
         serde_json::from_value(serde_json::json!({
@@ -1512,7 +1512,7 @@ fn a_settled_evaluator_submission_wakes_the_recheck_of_its_finished_parent() {
         let index = inner.find_delegation_index("d-done").unwrap();
         let delegation = &mut inner.delegations[index];
         delegation.mode = DelegationMode::Evaluator;
-        delegation.acceptance_evaluation = Some(evaluation_target("d-done", 1));
+        delegation.acceptance_evaluation = Some(Box::new(evaluation_target("d-done", 1)));
         AcceptanceEvaluationSubmissionInFlight::admit_locked(&state, &mut inner, "d-done").unwrap()
     };
     let watermark = persist_and_trim(&state);

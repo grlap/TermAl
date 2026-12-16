@@ -190,7 +190,7 @@ impl AppState {
         retired_snapshot: Option<&AcceptanceRetiredCheckSnapshot>,
     ) -> Result<String, ApiError> {
         let previous = &reservation.previous;
-        let old = previous.acceptance_evaluation.as_ref().unwrap();
+        let old = previous.acceptance_evaluation.as_deref().unwrap();
         // Re-prove the settled prior record before replacing it, including a
         // retry after an acknowledgement was lost in the previous call.
         let old_authority = AcceptanceEvaluationSubmitAuthority {
@@ -298,7 +298,7 @@ impl AppState {
                     ))),
                 );
             }
-            inner.delegations[index].acceptance_evaluation = Some(target);
+            inner.delegations[index].acceptance_evaluation = Some(Box::new(target));
             inner.mark_delegation_mutated(index);
             let (_, dispatch) = self.commit_locked_with_persist_dispatch(&mut inner)
                 .map_err(|e| ApiError::internal(format!("new attempt retained but not acknowledged; inspect this delegation before retrying: {e:#}")))?;
@@ -306,7 +306,7 @@ impl AppState {
         };
         let authority = AcceptanceEvaluationSubmitAuthority {
             delegation_id: written.id.clone(),
-            target: written.acceptance_evaluation.clone().unwrap(),
+            target: written.acceptance_evaluation.as_deref().unwrap().clone(),
         };
         if dispatch != PersistDispatch::Synchronous {
             self.confirm_acceptance_evaluation_submission_durable(&authority, &written)

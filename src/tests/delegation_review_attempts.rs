@@ -738,7 +738,7 @@ fn canceled_or_replaced_reservation_cannot_adopt_a_completed_restore_recut() {
         );
         let inner = state.inner.lock().unwrap();
         let record = &inner.delegations[inner.find_delegation_index(&delegation).unwrap()];
-        assert_eq!(record.result.as_ref(), Some(&original.result));
+        assert_eq!(record.result.as_deref(), Some(&original.result));
         assert_eq!(record.review_result_submission_attempt, 1);
         assert!(
             inner.sessions[inner.find_session_index(&child).unwrap()]
@@ -2173,7 +2173,7 @@ fn explicit_latest_selection_keeps_current_cut_custody_separate_after_a_confirme
     {
         let mut inner = state.inner.lock().unwrap();
         let index = inner.find_delegation_index(&delegation).unwrap();
-        inner.delegations[index].result = Some(original.result.clone());
+        inner.delegations[index].result = Some(Box::new(original.result.clone()));
         state.commit_locked(&mut inner).unwrap();
     }
     finish_delegation_child_with_assistant_text(&state, &child, "Original A prose.");
@@ -2540,7 +2540,7 @@ fn current_capture_recovers_the_durable_submission_before_freezing_failed_primar
         record.review_result_schema_version,
         Some(DELEGATION_REVIEW_RESULT_SCHEMA_VERSION)
     );
-    assert_eq!(record.result.as_ref(), Some(&original));
+    assert_eq!(record.result.as_deref(), Some(&original));
     assert!(record.submitted_review_result.is_none());
     assert_eq!(record.child_session_id, child);
     drop(inner);
@@ -2552,7 +2552,7 @@ fn current_capture_recovers_the_durable_submission_before_freezing_failed_primar
         .iter()
         .find(|record| record.id == delegation)
         .unwrap();
-    assert_eq!(record.result.as_ref(), Some(&original));
+    assert_eq!(record.result.as_deref(), Some(&original));
     assert_eq!(
         record.review_result_schema_version,
         Some(DELEGATION_REVIEW_RESULT_SCHEMA_VERSION)

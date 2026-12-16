@@ -295,8 +295,9 @@ fn shared_submit_withdrawal_cleans_only_after_durable_ack_and_replays_after_fail
                 .find(|record| record.id == delegation)
                 .unwrap()
                 .acceptance_evaluation
-                .clone()
-                .unwrap();
+                .as_deref()
+                .unwrap()
+                .clone();
             assert!(matches!(
                 target.submission,
                 AcceptanceEvaluationSubmission::Pending { .. }

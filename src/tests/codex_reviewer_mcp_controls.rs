@@ -118,7 +118,7 @@ pub(super) fn assert_observation(
     // transcript availability and is skipped when deserializing persisted state.
     let mut expected_saved = result.clone();
     expected_saved.original_output_unavailable = None;
-    assert_eq!(delegation.result.as_ref(), Some(&expected_saved));
+    assert_eq!(delegation.result.as_deref(), Some(&expected_saved));
     {
         let inner = fixture.state.inner.lock().unwrap();
         assert_eq!(

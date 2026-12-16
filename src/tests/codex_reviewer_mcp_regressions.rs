@@ -129,7 +129,7 @@ fn codex_reviewer_mcp_regression_queued_ready_yields_to_observed_failure() {
     assert_eq!(latest.reason, "failure after ready publication");
     let saved = load_state(fixture.state.persistence_path.as_path()).unwrap().unwrap();
     let delegation = saved.delegations.iter().find(|d| d.id == fixture.delegation).unwrap();
-    assert_eq!(delegation.result.as_ref(), Some(&result));
+    assert_eq!(delegation.result.as_deref(), Some(&result));
     assert!(fixture.pending.lock().unwrap().is_empty());
     assert!(fixture.input_rx.try_recv().is_err());
 }

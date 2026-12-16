@@ -77,14 +77,14 @@ pub(crate) fn refresh_recorded_acceptance_result_locked(
     {
         return None;
     }
-    let mut result = delegation.result.clone()?;
+    let mut result = delegation.result.as_deref()?.clone();
     result.summary = acceptance_evaluation_outcome_line(delegation.acceptance_evaluation.as_ref()?);
     result.status = DelegationStatus::Completed;
     result.findings.clear();
     let completed_at = delegation.completed_at.clone().unwrap_or_else(stamp_now);
     let record = &mut inner.delegations[index];
     record.status = DelegationStatus::Completed;
-    record.result = Some(result.clone());
+    record.result = Some(Box::new(result.clone()));
     record.completed_at = Some(completed_at.clone());
     inner.sync_running_read_only_delegation_index(index);
     inner.mark_delegation_mutated(index);
@@ -114,7 +114,7 @@ pub(crate) fn acceptance_evaluator_unavailable_result(
     Some(
         if delegation
             .acceptance_evaluation
-            .as_ref()
+            .as_deref()
             .is_some_and(acceptance_evaluation_has_unknown_write)
         {
             (
@@ -171,7 +171,7 @@ pub(crate) fn acceptance_evaluator_terminal_outcome(
     DelegationChildOutcome::Completed {
         summary: delegation
             .acceptance_evaluation
-            .as_ref()
+            .as_deref()
             .map(acceptance_evaluation_outcome_line)
             .unwrap_or_else(|| "Evaluator finished without an acceptance target.".to_owned()),
         findings: Vec::new(),

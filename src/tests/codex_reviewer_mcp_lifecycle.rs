@@ -199,7 +199,7 @@ fn codex_reviewer_mcp_submission_during_finish_query_is_immutable() {
         .iter()
         .find(|d| d.id == fixture.delegation)
         .unwrap();
-    assert_eq!(d.result.as_ref(), Some(&result));
+    assert_eq!(d.result.as_deref(), Some(&result));
 }
 
 #[test]

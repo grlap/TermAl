@@ -244,10 +244,10 @@ pub(super) fn install_evaluator_delegation(
         review_result_schema_version: None,
         queued_followup_prompt_id: None,
         review_result_submission_attempt: 0,
-        acceptance_evaluation: Some(DelegationAcceptanceEvaluation {
+        acceptance_evaluation: Some(Box::new(DelegationAcceptanceEvaluation {
             store,
             ..evaluation_target(&delegation_id, criteria_count)
-        }),
+        })),
         attempt: DelegationAttemptState::default(),
     });
     state.commit_locked(&mut inner).unwrap();
@@ -1433,7 +1433,7 @@ fn acceptance_submit_refuses_callers_without_authority_before_running() {
             receipt: AcceptanceEvaluationReceiptExtract::default(),
             recorded_at: stamp_now(),
         };
-        record.acceptance_evaluation = Some(target);
+        record.acceptance_evaluation = Some(Box::new(target));
     });
     refused(&child, "already recorded");
 
@@ -1445,7 +1445,7 @@ fn acceptance_submit_refuses_callers_without_authority_before_running() {
         )
     };
     assert!(!allowed());
-    set(&|record| record.acceptance_evaluation = Some(evaluation_target(&record.id, 2)));
+    set(&|record| record.acceptance_evaluation = Some(Box::new(evaluation_target(&record.id, 2))));
     assert!(allowed());
     // An open write still admits the child: the identical resend resolves it.
     for open in [
@@ -2313,12 +2313,12 @@ fn acceptance_request_reads_as_the_host_and_spawns_an_evaluator_with_the_target(
     let store = established_store(&state, &project).expect("the fixture store");
     assert_eq!(
         record.acceptance_evaluation,
-        Some(DelegationAcceptanceEvaluation {
+        Some(Box::new(DelegationAcceptanceEvaluation {
             store: Some(store.clone()),
             attempt_key: acceptance_evaluation_ordinal_key(&record.id, 1),
             attempt_history: Some(history.clone()),
             ..evaluation_target(&record.id, 2)
-        })
+        }))
     );
     assert_eq!(
         wire["delegation"]["acceptanceEvaluation"]["store"],

@@ -441,12 +441,12 @@ pub(crate) struct DelegationRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) completed_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) result: Option<DelegationResult>,
+    pub(crate) result: Option<Box<DelegationResult>>,
     /// Validated reviewer result submitted before the child finishes its
     /// current turn. Once accepted, the submission is authoritative; terminal
     /// child lifecycle observation only decides when it is promoted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) submitted_review_result: Option<DelegationResult>,
+    pub(crate) submitted_review_result: Option<Box<DelegationResult>>,
     /// A child transport failure observed after TermAl had already accepted a
     /// validated structured result. The submitted result remains authoritative;
     /// this field preserves the later transport diagnostic separately.
@@ -482,7 +482,7 @@ pub(crate) struct DelegationRecord {
     pub(crate) review_result_submission_attempt: u32,
     /// Evaluation target and recorded outcome; present only in evaluator mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) acceptance_evaluation: Option<DelegationAcceptanceEvaluation>,
+    pub(crate) acceptance_evaluation: Option<Box<DelegationAcceptanceEvaluation>>,
     /// Whether the current attempt is held or has not started; maintained
     /// from the child by `refresh_delegation_from_child_locked`.
     #[serde(flatten)]

@@ -47,7 +47,7 @@ impl Drop for DelegationCompareObserver {
     }
 }
 
-fn sample_acceptance_evaluation(label: &str) -> DelegationAcceptanceEvaluation {
+fn sample_acceptance_evaluation(label: &str) -> Box<DelegationAcceptanceEvaluation> {
     serde_json::from_value(json!({
         "workRef": format!("item-{label}"),
         "mode": "independent_session",
@@ -95,6 +95,96 @@ fn sample_delegation_record(
         review_result_submission_attempt: usize::from(mode == DelegationMode::Reviewer) as u32,
         acceptance_evaluation,
         attempt: DelegationAttemptState::default(),
+    }
+}
+
+#[test]
+fn delegation_record_inline_size_stays_below_one_kib() {
+    // Previously 3,168 bytes per resident slot on 64-bit hosts, even without payloads.
+    let bytes = std::mem::size_of::<DelegationRecord>();
+    eprintln!("DelegationRecord inline bytes: {bytes}");
+    assert!(
+        bytes < 1024,
+        "delegation record occupies {bytes} inline bytes"
+    );
+}
+
+#[test]
+fn delegation_payloads_round_trip_through_sqlite_and_status_json() {
+    let root = TestTempRoot::create("delegation-payloads");
+    let path = root.path().join("termal.sqlite");
+    let mut inner = StateInner::new();
+    let mut expected = Vec::new();
+    for (id, mode, payloads) in [
+        ("empty", DelegationMode::Explorer, json!({})),
+        (
+            "review",
+            DelegationMode::Reviewer,
+            json!({
+                "submittedReviewResult": {
+                    "delegationId": "review", "childSessionId": "child-review",
+                    "status": "completed", "summary": "Reviewed", "filesInspected": ["lib.rs"]
+                }
+            }),
+        ),
+        (
+            "judge",
+            DelegationMode::Evaluator,
+            json!({
+                "status": "completed",
+                "result": {
+                    "delegationId": "judge", "childSessionId": "child-judge",
+                    "status": "completed", "summary": "Evaluated", "notes": ["Recorded"]
+                },
+                "acceptanceEvaluation": {
+                    "workRef": "item", "mode": "independent_session", "acceptanceBasis": 1,
+                    "evidenceBasis": 2, "criteriaCount": 1, "attemptKey": "judge"
+                }
+            }),
+        ),
+    ] {
+        let record = sample_delegation_record(id, "parent", &format!("child-{id}"), mode, false);
+        let mut value = serde_json::to_value(record).unwrap();
+        for field in ["result", "submittedReviewResult", "acceptanceEvaluation"] {
+            assert!(value.get(field).is_none());
+        }
+        value
+            .as_object_mut()
+            .unwrap()
+            .extend(payloads.as_object().unwrap().clone());
+        inner
+            .delegations
+            .push(serde_json::from_value(value.clone()).unwrap());
+        expected.push(value);
+    }
+    persist_state(&path, &inner).unwrap();
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    // Read the inventory before boot recovery settles running children.
+    let (loaded, quarantined, _) =
+        crate::persist::load_delegation_records_with_fingerprint(&connection, &path, || false)
+            .unwrap();
+    assert!(quarantined.is_empty());
+    assert_eq!(loaded.as_slice(), inner.delegations.as_slice());
+    for (record, mut value) in loaded.into_iter().zip(expected) {
+        let stored: String = connection
+            .query_row(
+                "SELECT value_json FROM delegations WHERE id = ?1",
+                [&record.id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&stored).unwrap(), value);
+        value["reviewResultRequired"] = json!(record.mode == DelegationMode::Reviewer);
+        let wire = serde_json::to_value(DelegationStatusResponse {
+            revision: 1,
+            delegation: record.clone(),
+            turn: None,
+            server_instance_id: "server".to_owned(),
+        })
+        .unwrap();
+        assert_eq!(wire["delegation"], value);
+        let decoded: DelegationStatusResponse = serde_json::from_value(wire).unwrap();
+        assert_eq!(decoded.delegation, record);
     }
 }
 

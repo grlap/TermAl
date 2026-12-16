@@ -329,7 +329,7 @@ fn codex_reviewer_mcp_unsaved_fallback_does_not_consume_parent_wait() {
     assert_eq!(recovered.result.status, DelegationStatus::Failed);
     let saved = saved_delegation(&fixture);
     assert_eq!(saved.status, DelegationStatus::Failed);
-    assert_eq!(saved.result.as_ref(), Some(&recovered.result),
+    assert_eq!(saved.result.as_deref(), Some(&recovered.result),
         "the public recovery owner must durably save the exact terminal result");
     // Cleanup and parent delivery can arrive in either order on this channel.
     let mut resumes = 0;
@@ -404,7 +404,7 @@ fn settle_after_submission(failure: Option<&str>, assistant_output: bool) {
         d.submitted_review_result.clone().unwrap()
     };
     settle_codex_reviewer_mcp(&fixture.state, &scope, failure);
-    assert_eq!(archive_and_result(&fixture), submitted);
+    assert_eq!(archive_and_result(&fixture), *submitted);
     let saved = saved_delegation(&fixture);
     assert_eq!(saved.status, DelegationStatus::Completed);
     assert_eq!(saved.result.as_ref(), Some(&submitted));

@@ -15,7 +15,8 @@ fn evaluator_fixture(label: &str) -> ReviewerFixture {
         let delegation = &mut inner.delegations[index];
         delegation.mode = DelegationMode::Evaluator;
         delegation.review_result_submission_attempt = 0;
-        delegation.acceptance_evaluation = Some(evaluation_target(&fixture.delegation, 2));
+        delegation.acceptance_evaluation =
+            Some(Box::new(evaluation_target(&fixture.delegation, 2)));
         fixture.state.commit_locked(&mut inner).unwrap();
     }
     fixture

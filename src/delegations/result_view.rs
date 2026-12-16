@@ -278,8 +278,10 @@ pub(crate) fn delegation_record_for_client_in_state(
     record: &DelegationRecord,
 ) -> DelegationRecord {
     let mut client = record.clone();
-    if let Some(result) = delegation_result_for_record_in_state(inner, record) {
-        client.result = Some(result.into_owned());
+    if let Some(std::borrow::Cow::Owned(result)) =
+        delegation_result_for_record_in_state(inner, record)
+    {
+        client.result = Some(Box::new(result));
     }
     client
 }
@@ -429,10 +431,10 @@ pub(crate) fn delegation_summary_from_record(record: &DelegationRecord) -> Deleg
         review_result_required: record.mode == DelegationMode::Reviewer,
         post_submission_transport_error: record.post_submission_transport_error.clone(),
         review_result_recovery_error: record.review_result_recovery_error.clone(),
-        result: record.result.as_ref().map(delegation_result_summary),
+        result: record.result.as_deref().map(delegation_result_summary),
         acceptance_evaluation: record
             .acceptance_evaluation
-            .as_ref()
+            .as_deref()
             .map(DelegationAcceptanceEvaluation::client_view),
         hold: delegation_current_hold(record).cloned(),
     }

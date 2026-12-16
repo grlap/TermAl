@@ -1923,7 +1923,7 @@ async fn delegation_worker_handoff_persistence_and_legacy_result_shape_remain_co
     let index = loaded
         .find_delegation_index(&delegation)
         .expect("loaded delegation");
-    loaded.delegations[index].result = Some(decoded);
+    loaded.delegations[index].result = Some(Box::new(decoded));
     loaded.mark_delegation_mutated(index);
     persist_state(&fixture.state.persistence_path, &loaded).expect("persist legacy result");
     let legacy_loaded = load_state(&fixture.state.persistence_path)

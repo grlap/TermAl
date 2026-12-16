@@ -837,7 +837,7 @@ fn concurrent_different_review_submissions_promote_the_mailbox_winner() {
         .find(|record| record.child_session_id == child_session_id)
         .expect("delegation should remain available");
     assert_eq!(
-        record.submitted_review_result.as_ref(),
+        record.submitted_review_result.as_deref(),
         Some(&expected_result)
     );
 }
@@ -1767,7 +1767,7 @@ fn cancellation_retains_an_accepted_structured_result_without_promoting_it() {
         .get(delegation_index)
         .expect("delegation should remain available");
     assert_eq!(record.status, DelegationStatus::Canceled);
-    assert_eq!(record.submitted_review_result.as_ref(), Some(&expected));
+    assert_eq!(record.submitted_review_result.as_deref(), Some(&expected));
     assert_eq!(
         record.result.as_ref().map(|result| result.status),
         Some(DelegationStatus::Canceled)

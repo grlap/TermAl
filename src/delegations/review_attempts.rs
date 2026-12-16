@@ -850,7 +850,13 @@ impl AppState {
             };
             let normalized = delegation_result_for_record_in_state(&inner, record)
                 .map(|result| result.into_owned())
-                .unwrap_or_else(|| record.result.clone().expect("checked terminal result"));
+                .unwrap_or_else(|| {
+                    record
+                        .result
+                        .as_deref()
+                        .expect("checked terminal result")
+                        .clone()
+                });
             (record.clone(), normalized, raw)
         };
         let submission = self
