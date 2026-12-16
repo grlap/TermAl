@@ -110,6 +110,13 @@ thread_local! {
     pub(crate) static TEST_ENGRAM_COMMAND_START_TIMING: std::cell::RefCell<Option<(String, Option<String>)>> = const {
         std::cell::RefCell::new(None)
     };
+    // Optional test hook invoked in `note_engram_command_started_at` after
+    // off-lock resolution and before the final state-lock placement write,
+    // used to deterministically interleave a closing capture with start
+    // processing.
+    pub(crate) static TEST_ENGRAM_AFTER_START_RESOLUTION: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const {
+        std::cell::RefCell::new(None)
+    };
 }
 
 pub(crate) fn engram_command_started_at() -> String {
@@ -385,9 +392,10 @@ pub(crate) struct EngramTurnCheck {
     /// worktree (`engram_mark_own_checks_for_command`; not one that only
     /// reads or runs in another worktree), a file edit from the same agent,
     /// or another writable session in the same worktree, overlapped the check
-    /// while it was open to writes (`open_to_writes`), so its snapshots may
-    /// have read content it did not test: its outcome is unknown. Set when the
-    /// overlap happens, never reconstructed later.
+    /// while it was open to writes (`open_to_writes`) or began before the
+    /// check's interference boundary closed (`overlaps_started_at`), so its
+    /// snapshots may have read content it did not test: its outcome is
+    /// unknown. Set when the overlap happens, never reconstructed later.
     pub(crate) overlapped: bool,
     /// What overlapped it first, as the holder is told
     /// (`EngramTurnCheck::note_overlap`): another command of this session
@@ -444,6 +452,11 @@ pub(crate) struct EngramTurnCheckEnd {
     /// as its command ended (`engram_declared_result`); it decides the
     /// outcome in place of the exit and the result lines.
     pub(crate) declared: Option<Arc<EngramCapture<EngramDeclaredResult>>>,
+    /// When the check's command ended `NotFinished` and therefore remains live
+    /// in `running_command_keys`, its original first-start interference tick so
+    /// later frames for that same invocation do not self-mark this check while a
+    /// new invocation reusing the same key still overlaps it.
+    pub(crate) still_running_started_at: Option<u64>,
 }
 
 /// A declared check's result as its end captured it, or `None` for a
@@ -481,32 +494,43 @@ pub(crate) fn engram_session_command_label(key: &str) -> String {
     )
 }
 
-/// Marks as overlapped every check of `record` still open to writes that
-/// the session's command `key` may write under: a command that only reads
-/// writes nowhere, and one placed in other worktrees cannot reach an
+/// Marks as overlapped every check of `record` whose evidence interval may have
+/// overlapped the session's command `key` (`overlaps_started_at`: still open to
+/// writes, or closed no earlier than `command_started_at`): a command that only
+/// reads writes nowhere, and one placed in other worktrees cannot reach an
 /// ordinary check's root (`engram_worktrees_may_hold`, as for another
 /// session's command). A declared check is judged from a Git-ignored
 /// artifact no snapshot sees, which a command placed elsewhere may still
 /// write by path, so any command that may write marks it. With
-/// `running_own`, the check `key` itself runs is left alone: a command does
-/// not overlap its own check. `did` says what the command did, as its cause
-/// tells it.
+/// `running_own`, only the check that this same running invocation itself runs
+/// is left alone (including after `NotFinished` via matching
+/// `still_running_started_at`): a command does not overlap its own check, while
+/// a new invocation reusing the key still marks an earlier overlapping check.
+/// `did` says what the command did, as its cause tells it.
 fn engram_mark_own_checks_for_command(
     record: &mut SessionRecord,
     key: &str,
     worktrees: &[Option<String>],
     reads_only: bool,
     running_own: bool,
+    command_started_at: Option<u64>,
     did: &str,
 ) {
     if reads_only {
         return;
     }
     for check in &mut record.engram.active_turn_checks {
-        if running_own && check.key == key && check.end.is_none() {
+        let same_running_invocation = match &check.end {
+            None => true,
+            Some(end) => end
+                .still_running_started_at
+                .zip(command_started_at)
+                .is_some_and(|(own, current)| own == current),
+        };
+        if running_own && check.key == key && same_running_invocation {
             continue;
         }
-        if check.open_to_writes()
+        if check.overlaps_started_at(command_started_at)
             && (check.declared.is_some()
                 || engram_worktrees_may_hold(worktrees, &engram_path_key(&check.target.root)))
         {
@@ -527,6 +551,9 @@ fn engram_running_command_may_write_in(
     root: &str,
     declared: bool,
 ) -> bool {
+    if record.engram.evicted_running_command_keys.contains(key) {
+        return true;
+    }
     record
         .engram
         .running_command_worktrees
@@ -721,7 +748,7 @@ pub(crate) fn engram_session_may_write(inner: &StateInner, index: usize) -> bool
 /// they may write in (`running_command_worktrees`); past it the oldest is
 /// forgotten. A command whose end its runtime never reports would otherwise
 /// be kept until the session's next turn.
-const ENGRAM_RUNNING_COMMAND_LIMIT: usize = 64;
+pub(crate) const ENGRAM_RUNNING_COMMAND_LIMIT: usize = 64;
 
 /// The worktrees a command may write in, `None` for one TermAl cannot name
 /// (which its caller then reads as where the session works,
@@ -895,14 +922,19 @@ pub(crate) fn engram_session_command_reads_only(record: &SessionRecord, ran: Opt
         && ran.is_some_and(|ran| engram_command_reads_only(ran, &record.session.workdir))
 }
 
-/// Records in `record` that its command `key` may write in `worktrees`,
-/// beside any recorded for it already: a later report of where it runs does
-/// not undo what it may have written where it ran before.
+/// Records in `record` that its running command `key` may write in
+/// `worktrees`, joining them with any recorded for it already: a later report
+/// of where it runs does not undo what it may have written where it ran
+/// before. Returns the command's first-start interference tick: freshly
+/// recorded from `first_start_tick` when `Some(tick)`, and preserved without
+/// advancing on repeated starts or later descriptions (`None` if the original
+/// boundary is unknown).
 fn engram_note_command_worktrees(
     record: &mut SessionRecord,
     key: &str,
     worktrees: Vec<Option<String>>,
-) {
+    first_start_tick: Option<u64>,
+) -> Option<u64> {
     let running = &mut record.engram.running_command_worktrees;
     match running.iter_mut().find(|(running, _)| running == key) {
         Some((_, known)) => {
@@ -914,10 +946,25 @@ fn engram_note_command_worktrees(
         }
         None => {
             if running.len() >= ENGRAM_RUNNING_COMMAND_LIMIT {
-                running.remove(0);
+                let (evicted, _) = running.remove(0);
+                if record.engram.running_command_keys.contains_key(&evicted) {
+                    record.engram.evicted_running_command_keys.insert(evicted);
+                } else {
+                    record.engram.running_command_started_at.remove(&evicted);
+                }
             }
             running.push((key.to_owned(), worktrees));
         }
+    }
+    if let Some(tick) = first_start_tick {
+        record.engram.evicted_running_command_keys.remove(key);
+        record
+            .engram
+            .running_command_started_at
+            .insert(key.to_owned(), tick);
+        Some(tick)
+    } else {
+        record.engram.running_command_started_at.get(key).copied()
     }
 }
 
@@ -936,11 +983,16 @@ pub(crate) fn engram_note_turn_started(inner: &mut StateInner, index: usize) {
         .engram
         .running_command_worktrees
         .retain(|(key, _)| outstanding.holds(key));
+    record
+        .engram
+        .running_command_started_at
+        .retain(|key, _| outstanding.holds(key));
     // Every running command known now belongs to an earlier turn: this one
     // has sent none yet. Its start forgets them, as a turn's start always
     // did. Work that may outlive its turn keeps its own owner and end:
     // outstanding Claude work, carried checks and running Codex tests.
     record.engram.running_command_keys.clear();
+    record.engram.evicted_running_command_keys.clear();
     record.engram.withheld_command_keys.clear();
     record.engram.uncredited_command_notice_keys.clear();
     record.engram.active_uncredited_notice_lines.clear();
@@ -1526,6 +1578,17 @@ impl EngramTurnCheck {
                         .is_some_and(|reading| !reading.is_ready())
             })
     }
+
+    /// Whether an own command whose first start occurred at `started_at`
+    /// (`None` when its first-start boundary is unknown) may have overlapped
+    /// this check's evidence interval: always while open to writes, and
+    /// otherwise whenever the command began no later than `interference_end`.
+    pub(crate) fn overlaps_started_at(&self, started_at: Option<u64>) -> bool {
+        match (self.interference_end(), started_at) {
+            (Some(ended_at), Some(started_at)) => started_at <= ended_at,
+            _ => true,
+        }
+    }
 }
 
 /// Whether `record` holds a check of the grant it runs under that is still
@@ -1663,8 +1726,30 @@ impl AppState {
         ran: Option<&str>,
         cwd: Option<&str>,
     ) {
+        self.note_engram_command_started_at(
+            session_id,
+            provenance,
+            key,
+            ran,
+            cwd,
+            engram_interference_tick(),
+        );
+    }
+
+    pub(crate) fn note_engram_command_started_at(
+        &self,
+        session_id: &str,
+        provenance: &EngramObservationProvenance,
+        key: &str,
+        ran: Option<&str>,
+        cwd: Option<&str>,
+        observed_interference_tick: u64,
+    ) {
         // Observe this command's boundary before off-lock target/capture work.
-        // The launcher still must start at or after this correlated event.
+        // The launcher still must start at or after this correlated event, and
+        // the caller-supplied interference tick preserves this first-start
+        // boundary even if a closing capture settles during command-card
+        // updates or off-lock resolution.
         let started_at = engram_command_started_at();
         // The Claude reader records commands only from its Bash tool. Other
         // readers supply Ambient provenance, which establishes no dialect.
@@ -2056,6 +2141,11 @@ impl AppState {
         } else {
             None
         };
+        #[cfg(test)]
+        if let Some(hook) = TEST_ENGRAM_AFTER_START_RESOLUTION.with(|slot| slot.borrow_mut().take())
+        {
+            hook();
+        }
         let mut inner = self.inner.lock().expect("state mutex poisoned");
         // Before any writer is counted below, in this same hold of the lock.
         engram_note_writer_worktrees(&mut inner, resolved_writers);
@@ -2074,13 +2164,16 @@ impl AppState {
         engram_note_session_worktree(record, &workdir, workdir_worktree);
         // A place TermAl cannot name counts where the session works.
         let (worktrees, unplaced) = engram_place_command_worktrees(record, worktrees);
-        // The holder's own command where one of its carried checks runs
-        // fences it, unless it only reads.
-        engram_fence_carried_for_own_command(record, &worktrees, ran);
         // A command that only reads writes nowhere: it is kept as running,
         // so its end is known to have had a start, with no place to write in.
         let reads_only = engram_session_command_reads_only(record, ran);
-        engram_note_command_worktrees(
+        let already_running = record.engram.running_command_keys.contains_key(key)
+            || record
+                .engram
+                .running_command_worktrees
+                .iter()
+                .any(|(running, _)| running == key);
+        let command_started_at = engram_note_command_worktrees(
             record,
             key,
             if reads_only {
@@ -2088,7 +2181,11 @@ impl AppState {
             } else {
                 worktrees.clone()
             },
+            (!already_running).then_some(observed_interference_tick),
         );
+        // The holder's own command where one of its carried checks runs
+        // fences it, unless it only reads.
+        engram_fence_carried_for_own_command(record, &worktrees, ran);
         // Outstanding Claude work keeps every place its command was placed,
         // and what it may have written under there since it was registered is
         // reconciled with it (`claude_interference.rs`).
@@ -2165,7 +2262,7 @@ impl AppState {
         );
         if disposition != ClaudeObservationDisposition::Current {
             for check in &mut inner.sessions[index].engram.active_turn_checks {
-                if check.open_to_writes() {
+                if check.overlaps_started_at(command_started_at) {
                     check.note_overlap(|| {
                         format!(
                             "{}, which its ordinary observation does not own, started",
@@ -2270,11 +2367,20 @@ impl AppState {
             .insert(key.to_owned(), reported)
             .is_none();
         // A new command, even one reusing an earlier command's key, may write
-        // under every check still open where it may write. A repeated start
-        // (ACP's pending, then in progress) may give where it runs only now:
-        // it marks what that place reaches, but never the check the command
-        // itself runs.
-        engram_mark_own_checks_for_command(record, key, &worktrees, reads_only, !fresh, "started");
+        // under every check whose evidence interval overlapped its observed
+        // start (`overlaps_started_at`). A repeated start (ACP's pending, then
+        // in progress) may give where it runs only now: it marks what that
+        // place reaches using its preserved first-start tick, but never the
+        // check the same invocation itself runs.
+        engram_mark_own_checks_for_command(
+            record,
+            key,
+            &worktrees,
+            reads_only,
+            !fresh,
+            command_started_at,
+            "started",
+        );
         if fresh {
             record.engram.withheld_command_keys.remove(key);
             record.engram.uncredited_command_notice_keys.remove(key);
@@ -2566,16 +2672,17 @@ impl AppState {
                 }),
                 engram.pending_detached_launcher_notices.get(key).cloned(),
                 engram_shell_position(record, key),
-                engram
-                    .running_command_worktrees
-                    .iter()
-                    .any(|(running, _)| running == key)
-                    .then(|| {
-                        (
-                            record.session.workdir.clone(),
-                            engram_command_write_places(record, key, cwd),
-                        )
-                    }),
+                (engram.running_command_keys.contains_key(key)
+                    || engram
+                        .running_command_worktrees
+                        .iter()
+                        .any(|(running, _)| running == key))
+                .then(|| {
+                    (
+                        record.session.workdir.clone(),
+                        engram_command_write_places(record, key, cwd),
+                    )
+                }),
                 engram
                     .running_command_keys
                     .contains_key(key)
@@ -2777,20 +2884,20 @@ impl AppState {
             record.engram.withheld_command_keys.insert(key.to_owned());
         }
         if let Some(worktrees) = worktrees
-            && record
-                .engram
-                .running_command_worktrees
-                .iter()
-                .any(|(running, _)| running == key)
+            && (record.engram.running_command_keys.contains_key(key)
+                || record
+                    .engram
+                    .running_command_worktrees
+                    .iter()
+                    .any(|(running, _)| running == key))
         {
             // It may write where it is now said to run, under a check
             // another session has open there (unless it ended meanwhile),
             // under a carried check of its own session, and under another
             // check of its own turn.
             let (worktrees, unplaced) = engram_place_command_worktrees(record, worktrees);
-            engram_fence_carried_for_own_command(record, &worktrees, ran);
             let reads_only = engram_session_command_reads_only(record, ran);
-            engram_note_command_worktrees(
+            let command_started_at = engram_note_command_worktrees(
                 record,
                 key,
                 if reads_only {
@@ -2798,13 +2905,16 @@ impl AppState {
                 } else {
                     worktrees.clone()
                 },
+                None,
             );
+            engram_fence_carried_for_own_command(record, &worktrees, ran);
             engram_mark_own_checks_for_command(
                 record,
                 key,
                 &worktrees,
                 reads_only,
                 true,
+                command_started_at,
                 "runs there",
             );
             let placed = !reads_only && record.claude_outstanding.holds(key);
@@ -3312,6 +3422,8 @@ impl AppState {
             }
             if exit != Some(EngramCommandExit::NotFinished) {
                 record.engram.running_command_keys.remove(key);
+                record.engram.evicted_running_command_keys.remove(key);
+                record.engram.running_command_started_at.remove(key);
                 engram_forget_running_codex_test(&mut record.engram, key);
                 record.engram.withheld_command_keys.remove(key);
                 record.engram.uncredited_command_notice_keys.remove(key);
@@ -3502,6 +3614,9 @@ impl AppState {
                     return published_unassociated_notices;
                 }
             }
+            let still_running_started_at = (exit == Some(EngramCommandExit::NotFinished))
+                .then(|| record.engram.running_command_started_at.get(key).copied())
+                .flatten();
             let check = &mut record.engram.active_turn_checks[position];
             if let Some(cause) = other_writer {
                 check.note_overlap(|| cause);
@@ -3531,6 +3646,9 @@ impl AppState {
                 self.clone(),
                 session_id.to_owned(),
             );
+            if let Some(end) = check.end.as_mut() {
+                end.still_running_started_at = still_running_started_at;
+            }
             published_unassociated_notices
         })();
         self.publish_unassociated_launch_notices(session_id, published_unassociated_notices);
@@ -3602,6 +3720,8 @@ impl AppState {
             let record = &mut inner.sessions[index];
             let engram = &mut record.engram;
             engram.running_command_keys.remove(key);
+            engram.evicted_running_command_keys.remove(key);
+            engram.running_command_started_at.remove(key);
             engram.withheld_command_keys.remove(key);
             engram.uncredited_command_notice_keys.remove(key);
             engram.finish_uncredited_command_notice_owner(key);

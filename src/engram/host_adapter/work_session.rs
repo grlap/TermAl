@@ -2456,6 +2456,21 @@ pub(crate) struct EngramSessionState {
     /// command ran beside it, each with the directory its runtime reported,
     /// which a repeated start may leave out. In memory only.
     pub(crate) running_command_keys: BTreeMap<String, Option<String>>,
+    /// First-start interference tick for each running command of this session,
+    /// keyed by its runtime key and preserved across repeated starts, later
+    /// placement descriptions, and `running_command_worktrees` cap evictions
+    /// while the key remains live in `running_command_keys`
+    /// (`engram/turn_checks/lifecycle.rs`). In memory only; cleared when the
+    /// command ends or on turn start unless retained by `claude_outstanding`.
+    pub(crate) running_command_started_at: BTreeMap<String, u64>,
+    /// Live keys in `running_command_keys` whose placement entry was evicted
+    /// from `running_command_worktrees` at `ENGRAM_RUNNING_COMMAND_LIMIT`. Kept
+    /// local to the holder's own checks (`engram_running_command_may_write_in`)
+    /// so eviction stays conservative for the holder without injecting `None`
+    /// into `running_command_worktrees` / `engram_writer_worktrees` for other
+    /// sessions in unrelated worktrees. In memory only; cleared alongside
+    /// `running_command_keys`.
+    pub(crate) evicted_running_command_keys: BTreeSet<String>,
     /// The worktrees each running command of the session may write in, by
     /// its runtime key, `None` for one TermAl could not name
     /// (`engram/turn_checks/lifecycle.rs`): its reported directory's, or the ones its
@@ -2671,6 +2686,8 @@ impl Default for EngramSessionState {
             carried_consumed_runs: Vec::new(),
             carried_unmatched_launches: Vec::new(),
             running_command_keys: BTreeMap::new(),
+            running_command_started_at: BTreeMap::new(),
+            evicted_running_command_keys: BTreeSet::new(),
             running_command_worktrees: Vec::new(),
             workdir_worktree: None,
             capture_workers: Arc::default(),

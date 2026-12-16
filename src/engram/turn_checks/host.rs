@@ -105,6 +105,27 @@ impl EngramHost<'_> {
         );
     }
 
+    /// Reports a started command whose interference tick was captured at
+    /// recorder entry before command-card updates acquired the state lock.
+    pub(crate) fn observe_command_started_at(
+        &self,
+        session_id: &str,
+        provenance: &EngramObservationProvenance,
+        key: &str,
+        ran: Option<&str>,
+        cwd: Option<&str>,
+        observed_interference_tick: u64,
+    ) {
+        self.state.note_engram_command_started_at(
+            session_id,
+            provenance,
+            key,
+            ran,
+            cwd,
+            observed_interference_tick,
+        );
+    }
+
     /// Reports what a recorder saw in `session_id`, produced as `provenance`
     /// says. Command locations and edits still mark interference with other
     /// checks. Each handler validates runtime and turn provenance under the

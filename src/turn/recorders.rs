@@ -291,6 +291,20 @@ pub(crate) struct SessionRecorder {
 }
 
 impl SessionRecorder {
+    /// Records an ACP command start with an interference tick captured when
+    /// the tool-call frame entered the adapter, before any buffered thinking
+    /// or streaming text flush acquires the state lock.
+    pub(crate) fn command_started_in_at(
+        &mut self,
+        key: &str,
+        command: &str,
+        ran: Option<&str>,
+        cwd: Option<&str>,
+        observed_at: u64,
+    ) -> Result<()> {
+        recorder_command_started_at(self, key, command, ran, cwd, observed_at)
+    }
+
     /// ACP may end a tool call with only a display title. Keep the actual
     /// command's presence separate so a title is never execution identity.
     pub(crate) fn command_completed_with_reported_command(
@@ -513,6 +527,25 @@ pub(crate) trait SessionRecorderAccess {
         self.state()
             .engram_host()
             .observe(&session_id, &provenance, observation);
+    }
+
+    fn observe_command_started_at(
+        &mut self,
+        key: &str,
+        ran: Option<&str>,
+        cwd: Option<&str>,
+        observed_interference_tick: u64,
+    ) {
+        let provenance = self.recorder_state_mut().observation_provenance.clone();
+        let session_id = self.session_id().to_owned();
+        self.state().engram_host().observe_command_started_at(
+            &session_id,
+            &provenance,
+            key,
+            ran,
+            cwd,
+            observed_interference_tick,
+        );
     }
 }
 
@@ -955,6 +988,15 @@ fn recorder_reset_turn_state<R: SessionRecorderAccess>(recorder: &mut R) -> Resu
     Ok(())
 }
 
+#[cfg(test)]
+thread_local! {
+    // Optional one-shot test hook invoked in `recorder_command_started_at` after
+    // capturing the interference tick and updating the command card, right
+    // before forwarding `CommandStarted` to Engram.
+    pub(crate) static TEST_RECORDER_AFTER_COMMAND_STARTED_CARD:
+        std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+}
+
 // Upserts a `Command` message in `Running` status. The first call for a
 // given `key` allocates a new message id and stores it in
 // `recorder_state.command_messages`; later calls for the same key (from
@@ -966,6 +1008,21 @@ fn recorder_command_started<R: SessionRecorderAccess>(
     command: &str,
     ran: Option<&str>,
     cwd: Option<&str>,
+) -> Result<()> {
+    // Sample the interference tick on recorder entry before acquiring the
+    // state lock for command-card updates so a closing capture settling
+    // concurrently cannot appear to precede this command's start.
+    let observed_at = crate::engram::turn_checks::engram_interference_tick();
+    recorder_command_started_at(recorder, key, command, ran, cwd, observed_at)
+}
+
+fn recorder_command_started_at<R: SessionRecorderAccess>(
+    recorder: &mut R,
+    key: &str,
+    command: &str,
+    ran: Option<&str>,
+    cwd: Option<&str>,
+    observed_at: u64,
 ) -> Result<()> {
     let state = recorder.state().clone();
     let session_id = recorder.session_id().to_owned();
@@ -984,7 +1041,13 @@ fn recorder_command_started<R: SessionRecorderAccess>(
         "",
         CommandStatus::Running,
     )?;
-    recorder.observe(EngramRecorderObservation::CommandStarted { key, ran, cwd });
+    #[cfg(test)]
+    if let Some(hook) =
+        TEST_RECORDER_AFTER_COMMAND_STARTED_CARD.with(|slot| slot.borrow_mut().take())
+    {
+        hook();
+    }
+    recorder.observe_command_started_at(key, ran, cwd, observed_at);
     Ok(())
 }
 

@@ -373,6 +373,7 @@ pub(crate) fn engram_record_check_end(
             && engram_launcher_words(&check.command).is_some(),
         end_basis,
         declared,
+        still_running_started_at: None,
     });
 }
 
@@ -867,6 +868,8 @@ impl AppState {
         );
         carried.terminal_at = Some(engram_interference_tick());
         engram.running_command_keys.remove(key);
+        engram.evicted_running_command_keys.remove(key);
+        engram.running_command_started_at.remove(key);
         engram.withheld_command_keys.remove(key);
         engram.finish_uncredited_command_notice_owner(key);
         engram.pending_detached_launcher_notices.remove(key);

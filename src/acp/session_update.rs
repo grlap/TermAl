@@ -14,7 +14,7 @@ use crate::acp::tool_calls::{
     acp_tool_command, acp_tool_cwd, acp_tool_identity, finish_acp_tool_call,
 };
 use crate::engram::check::EngramCommandExit;
-use crate::engram::turn_checks::EngramHost;
+use crate::engram::turn_checks::{EngramHost, engram_interference_tick};
 use crate::runtime::{AcpRuntimeCommand, AcpTurnState};
 use crate::session::AcpAgent;
 use crate::state::AppState;
@@ -59,6 +59,9 @@ pub(crate) fn handle_acp_session_update(
             }
         }
         "tool_call" | "tool_call_update" => {
+            // Capture the interference tick on adapter entry before buffered
+            // thinking or streaming-text flushes acquire the state lock.
+            let frame_observed_at = engram_interference_tick();
             finish_acp_thinking(recorder, turn_state, agent)?;
             let create = update_type == "tool_call";
             if create {
@@ -141,7 +144,13 @@ pub(crate) fn handle_acp_session_update(
                 if agent != AcpAgent::Kimi || !placeholder {
                     let display =
                         ran.or_else(|| turn_state.gemini_calls.get(&key)?.command.as_deref());
-                    recorder.command_started_in(&key, display.unwrap_or(&command), ran, cwd)?;
+                    recorder.command_started_in_at(
+                        &key,
+                        display.unwrap_or(&command),
+                        ran,
+                        cwd,
+                        frame_observed_at,
+                    )?;
                 }
             } else {
                 recorder.command_described(&key, ran, cwd)?;
@@ -205,6 +214,15 @@ pub(super) fn finish_acp_turn_state(
     recorder.finish_streaming_text()
 }
 
+#[cfg(test)]
+thread_local! {
+    // Optional one-shot test hook invoked in `finish_acp_thinking` right after
+    // flushing buffered thinking to the recorder, before a following tool
+    // update enters the recorder.
+    pub(crate) static TEST_ACP_AFTER_THINKING_FLUSH:
+        std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+}
+
 /// Finishes ACP thinking.
 fn finish_acp_thinking(
     recorder: &mut SessionRecorder,
@@ -227,7 +245,12 @@ fn finish_acp_thinking(
     if lines.is_empty() {
         return Ok(());
     }
-    recorder.push_thinking(&format!("{} is thinking", agent.label()), lines)
+    recorder.push_thinking(&format!("{} is thinking", agent.label()), lines)?;
+    #[cfg(test)]
+    if let Some(hook) = TEST_ACP_AFTER_THINKING_FLUSH.with(|slot| slot.borrow_mut().take()) {
+        hook();
+    }
+    Ok(())
 }
 
 /// Parses cursor mode ACP value.

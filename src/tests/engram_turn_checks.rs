@@ -2340,6 +2340,7 @@ fn a_check_stays_open_to_writes_until_both_snapshots_are_taken() {
             focused_stage_line_missing: false,
             launcher_ran_no_stage: false,
             end_basis,
+            still_running_started_at: None,
         }),
     };
     turn.record_mut(|record| {
@@ -2405,6 +2406,7 @@ pub(super) fn finished_check(
             focused_stage_line_missing: false,
             launcher_ran_no_stage: false,
             end_basis,
+            still_running_started_at: None,
         }),
     }
 }

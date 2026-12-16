@@ -52,7 +52,7 @@ pub(crate) use self::carried::{
     engram_read_launcher_record,
 };
 pub(crate) use self::claude_interference::{
-    EngramHazardIndexCache, engram_reconcile_claude_consumer,
+    EngramHazardIndexCache, engram_interference_tick, engram_reconcile_claude_consumer,
 };
 pub(crate) use self::host::{EngramHost, EngramRecorderObservation};
 pub(crate) use self::lifecycle::{

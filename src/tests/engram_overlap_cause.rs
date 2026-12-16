@@ -825,3 +825,1111 @@ fn a_check_started_beside_an_own_command_never_placed_is_marked() {
         )
     );
 }
+
+#[test]
+fn an_own_command_placed_into_checks_root_after_terminal_while_closing_capture_pending_marks_it() {
+    for (label, repeated_start) in [
+        ("own-pending-closing-described", false),
+        ("own-pending-closing-repeated-start", true),
+    ] {
+        let (turn, worktree) = ordinary_carried_turn(label);
+        start_check_in(&turn, &worktree);
+        let elsewhere = reported_directory(&turn.root);
+        let here = reported_directory(&worktree);
+        let mut recorder = turn.recorder();
+        recorder
+            .command_started_in(
+                "other",
+                "touch notes.txt",
+                Some("touch notes.txt"),
+                Some(&elsewhere),
+            )
+            .expect("the command elsewhere should record");
+        assert_eq!(check_overlap(&turn), (false, None));
+
+        // Finish the check, then deterministically hold its closing snapshot
+        // capture pending so the check remains open to writes after terminal.
+        recorder
+            .command_completed_with_exit(
+                "check",
+                "cargo test",
+                "test result: ok. 1 passed; 0 failed",
+                CommandStatus::Success,
+                EngramCommandExit::Code(0),
+            )
+            .expect("the check end should record");
+        let pending_end = Arc::new(EngramBasisCapture::default());
+        turn.record_mut(|record| {
+            let check = record
+                .engram
+                .active_turn_checks
+                .last_mut()
+                .expect("finished check should remain in active_turn_checks");
+            check.start_basis = EngramBasisCapture::settled(None);
+            check.end.as_mut().unwrap().end_basis = pending_end.clone();
+            assert!(check.open_to_writes());
+        });
+        assert_eq!(check_overlap(&turn), (false, None));
+
+        if repeated_start {
+            recorder
+                .command_started_in(
+                    "other",
+                    "touch notes.txt",
+                    Some("touch notes.txt"),
+                    Some(&here),
+                )
+                .expect("the repeated start should record");
+        } else {
+            recorder
+                .command_described("other", Some("touch notes.txt"), Some(&here))
+                .expect("the description should record");
+        }
+        let digest = &sha256_hex("other".as_bytes())[..12];
+        let did = if repeated_start {
+            "started"
+        } else {
+            "runs there"
+        };
+        assert_eq!(
+            check_overlap(&turn),
+            (
+                true,
+                Some(format!(
+                    "another command of this session (key {digest}) {did}"
+                ))
+            )
+        );
+    }
+}
+
+#[test]
+fn a_later_placement_description_or_repeated_start_uses_first_start_boundary_after_closing_capture_finishes()
+ {
+    for (label, repeated_start) in [
+        ("own-first-start-boundary-described", false),
+        ("own-first-start-boundary-repeated-start", true),
+    ] {
+        let (turn, worktree) = ordinary_carried_turn(label);
+        start_check_in(&turn, &worktree);
+        let elsewhere = reported_directory(&turn.root);
+        let here = reported_directory(&worktree);
+        let mut recorder = turn.recorder();
+        recorder
+            .command_started_in(
+                "other",
+                "touch notes.txt",
+                Some("touch notes.txt"),
+                Some(&elsewhere),
+            )
+            .expect("the command elsewhere should record");
+        assert_eq!(check_overlap(&turn), (false, None));
+
+        // Finish the check AND settle both its opening and closing captures so
+        // `open_to_writes()` becomes false before the later placement arrives.
+        recorder
+            .command_completed_with_exit(
+                "check",
+                "cargo test",
+                "test result: ok. 1 passed; 0 failed",
+                CommandStatus::Success,
+                EngramCommandExit::Code(0),
+            )
+            .expect("the check end should record");
+        turn.record_mut(|record| {
+            let check = record
+                .engram
+                .active_turn_checks
+                .last_mut()
+                .expect("finished check should remain in active_turn_checks");
+            check.start_basis = EngramBasisCapture::settled(None);
+            check.end.as_mut().unwrap().end_basis = EngramBasisCapture::settled(None);
+            assert!(!check.open_to_writes());
+            assert!(check.interference_end().is_some());
+        });
+        assert_eq!(check_overlap(&turn), (false, None));
+
+        if repeated_start {
+            recorder
+                .command_started_in(
+                    "other",
+                    "touch notes.txt",
+                    Some("touch notes.txt"),
+                    Some(&here),
+                )
+                .expect("the repeated start should record");
+        } else {
+            recorder
+                .command_described("other", Some("touch notes.txt"), Some(&here))
+                .expect("the description should record");
+        }
+        let digest = &sha256_hex("other".as_bytes())[..12];
+        let did = if repeated_start {
+            "started"
+        } else {
+            "runs there"
+        };
+        assert_eq!(
+            check_overlap(&turn),
+            (
+                true,
+                Some(format!(
+                    "another command of this session (key {digest}) {did}"
+                ))
+            )
+        );
+    }
+}
+
+#[test]
+fn ordinary_strictly_serial_command_completion_descriptions_retain_check_credit() {
+    let (turn, worktree) = ordinary_carried_turn("own-strictly-serial-retains-credit");
+    start_check_in(&turn, &worktree);
+    let here = reported_directory(&worktree);
+    let mut recorder = turn.recorder();
+    recorder
+        .command_completed_with_exit(
+            "check",
+            "cargo test",
+            "test result: ok. 1 passed; 0 failed",
+            CommandStatus::Success,
+            EngramCommandExit::Code(0),
+        )
+        .expect("the check end should record");
+    turn.record_mut(|record| {
+        let check = record
+            .engram
+            .active_turn_checks
+            .last_mut()
+            .expect("finished check should remain in active_turn_checks");
+        check.start_basis = EngramBasisCapture::settled(None);
+        check.end.as_mut().unwrap().end_basis = EngramBasisCapture::settled(None);
+        assert!(!check.open_to_writes());
+        assert!(check.interference_end().is_some());
+    });
+
+    // A late completion description for the check's own already-finished key
+    // leaves the check unmarked.
+    recorder
+        .command_described("check", Some("cargo test"), Some(&here))
+        .expect("late own check description should record");
+    assert_eq!(check_overlap(&turn), (false, None));
+
+    // A strictly serial write-capable command started after the check closed,
+    // along with its repeated start and completion description in the same
+    // worktree, leaves the earlier closed check unmarked.
+    recorder
+        .command_started_in(
+            "serial-after",
+            "touch after.txt",
+            Some("touch after.txt"),
+            Some(&here),
+        )
+        .expect("serial command start should record");
+    recorder
+        .command_started_in(
+            "serial-after",
+            "touch after.txt",
+            Some("touch after.txt"),
+            Some(&here),
+        )
+        .expect("serial command repeated start should record");
+    recorder
+        .command_described("serial-after", Some("touch after.txt"), Some(&here))
+        .expect("serial command completion description should record");
+    recorder
+        .command_completed_with_exit(
+            "serial-after",
+            "touch after.txt",
+            "",
+            CommandStatus::Success,
+            EngramCommandExit::Code(0),
+        )
+        .expect("serial command end should record");
+    assert_eq!(check_overlap(&turn), (false, None));
+}
+
+#[test]
+fn closing_capture_finishing_during_start_resolution_preserves_observed_first_start_boundary() {
+    let (turn, worktree) = ordinary_carried_turn("own-first-start-during-closing-capture");
+    start_check_in(&turn, &worktree);
+    let elsewhere = reported_directory(&turn.root);
+    let here = reported_directory(&worktree);
+    let mut recorder = turn.recorder();
+    recorder
+        .command_completed_with_exit(
+            "check",
+            "cargo test",
+            "test result: ok. 1 passed; 0 failed",
+            CommandStatus::Success,
+            EngramCommandExit::Code(0),
+        )
+        .expect("the check end should record");
+
+    let pending_end_basis = Arc::new(EngramBasisCapture::default());
+    turn.record_mut(|record| {
+        let check = record
+            .engram
+            .active_turn_checks
+            .last_mut()
+            .expect("finished check should remain in active_turn_checks");
+        check.start_basis = EngramBasisCapture::settled(None);
+        check.end.as_mut().unwrap().end_basis = pending_end_basis.clone();
+        assert!(check.open_to_writes());
+        assert!(check.interference_end().is_none());
+    });
+
+    // Interleave the closing capture completing between first-start
+    // observation and state-lock placement application.
+    let settle_during_start = pending_end_basis.clone();
+    struct ResetAfterStartHook;
+    impl Drop for ResetAfterStartHook {
+        fn drop(&mut self) {
+            TEST_ENGRAM_AFTER_START_RESOLUTION.with(|slot| slot.borrow_mut().take());
+        }
+    }
+    let _hook_guard = ResetAfterStartHook;
+    TEST_ENGRAM_AFTER_START_RESOLUTION.with(|slot| {
+        *slot.borrow_mut() = Some(Box::new(move || {
+            settle_during_start.finish(None);
+        }));
+    });
+
+    recorder
+        .command_started_in(
+            "other",
+            "touch notes.txt",
+            Some("touch notes.txt"),
+            Some(&elsewhere),
+        )
+        .expect("the command elsewhere should record");
+    turn.record(|record| {
+        let check = record
+            .engram
+            .active_turn_checks
+            .last()
+            .expect("finished check should remain in active_turn_checks");
+        assert!(!check.open_to_writes());
+        assert!(check.interference_end().is_some());
+    });
+    assert_eq!(check_overlap(&turn), (false, None));
+
+    // A later placement description placing `other` into `worktree` must still
+    // mark the closed check because `other`'s start was observed before the
+    // closing capture settled.
+    recorder
+        .command_described("other", Some("touch notes.txt"), Some(&here))
+        .expect("the description should record");
+    let digest = &sha256_hex("other".as_bytes())[..12];
+    assert_eq!(
+        check_overlap(&turn),
+        (
+            true,
+            Some(format!(
+                "another command of this session (key {digest}) runs there"
+            ))
+        )
+    );
+}
+
+#[test]
+fn placement_eviction_preserves_first_start_boundary_for_repeated_start_and_description() {
+    for (label, repeated_start) in [
+        ("own-first-start-placement-eviction-repeated-start", true),
+        ("own-first-start-placement-eviction-described", false),
+    ] {
+        let (turn, worktree) = ordinary_carried_turn(label);
+        start_check_in(&turn, &worktree);
+        let elsewhere = reported_directory(&turn.root);
+        let here = reported_directory(&worktree);
+        let mut recorder = turn.recorder();
+
+        // Start an earlier command outside the check's worktree BEFORE closure.
+        recorder
+            .command_started_in(
+                "earlier-evicted",
+                "touch earlier.txt",
+                Some("touch earlier.txt"),
+                Some(&elsewhere),
+            )
+            .expect("earlier command should record");
+
+        // Finish the check and settle both captures so `open_to_writes()` is false.
+        recorder
+            .command_completed_with_exit(
+                "check",
+                "cargo test",
+                "test result: ok. 1 passed; 0 failed",
+                CommandStatus::Success,
+                EngramCommandExit::Code(0),
+            )
+            .expect("the check end should record");
+        turn.record_mut(|record| {
+            let check = record
+                .engram
+                .active_turn_checks
+                .last_mut()
+                .expect("finished check should remain in active_turn_checks");
+            check.start_basis = EngramBasisCapture::settled(None);
+            check.end.as_mut().unwrap().end_basis = EngramBasisCapture::settled(None);
+            assert!(!check.open_to_writes());
+            assert!(check.interference_end().is_some());
+        });
+
+        // Start a strictly serial command outside the check's worktree AFTER
+        // closure, then evict both commands from `running_command_worktrees` with
+        // `ENGRAM_RUNNING_COMMAND_LIMIT` other non-check commands while their keys
+        // remain live in `running_command_keys`.
+        recorder
+            .command_started_in(
+                "serial-evicted",
+                "touch serial.txt",
+                Some("touch serial.txt"),
+                Some(&elsewhere),
+            )
+            .expect("serial command should record");
+        for i in 0..ENGRAM_RUNNING_COMMAND_LIMIT {
+            let filler_key = format!("filler-{i}");
+            recorder
+                .command_started_in(
+                    &filler_key,
+                    "touch filler.txt",
+                    Some("touch filler.txt"),
+                    Some(&elsewhere),
+                )
+                .expect("filler command should record");
+        }
+        turn.record(|record| {
+            assert!(
+                record
+                    .engram
+                    .running_command_keys
+                    .contains_key("serial-evicted")
+            );
+            assert!(
+                !record
+                    .engram
+                    .running_command_worktrees
+                    .iter()
+                    .any(|(key, _)| key == "serial-evicted"),
+                "serial-evicted should have been evicted from running_command_worktrees"
+            );
+        });
+
+        // Repeated start or placement description of `serial-evicted` in the
+        // check's worktree must keep its post-closure start tick and leave the
+        // closed check unmarked.
+        if repeated_start {
+            recorder
+                .command_started_in(
+                    "serial-evicted",
+                    "touch serial.txt",
+                    Some("touch serial.txt"),
+                    Some(&here),
+                )
+                .expect("serial repeated start should record");
+        } else {
+            recorder
+                .command_described("serial-evicted", Some("touch serial.txt"), Some(&here))
+                .expect("serial description should record");
+        }
+        assert_eq!(check_overlap(&turn), (false, None));
+
+        // Repeated start or placement description of `earlier-evicted` in the
+        // check's worktree must still use its pre-closure start tick and mark
+        // the closed check.
+        if repeated_start {
+            recorder
+                .command_started_in(
+                    "earlier-evicted",
+                    "touch earlier.txt",
+                    Some("touch earlier.txt"),
+                    Some(&here),
+                )
+                .expect("earlier repeated start should record");
+        } else {
+            recorder
+                .command_described("earlier-evicted", Some("touch earlier.txt"), Some(&here))
+                .expect("earlier description should record");
+        }
+        let digest = &sha256_hex("earlier-evicted".as_bytes())[..12];
+        let did = if repeated_start {
+            "started"
+        } else {
+            "runs there"
+        };
+        assert_eq!(
+            check_overlap(&turn),
+            (
+                true,
+                Some(format!(
+                    "another command of this session (key {digest}) {did}"
+                ))
+            )
+        );
+    }
+}
+
+#[test]
+fn reused_key_successor_command_marks_earlier_open_check_on_later_placement() {
+    for (label, repeated_start) in [
+        ("own-reused-key-successor-described", false),
+        ("own-reused-key-successor-repeated-start", true),
+    ] {
+        let (turn, worktree) = ordinary_carried_turn(label);
+        start_check_in(&turn, &worktree);
+        let elsewhere = reported_directory(&turn.root);
+        let here = reported_directory(&worktree);
+        let mut recorder = turn.recorder();
+
+        // Finish `"check"` while keeping its closing capture pending so the
+        // earlier check remains open to writes.
+        recorder
+            .command_completed_with_exit(
+                "check",
+                "cargo test",
+                "test result: ok. 1 passed; 0 failed",
+                CommandStatus::Success,
+                EngramCommandExit::Code(0),
+            )
+            .expect("the check end should record");
+        turn.record_mut(|record| {
+            let check = record
+                .engram
+                .active_turn_checks
+                .last_mut()
+                .expect("finished check should remain in active_turn_checks");
+            check.start_basis = EngramBasisCapture::settled(None);
+            check.end.as_mut().unwrap().end_basis = Arc::new(EngramBasisCapture::default());
+            assert!(check.open_to_writes());
+        });
+
+        // Reuse `"check"` for a brand-new write-capable command initially placed
+        // in another worktree, then place it into `worktree`.
+        recorder
+            .command_started_in(
+                "check",
+                "touch reused.txt",
+                Some("touch reused.txt"),
+                Some(&elsewhere),
+            )
+            .expect("reused-key successor start should record");
+        assert_eq!(check_overlap(&turn), (false, None));
+
+        if repeated_start {
+            recorder
+                .command_started_in(
+                    "check",
+                    "touch reused.txt",
+                    Some("touch reused.txt"),
+                    Some(&here),
+                )
+                .expect("reused-key successor repeated start should record");
+        } else {
+            recorder
+                .command_described("check", Some("touch reused.txt"), Some(&here))
+                .expect("reused-key successor description should record");
+        }
+        let digest = &sha256_hex("check".as_bytes())[..12];
+        let did = if repeated_start {
+            "started"
+        } else {
+            "runs there"
+        };
+        assert_eq!(
+            check_overlap(&turn),
+            (
+                true,
+                Some(format!(
+                    "another command of this session (key {digest}) {did}"
+                ))
+            )
+        );
+    }
+}
+
+#[test]
+fn not_finished_own_check_is_not_self_marked_by_repeated_start_or_description() {
+    let (turn, worktree) = ordinary_carried_turn("own-not-finished-self-mark");
+    start_check_in(&turn, &worktree);
+    let here = reported_directory(&worktree);
+    let mut recorder = turn.recorder();
+    recorder
+        .command_completed_with_exit(
+            "check",
+            "cargo test",
+            "STARTED",
+            CommandStatus::Success,
+            EngramCommandExit::NotFinished,
+        )
+        .expect("NotFinished check end should record");
+    turn.record_mut(|record| {
+        let check = record
+            .engram
+            .active_turn_checks
+            .last_mut()
+            .expect("ended check should remain in active_turn_checks");
+        check.start_basis = EngramBasisCapture::settled(None);
+        assert!(check.end.is_some());
+        assert!(!check.open_to_writes());
+        assert!(record.engram.running_command_keys.contains_key("check"));
+    });
+
+    // A repeated start or later placement description for the check's own
+    // still-running key must not mark its own check as overlapped.
+    recorder
+        .command_started_in("check", "cargo test", Some("cargo test"), Some(&here))
+        .expect("own repeated start should record");
+    recorder
+        .command_described("check", Some("cargo test"), Some(&here))
+        .expect("own description should record");
+    assert_eq!(check_overlap(&turn), (false, None));
+}
+
+#[test]
+fn evicted_live_command_re_placed_elsewhere_keeps_conservative_overlap_for_later_checks() {
+    for (label, repeated_start) in [
+        ("own-evicted-keep-anywhere-repeated-start", true),
+        ("own-evicted-keep-anywhere-described", false),
+    ] {
+        let (turn, worktree) = ordinary_carried_turn(label);
+        let elsewhere = reported_directory(&turn.root);
+        let here = reported_directory(&worktree);
+        let mut recorder = turn.recorder();
+
+        // Start a write-capable command in `worktree`, then evict it from
+        // `running_command_worktrees` while keeping its key live.
+        recorder
+            .command_started_in(
+                "evicted-writer",
+                "touch earlier.txt",
+                Some("touch earlier.txt"),
+                Some(&here),
+            )
+            .expect("evicted writer should record");
+        for i in 0..ENGRAM_RUNNING_COMMAND_LIMIT {
+            let filler_key = format!("filler-{i}");
+            recorder
+                .command_started_in(
+                    &filler_key,
+                    "touch filler.txt",
+                    Some("touch filler.txt"),
+                    Some(&elsewhere),
+                )
+                .expect("filler command should record");
+        }
+        turn.record(|record| {
+            assert!(
+                record
+                    .engram
+                    .running_command_keys
+                    .contains_key("evicted-writer")
+            );
+            assert!(
+                !record
+                    .engram
+                    .running_command_worktrees
+                    .iter()
+                    .any(|(key, _)| key == "evicted-writer"),
+                "evicted-writer should be evicted from running_command_worktrees"
+            );
+        });
+
+        // A later report placing the evicted command in `elsewhere` must not
+        // narrow away its evicted `worktree` placement.
+        if repeated_start {
+            recorder
+                .command_started_in(
+                    "evicted-writer",
+                    "touch elsewhere.txt",
+                    Some("touch elsewhere.txt"),
+                    Some(&elsewhere),
+                )
+                .expect("repeated start elsewhere should record");
+        } else {
+            recorder
+                .command_described(
+                    "evicted-writer",
+                    Some("touch elsewhere.txt"),
+                    Some(&elsewhere),
+                )
+                .expect("description elsewhere should record");
+        }
+
+        // Starting a new check in `worktree` while `evicted-writer` is still
+        // running must still mark the check as overlapped.
+        recorder
+            .command_started_in("late-check", "cargo test", Some("cargo test"), Some(&here))
+            .expect("late check start should record");
+        let digest = &sha256_hex("evicted-writer".as_bytes())[..12];
+        assert_eq!(
+            check_overlap(&turn),
+            (
+                true,
+                Some(format!(
+                    "another command of this session (key {digest}) was still running"
+                ))
+            )
+        );
+    }
+}
+
+#[test]
+fn command_start_captured_at_recorder_entry_marks_check_whose_capture_settles_before_host_observation()
+ {
+    for (label, repeated_start) in [
+        ("own-recorder-entry-tick-repeated-start", true),
+        ("own-recorder-entry-tick-described", false),
+    ] {
+        let (turn, worktree) = ordinary_carried_turn(label);
+        start_check_in(&turn, &worktree);
+        let elsewhere = reported_directory(&turn.root);
+        let here = reported_directory(&worktree);
+        let mut recorder = turn.recorder();
+
+        // Finish the check with its closing capture still pending when the
+        // recorder receives the writer's initial start frame.
+        recorder
+            .command_completed_with_exit(
+                "check",
+                "cargo test",
+                "test result: ok. 1 passed; 0 failed",
+                CommandStatus::Success,
+                EngramCommandExit::Code(0),
+            )
+            .expect("the check end should record");
+        let pending_end_basis = Arc::new(EngramBasisCapture::default());
+        turn.record_mut(|record| {
+            let check = record
+                .engram
+                .active_turn_checks
+                .last_mut()
+                .expect("finished check should remain in active_turn_checks");
+            check.start_basis = EngramBasisCapture::settled(None);
+            check.end.as_mut().unwrap().end_basis = Arc::clone(&pending_end_basis);
+            assert!(check.open_to_writes());
+        });
+
+        // Settle the closing capture after recorder entry and command-card
+        // update, right before Engram observes `CommandStarted`.
+        let settle_basis = Arc::clone(&pending_end_basis);
+        struct ResetAfterCardHook;
+        impl Drop for ResetAfterCardHook {
+            fn drop(&mut self) {
+                crate::turn::recorders::TEST_RECORDER_AFTER_COMMAND_STARTED_CARD
+                    .with(|slot| slot.borrow_mut().take());
+            }
+        }
+        let _hook_guard = ResetAfterCardHook;
+        crate::turn::recorders::TEST_RECORDER_AFTER_COMMAND_STARTED_CARD.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move || {
+                settle_basis.finish(None);
+            }));
+        });
+
+        recorder
+            .command_started_in(
+                "writer-at-recorder-entry",
+                "touch notes.txt",
+                Some("touch notes.txt"),
+                Some(&elsewhere),
+            )
+            .expect("the command elsewhere should record");
+        turn.record(|record| {
+            let check = record
+                .engram
+                .active_turn_checks
+                .last()
+                .expect("finished check should remain in active_turn_checks");
+            assert!(!check.open_to_writes());
+            assert!(check.interference_end().is_some());
+        });
+        assert_eq!(check_overlap(&turn), (false, None));
+
+        // A later repeated start or placement description placing the writer
+        // into `worktree` must still mark the closed check because its start
+        // was captured on recorder entry before the closing capture settled.
+        if repeated_start {
+            recorder
+                .command_started_in(
+                    "writer-at-recorder-entry",
+                    "touch notes.txt",
+                    Some("touch notes.txt"),
+                    Some(&here),
+                )
+                .expect("repeated start should record");
+        } else {
+            recorder
+                .command_described(
+                    "writer-at-recorder-entry",
+                    Some("touch notes.txt"),
+                    Some(&here),
+                )
+                .expect("description should record");
+        }
+        let digest = &sha256_hex("writer-at-recorder-entry".as_bytes())[..12];
+        let did = if repeated_start {
+            "started"
+        } else {
+            "runs there"
+        };
+        assert_eq!(
+            check_overlap(&turn),
+            (
+                true,
+                Some(format!(
+                    "another command of this session (key {digest}) {did}"
+                ))
+            )
+        );
+    }
+}
+
+#[test]
+fn acp_tool_start_captured_before_thinking_flush_marks_check_whose_capture_settles_during_flush() {
+    for (label, repeated_start) in [
+        ("acp-thinking-flush-repeated-start", true),
+        ("acp-thinking-flush-described", false),
+    ] {
+        let (turn, worktree) = ordinary_carried_turn(label);
+        start_check_in(&turn, &worktree);
+        let elsewhere = reported_directory(&turn.root);
+        let here = reported_directory(&worktree);
+        let mut recorder = turn.recorder();
+
+        recorder
+            .command_completed_with_exit(
+                "check",
+                SIZE_TEST,
+                "running 1 test\ntest result: ok. 1 passed",
+                CommandStatus::Success,
+                EngramCommandExit::Code(0),
+            )
+            .expect("the check end should record");
+        let pending_end_basis = Arc::new(EngramBasisCapture::default());
+        turn.record_mut(|record| {
+            let check = record
+                .engram
+                .active_turn_checks
+                .last_mut()
+                .expect("finished check should remain in active_turn_checks");
+            check.start_basis = EngramBasisCapture::settled(None);
+            check.end.as_mut().unwrap().end_basis = Arc::clone(&pending_end_basis);
+            assert!(check.open_to_writes());
+        });
+
+        let (input_tx, _input_rx) = mpsc::channel();
+        let mut acp_turn_state = AcpTurnState::default();
+        handle_acp_session_update(
+            &json!({
+                "sessionUpdate": "agent_thought_chunk",
+                "content": { "text": "Preparing follow-up command" }
+            }),
+            &turn.state,
+            &turn.session_id,
+            &input_tx,
+            &mut acp_turn_state,
+            &mut recorder,
+            AcpAgent::Cursor,
+        )
+        .expect("thought chunk should buffer");
+        assert!(!acp_turn_state.thinking_buffer.is_empty());
+
+        // Settle the closing capture deterministically during the ACP thinking
+        // flush right before the tool-call frame enters `SessionRecorder`.
+        let settle_basis = Arc::clone(&pending_end_basis);
+        struct ResetAcpFlushHook;
+        impl Drop for ResetAcpFlushHook {
+            fn drop(&mut self) {
+                TEST_ACP_AFTER_THINKING_FLUSH.with(|slot| slot.borrow_mut().take());
+            }
+        }
+        let _hook_guard = ResetAcpFlushHook;
+        TEST_ACP_AFTER_THINKING_FLUSH.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move || {
+                settle_basis.finish(None);
+            }));
+        });
+
+        handle_acp_session_update(
+            &json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": "acp-writer-flush",
+                "status": "in_progress",
+                "rawInput": {
+                    "command": "touch notes.txt",
+                    "cwd": elsewhere
+                }
+            }),
+            &turn.state,
+            &turn.session_id,
+            &input_tx,
+            &mut acp_turn_state,
+            &mut recorder,
+            AcpAgent::Cursor,
+        )
+        .expect("tool_call frame should record");
+        turn.record(|record| {
+            let check = record
+                .engram
+                .active_turn_checks
+                .last()
+                .expect("finished check should remain in active_turn_checks");
+            assert!(!check.open_to_writes());
+            assert!(check.interference_end().is_some());
+        });
+        assert_eq!(check_overlap(&turn), (false, None));
+
+        // A later repeated start or placement description placing the same ACP
+        // key into `worktree` must mark the closed check because its initial
+        // frame entered the ACP adapter before the closing capture settled.
+        let followup = if repeated_start {
+            json!({
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "acp-writer-flush",
+                "status": "in_progress",
+                "rawInput": {
+                    "command": "touch notes.txt",
+                    "cwd": here
+                }
+            })
+        } else {
+            json!({
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "acp-writer-flush",
+                "rawInput": {
+                    "command": "touch notes.txt",
+                    "cwd": here
+                }
+            })
+        };
+        handle_acp_session_update(
+            &followup,
+            &turn.state,
+            &turn.session_id,
+            &input_tx,
+            &mut acp_turn_state,
+            &mut recorder,
+            AcpAgent::Cursor,
+        )
+        .expect("follow-up tool_call_update should record");
+
+        let digest = &sha256_hex("acp-writer-flush".as_bytes())[..12];
+        let did = if repeated_start {
+            "started"
+        } else {
+            "runs there"
+        };
+        assert_eq!(
+            check_overlap(&turn),
+            (
+                true,
+                Some(format!(
+                    "another command of this session (key {digest}) {did}"
+                ))
+            )
+        );
+    }
+
+    // Serial control: when both opening and closing basis measurements settle
+    // before the ACP tool_call frame arrives, a subsequent thinking flush +
+    // tool start and later placement in `worktree` leave no overlap and keep
+    // native check credit intact.
+    let (turn, worktree) = ordinary_carried_turn("acp-thinking-flush-serial-control");
+    start_check_in(&turn, &worktree);
+    let elsewhere = reported_directory(&turn.root);
+    let here = reported_directory(&worktree);
+    let mut recorder = turn.recorder();
+    recorder
+        .command_completed_with_exit(
+            "check",
+            SIZE_TEST,
+            "running 1 test\ntest result: ok. 1 passed",
+            CommandStatus::Success,
+            EngramCommandExit::Code(0),
+        )
+        .expect("the check end should record");
+    turn.wait_for_snapshots();
+    turn.record(|record| {
+        let check = record
+            .engram
+            .active_turn_checks
+            .last()
+            .expect("finished check should remain in active_turn_checks");
+        assert!(!check.open_to_writes());
+        assert!(check.interference_end().is_some());
+    });
+
+    let (input_tx, _input_rx) = mpsc::channel();
+    let mut acp_turn_state = AcpTurnState::default();
+    handle_acp_session_update(
+        &json!({
+            "sessionUpdate": "agent_thought_chunk",
+            "content": { "text": "Follow-up after check settled" }
+        }),
+        &turn.state,
+        &turn.session_id,
+        &input_tx,
+        &mut acp_turn_state,
+        &mut recorder,
+        AcpAgent::Cursor,
+    )
+    .expect("thought chunk should buffer");
+    handle_acp_session_update(
+        &json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": "acp-writer-serial",
+            "status": "in_progress",
+            "rawInput": {
+                "command": "touch notes.txt",
+                "cwd": elsewhere
+            }
+        }),
+        &turn.state,
+        &turn.session_id,
+        &input_tx,
+        &mut acp_turn_state,
+        &mut recorder,
+        AcpAgent::Cursor,
+    )
+    .expect("serial tool_call should record");
+    handle_acp_session_update(
+        &json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "acp-writer-serial",
+            "status": "in_progress",
+            "rawInput": {
+                "command": "touch notes.txt",
+                "cwd": here
+            }
+        }),
+        &turn.state,
+        &turn.session_id,
+        &input_tx,
+        &mut acp_turn_state,
+        &mut recorder,
+        AcpAgent::Cursor,
+    )
+    .expect("serial repeated start should record");
+    handle_acp_session_update(
+        &json!({
+            "sessionUpdate": "tool_call_update",
+            "toolCallId": "acp-writer-serial",
+            "rawInput": {
+                "command": "touch notes.txt",
+                "cwd": here
+            }
+        }),
+        &turn.state,
+        &turn.session_id,
+        &input_tx,
+        &mut acp_turn_state,
+        &mut recorder,
+        AcpAgent::Cursor,
+    )
+    .expect("serial description should record");
+    assert_eq!(check_overlap(&turn), (false, None));
+    let (start_capture, end_capture) = turn.record(|record| {
+        let check = record
+            .engram
+            .active_turn_checks
+            .last()
+            .expect("finished check should remain in active_turn_checks");
+        assert!(check.interference_end().is_some());
+        assert!(!check.overlapped);
+        assert!(check.overlap_cause.is_none());
+        assert!(check.fenced_by_outstanding.is_none());
+        assert!(!check.runtime_output_cut);
+        (
+            Arc::clone(&check.start_basis),
+            Arc::clone(&check.end.as_ref().unwrap().end_basis),
+        )
+    });
+    let start_basis = start_capture
+        .wait_until(std::time::Instant::now() + DEADLOCK_GUARD)
+        .expect("serial check start_basis should settle")
+        .expect("serial check start_basis should hold a valid measurement");
+    let end_basis = end_capture
+        .wait_until(std::time::Instant::now() + DEADLOCK_GUARD)
+        .expect("serial check end_basis should settle")
+        .expect("serial check end_basis should hold a valid measurement");
+    assert_eq!(
+        start_basis.source_id, end_basis.source_id,
+        "serial check must retain equal valid start/end source basis measurements"
+    );
+    let request = turn.finish();
+    let checks = request["occurrence"]["observed_checks"].as_array().unwrap();
+    assert_eq!(checks.len(), 1);
+    assert_eq!(checks[0]["observed_result"], "passed");
+}
+
+#[test]
+fn re_reporting_an_evicted_live_command_in_worktree_a_does_not_overlap_another_sessions_check_in_worktree_b()
+ {
+    // Keep an ACP command in worktree A live past `ENGRAM_RUNNING_COMMAND_LIMIT`
+    // starts in A, then send an in-progress update still naming A while another
+    // session holds an open check in independent worktree B. The conservative
+    // eviction fallback stays local to session A's own checks and must not
+    // inject `None` into shared writer worktrees or falsely overlap B's check.
+    let (turn_b, worktree_b) = ordinary_carried_turn("evicted-cross-worktree-b");
+    let worktree_a = sibling_worktree(&turn_b, "evicted-cross-worktree-a");
+    let project_id = turn_b.record(|record| record.session.project_id.clone().unwrap());
+    let session_a =
+        create_test_project_session(&turn_b.state, Agent::Cursor, &project_id, &worktree_a);
+    turn_b
+        .state
+        .note_engram_session_worktree_off_lock(&session_a);
+    set_status(&turn_b, &session_a, SessionStatus::Active);
+
+    let dir_a = reported_directory(&worktree_a);
+    let mut recorder_a = SessionRecorder::new(turn_b.state.clone(), session_a.clone());
+    recorder_a
+        .command_started_in(
+            "evicted-a",
+            "touch a.txt",
+            Some("touch a.txt"),
+            Some(&dir_a),
+        )
+        .expect("initial command in A should record");
+    for i in 0..ENGRAM_RUNNING_COMMAND_LIMIT {
+        let filler = format!("filler-a-{i}");
+        recorder_a
+            .command_started_in(
+                &filler,
+                "touch filler.txt",
+                Some("touch filler.txt"),
+                Some(&dir_a),
+            )
+            .expect("filler command in A should record");
+    }
+
+    start_check_in(&turn_b, &worktree_b);
+    assert_eq!(check_overlap(&turn_b), (false, None));
+
+    // Re-report the evicted live command in A (repeated start and description).
+    recorder_a
+        .command_started_in(
+            "evicted-a",
+            "touch a.txt",
+            Some("touch a.txt"),
+            Some(&dir_a),
+        )
+        .expect("repeated start in A should record");
+    recorder_a
+        .command_described("evicted-a", Some("touch a.txt"), Some(&dir_a))
+        .expect("description in A should record");
+
+    // Another session's check in independent worktree B must remain unmarked.
+    assert_eq!(check_overlap(&turn_b), (false, None));
+    {
+        let inner = turn_b.state.inner.lock().expect("state mutex poisoned");
+        let index_a = inner
+            .find_session_index(&session_a)
+            .expect("session A should exist");
+        let writer_worktrees = engram_writer_worktrees(&inner, index_a);
+        assert!(
+            !writer_worktrees.contains(&None),
+            "evicted live command re-reported in A must not leak None into shared writer worktrees: {writer_worktrees:?}"
+        );
+    }
+}
