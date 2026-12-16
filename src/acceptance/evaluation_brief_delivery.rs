@@ -4,17 +4,21 @@
 use crate::acceptance::evaluation::{
     SubmitAcceptanceEvaluationRequest, acceptance_evaluation_payload_digest,
 };
+#[cfg(test)]
+use crate::acceptance::evaluation_api::acceptance_test_after_offer_durable_ack;
 use crate::acceptance::evaluation_api::{
     AcceptanceEvaluationSubmissionInFlight, AcceptanceEvaluationSubmitAuthority,
 };
-use crate::acceptance::evaluation_reuse::AcceptanceEvaluationReuseReservation;
+use crate::acceptance::evaluation_reuse::{
+    AcceptanceEvaluationReuseReservation, acceptance_evaluator_status_reusable,
+};
 use crate::delegations::{delegation_is_terminal, find_parent_delegation_index_locked};
 use crate::state::AppState;
 use crate::state::sse_broadcast::PersistDispatch;
 use crate::turns::parse_prompt_image_attachments;
 use crate::wire::{
-    AcceptanceEvaluationSubmission, ApiError, DelegationMode, DelegationStatus,
-    DelegationWritePolicy, SendMessageRequest,
+    AcceptanceEvaluationSubmission, ApiError, DelegationMode, DelegationResponse, DelegationStatus,
+    DelegationWritePolicy, SendMessageRequest, public_delegation_status,
 };
 use anyhow::Result;
 impl AppState {
@@ -47,6 +51,19 @@ impl AppState {
             let Some((brief, _)) = retained else {
                 return Ok(None);
             };
+            match public_delegation_status(&previous) {
+                DelegationStatus::Canceled => {
+                    return Err(ApiError::conflict(
+                        "the preceding evaluator was canceled and its retained brief cannot be offered",
+                    ));
+                }
+                DelegationStatus::Held => {
+                    return Err(ApiError::conflict(
+                        "the preceding evaluator is held and its retained brief cannot be offered; resolve or cancel the hold first",
+                    ));
+                }
+                _ => {}
+            }
             if previous.mode != DelegationMode::Evaluator
                 || previous.write_policy != DelegationWritePolicy::ReadOnly
                 || !matches!(target.submission, AcceptanceEvaluationSubmission::None)
@@ -223,7 +240,7 @@ impl AppState {
         &self,
         reservation: &AcceptanceEvaluationReuseReservation,
         prompt: &str,
-    ) -> Result<(), ApiError> {
+    ) -> Result<DelegationResponse, ApiError> {
         let (written, dispatch) = {
             let mut inner = self.inner.lock().expect("state mutex poisoned");
             let index = inner
@@ -232,6 +249,14 @@ impl AppState {
                     ApiError::conflict("evaluator disappeared before host-brief delivery")
                 })?;
             let record = &inner.delegations[index];
+            if !acceptance_evaluator_status_reusable(
+                public_delegation_status(record),
+                reservation.automatic,
+            ) {
+                return Err(ApiError::conflict(
+                    "retained host brief remains withheld: the evaluator is not in a reusable status",
+                ));
+            }
             let child = inner
                 .find_visible_session_index(&record.child_session_id)
                 .map(|i| &inner.sessions[i])
@@ -287,6 +312,8 @@ impl AppState {
                 ))
             })?;
         }
+        #[cfg(test)]
+        acceptance_test_after_offer_durable_ack();
         // A running evaluator receives the refreshed brief in its submission
         // response. A finished evaluator is rearmed with this exact host text.
         if !reservation.automatic {
@@ -302,7 +329,64 @@ impl AppState {
                 },
                 true,
             )?;
+            self.delegation_response_from_state(&written.id)
+        } else {
+            // Durability acknowledgement waits off the state lock and may
+            // retarget its fence onto a record that was canceled or held
+            // meanwhile without altering its acceptance target. Revalidate
+            // live status, exact offered brief, and capture the response
+            // snapshot under one lock before handing the brief back to an
+            // automatic caller.
+            let expected_attempt_key = written
+                .acceptance_evaluation
+                .as_deref()
+                .map(|target| target.attempt_key.as_str());
+            let expected_digest = acceptance_evaluation_payload_digest(&[prompt.to_owned()]);
+            let inner = self.inner.lock().expect("state mutex poisoned");
+            let index = inner.find_delegation_index(&written.id).ok_or_else(|| {
+                ApiError::conflict("evaluator disappeared before host-brief response handoff")
+            })?;
+            let record = &inner.delegations[index];
+            if !acceptance_evaluator_status_reusable(public_delegation_status(record), true) {
+                return Err(ApiError::conflict(
+                    "retained host brief remains withheld: the evaluator is no longer in a reusable status",
+                ));
+            }
+            let child = inner
+                .find_visible_session_index(&record.child_session_id)
+                .map(|i| &inner.sessions[i])
+                .ok_or_else(|| ApiError::conflict("retained brief evaluator is unavailable"))?;
+            if !child.is_local_session()
+                || child.session.parent_delegation_id.as_deref() != Some(record.id.as_str())
+                || child.session.agent != record.agent
+                || record.model.as_deref() != Some(child.session.model.as_str())
+            {
+                return Err(ApiError::conflict(
+                    "retained host brief remains withheld: the evaluator configuration changed",
+                ));
+            }
+            let valid_offer = record
+                .acceptance_evaluation
+                .as_deref()
+                .is_some_and(|target| {
+                    Some(target.attempt_key.as_str()) == expected_attempt_key
+                        && target
+                            .attempt_history
+                            .as_ref()
+                            .and_then(|h| h.prepared_brief.as_ref())
+                            .is_some_and(|brief| {
+                                brief.offered
+                                    && brief.attempt_key == target.attempt_key
+                                    && brief.prompt == prompt
+                                    && brief.digest == expected_digest
+                            })
+                });
+            if !valid_offer {
+                return Err(ApiError::conflict(
+                    "retained host brief changed before automatic response handoff",
+                ));
+            }
+            self.delegation_response_from_state_locked(&inner, &written.id)
         }
-        Ok(())
     }
 }

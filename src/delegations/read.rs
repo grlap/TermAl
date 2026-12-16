@@ -41,10 +41,18 @@ impl AppState {
         delegation_id: &str,
     ) -> Result<DelegationResponse, ApiError> {
         let inner = self.inner.lock().expect("state mutex poisoned");
+        self.delegation_response_from_state_locked(&inner, delegation_id)
+    }
+
+    pub(crate) fn delegation_response_from_state_locked(
+        &self,
+        inner: &StateInner,
+        delegation_id: &str,
+    ) -> Result<DelegationResponse, ApiError> {
         let delegation = inner
             .find_delegation_index(delegation_id)
             .and_then(|index| inner.delegations.get(index))
-            .map(|record| delegation_record_for_client_in_state(&inner, record))
+            .map(|record| delegation_record_for_client_in_state(inner, record))
             .ok_or_else(|| ApiError::not_found("delegation not found"))?;
         let child_session = inner
             .find_session_index(&delegation.child_session_id)
