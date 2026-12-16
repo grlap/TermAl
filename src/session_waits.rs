@@ -452,6 +452,7 @@ fn project_test_run_member_locked(
     prior_members: Option<&HashMap<&str, &SessionWaitMemberView>>,
     wait: &TestRunWaitRecord,
     label: &TestRunWaitRunLabel,
+    project_removed: bool,
 ) -> SessionWaitMemberView {
     count_projection_visit();
     if let Some(remote) = &label.remote {
@@ -544,8 +545,12 @@ fn project_test_run_member_locked(
         // While an observation write is still pending its background fence or
         // failed persistence, keep the previously published member view so
         // neither premature TestRunChanged deltas nor sibling reprojections
-        // adopt an unconfirmed or rejected transition.
-        if observation_write_unconfirmed(inner, &label.run_id)
+        // adopt an unconfirmed or rejected transition. Once the owning project
+        // is removed, availability no longer depends on the observation row,
+        // so project `unknown`/`recordMissing` immediately to match the wait
+        // producer.
+        if !project_removed
+            && observation_write_unconfirmed(inner, &label.run_id)
             && let Some(prior) = prior_members
                 .and_then(|members| {
                     count_lookup_visit();
@@ -556,7 +561,7 @@ fn project_test_run_member_locked(
             return prior;
         }
         let (condition, reason, verdict) =
-            match test_run_wait_observation_verdict(inner, label, false) {
+            match test_run_wait_observation_verdict(inner, label, project_removed) {
                 Some(TestRunWaitVerdict::Pass) => (
                     SessionWaitMemberCondition::Satisfied,
                     "passed".to_owned(),
@@ -700,6 +705,7 @@ fn project_test_run_wait_locked(
     prior_wait: Option<&SessionWaitView>,
     wait: &TestRunWaitRecord,
     project_id: Option<String>,
+    project_removed: bool,
     host_id: Option<String>,
     host_generation: Option<u64>,
 ) -> SessionWaitView {
@@ -734,7 +740,8 @@ fn project_test_run_wait_locked(
                 registration_backed: false,
                 registration_progress: Default::default(),
             };
-            let member = project_test_run_member_locked(inner, None, wait, &synthetic);
+            let member =
+                project_test_run_member_locked(inner, None, wait, &synthetic, project_removed);
             match member.condition {
                 SessionWaitMemberCondition::Satisfied => satisfied_count += 1,
                 SessionWaitMemberCondition::NeedsAttention => attention_count += 1,
@@ -744,7 +751,13 @@ fn project_test_run_wait_locked(
         }
     } else {
         for label in &wait.runs {
-            let member = project_test_run_member_locked(inner, prior_members.as_ref(), wait, label);
+            let member = project_test_run_member_locked(
+                inner,
+                prior_members.as_ref(),
+                wait,
+                label,
+                project_removed,
+            );
             if member.awaiting_record == Some(true) {
                 any_follow_up = true;
             }
@@ -799,9 +812,13 @@ fn project_grouped_session_waits_locked(
     if delegation_waits.is_empty() && test_run_waits.is_empty() {
         return Vec::new();
     }
-    let project_id = inner
-        .indexed_session(session_id)
-        .and_then(|index| inner.sessions[index].session.project_id.clone());
+    let session_index = inner.indexed_session(session_id);
+    let project_id =
+        session_index.and_then(|index| inner.sessions[index].session.project_id.clone());
+    let project_removed = session_index
+        .filter(|&index| !inner.sessions[index].hidden)
+        .and_then(|index| inner.sessions[index].session.project_id.as_deref())
+        .is_none_or(|project_id| inner.find_project(project_id).is_none());
     let mut views = Vec::with_capacity(delegation_waits.len() + test_run_waits.len());
     for wait in delegation_waits {
         views.push(project_delegation_wait_locked(
@@ -835,6 +852,7 @@ fn project_grouped_session_waits_locked(
             prior_wait,
             wait,
             project_id.clone(),
+            project_removed,
             host_id.clone(),
             host_generation,
         ));

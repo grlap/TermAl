@@ -79,6 +79,12 @@ use std::path::Path as FsPath;
 use std::sync::Arc;
 use uuid::Uuid;
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_RETAIN_SESSIONS_INDEX_REBUILDS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
 /// Returns the privacy-safe default label for a session id. Keeping this
 /// contract next to `create_session` lets startup import/migration paths reuse
 /// the exact same label instead of reconstructing `{agent} {number}`.
@@ -808,6 +814,9 @@ impl StateInner {
             .iter()
             .filter_map(|record| (!keep(record)).then(|| record.session.id.clone()))
             .collect();
+        if requested.is_empty() {
+            return;
+        }
         let mut deferred = Vec::new();
         for session_id in &requested {
             if self.defer_source_observation_removal(session_id) {
@@ -835,6 +844,11 @@ impl StateInner {
             }
             retained
         });
+        if removed_ids.is_empty() {
+            return;
+        }
+        #[cfg(test)]
+        TEST_RETAIN_SESSIONS_INDEX_REBUILDS.with(|count| count.set(count.get() + 1));
         self.session_id_index
             .lock()
             .expect("session id index poisoned")

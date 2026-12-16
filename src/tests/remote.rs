@@ -1378,6 +1378,153 @@ fn successful_remote_snapshot_sync_queues_tombstones_for_dropped_proxy_sessions(
     let _ = fs::remove_file(state.persistence_path.as_path());
 }
 
+#[test]
+fn routine_remote_snapshot_sync_skips_session_id_index_rebuild_when_no_rows_removed() {
+    use crate::TEST_RETAIN_SESSIONS_INDEX_REBUILDS;
+    use crate::session_waits::TEST_SESSION_WAIT_LOOKUP_VISITS;
+
+    let state = test_app_state();
+    let local_session_id = test_session_id(&state, Agent::Codex);
+    let remote = RemoteConfig {
+        id: "ssh-lab".to_owned(),
+        name: "SSH Lab".to_owned(),
+        transport: RemoteTransport::Local,
+        enabled: true,
+        host: None,
+        port: None,
+        user: None,
+    };
+    create_test_remote_project(
+        &state,
+        &remote,
+        "/remote/repo",
+        "Remote Project",
+        "remote-project-1",
+    );
+
+    // 1. Initial snapshot mirrors remote-session-1 + remote-session-2 alongside the local session.
+    state
+        .apply_remote_state_snapshot(
+            &remote.id,
+            sample_remote_orchestrator_state(
+                "remote-project-1",
+                "/remote/repo",
+                1,
+                OrchestratorInstanceStatus::Stopped,
+            )
+            .into_state_response(),
+        )
+        .expect("initial remote snapshot should apply");
+
+    let (mirrored_1, mirrored_2, initial_len) = {
+        let inner = state.inner.lock().expect("state mutex poisoned");
+        let idx1 = inner
+            .find_remote_session_index(&remote.id, "remote-session-1")
+            .expect("remote-session-1 should be mirrored");
+        let idx2 = inner
+            .find_remote_session_index(&remote.id, "remote-session-2")
+            .expect("remote-session-2 should be mirrored");
+        let id1 = inner.sessions[idx1].session.id.clone();
+        let id2 = inner.sessions[idx2].session.id.clone();
+        // Warm the session ID index before measuring routine no-removal sync.
+        assert_eq!(
+            inner.indexed_session(&local_session_id),
+            inner.find_session_index(&local_session_id)
+        );
+        assert_eq!(inner.indexed_session(&id1), Some(idx1));
+        assert_eq!(inner.indexed_session(&id2), Some(idx2));
+        (id1, id2, inner.sessions.len())
+    };
+
+    // 2. Routine remote snapshot with the exact same sessions (zero rows removed):
+    //    `retain_sessions` must skip rebuilding the session ID index and leave it warm.
+    TEST_RETAIN_SESSIONS_INDEX_REBUILDS.with(|count| count.set(0));
+    state
+        .apply_remote_state_snapshot(
+            &remote.id,
+            sample_remote_orchestrator_state(
+                "remote-project-1",
+                "/remote/repo",
+                2,
+                OrchestratorInstanceStatus::Stopped,
+            )
+            .into_state_response(),
+        )
+        .expect("routine no-removal remote snapshot should apply");
+    assert_eq!(
+        TEST_RETAIN_SESSIONS_INDEX_REBUILDS.with(|count| count.get()),
+        0,
+        "routine remote snapshot sync with zero removed rows must skip SessionIdIndex::rebuild"
+    );
+
+    {
+        let inner = state.inner.lock().expect("state mutex poisoned");
+        assert_eq!(inner.sessions.len(), initial_len);
+        TEST_SESSION_WAIT_LOOKUP_VISITS.with(|count| count.set(0));
+        assert_eq!(
+            inner.indexed_session(&local_session_id),
+            inner.find_session_index(&local_session_id)
+        );
+        assert_eq!(
+            inner.indexed_session(&mirrored_1),
+            inner.find_session_index(&mirrored_1)
+        );
+        assert_eq!(
+            inner.indexed_session(&mirrored_2),
+            inner.find_session_index(&mirrored_2)
+        );
+        assert_eq!(
+            TEST_SESSION_WAIT_LOOKUP_VISITS.with(|count| count.get()),
+            3,
+            "session ID index must remain warm with O(1) lookups (no lazy rebuild)"
+        );
+    }
+
+    // 3. Remote snapshot that actually drops remote-session-2 must rebuild once and update indices.
+    let mut trimmed_state = sample_remote_orchestrator_state(
+        "remote-project-1",
+        "/remote/repo",
+        3,
+        OrchestratorInstanceStatus::Stopped,
+    );
+    trimmed_state
+        .sessions
+        .retain(|session| session.id != "remote-session-2");
+    trimmed_state.orchestrators.clear();
+
+    TEST_RETAIN_SESSIONS_INDEX_REBUILDS.with(|count| count.set(0));
+    state
+        .apply_remote_state_snapshot(&remote.id, trimmed_state.into_state_response())
+        .expect("trimmed remote snapshot should apply");
+    assert_eq!(
+        TEST_RETAIN_SESSIONS_INDEX_REBUILDS.with(|count| count.get()),
+        1,
+        "dropping a proxy session in retain_sessions must rebuild the session ID index once"
+    );
+
+    {
+        let inner = state.inner.lock().expect("state mutex poisoned");
+        assert_eq!(inner.sessions.len(), initial_len - 1);
+        TEST_SESSION_WAIT_LOOKUP_VISITS.with(|count| count.set(0));
+        assert_eq!(inner.indexed_session(&mirrored_2), None);
+        assert_eq!(
+            inner.indexed_session(&local_session_id),
+            inner.find_session_index(&local_session_id)
+        );
+        assert_eq!(
+            inner.indexed_session(&mirrored_1),
+            inner.find_session_index(&mirrored_1)
+        );
+        assert_eq!(
+            TEST_SESSION_WAIT_LOOKUP_VISITS.with(|count| count.get()),
+            3,
+            "rebuilt session ID index must serve updated indices in O(1) without another scan"
+        );
+    }
+
+    let _ = fs::remove_file(state.persistence_path.as_path());
+}
+
 // Pins that the remote snapshot rollback restores the tombstone accumulator
 // alongside the session list. A failed orchestrator localization happens after
 // broad sync has already retained remote sessions and queued DELETE tombstones

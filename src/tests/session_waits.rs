@@ -4914,3 +4914,247 @@ fn v21_observation_fence_page_coalesces_wait_projection_across_confirmed_runs() 
         SessionWaitMemberCondition::Outstanding
     );
 }
+
+#[test]
+fn v22_deleting_owning_project_projects_observation_member_as_record_missing_in_snapshot_and_sse() {
+    let mut state = test_app_state();
+    state.shutdown_persist_blocking();
+    let (persist_tx, persist_rx) = mpsc::channel();
+    state.persist_tx = persist_tx;
+    state
+        .persist_worker_alive
+        .store(true, std::sync::atomic::Ordering::Release);
+
+    let root = state
+        .test_temp_root
+        .as_ref()
+        .unwrap()
+        .path()
+        .join("v22-project-removed-observation");
+    fs::create_dir_all(&root).unwrap();
+    let project_id = create_test_project(&state, &root, "ObsProjectRemoved");
+    let owner = create_test_project_session(&state, Agent::Codex, &project_id, &root);
+    let (runtime, _input_rx) = test_codex_runtime_handle("obs-project-removed");
+    {
+        let mut inner = state.inner.lock().unwrap();
+        let index = inner.find_session_index(&owner).unwrap();
+        inner.sessions[index].runtime = SessionRuntime::Codex(runtime);
+    }
+
+    let recv_obs_fence = |target_id: &str| loop {
+        let request = persist_rx
+            .try_recv()
+            .expect("expected queued observation persistence fence");
+        if let PersistRequest::Fence(fence) = request
+            && matches!(
+                &fence.target,
+                PersistFenceTarget::TestRunObservation(obs) if obs.execution_id == target_id
+            )
+        {
+            break fence;
+        }
+    };
+
+    let start_durable_obs = |key: &str| -> String {
+        state.note_engram_command_started(
+            &owner,
+            &EngramObservationProvenance::Ambient,
+            key,
+            Some("cargo test"),
+            Some(&test_run_display_path(&root)),
+        );
+        let id = state
+            .inner
+            .lock()
+            .unwrap()
+            .test_run_observations
+            .values()
+            .find(|row| row.tool_identity == sha256_hex(key.as_bytes()))
+            .unwrap()
+            .execution_id
+            .clone();
+        recv_obs_fence(&id).finish(Ok(()));
+        state.step_test_command_observation_persistence();
+        id
+    };
+
+    let obs_durable = start_durable_obs("v22-obs-durable");
+    let obs_unconfirmed = start_durable_obs("v22-obs-unconfirmed");
+
+    // Register a pending all-mode wait over the two local observations via the
+    // production path, then add an unconfirmed remote member so the mixed wait
+    // remains pending even after the owning project is deleted.
+    let created = state
+        .create_test_run_wait(
+            &owner,
+            serde_json::from_value(json!({
+                "runIds": [&obs_durable, &obs_unconfirmed],
+                "mode": "all"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    assert!(!created.resume_prompt_queued);
+    let wait_id = created.wait.id.clone();
+
+    let remote_host = FederationHostIdentity {
+        host_id: "932a546b-4ab2-49a7-a5cb-499cbfac2eab".to_owned(),
+        host_generation: 2,
+    };
+    {
+        let mut inner = state.inner.lock().unwrap();
+        let owner_creation_id = inner.sessions[inner.find_session_index(&owner).unwrap()]
+            .federation_native_creation_id
+            .clone();
+        let mut remote_label =
+            make_local_run_label("run-remote-v22", &root, &root, &owner, None, false, false);
+        remote_label.remote = Some(RemoteTestRunWaitLabel {
+            host: remote_host.clone(),
+            project_id: project_id.clone(),
+            creation_id: owner_creation_id,
+            project_scope: Some("github.com/grlap/TermAl".to_owned()),
+            identity: None,
+            facts: None,
+            detail: "association_stale: awaiting authenticated native origin facts".to_owned(),
+            confirmed: false,
+        });
+        let wait = inner
+            .test_run_waits
+            .iter_mut()
+            .find(|wait| wait.id == wait_id)
+            .unwrap();
+        wait.run_ids.push("run-remote-v22".to_owned());
+        wait.runs.push(remote_label);
+        state.commit_locked(&mut inner).unwrap();
+    }
+    while persist_rx.try_recv().is_ok() {}
+
+    // Queue an unconfirmed interruption on the second local observation. While
+    // the owning project still exists, projection must hold its prior running
+    // view until the persistence fence settles.
+    let _pending_fence = {
+        let mut inner = state.inner.lock().unwrap();
+        let row = inner
+            .test_run_observations
+            .update(&obs_unconfirmed, |row| {
+                row.summary.state = TestRunState::Unknown;
+                row.summary.interrupted = true;
+                row.monitoring_interrupted_at = Some(test_run_timestamp());
+                row.summary.error = Some("Operator stopped monitoring".to_owned());
+                row.clone()
+            })
+            .unwrap();
+        state.persist_test_command_observation_locked(&mut inner, row);
+        drop(inner);
+        recv_obs_fence(&obs_unconfirmed)
+    };
+
+    let before_snap = state.snapshot();
+    let before_wait = &before_snap.session_waits[&owner][0];
+    assert_eq!(before_wait.wait_id, wait_id);
+    assert_eq!(before_wait.project_id.as_deref(), Some(project_id.as_str()));
+    assert_eq!(before_wait.mode, SessionWaitMode::All);
+    assert_eq!(before_wait.members.len(), 3);
+    for idx in 0..2 {
+        assert_eq!(
+            before_wait.members[idx].origin,
+            SessionWaitMemberOrigin::Local
+        );
+        assert_eq!(
+            before_wait.members[idx].condition,
+            SessionWaitMemberCondition::Outstanding
+        );
+        assert_eq!(before_wait.members[idx].reason, "running");
+        assert_eq!(
+            before_wait.members[idx].verdict,
+            Some(SessionWaitRunVerdict::None)
+        );
+        assert_eq!(
+            before_wait.members[idx].evidence,
+            Some(SessionWaitRunEvidence::NotApplicable)
+        );
+        assert_eq!(before_wait.members[idx].awaiting_record, Some(false));
+    }
+    assert_eq!(
+        before_wait.members[2].origin,
+        SessionWaitMemberOrigin::Remote {
+            host_id: remote_host.host_id.clone(),
+            host_generation: remote_host.host_generation,
+        }
+    );
+    assert_eq!(
+        before_wait.members[2].condition,
+        SessionWaitMemberCondition::Outstanding
+    );
+    assert_eq!(before_wait.members[2].reason, "unconfirmed");
+
+    let mut rx = state.state_broadcast_senders.delta_events.subscribe();
+    let seq_before = before_snap.session_waits_seq;
+
+    let deleted_snap = state.delete_project(&project_id).unwrap();
+
+    let deltas = drain_session_wait_deltas(&mut rx);
+    assert_eq!(
+        deltas.len(),
+        1,
+        "deleting the owning project must publish exactly one SessionWaitsUpdated delta"
+    );
+    let assert_post_delete_wait = |wait: &SessionWaitView| {
+        assert_eq!(wait.wait_id, wait_id);
+        assert_eq!(wait.project_id, None);
+        assert_eq!(wait.mode, SessionWaitMode::All);
+        assert_eq!(wait.registration, SessionWaitRegistrationState::Pending);
+        assert_eq!(wait.members.len(), 3);
+        for (idx, expected_id) in [(0, obs_durable.as_str()), (1, obs_unconfirmed.as_str())] {
+            let member = &wait.members[idx];
+            assert_eq!(member.id, expected_id);
+            assert_eq!(member.origin, SessionWaitMemberOrigin::Local);
+            assert_eq!(member.condition, SessionWaitMemberCondition::Unknown);
+            assert_eq!(member.reason, "recordMissing");
+            assert_eq!(member.verdict, Some(SessionWaitRunVerdict::Unknown));
+            assert_eq!(member.evidence, Some(SessionWaitRunEvidence::NotApplicable));
+            assert_eq!(member.awaiting_record, Some(false));
+        }
+        assert_eq!(wait.members[2].id, "run-remote-v22");
+        assert_eq!(
+            wait.members[2].condition,
+            SessionWaitMemberCondition::Outstanding
+        );
+        assert_eq!(wait.members[2].reason, "unconfirmed");
+        assert_eq!(wait.members[2].verdict, Some(SessionWaitRunVerdict::None));
+        assert_eq!(wait.members[2].evidence, None);
+    };
+
+    match &deltas[0] {
+        DeltaEvent::SessionWaitsUpdated {
+            session_id,
+            seq,
+            waits,
+            ..
+        } => {
+            assert_eq!(session_id, &owner);
+            assert_eq!(*seq, seq_before + 1);
+            assert_eq!(waits.len(), 1);
+            assert_post_delete_wait(&waits[0]);
+        }
+        _ => panic!("expected SessionWaitsUpdated"),
+    }
+
+    assert_eq!(deleted_snap.session_waits_seq, seq_before + 1);
+    assert_eq!(deleted_snap.session_waits[&owner].len(), 1);
+    assert_post_delete_wait(&deleted_snap.session_waits[&owner][0]);
+
+    let snap_after = state.snapshot();
+    assert_eq!(snap_after.session_waits_seq, seq_before + 1);
+    assert_post_delete_wait(&snap_after.session_waits[&owner][0]);
+
+    // Running wait refresh keeps the mixed all-mode wait pending (remote member
+    // is still outstanding) and emits no duplicate delta while projection keeps
+    // matching the producer's `unknown`/`recordMissing` verdict.
+    state.refresh_test_run_waits();
+    assert_eq!(state.inner.lock().unwrap().test_run_waits.len(), 1);
+    assert!(drain_session_wait_deltas(&mut rx).is_empty());
+    let snap_post_refresh = state.snapshot();
+    assert_eq!(snap_post_refresh.session_waits_seq, seq_before + 1);
+    assert_post_delete_wait(&snap_post_refresh.session_waits[&owner][0]);
+}

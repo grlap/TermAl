@@ -165,14 +165,32 @@ fn ordinary_observation_direct_removal_retains_pending_report_and_visible_owner(
 
 #[test]
 fn ordinary_observation_retain_filter_cannot_discard_pending_report() {
+    use crate::TEST_RETAIN_SESSIONS_INDEX_REBUILDS;
+    use crate::session_waits::TEST_SESSION_WAIT_LOOKUP_VISITS;
+
     let fixture = ObservationSession::new();
     fixture.retain(fixture.report());
     let mut inner = fixture.state.inner.lock().unwrap();
+    let initial_idx = inner.indexed_session(&fixture.id);
+    assert_eq!(initial_idx, inner.find_session_index(&fixture.id));
+    TEST_RETAIN_SESSIONS_INDEX_REBUILDS.with(|count| count.set(0));
     inner.retain_sessions(|record| record.session.id != fixture.id);
+    assert_eq!(
+        TEST_RETAIN_SESSIONS_INDEX_REBUILDS.with(|count| count.get()),
+        0,
+        "deferred retain_sessions with zero removed rows must skip SessionIdIndex::rebuild"
+    );
     let record = &inner.sessions[inner.find_visible_session_index(&fixture.id).unwrap()];
     assert!(runtime_observation_has_removal_duty(record));
     assert!(record.engram.observation_delete_requested);
     assert!(!inner.removed_session_ids.contains(&fixture.id));
+    TEST_SESSION_WAIT_LOOKUP_VISITS.with(|count| count.set(0));
+    assert_eq!(inner.indexed_session(&fixture.id), initial_idx);
+    assert_eq!(
+        TEST_SESSION_WAIT_LOOKUP_VISITS.with(|count| count.get()),
+        1,
+        "deferred retain_sessions must leave the session ID index warm"
+    );
 }
 
 #[test]
