@@ -408,6 +408,23 @@ impl StateInner {
             .expect("catalog child index poisoned")
             .delegation_by_id(&self.delegations, delegation_id)
     }
+
+    pub(crate) fn indexed_delegations_for_session(
+        &self,
+        session_id: &str,
+    ) -> (Vec<usize>, Vec<usize>) {
+        self.delegation_catalog_children
+            .lock()
+            .expect("catalog child index poisoned")
+            .delegation_positions_for_session(&self.delegations, session_id)
+    }
+
+    pub(crate) fn indexed_child_delegations_for_session(&self, session_id: &str) -> Vec<usize> {
+        self.delegation_catalog_children
+            .lock()
+            .expect("catalog child index poisoned")
+            .child_delegation_positions_for_session(&self.delegations, session_id)
+    }
 }
 
 #[cfg(test)]

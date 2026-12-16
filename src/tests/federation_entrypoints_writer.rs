@@ -142,7 +142,9 @@ pub(super) fn start_writer(app: &mut AppState) -> Arc<WriterControl> {
                 && !observing.observed.swap(true, Ordering::SeqCst)
             {
                 let connection = cache.connection.as_ref().unwrap();
-                let metadata = federation_persist_image(&delta.metadata);
+                let metadata = federation_persist_image(&PersistedState::metadata_from_inner(
+                    &inner.lock().unwrap(),
+                ));
                 let stored: Option<String> = connection
                     .query_row(
                         "SELECT value_json FROM sessions WHERE id=?1",

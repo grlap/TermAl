@@ -373,7 +373,7 @@ impl AppState {
                     .ok_or_else(|| ApiError::conflict(FEDERATION_STALE_AUTHORITY))?,
             )?;
             if replay_unchanged
-                && candidate == inner.federation
+                && candidate == *inner.federation
                 && settings == inner.preferences.federation
             {
                 return Ok((value, None));
@@ -382,7 +382,7 @@ impl AppState {
             candidate
                 .validate()
                 .map_err(|_| ApiError::bad_request("invalid federation transition"))?;
-            inner.federation = candidate;
+            *inner.federation = candidate;
             inner.preferences.federation = settings;
             inner.set_federation_durable(false, "mutation_install");
             on_install(&value);

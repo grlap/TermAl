@@ -7,7 +7,7 @@ use crate::persist::PersistMetadataUnitObservation;
 use crate::persist::PersistedState;
 #[cfg(test)]
 use crate::persist::prepare_sqlite_obligation_reader_floor;
-use crate::persist::sqlite_obligations::checkpoint_ledger_units;
+use crate::persist::sqlite_obligations::{checkpoint_ledger_units, parse_checkpoint_ledger_units};
 use crate::persist::{
     ENGRAM_IMPORT_RECONCILIATION_FIELD, engram_import_reconciliation_writer_floor_retained,
     validate_metadata_unit_inventory_for_store,
@@ -30,12 +30,19 @@ pub(crate) use tracking::{
     PersistMapUpdateOutcome, PersistMetadataStamp, PersistMetadataWatermarks, PersistTracked,
 };
 
+#[derive(Clone, Default)]
+pub(crate) struct PersistMetadataWatermarkState {
+    pub(crate) stamps: PersistMetadataWatermarks,
+    pub(crate) obligation_units: Option<Arc<PersistMetadataUnits>>,
+}
+
 #[derive(Clone)]
 pub(crate) struct PersistMetadataCollectionCapture {
-    pub(crate) watermarks: Arc<Mutex<PersistMetadataWatermarks>>,
+    pub(crate) watermarks: Arc<Mutex<PersistMetadataWatermarkState>>,
     pub(crate) selected: PersistMetadataWatermarks,
     pub(crate) omitted: BTreeSet<&'static str>,
     pub(crate) image_stamps: PersistMetadataWatermarks,
+    pub(crate) adopted_obligation_units: Option<Arc<PersistMetadataUnits>>,
 }
 
 /// Another writer committed metadata after this image was captured, so the
@@ -58,6 +65,7 @@ pub(crate) struct PersistMetadataCapture {
     pub(crate) known: Arc<std::sync::atomic::AtomicU64>,
     pub(crate) predecessor: u64,
     pub(crate) applied: Arc<std::sync::atomic::AtomicU64>,
+    pub(crate) committed_obligation_units: Arc<Mutex<Option<Arc<PersistMetadataUnits>>>>,
     pub(crate) collections: Option<PersistMetadataCollectionCapture>,
 }
 
@@ -67,12 +75,20 @@ impl PersistMetadataCapture {
             .as_ref()
             .is_some_and(|capture| capture.omitted.contains(field))
     }
+
+    pub(crate) fn adopted_obligation_units(&self) -> Option<&PersistMetadataUnits> {
+        self.collections
+            .as_ref()
+            .and_then(|capture| capture.adopted_obligation_units.as_deref())
+    }
+
     pub(crate) fn new(known: Arc<std::sync::atomic::AtomicU64>) -> Self {
         let predecessor = known.load(std::sync::atomic::Ordering::Acquire);
         Self {
             known,
             predecessor,
             applied: Arc::default(),
+            committed_obligation_units: Arc::default(),
             collections: None,
         }
     }
@@ -84,7 +100,33 @@ impl PersistMetadataCapture {
         Ok(())
     }
 
-    pub(crate) fn committed(&self, generation: u64) {
+    pub(crate) fn require_recapture(&self, field: &'static str) {
+        if let Some(capture) = &self.collections {
+            let mut watermarks = capture
+                .watermarks
+                .lock()
+                .expect("metadata watermarks poisoned");
+            watermarks.stamps.remove(field);
+            if field == "engramSessionObligations" {
+                watermarks.obligation_units = None;
+            }
+        }
+    }
+
+    pub(crate) fn committed(&self, generation: u64, committed_units: &PersistMetadataUnits) {
+        if self
+            .collections
+            .as_ref()
+            .is_some_and(|capture| capture.selected.contains_key("engramSessionObligations"))
+        {
+            let obligations = checkpoint_ledger_units(committed_units)
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect::<PersistMetadataUnits>();
+            *self
+                .committed_obligation_units
+                .lock()
+                .expect("committed obligation units poisoned") = Some(Arc::new(obligations));
+        }
         self.applied
             .store(generation, std::sync::atomic::Ordering::Release);
     }
@@ -111,9 +153,19 @@ impl PersistMetadataCapture {
                     if metadata.metadata_collection_stamp(field).as_ref() != Some(image_stamp) {
                         // An edited snapshot no longer represents the captured
                         // source. Select that source field again next time.
-                        watermarks.remove(field);
+                        watermarks.stamps.remove(field);
+                        if *field == "engramSessionObligations" {
+                            watermarks.obligation_units = None;
+                        }
                     } else if let Some(stamp) = capture.selected.get(field) {
-                        watermarks.insert(field, stamp.clone());
+                        watermarks.stamps.insert(field, stamp.clone());
+                        if *field == "engramSessionObligations" {
+                            watermarks.obligation_units = self
+                                .committed_obligation_units
+                                .lock()
+                                .expect("committed obligation units poisoned")
+                                .clone();
+                        }
                     }
                 }
             }
@@ -372,16 +424,21 @@ pub(crate) fn write_metadata_units(
             // A foreign write invalidates fence addresses. The checkpoint
             // index remains valid if every encoded ledger unit still matches
             // the ledger that produced it.
+            let ledger_unchanged = cached.as_ref().is_some_and(|cached| {
+                let cache = match cached {
+                    PersistMetadataWriteCache::Current(cache)
+                    | PersistMetadataWriteCache::Revalidate(cache) => cache,
+                };
+                checkpoint_ledger_units(&cache.units).eq(checkpoint_ledger_units(&loaded))
+            });
             let checkpoint_index = cached.and_then(|cached| {
                 let cache = match cached {
                     PersistMetadataWriteCache::Current(cache)
                     | PersistMetadataWriteCache::Revalidate(cache) => cache,
                 };
-                cache.checkpoint_index.filter(|_| {
-                    checkpoint_ledger_units(&cache.units).eq(checkpoint_ledger_units(&loaded))
-                })
+                cache.checkpoint_index.filter(|_| ledger_unchanged)
             });
-            let has_validated_checkpoint_ledger = checkpoint_index.is_some();
+            let has_validated_checkpoint_ledger = ledger_unchanged;
             let totals = compute_metadata_unit_field_totals(&loaded);
             (
                 loaded,
@@ -457,12 +514,33 @@ pub(crate) fn write_metadata_units(
         }
     }
     let (checkpoint_index, deferred_checkpoint_ledger, changed_checkpoint_owners) =
-        checkpoint_write_cut_index_with_previous(
-            &previous_units,
-            &desired,
-            previous_checkpoint_index.as_ref(),
-            has_validated_checkpoint_ledger,
-        )?;
+        if untouched_retained.contains("engramSessionObligations") {
+            if has_validated_checkpoint_ledger {
+                (previous_checkpoint_index, None, BTreeSet::new())
+            } else if capture
+                .and_then(|capture| capture.adopted_obligation_units())
+                .is_some_and(|adopted| adopted.iter().eq(checkpoint_ledger_units(&previous_units)))
+            {
+                let deferred = parse_checkpoint_ledger_units(&previous_units)?;
+                (None, deferred, BTreeSet::new())
+            } else {
+                // Without a validated binding to the stored obligation ledger
+                // (missing adoption or external/same-connection divergence at
+                // the same metadata generation), refuse the omitted capture so
+                // the writer recaptures the authoritative in-memory ledger.
+                if let Some(capture) = capture {
+                    capture.require_recapture("engramSessionObligations");
+                }
+                return Err(PersistMetadataSnapshotStale.into());
+            }
+        } else {
+            checkpoint_write_cut_index_with_previous(
+                &previous_units,
+                &desired,
+                previous_checkpoint_index.as_ref(),
+                has_validated_checkpoint_ledger,
+            )?
+        };
 
     let mut non_retained_fields = BTreeSet::<String>::new();
     for field in previous_field_totals.keys() {

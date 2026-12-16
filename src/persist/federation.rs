@@ -95,23 +95,33 @@ pub(crate) fn write_federation_host_generation(
     transaction: &rusqlite::Transaction<'_>,
     metadata: &PersistedState,
 ) -> Result<()> {
+    write_federation_host_generation_values(
+        transaction,
+        &metadata.federation,
+        &metadata.preferences.federation,
+    )
+}
+
+pub(crate) fn write_federation_host_generation_values(
+    transaction: &rusqlite::Transaction<'_>,
+    federation: &crate::federation::registry::FederationState,
+    preferences_federation: &crate::federation::registry::FederationSettings,
+) -> Result<()> {
     let version = federation_meta_version(transaction)?;
-    let image = federation_persist_image(metadata);
-    if version > metadata.federation.version {
+    let image = crate::persist::federation_persist_image_values(federation, preferences_federation);
+    if version > federation.version {
         return Err(anyhow!("stale federation content in state write"));
     }
     if version > 0 {
         let raw = read_federation_persist_image(transaction)?
             .ok_or_else(|| anyhow!("missing committed federation image"))?;
         verify_federation_image_marker(transaction, &raw)?;
-        if version == metadata.federation.version
-            && normalize_federation_persist_image(&raw)? != image
-        {
+        if version == federation.version && normalize_federation_persist_image(&raw)? != image {
             return Err(anyhow!("stale federation content in state write"));
         }
     }
     let digest = sha256_hex(&serde_json::to_vec(&image)?);
-    let Some(expected) = metadata.federation.local.as_ref() else {
+    let Some(expected) = federation.local.as_ref() else {
         return Ok(());
     };
     let stored = read_federation_host_identity(transaction)?;
@@ -125,12 +135,9 @@ pub(crate) fn write_federation_host_generation(
         "UPDATE meta SET value=?1 WHERE key='federation_host_generation'",
         [expected.host_generation.to_string()],
     )?;
-    if metadata.federation.version > 0 {
+    if federation.version > 0 {
         for (key, value) in [
-            (
-                "federation_state_version",
-                metadata.federation.version.to_string(),
-            ),
+            ("federation_state_version", federation.version.to_string()),
             ("federation_image_digest", digest),
         ] {
             transaction.execute("INSERT INTO meta(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
@@ -215,7 +222,7 @@ fn persist_detected_federation_quarantine(
     quarantined.admission_quarantine = Some(FederationQuarantineReason::StoreBindingChanged);
     quarantined.version = federation_next_generation(quarantined.version)
         .map_err(|_| anyhow!("federation generation exhausted during quarantine"))?;
-    current.federation = quarantined.clone();
+    *current.federation = quarantined.clone();
     raw["federation"] = serde_json::to_value(&quarantined)?;
     raw["preferences"]["federation"] = serde_json::to_value(&current.preferences.federation)?;
     write_federation_host_generation(&transaction, &current)?;
@@ -235,7 +242,7 @@ fn persist_detected_federation_quarantine(
         committed_metadata.generation,
         std::sync::atomic::Ordering::Release,
     );
-    inner.federation = quarantined;
+    *inner.federation = quarantined;
     Ok(())
 }
 

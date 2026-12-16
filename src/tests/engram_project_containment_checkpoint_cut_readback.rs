@@ -1289,7 +1289,8 @@ fn checkpoint_cut_fast_path_defers_index_digests_on_unchanged_nonempty_ledger() 
         .unwrap()
         .unwrap()
         .engram_session_obligations
-        .entries;
+        .entries
+        .clone();
     assert_eq!(loaded_entries.len(), 1);
     assert_eq!(loaded_entries[0].id, "entries-only-full");
 
@@ -1333,7 +1334,8 @@ fn checkpoint_cut_fast_path_defers_index_digests_on_unchanged_nonempty_ledger() 
         .unwrap()
         .unwrap()
         .engram_session_obligations
-        .entries;
+        .entries
+        .clone();
     assert_eq!(loaded_after_deltas.len(), 3);
 
     // 3c. Entries-only ledger change combined with a mismatched visible mirror on

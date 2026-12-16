@@ -2236,17 +2236,7 @@ impl AppState {
                     "ordinary naming connection changed before its read",
                 ));
             }
-            let index = inner
-                .find_session_index(session_id)
-                .expect("current session");
-            let state = &mut inner.sessions[index].engram;
-            if state.source_root_bind_owner.is_some() {
-                return Err(ApiError::conflict(
-                    "source-root naming already has an owner",
-                ));
-            }
-            state.source_root_bind_owner = Some(owner);
-            state.work_binding.clone()
+            acquire_source_root_bind_owner_locked(&mut inner, session_id, owner)?
         };
         let result = (|| {
             // These reads validate the ordinary child and exact held claim
@@ -3904,4 +3894,26 @@ impl AppState {
             notice,
         })
     }
+}
+
+pub(crate) fn acquire_source_root_bind_owner_locked(
+    inner: &mut StateInner,
+    session_id: &str,
+    owner: Uuid,
+) -> Result<Option<EngramControlWorkBinding>, ApiError> {
+    let index = inner.indexed_session(session_id).expect("current session");
+    let prior = {
+        let state = &mut inner.sessions[index].engram;
+        if state.source_root_bind_owner.is_some() {
+            return Err(ApiError::conflict(
+                "source-root naming already has an owner",
+            ));
+        }
+        state.source_root_bind_owner = Some(owner);
+        state.work_binding.clone()
+    };
+    if inner.sessions[index].hidden || inner.has_hidden_ancestor(session_id) {
+        inner.hidden_retention_dirty = true;
+    }
+    Ok(prior)
 }
