@@ -1,0 +1,30 @@
+{
+  "id": "01a27e69-9a79-7a20-b49b-d5db23890482",
+  "external_ref": null,
+  "title": "A detached plain focused worker can outlive the command’s write protection and escape a later check in the same linked worktree",
+  "outcome": "Protect checks opened by another session while a detached plain worker can still write in their worktree. Keep worker interference independent of verification eligibility.",
+  "acceptance": [
+    "Demonstrate on d35aa733 with controlled worker readiness and completion that a MAIN session without a named claim launches a linked focused detached plain run, the launcher exits after STARTED, and a second session opening a check there can miss the still-running writer. Record the original observation and any independent refusal separately.",
+    "With the same ordering, the check cannot earn clean verification across that overlap. Launcher exit or turn close alone cannot establish worker completion. The plain run gains no verification credit.",
+    "After authoritative worker settlement a new otherwise eligible check is no longer blocked by that worker. Preserve behavior for known disjoint worktrees and checks already open at launch. Use deterministic ordering without timing assertions."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "detached",
+    "overlap",
+    "verification"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
