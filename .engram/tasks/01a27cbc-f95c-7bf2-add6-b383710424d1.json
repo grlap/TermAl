@@ -1,0 +1,28 @@
+{
+  "id": "01a27cbc-f95c-7bf2-add6-b383710424d1",
+  "external_ref": null,
+  "title": "Split src/engram/source/roots.rs below 3,000 lines",
+  "outcome": "Reduce src/engram/source/roots.rs below the 3,000-line Rust module guideline by extracting self-contained source-root recovery helpers into submodules under src/engram/source/roots/.",
+  "acceptance": [
+    "src/engram/source/roots.rs is split into focused submodules under src/engram/source/roots/ (including retained/orphaned-intent recovery classification) so src/engram/source/roots.rs stays within the repository's 3,000-line Rust module guideline with no behavioral regressions.",
+    "Existing named-root and source-root naming tests pass after the split."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "architecture",
+    "file-size"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
