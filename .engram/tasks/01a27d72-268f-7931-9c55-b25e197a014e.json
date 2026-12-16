@@ -1,0 +1,31 @@
+{
+  "id": "01a27d72-268f-7931-9c55-b25e197a014e",
+  "external_ref": null,
+  "title": "Add an operator-only read-only SQLite storage summary",
+  "outcome": "Expose a supported explicit local report for the known TermAl and coordination stores, without production deployment or maintenance.",
+  "acceptance": [
+    "Each store is opened read-only without creation, initialization, maintenance or writer admission. One pinned transaction anchored on first read reports identity, schema, observation boundary, page size/count, freelist and auto_vacuum. Independently observe DB/WAL/SHM lengths and label their separate boundary.",
+    "The report accepts no arbitrary database path or SQL and returns no row data. Isolated fixtures cover known pages, concurrent committed mutation, missing/busy stores and unchanged logical rows. Keep independent store snapshots distinct."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "Critical",
+    "dump-2",
+    "greg-reported",
+    "performance",
+    "storage"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a27d57-0dcb-7bf2-b30d-81100a12fe92",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
