@@ -561,6 +561,13 @@ fn durability_pending_release_restart_changed_owner_conflicts_without_replacemen
         error.message
     );
     assert!(error.message.contains(&entry.generation.to_string()));
+    assert!(
+        error.message.contains("cannot resume")
+            && error.message.contains("claim or run closed")
+            && error.message.contains("binding ended or was replaced"),
+        "{}",
+        error.message
+    );
     let records = audit(&claimed);
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].id, original.id);
@@ -908,7 +915,10 @@ fn durability_pending_review_release_live_reread_keeps_original_audit() {
         .unwrap_err();
     assert_eq!(error.status, StatusCode::CONFLICT);
     assert!(
-        error.message.contains("canonical facts still retain"),
+        error.message.contains(&original.id)
+            && error.message.contains(&entry.claim_id)
+            && error.message.contains("still reports a binding")
+            && error.message.contains("claim or run closed"),
         "{}",
         error.message
     );

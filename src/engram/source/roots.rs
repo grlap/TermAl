@@ -38,10 +38,11 @@ use crate::engram::named_root::{
     ENGRAM_ROOT_RECLAMATION_INTERVAL, EngramAcknowledgedRootBinding, EngramNamedRootEndReason,
     EngramNamedRootEvent, EngramNamedRootKind, EngramNamedRootState, EngramRootIntentAssociation,
     EngramRootReadFence, EngramRootRetirement, EngramWorkNamingChange, EngramWorkNamingToken,
-    engram_completed_own_root_clear_locked, engram_named_at_matches, engram_named_root_association,
-    engram_named_root_capacity, engram_named_root_own_session_authorized,
-    engram_named_root_reclamation_text, engram_root_event_matches_state, engram_root_journal,
-    engram_root_pass_attempt_text, engram_root_retirement_for_state, engram_work_naming_change,
+    RETAINED_ROOT_CONDITION, engram_completed_own_root_clear_locked, engram_named_at_matches,
+    engram_named_root_association, engram_named_root_capacity,
+    engram_named_root_own_session_authorized, engram_named_root_reclamation_text,
+    engram_root_event_matches_state, engram_root_journal, engram_root_pass_attempt_text,
+    engram_root_retirement_for_state, engram_work_naming_change,
     mark_stale_other_claim_holders_unheld_locked,
 };
 use crate::engram::named_root::{
@@ -2514,18 +2515,48 @@ impl AppState {
             // reads. The unconditional host tick remains the retry driver.
             return Err(self.engram_root_capacity_refusal());
         }
-        let held =
-            engram_source_root_control_within(&clock, &mut control_left, left(), |budget| {
-                target
-                    .adapter
-                    .read_held_claims(
-                        &target.connection,
-                        ENGRAM_WORK_BINDING_COMMAND_TIMEOUT.min(budget),
-                    )
-                    .map_err(|error| {
-                        ApiError::bad_gateway(format!("engram work core held: {error}"))
-                    })
-            })?;
+        let held = engram_source_root_control_within(&clock, &mut control_left, left(), |budget| {
+            target
+                .adapter
+                .read_held_claims(
+                    &target.connection,
+                    ENGRAM_WORK_BINDING_COMMAND_TIMEOUT.min(budget),
+                )
+                .map_err(|error| ApiError::bad_gateway(format!("engram work core held: {error}")))
+        })
+        .map_err(|mut error| {
+            if path.is_none()
+                && let Some(root) = clear_selection.as_ref().filter(|root| root.store == store)
+            {
+                let inner = self.inner.lock().expect("state mutex poisoned");
+                if inner.engram_work_source_roots.contains(root)
+                    && let Some(run) = engram_named_root_association(&inner, root)
+                    && engram_named_root_own_session_authorized(&inner, session_id, root)
+                {
+                    let superseded = inner.find_session_index(session_id).is_some_and(|index| {
+                        let session = &inner.sessions[index].engram;
+                        session.unheld_work_binding.as_ref().is_some_and(|marked| {
+                            engram_same_recovery_run(marked, run)
+                                && session.work_binding.as_ref() == Some(marked)
+                        })
+                    });
+                    let retry = if superseded {
+                        format!(
+                            "Retry when Engram can list your held claims and, if you no longer \
+                             hold this claim, {RETAINED_ROOT_CONDITION}"
+                        )
+                    } else {
+                        "Retry when Engram can list your held claims.".to_owned()
+                    };
+                    error.message = format!(
+                        "Root generation {} for claim {} was not cleared. TermAl could not \
+                         check your held claims ({}). {retry}",
+                        root.generation, root.claim_id, error.message
+                    );
+                }
+            }
+            error
+        })?;
         #[cfg(test)]
         if let Some(meanwhile) =
             TEST_ENGRAM_AFTER_SOURCE_ROOT_HELD_READ.with(|hook| hook.borrow_mut().take())

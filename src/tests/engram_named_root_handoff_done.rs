@@ -391,21 +391,280 @@ fn post_handoff_and_done_allows_accepting_holder_or_original_namer_to_release_wi
     }
 }
 
+fn omit_held_claim(turn: &EOCheckedTurn, transport: &SessionAwareHeldClaimsTransport) {
+    transport
+        .held_by_session
+        .lock()
+        .unwrap()
+        .get_mut(&turn.session_id)
+        .unwrap()
+        .omitted = 1;
+}
+
+fn set_read_claim(turn: &EOCheckedTurn, entry: &EngramWorkSourceRoot, claim: Value) {
+    turn.transport
+        .named_roots
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .root_reads
+        .get_mut(&entry.claim_id)
+        .unwrap()["claim"] = claim;
+}
+
+#[test]
+fn clear_first_with_partial_held_list_supersedes_only_the_older_binding() {
+    let (turn, tree, transport, entry, accepted, successor) =
+        handoff_fixture("partial-list-handoff", false);
+    turn.begin("Continue the former holder's turn across handoff.");
+    let cached = turn.record(|record| record.engram.active_cached_work_binding().unwrap().clone());
+    assert!(cached.claim_fence < accepted.claim_fence);
+    omit_held_claim(&turn, &transport);
+    set_read_claim(
+        &turn,
+        &entry,
+        json!({"state": "active", "holder": successor, "fence": accepted.claim_fence}),
+    );
+
+    let metered = meter_held_reads(&turn, transport, Duration::ZERO);
+    let before = root_reads(&turn);
+    let clear = clear_name(&turn.state, &turn.session_id, &entry).unwrap_err();
+    assert_eq!(clear.status, StatusCode::CONFLICT);
+    assert!(
+        clear.message.contains("still reports a binding"),
+        "{}",
+        clear.message
+    );
+    assert_eq!(metered.reads.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(root_reads(&turn) - before, 1);
+    assert!(
+        turn.state
+            .inner
+            .lock()
+            .unwrap()
+            .engram_work_source_roots
+            .contains(&entry)
+    );
+    turn.record(|record| assert_eq!(record.engram.work_binding.as_ref(), Some(&cached)));
+    let row = turn
+        .state
+        .engram_named_root_status()
+        .into_iter()
+        .find(|row| row.work_id == entry.work_id && row.claim_id == entry.claim_id)
+        .expect("retained root");
+    assert!(
+        row.claim_binding.starts_with("superseded") && row.claim_binding.contains(&turn.session_id),
+        "the exact read saw a newer claim fence after one held-list and one named-root read: {row:#?}"
+    );
+
+    let release = own_release(&turn.state, &turn.session_id, &entry, "handed off").unwrap_err();
+    assert_eq!(release.status, StatusCode::CONFLICT);
+    assert!(
+        release.message.contains("still reports a binding")
+            && release.message.contains("claim or run closed"),
+        "{}",
+        release.message
+    );
+    let adopted = turn
+        .state
+        .name_engram_source_root(
+            &successor,
+            EngramSourceRootRequest {
+                work: entry.short_ref.clone(),
+                path: Some(Some(tree.to_string_lossy().into_owned())),
+            },
+        )
+        .expect("the successor can still adopt the original generation");
+    assert_eq!(adopted.generation, entry.generation);
+}
+
+#[test]
+fn partial_held_list_needs_an_accepted_newer_fence_to_supersede_a_binding() {
+    let (turn, _tree, transport, entry, accepted, successor) =
+        handoff_fixture("partial-list-uncertain", false);
+    turn.begin("Keep this session active while clearing the name.");
+    omit_held_claim(&turn, &transport);
+    let cached = turn.record(|record| record.engram.active_cached_work_binding().unwrap().clone());
+    let check_retained = |reason: &str| {
+        let error = clear_name(&turn.state, &turn.session_id, &entry).unwrap_err();
+        assert_eq!(error.status, StatusCode::CONFLICT);
+        assert!(
+            error.message.contains(reason) && error.message.contains("claim or run closed"),
+            "{}",
+            error.message
+        );
+        turn.record(|record| assert_eq!(record.engram.active_cached_work_binding(), Some(&cached)));
+    };
+    // The holder label alone is not evidence that this cached binding ended.
+    for claim in [
+        Value::Null,
+        json!({"state": "active", "holder": successor}),
+        json!({"state": "active", "holder": successor, "fence": cached.claim_fence}),
+        json!({"state": "active", "holder": successor, "fence": cached.claim_fence - 1}),
+    ] {
+        set_read_claim(&turn, &entry, claim);
+        check_retained("still reports a binding");
+    }
+
+    set_read_claim(
+        &turn,
+        &entry,
+        json!({"state": "active", "fence": accepted.claim_fence}),
+    );
+    turn.transport
+        .named_roots
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .root_read_failures
+        .insert(entry.claim_id.clone());
+    check_retained("claim reader timed out");
+    turn.transport
+        .named_roots
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .root_read_failures
+        .remove(&entry.claim_id);
+
+    let state = turn.state.clone();
+    TEST_ENGRAM_DURING_ROOT_LIFECYCLE_READ.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(move || {
+            state.inner.lock().unwrap().engram_work_source_roots[0].generation += 1;
+        }));
+    });
+    check_retained("changed during canonical read");
+}
+
+#[test]
+fn a_confirmed_binding_at_the_new_fence_is_current_even_for_the_same_session() {
+    let (turn, _tree, transport, entry, mut refreshed, _) =
+        handoff_fixture("partial-list-refresh", false);
+    turn.begin("Refresh the cached claim during its lifecycle read.");
+    omit_held_claim(&turn, &transport);
+    let status = || {
+        turn.state
+            .engram_named_root_status()
+            .into_iter()
+            .find(|row| row.work_id == entry.work_id && row.claim_id == entry.claim_id)
+            .unwrap()
+            .claim_binding
+    };
+    let current = format!("current, active: {}", turn.session_id);
+    set_read_claim(
+        &turn,
+        &entry,
+        json!({"state": "active", "fence": refreshed.claim_fence}),
+    );
+    let state = turn.state.clone();
+    let session_id = turn.session_id.clone();
+    let during = refreshed.clone();
+    TEST_ENGRAM_DURING_ROOT_LIFECYCLE_READ.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(move || {
+            let mut inner = state.inner.lock().unwrap();
+            let index = inner.find_session_index(&session_id).unwrap();
+            inner.sessions[index]
+                .engram
+                .set_confirmed_work_binding(during);
+        }));
+    });
+    let clear = || {
+        let error = clear_name(&turn.state, &turn.session_id, &entry).unwrap_err();
+        assert_eq!(error.status, StatusCode::CONFLICT);
+        assert!(
+            error.message.contains("still reports a binding"),
+            "{}",
+            error.message
+        );
+    };
+    clear();
+    turn.record(|record| assert_eq!(record.engram.active_cached_work_binding(), Some(&refreshed)));
+    assert_eq!(status(), current);
+
+    refreshed.claim_fence += 1;
+    refreshed.work_revision += 1;
+    set_read_claim(
+        &turn,
+        &entry,
+        json!({"state": "active", "holder": turn.session_id,
+        "fence": refreshed.claim_fence}),
+    );
+    clear();
+    assert_eq!(
+        status(),
+        format!("superseded (cached binding for {})", turn.session_id)
+    );
+    turn.record_mut(|record| record.engram.set_confirmed_work_binding(refreshed));
+    assert_eq!(status(), current);
+}
+
 #[test]
 fn accepted_handoff_before_done_clears_former_holder_status_and_gives_consistent_refusals() {
-    let (turn, tree, _transport, entry, _binding, successor) =
+    let (turn, tree, transport, entry, mut earlier, successor) =
         handoff_fixture("accepted-handoff-pre-done", false);
+    // The new holder is known to Engram before it refreshes the local name.
+    set_read_claim(
+        &turn,
+        &entry,
+        json!({"state": "active", "holder": successor}),
+    );
     turn.begin("Former holder is still in its turn after the recipient accepted handoff.");
+
+    let held_read_failure = || {
+        transport
+            .held_by_session
+            .lock()
+            .unwrap()
+            .remove(&turn.session_id);
+        turn.transport
+            .replace_held_claims([Err(EngramTransportError::transport(
+                "held list unavailable",
+            ))]);
+        let failed = clear_name(&turn.state, &turn.session_id, &entry).unwrap_err();
+        transport.set_held(&turn.session_id, Vec::new());
+        turn.transport.replace_held_claims([Ok(no_held_claims())]);
+        assert_eq!(failed.status, StatusCode::BAD_GATEWAY);
+        assert!(
+            failed.message.contains("held list unavailable")
+                && failed.message.contains(&entry.claim_id)
+                && failed
+                    .message
+                    .contains(&format!("generation {}", entry.generation))
+                && failed.message.contains("Retry when Engram can list")
+                && !failed.message.contains("termal_release_named_root"),
+            "{}",
+            failed.message
+        );
+        failed.message
+    };
+    let active = held_read_failure();
+    assert!(
+        !active.contains("obsolete") && !active.contains("claim or run closed"),
+        "{active}"
+    );
+
+    // An older run for this work still needs a read. Its failure says nothing
+    // about the exact binding the two own routes are about to check.
+    earlier.run_id = "earlier-run".to_owned();
+    earlier.claim_id = "earlier-claim".to_owned();
+    earlier.root_execution_id = "earlier-execution".to_owned();
+    {
+        let mut inner = turn.state.inner.lock().unwrap();
+        let history = inner
+            .engram_work_naming_history
+            .iter_mut()
+            .find(|h| h.store == entry.store && h.work_id == entry.work_id)
+            .unwrap();
+        history.retain_recovery_run(&earlier);
+        history.note_unresolved_run(&earlier, "earlier reader timed out", false);
+    }
 
     // Before successor refreshes its own name, former holder tries release and clear.
     let release_err = own_release(&turn.state, &turn.session_id, &entry, "handed off")
         .expect_err("open canonical run after handoff keeps the root for the successor");
-    assert_eq!(release_err.status, StatusCode::CONFLICT);
-    assert!(
-        !release_err.message.contains("termal_name_source_root"),
-        "must not point former holder to clear when clear also refuses: {}",
-        release_err.message
-    );
 
     // Status immediately stops falsely reporting the former holder as current active.
     let rows = turn.state.engram_named_root_status();
@@ -415,18 +674,87 @@ fn accepted_handoff_before_done_clears_former_holder_status_and_gives_consistent
         .expect("retained status row");
     assert_eq!(
         row.claim_binding,
-        format!("superseded (no longer held by {})", turn.session_id),
+        format!("superseded (cached binding for {})", turn.session_id),
         "{row:#?}"
     );
 
     let clear_err = clear_name(&turn.state, &turn.session_id, &entry)
         .expect_err("former holder cannot clear a root still active under the successor");
-    assert_eq!(clear_err.status, StatusCode::CONFLICT);
+    let check_refusal = |refusal: &ApiError| {
+        assert_eq!(refusal.status, StatusCode::CONFLICT);
+        let message = &refusal.message;
+        assert!(
+            message.contains(&format!("root generation {}", entry.generation))
+                && message.contains(&entry.claim_id)
+                && message.contains(&successor)
+                && message.contains("Retry when a fresh Engram read")
+                && message.contains("claim or run closed")
+                && message.contains("binding ended or was replaced")
+                && !message.contains("earlier reader timed out")
+                && !message.contains("earlier-claim")
+                && !message.contains("termal_name_source_root")
+                && !message.contains("termal_release_named_root"),
+            "{message}"
+        );
+    };
+    check_refusal(&release_err);
+    check_refusal(&clear_err);
+    assert!(release_err.message.contains("still reports a binding"));
+    assert!(clear_err.message.contains("still reports a binding"));
+
+    // Neither exact read discharges the unrelated run. Remove only the
+    // injected fixture state before testing the successor's ordinary refresh.
+    {
+        let mut inner = turn.state.inner.lock().unwrap();
+        let history = inner
+            .engram_work_naming_history
+            .iter_mut()
+            .find(|h| h.store == entry.store && h.work_id == entry.work_id)
+            .unwrap();
+        assert!(history.unresolved_runs.contains(&earlier));
+        history.unresolved_runs.retain(|run| run != &earlier);
+        if history.unresolved_runs.is_empty() {
+            history.recovery_reason = None;
+        }
+    }
+
+    let superseded = held_read_failure();
     assert!(
-        !clear_err.message.contains("termal_release_named_root"),
-        "clear refusal must not point back to release: {}",
-        clear_err.message
+        superseded.contains("if you no longer hold this claim")
+            && superseded.contains("claim or run closed")
+            && superseded.matches("Retry when").count() == 1,
+        "{superseded}"
     );
+
+    // A failed refresh leaves the last matching holder as historical information only.
+    turn.transport
+        .named_roots
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .root_read_failures
+        .insert(entry.claim_id.clone());
+    for error in [
+        own_release(&turn.state, &turn.session_id, &entry, "handed off").unwrap_err(),
+        clear_name(&turn.state, &turn.session_id, &entry).unwrap_err(),
+    ] {
+        check_refusal(&error);
+        assert!(
+            error.message.contains("claim reader timed out")
+                && error.message.contains("last reported holder"),
+            "{}",
+            error.message
+        );
+    }
+    turn.transport
+        .named_roots
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .root_read_failures
+        .remove(&entry.claim_id);
     assert!(
         turn.state
             .inner
@@ -460,9 +788,196 @@ fn accepted_handoff_before_done_clears_former_holder_status_and_gives_consistent
     );
 }
 
+fn interrupted_handoff_release(
+    label: &str,
+) -> (
+    EOCheckedTurn,
+    EngramWorkSourceRoot,
+    String,
+    Arc<SessionAwareHeldClaimsTransport>,
+) {
+    let (mut turn, _, transport, entry, _, successor) = handoff_fixture(label, false);
+    set_read_claim(
+        &turn,
+        &entry,
+        json!({"state": "active", "holder": successor}),
+    );
+    turn.begin("The successor accepted while this turn was active.");
+
+    // Interrupt the acknowledgement after the writer has received the exact
+    // prepare. The identical request must continue this audit, even on refusal.
+    let (tx, rx) = mpsc::channel();
+    let writer = std::mem::replace(&mut turn.state.persist_tx, tx);
+    let state = turn.state.clone();
+    let caller = turn.session_id.clone();
+    let selected = entry.clone();
+    let task = NamingAuthorityWorker::spawn(&turn.state.persist_tx, move || {
+        own_release(&state, &caller, &selected, "handed off")
+    });
+    let mut batch = PersistFenceBatch::default();
+    receive_naming_authority_fence(&rx, &mut batch, &task);
+    let fence = &batch.pending[0];
+    let PersistFenceTarget::EngramWorkAuthority(image) = &fence.target else {
+        panic!("expected a prepared authority image");
+    };
+    assert_eq!(image.selection.as_ref(), Some(&entry));
+    assert_eq!(
+        image.history.transition.as_ref().unwrap().phase,
+        EngramAuthorityPhase::Prepared
+    );
+    assert!(matches!(
+        fence.completion.poll_at(fence.completion.deadline),
+        Some(Err(PersistFenceError::Deadline))
+    ));
+    turn.state.engram_budget_clock().notify();
+    assert!(
+        task.join()
+            .unwrap()
+            .unwrap_err()
+            .is_enqueued_durability_deadline()
+    );
+    turn.state.persist_tx = writer;
+    (turn, entry, successor, transport)
+}
+
+#[test]
+fn former_holder_retry_after_an_interrupted_prepare_explains_the_live_binding() {
+    let (turn, entry, successor, _) = interrupted_handoff_release("handoff-prepare-retry");
+    let audit = engram_named_root_release_audit(&turn.state.inner.lock().unwrap());
+    assert_eq!(audit.len(), 1);
+    assert!(!audit[0].acknowledged);
+
+    let error = own_release(&turn.state, &turn.session_id, &entry, "handed off").unwrap_err();
+    assert_eq!(error.status, StatusCode::CONFLICT);
+    assert!(
+        error.message.contains(&audit[0].id)
+            && error.message.contains(&entry.claim_id)
+            && error.message.contains(&successor)
+            && error.message.contains("claim or run closed")
+            && error.message.contains("binding ended or was replaced"),
+        "{}",
+        error.message
+    );
+    let inner = turn.state.inner.lock().unwrap();
+    assert!(inner.engram_work_source_roots.contains(&entry));
+    assert_eq!(engram_named_root_release_audit(&inner), audit);
+}
+
+#[test]
+fn former_holder_retry_after_clear_keeps_the_displaced_release_audit() {
+    let (turn, entry, successor, transport) = interrupted_handoff_release("handoff-clear-retry");
+    let audit = engram_named_root_release_audit(&turn.state.inner.lock().unwrap());
+    assert_eq!(audit.len(), 1);
+    assert!(!audit[0].acknowledged);
+    let clear = clear_name(&turn.state, &turn.session_id, &entry)
+        .expect_err("the live successor still needs this generation");
+    assert_eq!(clear.status, StatusCode::CONFLICT);
+    assert!(
+        clear.message.contains("still reports a binding") && clear.message.contains(&successor),
+        "{}",
+        clear.message
+    );
+
+    let retained_owner = || {
+        let inner = turn.state.inner.lock().unwrap();
+        assert!(inner.engram_work_source_roots.contains(&entry));
+        assert_eq!(engram_named_root_release_audit(&inner), audit);
+        inner
+            .engram_work_naming_history
+            .iter()
+            .find(|history| history.store == entry.store && history.work_id == entry.work_id)
+            .and_then(|history| history.transition.clone())
+            .expect("current owner after clear")
+    };
+    let owner = retained_owner();
+    let original = audit[0].authority_owner.as_ref().expect("prepared owner");
+    assert_ne!(original, &owner.id);
+    let retry = own_release(&turn.state, &turn.session_id, &entry, "handed off").unwrap_err();
+    assert_eq!(retry.status, StatusCode::CONFLICT);
+    assert_eq!(retained_owner(), owner);
+    assert!(
+        retry.message.contains(&audit[0].id)
+            && retry.message.contains("released nothing")
+            && retry.message.contains("cannot resume")
+            && retry
+                .message
+                .contains("If this generation is still retained")
+            && retry.message.contains("claim or run closed")
+            && retry.message.contains("binding ended or was replaced")
+            && !retry.message.contains(&successor)
+            && !retry.message.contains("termal_name_source_root")
+            && !retry.message.contains("termal_release_named_root"),
+        "{}",
+        retry.message
+    );
+
+    // Closure permits retirement, but cannot restore the displaced release's owner.
+    transport.set_held(&successor, Vec::new());
+    install_proof(&turn, &entry, "completed");
+    let metered = meter_held_reads(&turn, transport, Duration::ZERO);
+    let before = root_reads(&turn);
+    let closed = own_release(&turn.state, &turn.session_id, &entry, "handed off").unwrap_err();
+    assert_eq!(closed.status, StatusCode::CONFLICT);
+    assert_eq!(closed.message, retry.message);
+    assert_eq!(metered.reads.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert_eq!(root_reads(&turn), before);
+    assert_eq!(retained_owner(), owner);
+
+    clear_name(&turn.state, &turn.session_id, &entry)
+        .expect("the former holder can clear the generation after closure");
+    let inner = turn.state.inner.lock().unwrap();
+    assert!(!inner.engram_work_source_roots.contains(&entry));
+    assert_eq!(engram_named_root_release_audit(&inner), audit);
+}
+
+#[test]
+fn displaced_claim_refusals_explain_automatic_cleanup_on_both_routes() {
+    let (turn, _, _, entry, _, _) = handoff_fixture("handoff-displaced", false);
+    turn.begin("The run replaced the handed-off claim.");
+    turn.transport
+        .named_roots
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .root_read_errors
+        .insert(
+            entry.claim_id.clone(),
+            json!({
+                "code": "named_root_read_refused",
+                "reason": "claim_not_current_for_run",
+                "message": "the run has a different claim",
+            }),
+        );
+    for error in [
+        own_release(&turn.state, &turn.session_id, &entry, "handed off").unwrap_err(),
+        clear_name(&turn.state, &turn.session_id, &entry).unwrap_err(),
+    ] {
+        assert_eq!(error.status, StatusCode::CONFLICT);
+        assert!(
+            error
+                .message
+                .contains(&format!("root generation {}", entry.generation))
+                && error.message.contains(&entry.claim_id)
+                && error.message.contains("the run has a different claim")
+                && error.message.contains("automatic cleanup")
+                && error
+                    .message
+                    .contains("active cached binding for this claim")
+                && error.message.contains("quarantined after restore")
+                && !error.message.contains("Retry when a fresh Engram read"),
+            "{}",
+            error.message
+        );
+    }
+    let inner = turn.state.inner.lock().unwrap();
+    assert!(inner.engram_work_source_roots.contains(&entry));
+    assert!(engram_named_root_release_audit(&inner).is_empty());
+}
+
 #[test]
 fn live_claim_held_by_successor_is_never_released_by_former_holder_or_operator() {
-    let (turn, _tree, _transport, entry, _binding, successor) =
+    let (turn, _tree, transport, entry, _binding, successor) =
         handoff_fixture("successor-live-claim-protected", true);
 
     let namer_err = own_release(
@@ -474,7 +989,10 @@ fn live_claim_held_by_successor_is_never_released_by_former_holder_or_operator()
     .expect_err("former holder cannot release a root whose claim successor still holds");
     assert_eq!(namer_err.status, StatusCode::CONFLICT);
     assert!(
-        namer_err.message.contains(&successor) && namer_err.message.contains("current binding"),
+        namer_err.message.contains(&successor)
+            && namer_err.message.contains("current binding")
+            && namer_err.message.contains("claim or run closed")
+            && namer_err.message.contains("binding ended or was replaced"),
         "{}",
         namer_err.message
     );
@@ -518,6 +1036,34 @@ fn live_claim_held_by_successor_is_never_released_by_former_holder_or_operator()
         successor_err.message
     );
 
+    // Offering the claim onward does not make the former holder its owner.
+    transport.set_held(
+        &successor,
+        vec![held_claim_for(&entry, None, entry.claim_fence)],
+    );
+    let offered = own_release(&turn.state, &turn.session_id, &entry, "offered onward")
+        .expect_err("the successor still holds the claim");
+    assert_eq!(offered.status, StatusCode::CONFLICT);
+    assert!(
+        offered.message.contains(&successor)
+            && offered
+                .message
+                .contains("without an active control binding")
+            && offered.message.contains("claim or run closed")
+            && !offered.message.contains("Cancel")
+            && !offered.message.contains("termal_name_source_root"),
+        "{}",
+        offered.message
+    );
+
+    // A legacy row naming the work alone cannot confirm or disprove the cached hold.
+    let mut incomplete = held_claim_for(&entry, None, entry.claim_fence);
+    incomplete.claim_id.clear();
+    transport.set_held(&successor, vec![incomplete]);
+    let error = own_release(&turn.state, &turn.session_id, &entry, "check successor")
+        .expect_err("incomplete held claims must keep the root");
+    assert_unverified_holder_refusal(&error, &entry, &successor);
+
     assert!(
         turn.state
             .inner
@@ -527,6 +1073,26 @@ fn live_claim_held_by_successor_is_never_released_by_former_holder_or_operator()
             .contains(&entry)
     );
     assert!(engram_named_root_release_audit(&turn.state.inner.lock().unwrap()).is_empty());
+}
+
+fn assert_unverified_holder_refusal(
+    error: &ApiError,
+    entry: &EngramWorkSourceRoot,
+    cached_session: &str,
+) {
+    assert_eq!(error.status, StatusCode::CONFLICT);
+    let message = &error.message;
+    assert!(
+        message.contains(cached_session)
+            && message.contains(&entry.claim_id)
+            && message.contains("could not verify the cached binding")
+            && message.contains("complete list of held claims")
+            && message.contains("higher claim fence for the same run and claim")
+            && message.contains("Retry when a fresh Engram read")
+            && !message.contains("holds a current binding")
+            && !message.contains("termal_name_source_root"),
+        "{message}"
+    );
 }
 
 #[test]
@@ -632,8 +1198,7 @@ fn legacy_unassociated_root_and_empty_claim_id_rows_preserve_release_guard() {
 
     let err2 = own_release(&turn2.state, &turn2.session_id, &entry2, "inconclusive row")
         .expect_err("empty claim_id row must not prove absence");
-    assert_eq!(err2.status, StatusCode::CONFLICT);
-    assert!(err2.message.contains("current binding"), "{}", err2.message);
+    assert_unverified_holder_refusal(&err2, &entry2, &turn2.session_id);
     assert!(
         turn2.record(|record| record.engram.unheld_work_binding.is_none()),
         "inconclusive row must not mark holder unheld"
@@ -948,6 +1513,21 @@ fn post_handoff_adopter_keeps_cleanup_eligibility_after_restart() {
     );
 }
 
+fn meter_held_reads(
+    turn: &EOCheckedTurn,
+    inner: Arc<SessionAwareHeldClaimsTransport>,
+    advance_by: Duration,
+) -> Arc<ClockAdvancingHeldTransport> {
+    let metered = Arc::new(ClockAdvancingHeldTransport {
+        inner,
+        clock: turn.state.engram_budget_clock(),
+        advance_by,
+        reads: std::sync::atomic::AtomicUsize::new(0),
+    });
+    turn.state.install_control_test_transport(metered.clone());
+    metered
+}
+
 struct ClockAdvancingHeldTransport {
     inner: Arc<SessionAwareHeldClaimsTransport>,
     clock: EngramBudgetClock,
@@ -1018,19 +1598,15 @@ fn holder_verification_respects_shared_budget_and_fails_closed_when_exhausted() 
     base_transport.set_held(&successor, Vec::new());
     install_proof(&turn, &entry, "completed");
 
-    let clock = turn.state.engram_budget_clock();
-    let metered = Arc::new(ClockAdvancingHeldTransport {
-        inner: base_transport,
-        clock,
-        advance_by: ENGRAM_NAMED_ROOT_RELEASE_HOLDER_VERIFY_BUDGET + Duration::from_secs(1),
-        reads: std::sync::atomic::AtomicUsize::new(0),
-    });
-    turn.state.install_control_test_transport(metered.clone());
+    let metered = meter_held_reads(
+        &turn,
+        base_transport,
+        ENGRAM_NAMED_ROOT_RELEASE_HOLDER_VERIFY_BUDGET + Duration::from_secs(1),
+    );
 
     let err = own_release(&turn.state, &turn.session_id, &entry, "slow holder scan")
         .expect_err("exhausted holder-verify budget must fail closed");
-    assert_eq!(err.status, StatusCode::CONFLICT);
-    assert!(err.message.contains("current binding"), "{}", err.message);
+    assert_unverified_holder_refusal(&err, &entry, &successor);
     assert_eq!(
         metered.reads.load(std::sync::atomic::Ordering::SeqCst),
         1,

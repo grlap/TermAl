@@ -7,7 +7,7 @@ use crate::engram::host_adapter::{
     ENGRAM_MIN_CALL_TIMEOUT, EngramAuthorityStoreKey, EngramControlWorkBinding,
 };
 use crate::engram::named_root::authority::{
-    ENGRAM_AUTHORITY_IMAGE_SUPERSEDED_ERROR, engram_authority_work_unresolved,
+    ENGRAM_AUTHORITY_IMAGE_SUPERSEDED_ERROR, EngramSelectionRead, engram_authority_work_unresolved,
     engram_root_recovery_readers, engram_same_recovery_run,
 };
 use crate::engram::named_root::binding::{
@@ -22,6 +22,7 @@ use crate::engram::named_root::release::{
     engram_named_root_claim_holder, engram_named_root_own_session_authorized,
     engram_named_root_session_held_claim, engram_named_root_status_line,
     engram_named_root_status_locked, engram_named_root_unacknowledged_releases,
+    engram_retained_root_reason,
 };
 #[cfg(test)]
 use crate::engram::named_root::retained_runs::engram_run_retired;
@@ -306,6 +307,29 @@ pub(crate) fn engram_named_root_current_binding(
     root: &EngramWorkSourceRoot,
 ) -> bool {
     engram_named_root_current_owner(inner, root).is_some()
+}
+
+// A newer fence supersedes a cached hold even when the same session
+// reacquired the claim. Keep the binding itself for turn-closing observations.
+fn supersede_older_run_bindings(
+    inner: &mut StateInner,
+    store: &EngramAuthorityStoreKey,
+    run: &EngramControlWorkBinding,
+    fence: i64,
+) {
+    for index in 0..inner.sessions.len() {
+        let record = &inner.sessions[index];
+        if let Some(cached) = record.engram.active_cached_work_binding()
+            && cached.claim_fence < fence
+            && engram_same_recovery_run(cached, run)
+            && engram_root_reclamation_session_is_reader(inner, &record.session.id, store)
+        {
+            let cached = cached.clone();
+            inner.sessions[index]
+                .engram
+                .mark_work_binding_unheld(&cached);
+        }
+    }
 }
 
 pub(crate) fn engram_root_reclamation_idle_owner(inner: &StateInner, session_id: &str) -> bool {
@@ -1053,6 +1077,7 @@ impl AppState {
         deadline: std::time::Instant,
     ) -> Result<bool, ApiError> {
         self.recover_one_engram_root_traced_until(root, route, deadline, None)
+            .map(|(retired, _)| retired)
     }
 
     /// Explicit releases attach their audit before the prepared-image fence
@@ -1064,7 +1089,7 @@ impl AppState {
         route: &EngramRootReclamationRoute,
         deadline: std::time::Instant,
         release_audit: Option<&str>,
-    ) -> Result<bool, ApiError> {
+    ) -> Result<(bool, EngramSelectionRead), ApiError> {
         let (binding, journal_snapshot, pending_publication) = {
             let inner = self.inner.lock().expect("state mutex poisoned");
             if !engram_root_reclamation_reader_exists(&inner, &root.store) {
@@ -1144,6 +1169,7 @@ impl AppState {
             }
             (binding, journal.clone(), pending_publication)
         };
+        let mut selection_read = EngramSelectionRead::NotRead;
         if let Some(owner) = pending_publication {
             // This is the old publication obligation, not a new lifecycle
             // read or removal. Retrying its exact image cannot mint a notice.
@@ -1169,7 +1195,7 @@ impl AppState {
                     ));
                 }
             }
-            self.recover_engram_authority_batch_until(
+            selection_read = self.recover_engram_authority_batch_until(
                 &root.store,
                 &owner,
                 deadline,
@@ -1178,8 +1204,8 @@ impl AppState {
             )?;
             self.publish_engram_authority_image_until(&root.store, &owner, deadline)?;
         }
-        let inner = self.inner.lock().expect("state mutex poisoned");
-        Ok(inner
+        let mut inner = self.inner.lock().expect("state mutex poisoned");
+        let retired = inner
             .engram_work_naming_history
             .iter()
             .filter(|history| history.store == root.store && history.work_id == root.work_id)
@@ -1190,7 +1216,23 @@ impl AppState {
             && !inner
                 .engram_work_source_roots
                 .iter()
-                .any(|current| current.store == root.store && current.work_id == root.work_id))
+                .any(|current| current.store == root.store && current.work_id == root.work_id);
+        // Recheck the retained selection and route after publication. A mark
+        // must not change who can perform this pass or what it retires.
+        if let EngramSelectionRead::Confirmed {
+            claim_fence: Some(fence),
+        } = selection_read
+            && inner.engram_work_source_roots.contains(root)
+            && engram_root_journal(
+                &inner.engram_named_root_journal,
+                &root.store,
+                &root.claim_id,
+            ) == Some(&journal_snapshot)
+            && engram_root_reclamation_route_current(&inner, root, route)
+        {
+            supersede_older_run_bindings(&mut inner, &root.store, &binding, fence);
+        }
+        Ok((retired, selection_read))
     }
 
     pub(crate) fn clear_obsolete_own_engram_root_until(
@@ -1199,8 +1241,8 @@ impl AppState {
         root: &EngramWorkSourceRoot,
         deadline: std::time::Instant,
     ) -> Result<EngramSourceRootResponse, ApiError> {
-        if !self.recover_one_engram_root_until(root,
-            &EngramRootReclamationRoute::OwnClear(session_id.to_owned()), deadline)
+        let (retired, selection_read) = self.recover_one_engram_root_traced_until(root,
+            &EngramRootReclamationRoute::OwnClear(session_id.to_owned()), deadline, None)
             .map_err(|mut error| {
                 if error.status == StatusCode::CONFLICT
                     && error.message == ENGRAM_AUTHORITY_IMAGE_SUPERSEDED_ERROR
@@ -1210,14 +1252,13 @@ impl AppState {
                         error.message);
                 }
                 error
-            })?
-        {
+            })?;
+        if !retired {
             let inner = self.inner.lock().expect("state mutex poisoned");
-            let reason = inner.engram_work_naming_history.iter()
-                .find(|history| history.store == root.store && history.work_id == root.work_id)
-                .and_then(|history| history.recovery_reason.as_deref())
-                .unwrap_or("the canonical run and binding remain open, or the read is older than this selection");
-            return Err(ApiError::conflict(format!("retained name was not cleared: {reason}; no obsolete-binding proof was acknowledged. Read the current named-root status and keep the entry until canonical run or claim closure is confirmed")));
+            let reason = engram_retained_root_reason(&inner, root, &selection_read);
+            return Err(ApiError::conflict(format!(
+                "The retained name was not cleared. {reason}"
+            )));
         }
         let inner = self.inner.lock().expect("state mutex poisoned");
         if let Some(completed) =

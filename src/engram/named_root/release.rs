@@ -15,20 +15,21 @@ use crate::engram::host_adapter::{
     ENGRAM_WORK_BINDING_COMMAND_TIMEOUT, EngramAuthorityStoreKey, EngramControlWorkBinding,
 };
 use crate::engram::named_root::authority::{
-    EngramAuthorityImage, EngramAuthorityPhase, EngramAuthorityTransition,
+    EngramAuthorityImage, EngramAuthorityPhase, EngramAuthorityTransition, EngramSelectionRead,
     engram_authority_manual_writer_allowed,
 };
-use crate::engram::named_root::binding::engram_root_journal;
+use crate::engram::named_root::binding::{engram_root_event_matches_state, engram_root_journal};
 use crate::engram::named_root::capacity::{
     ENGRAM_NAMED_ROOT_OWN_ROUTE, ENGRAM_NAMED_ROOT_RELEASE_AUTHORITY_BUDGET,
-    engram_named_root_disposition_text, engram_named_root_release_missing_fields,
-    engram_named_root_run_retired,
+    engram_named_root_claim_refused, engram_named_root_disposition_text,
+    engram_named_root_release_missing_fields, engram_named_root_run_retired,
 };
 use crate::engram::named_root::reclamation::{
     EngramRootReclamationRoute, engram_named_root_current_owner, engram_named_root_retired_by,
     engram_root_pass_attempt_text, engram_root_reclamation_emit,
     engram_root_reclamation_idle_owner, engram_root_reclamation_reader_exists,
 };
+use crate::engram::named_root::retained_runs::EngramNamedRootReadRefusal;
 use crate::engram::source::EngramWorkSourceRoot;
 use crate::output::encoding::Json;
 use crate::persist::PersistedState;
@@ -445,7 +446,9 @@ pub(crate) fn engram_named_root_status_locked(
                             binding.work_id == root.work_id && binding.claim_id == root.claim_id
                         })
                 }) {
-                    Some(record) => format!("superseded (no longer held by {})", record.session.id),
+                    Some(record) => {
+                        format!("superseded (cached binding for {})", record.session.id)
+                    }
                     None => "none".to_owned(),
                 },
             };
@@ -606,6 +609,78 @@ enum EngramLiveClaimRefusalKind {
     UnverifiedCached,
 }
 
+// A closed claim can retire a selection even while its run still reports Bound.
+pub(crate) const RETAINED_ROOT_CONDITION: &str = "a fresh Engram read confirms this root generation is obsolete \
+     (the claim or run closed, or the binding ended or was replaced).";
+
+// Both release and omit-path clear can reach this point before the successor
+// refreshes its local session. Only attribute a holder from a matching read.
+pub(crate) fn engram_retained_root_reason(
+    inner: &StateInner,
+    root: &EngramWorkSourceRoot,
+    selection_read: &EngramSelectionRead,
+) -> String {
+    let selection = format!(
+        "root generation {} for claim {}",
+        root.generation, root.claim_id
+    );
+    // The automatic pass already has its evidence. Asking for another
+    // lifecycle read of a displaced claim cannot resolve this refusal.
+    if engram_named_root_claim_refused(inner, root) {
+        let cause = match engram_named_root_run_retired(inner, root) {
+            Some(EngramNamedRootReadRefusal::RunUnknown) => "Engram could not find the run",
+            Some(EngramNamedRootReadRefusal::OtherProject) => "the run belongs to another project",
+            Some(EngramNamedRootReadRefusal::ClaimNotCurrentForRun) | None => {
+                "a new claim replaced this one"
+            }
+        };
+        let detail = match selection_read {
+            EngramSelectionRead::Failed(error) => format!(" The read reported “{error}”."),
+            _ => String::new(),
+        };
+        return format!(
+            "TermAl marked {selection} for automatic cleanup because {cause}.{detail} \
+             Cleanup can proceed once no session has an active cached binding for this claim, \
+             the naming session is not quarantined after restore and no naming operation is pending."
+        );
+    }
+    let history = inner
+        .engram_work_naming_history
+        .iter()
+        .find(|history| history.store == root.store && history.work_id == root.work_id);
+    let read = history.and_then(|history| {
+        let journal = engram_root_journal(
+            &inner.engram_named_root_journal,
+            &root.store,
+            &root.claim_id,
+        )?;
+        let (event, _) = journal.confirmed.as_ref()?;
+        if event.root.generation != root.generation || event.root.root != root.root {
+            return None;
+        }
+        history.proofs.iter().map(|proof| &proof.read).find(|read| {
+            read.covers(journal) && engram_root_event_matches_state(event, Some(&read.named_root))
+        })
+    });
+    let holder = read
+        .and_then(|read| read.claim.as_ref())
+        .filter(|claim| claim.state == "active")
+        .and_then(|claim| claim.holder.as_deref())
+        .filter(|id| !id.is_empty())
+        .map(|id| format!(" (last reported holder {id})"))
+        .unwrap_or_default();
+    let reason = match selection_read {
+        EngramSelectionRead::Failed(reason) => format!(
+            "Recovery could not confirm the status of {selection}{holder}. It reported “{reason}”."
+        ),
+        EngramSelectionRead::Confirmed { .. } if read.is_some() => {
+            format!("Engram still reports a binding for {selection}{holder}.")
+        }
+        _ => format!("TermAl has no fresh confirmation for {selection}{holder}."),
+    };
+    format!("{reason} Retry when {RETAINED_ROOT_CONDITION}")
+}
+
 fn engram_named_root_live_claim_refusal(
     holder_session_id: &str,
     root: &EngramWorkSourceRoot,
@@ -613,12 +688,28 @@ fn engram_named_root_live_claim_refusal(
     kind: EngramLiveClaimRefusalKind,
 ) -> ApiError {
     if kind == EngramLiveClaimRefusalKind::MissingControlBinding {
+        if own_session.is_some_and(|caller| caller != holder_session_id) {
+            return ApiError::conflict(format!(
+                "Root generation {} was not released. Session {holder_session_id} holds live \
+                 claim {} without an active control binding. Retry when {RETAINED_ROOT_CONDITION}",
+                root.generation, root.claim_id
+            ));
+        }
         return ApiError::conflict(format!(
             "session {holder_session_id} holds live claim {} without an active control binding \
              (for example, while a handoff offer is pending); a live claim's root is never \
              released. Nothing was released. Cancel any pending handoff offer before clearing the \
              name, or wait for the handoff to complete",
             root.claim_id
+        ));
+    }
+    if kind == EngramLiveClaimRefusalKind::ConfirmedUsable
+        && own_session.is_some_and(|caller| caller != holder_session_id)
+    {
+        return ApiError::conflict(format!(
+            "Root generation {} for claim {} was not released. Session {holder_session_id} \
+             holds a current binding for this claim. Retry when {RETAINED_ROOT_CONDITION}",
+            root.generation, root.claim_id
         ));
     }
     let mut message = format!(
@@ -658,6 +749,17 @@ fn engram_named_root_release_route_for(
     own_session: Option<&str>,
 ) -> Result<EngramNamedRootReleaseRoute, ApiError> {
     if let Some(holder) = engram_named_root_claim_holder(inner, root) {
+        // Either session's cached binding may be stale after handoff. Only roots
+        // with a run association participate in the held-claims check.
+        if own_session.is_some() && engram_named_root_association(inner, root).is_some() {
+            return Err(ApiError::conflict(format!(
+                "Root generation {} for claim {} was not released. TermAl could not verify the \
+                 cached binding for session {}. To rule out this binding, TermAl needs a complete \
+                 list of held claims that excludes this claim or a confirmed higher claim fence \
+                 for the same run and claim. Retry when {RETAINED_ROOT_CONDITION}",
+                root.generation, root.claim_id, holder.session.id
+            )));
+        }
         return Err(engram_named_root_live_claim_refusal(
             &holder.session.id,
             root,
@@ -781,10 +883,22 @@ fn engram_named_root_release_conflict(
     audit: &EngramNamedRootReleaseAudit,
     reason: &str,
 ) -> ApiError {
+    let reason = reason.trim_end_matches('.');
     ApiError::conflict(format!(
         "release audit {} generation {} resolution=conflict: {reason}; the original audit is retained",
         audit.id, audit.selection.generation,
     ))
+}
+
+fn displaced_release_conflict(audit: &EngramNamedRootReleaseAudit) -> ApiError {
+    engram_named_root_release_conflict(
+        audit,
+        &format!(
+            "The authority stage queued for this release is no longer current. \
+             This attempt released nothing. Retrying cannot resume that stage. \
+             If this generation is still retained, it can be retired once {RETAINED_ROOT_CONDITION}"
+        ),
+    )
 }
 
 impl AppState {
@@ -813,14 +927,21 @@ impl AppState {
                             "the retained audit has no enqueued authority stage",
                         ));
                     }
-                    let owner = inner.engram_work_naming_history.iter()
-                        .find(|history| history.store == root.store && history.work_id == root.work_id)
-                        .and_then(|history| history.transition.as_ref()
-                            .filter(|owner| owner.version == history.owner_version))
+                    let owner = inner
+                        .engram_work_naming_history
+                        .iter()
+                        .find(|history| {
+                            history.store == root.store && history.work_id == root.work_id
+                        })
+                        .and_then(|history| {
+                            history
+                                .transition
+                                .as_ref()
+                                .filter(|owner| owner.version == history.owner_version)
+                        })
                         .filter(|owner| owner.id == id && owner.binding == *binding)
                         .cloned()
-                        .ok_or_else(|| engram_named_root_release_conflict(audit,
-                            "the current authority owner no longer matches the enqueued release"))?;
+                        .ok_or_else(|| displaced_release_conflict(audit))?;
                     Some(owner)
                 }
             }
@@ -873,10 +994,7 @@ impl AppState {
                         })
                     })
                 {
-                    return Err(engram_named_root_release_conflict(
-                        audit,
-                        "the current authority owner no longer matches the enqueued release",
-                    ));
+                    return Err(displaced_release_conflict(audit));
                 }
                 let history = inner
                     .engram_work_naming_history
@@ -959,6 +1077,7 @@ impl AppState {
                 inner.engram_work_source_roots.contains(&pending.selection)
                     && engram_named_root_release_retired_it(&inner, &pending).is_none()
             };
+            let mut selection_read = EngramSelectionRead::NotRead;
             if retained_without_notice {
                 // A deadline in the authority guard can precede removal.
                 // Resume this audit, not a second release record.
@@ -979,7 +1098,7 @@ impl AppState {
                     .ok_or_else(|| {
                         ApiError::conflict("the release audit changed during recovery")
                     })?;
-                outcome
+                (_, selection_read) = outcome
                     .map_err(|error| engram_named_root_release_durability_error(error, &pending))?;
                 resolution = "resumed";
             }
@@ -992,10 +1111,9 @@ impl AppState {
             let mut inner = self.inner.lock().expect("state mutex poisoned");
             let Some(published) = engram_named_root_release_retired_it(&inner, &pending) else {
                 if inner.engram_work_source_roots.contains(&pending.selection) {
-                    return Err(engram_named_root_release_conflict(
-                        &pending,
-                        "the canonical facts still retain this root; retry the unchanged request when authority can settle it",
-                    ));
+                    let reason =
+                        engram_retained_root_reason(&inner, &pending.selection, &selection_read);
+                    return Err(engram_named_root_release_conflict(&pending, &reason));
                 }
                 // Another owner retired it: not this release's to record.
                 engram_named_root_withdraw_release_locked(&mut inner, &pending.id);
@@ -1539,16 +1657,9 @@ impl AppState {
                         // deadline is withdrawn above; a proven refusal or
                         // another owner's retirement is not this release.
                         let committed = self.commit_engram_root_locked(&mut inner);
-                        let why = inner
-                            .engram_work_naming_history
-                            .iter()
-                            .find(|history| {
-                                history.store == root.store && history.work_id == root.work_id
-                            })
-                            .and_then(|history| history.recovery_reason.clone())
-                            .unwrap_or_else(|| {
-                                "the canonical run and binding remain open".to_owned()
-                            });
+                        let why = outcome
+                            .as_ref()
+                            .map(|(_, read)| engram_retained_root_reason(&inner, &root, read));
                         drop(inner);
                         if let Err(error) = committed {
                             engram_root_reclamation_emit(
@@ -1567,18 +1678,16 @@ impl AppState {
                                  was released by this request",
                             ));
                         }
-                        if let Err(error) = outcome {
+                        let why = why.map_err(|error| {
                             // Nothing this release did was applied: say so,
                             // never an unknown outcome.
-                            return Err(ApiError::conflict(format!(
+                            ApiError::conflict(format!(
                                 "the release was not applied: {}; the root is still retained. \
                                  Retry the same request",
                                 error.message
-                            )));
-                        }
-                        return Err(ApiError::conflict(format!(
-                            "the canonical authority keeps this root: {why}. Nothing was released"
-                        )));
+                            ))
+                        })?;
+                        return Err(ApiError::conflict(format!("Nothing was released. {why}")));
                     }
                 }
             }

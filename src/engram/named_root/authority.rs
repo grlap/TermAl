@@ -74,6 +74,15 @@ use uuid::Uuid;
 
 pub(crate) const ENGRAM_NAMING_HISTORY_EPOCH: u64 = 1;
 
+/// The outcome of this exact recovery, independent of other retained runs.
+/// Only an accepted read can supply a fence for superseding cached bindings.
+#[derive(Debug)]
+pub(crate) enum EngramSelectionRead {
+    NotRead,
+    Confirmed { claim_fence: Option<i64> },
+    Failed(String),
+}
+
 /// The refusal when another owner replaced a work's authority image before
 /// this one was acknowledged. A caller may prepare a fresh image and try
 /// again when what it acts on is unchanged.
@@ -1222,7 +1231,7 @@ impl AppState {
         deadline: std::time::Instant,
         settle_abandoned_writes: bool,
         reclamation: Option<(&EngramWorkSourceRoot, &EngramRootReclamationRoute)>,
-    ) -> Result<(), ApiError> {
+    ) -> Result<EngramSelectionRead, ApiError> {
         self.recover_engram_authority_batch_admitting_until(
             store,
             owner,
@@ -1241,8 +1250,9 @@ impl AppState {
         admission_deadline: Option<std::time::Instant>,
         settle_abandoned_writes: bool,
         reclamation: Option<(&EngramWorkSourceRoot, &EngramRootReclamationRoute)>,
-    ) -> Result<(), ApiError> {
+    ) -> Result<EngramSelectionRead, ApiError> {
         let required_selection = reclamation.map(|(root, _)| root);
+        let mut selection_read = EngramSelectionRead::NotRead;
         let clock = self.engram_budget_clock();
         let budget = deadline.saturating_duration_since(clock.now());
         let (reader_snapshot, namer, runs, pending) = {
@@ -1277,7 +1287,7 @@ impl AppState {
             // An empty batch has no canonical fact with which to settle a
             // pending intent. Do not scan the reader inventory for no work.
             if runs.is_empty() {
-                return Ok(());
+                return Ok(selection_read);
             }
             let namer = inner
                 .engram_work_source_roots
@@ -1531,6 +1541,9 @@ impl AppState {
                 // holds: it can never be read, so it no longer blocks the work.
                 Err(error) if journals_settle => {
                     let refused = refusal.expect("checked refusal");
+                    if required_selection.is_some() {
+                        selection_read = EngramSelectionRead::Failed(error.message.clone());
+                    }
                     current.retire_recovery_run(&binding, refused, store, &error.message);
                     let observer = target
                         .as_ref()
@@ -1564,6 +1577,9 @@ impl AppState {
                     };
                     // Each new reason is reported once, not on every pass.
                     let new = current.note_unresolved_run(&binding, &message, damaged);
+                    if required_selection.is_some() {
+                        selection_read = EngramSelectionRead::Failed(message);
+                    }
                     if new && damaged {
                         console.lines.push(format!(
                             "engram> {ENGRAM_STORE_INTEGRITY_ALARM}: retained run {} / claim {} of \
@@ -1592,11 +1608,15 @@ impl AppState {
                         || !route_current
                     {
                         current.retain_recovery_run(&binding);
-                        current.recovery_reason = Some(if current_owner_appeared {
+                        let reason = if current_owner_appeared {
                             "a current owner appeared during canonical read; entry retained"
                         } else {
                             "retained selection, journal, reader authority or reconciliation owner changed during canonical read"
-                        }.to_owned());
+                        };
+                        current.recovery_reason = Some(reason.to_owned());
+                        if required_selection.is_some() {
+                            selection_read = EngramSelectionRead::Failed(reason.to_owned());
+                        }
                         continue;
                     }
                     if let Err(error) =
@@ -1623,7 +1643,15 @@ impl AppState {
                                 store.database_path.display(), error.message
                             ));
                         }
+                        if required_selection.is_some() {
+                            selection_read = EngramSelectionRead::Failed(error.message);
+                        }
                         continue;
+                    }
+                    if required_selection.is_some() {
+                        selection_read = EngramSelectionRead::Confirmed {
+                            claim_fence: proof.claim.as_ref().and_then(|claim| claim.fence),
+                        };
                     }
                     // Only exact committed/superseded intent history, a superseded
                     // fence or a closed lifecycle settles a potentially executable write.
@@ -1703,7 +1731,7 @@ impl AppState {
                 }
             }
         }
-        Ok(())
+        Ok(selection_read)
     }
 
     /// Restart and reconnect/refresh maintenance also enumerates bare guards,
