@@ -1,0 +1,32 @@
+{
+  "id": "01a27d19-affc-7563-b9ef-607aae54b038",
+  "external_ref": null,
+  "title": "Keep cleanup assigned to Cleaner across task closure, split integrations and interrupted removal",
+  "outcome": "TermAl keeps responsibility for every temporary worktree, build output and related run artifact visible until removal is verified. Use the existing work and handoff records to route eligible cleanup to the authorized Cleaner on the owning host and project. Check-in and task closure remain independent of cleanup.",
+  "acceptance": [
+    "An integration that starts as a combined attempt and lands separately retains the association of each task with the original shared directory and all later Coder and Merger paths. A deterministic test shows that the original directory is still accounted for after the split.",
+    "After the last dependent item completes, is cancelled or is superseded, the eligible paths reach the project-bound Cleaner exactly once as actionable work. Restart, redelivery and an unavailable executor leave one recoverable responsibility visible to the Coordinator without a recurring disk scan.",
+    "Blocked cleanup records the precise reason, owner and release event. Settling that dependency resumes only eligible work. Verify that an active reference, unpublished change, unresolved verification, policy refusal or effective STOP prevents removal, including a STOP recorded after handoff but before execution.",
+    "A Git unregister that leaves files on disk remains outstanding. Removing only target leaves the checkout and run files accounted for. Verify absence at the intended path before reporting success and record the result and measured space separately from the estimated size."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "cleanup",
+    "coordination",
+    "disk",
+    "greg-directed"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
