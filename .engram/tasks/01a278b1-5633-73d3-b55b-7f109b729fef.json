@@ -1,0 +1,36 @@
+{
+  "id": "01a278b1-5633-73d3-b55b-7f109b729fef",
+  "external_ref": null,
+  "title": "WinB exact status read for an existing native relay message returned 503",
+  "outcome": "Determine why the WinB exact-message read returned 503 and document the supported way to obtain current status when the original relay remains available.",
+  "acceptance": [
+    "Correlate the reported exact ReadMessage operation with available home-side diagnostics, or record which required evidence is unavailable and leave the cause unknown.",
+    "For the diagnosed condition, verify the supported read-only recovery for the original message and document how the status response distinguishes unavailable relay state from the already recorded send."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "cross-machine",
+    "federation",
+    "mailbox"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Independent WinB evaluation passed both criteria. The original participant recovered current status by reading the same relay message after reconnection. The historical 503 cause remains unknown because the original HTTP request ID and correlated mailbox-home diagnostic are unavailable. No source changes or tests were needed.",
+    "completed_at": "2026-12-15T15:27:25.553344400Z",
+    "actor": {
+      "actor_id": "dev/codex",
+      "actor_kind": "agent"
+    }
+  }
+}

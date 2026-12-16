@@ -21,12 +21,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Landed and installed the reviewed Central native mailbox discovery fix on 43712e1f. Remove redundant association writer admission from verified home-local List. Held-writer baseline reproduced HTTP 503 while known mailbox preview succeeded; exact candidates preserve membership, unavailable-home distinction, messages, unread cursor and receipt behavior. Original production timeout has no per-request phase trace and remains unattributed. Exact DL560 focused 96/96, WinB FULL PASS, WinB landed admission 1/1 PASS, and settled independent evaluation f08cf65df99c4c00a6fd438ddd5b1e1c passed all 3 criteria. Central install receipt recorded; runtime activation remains Greg-owned and is outside these acceptance criteria.",
+    "completed_at": "2026-12-16T07:54:32.104925500Z",
+    "actor": {
+      "actor_id": "dev/codex",
+      "actor_kind": "agent"
+    }
+  }
 }
