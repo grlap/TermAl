@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Published and installed the fixture-only Windows rescan repair at 119cc594. Restore the production settle window for discovery, retain the pending and symlink retirement assertions, and explicitly exercise the settled parent cache. Current bound Windows focused passed 3/3 and Central FULL passed 6/6 on the exact landed source. Independent acceptance e1ca1cc7b35c48dbb1096a66cc36f258 passed all three criteria. The historical failed FULL and unrun Vitest remain recorded on the original inputs.",
+    "completed_at": "2026-12-16T22:11:42.885659300Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }
