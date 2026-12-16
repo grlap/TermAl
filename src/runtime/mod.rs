@@ -568,6 +568,8 @@ pub(crate) struct AcpRuntimeState {
     // Set by the serialized prompt writer before the request is flushed.
     // Reader events retain this owner rather than borrowing a successor's.
     pub(crate) observation_turn_generation: Option<u64>,
+    /// Open only between admission of a Gemini prompt and its response.
+    pub(crate) gemini_prompt_active: bool,
     /// Writer-owned: set only after the first host-guided prompt is flushed.
     /// Process-local; external-session resume skips teaching independently.
     pub(crate) host_guidance_sent: bool,
@@ -633,10 +635,32 @@ impl AcpCapabilities {
 pub(crate) struct AcpTurnState {
     pub(crate) current_agent_message_id: Option<String>,
     pub(crate) thinking_buffer: String,
+    /// Gemini streams the executed command and its exit in separate frames.
+    pub(crate) gemini_call_origin: EngramObservationProvenance,
+    pub(crate) gemini_calls: HashMap<String, GeminiToolInput>,
+    /// ACP frames identify a conversation and a call, but not a prompt.
+    /// Keep only retired IDs across prompts on this conversation's reader.
+    pub(crate) gemini_call_conversation: Option<String>,
+    pub(crate) gemini_finished_calls: HashSet<String>,
     /// Kimi tool calls observed by the reader, for the read-only gate.
     pub(crate) kimi_read_only: KimiReadOnlyObservations,
     #[cfg(test)]
     pub(crate) before_cursor_permission_fallback: Option<fn(&AppState, &str)>,
+}
+
+impl AcpTurnState {
+    pub(crate) fn retire_gemini_calls(&mut self) {
+        // Interrupted invocations must not reopen on a replayed create either.
+        self.gemini_finished_calls
+            .extend(self.gemini_calls.drain().map(|(key, _)| key));
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct GeminiToolInput {
+    pub(crate) command: Option<String>,
+    pub(crate) cwd: Option<String>,
+    pub(crate) conflicted: bool,
 }
 
 /// Holds turn configuration.
@@ -887,6 +911,7 @@ pub(crate) type AcpPendingRequestMap = Arc<Mutex<HashMap<String, AcpPendingRespo
 pub(crate) type AcpTurnLifecycle = Arc<(Mutex<bool>, Condvar)>;
 
 pub(crate) struct AcpPendingResponder {
+    pub(crate) is_prompt: bool,
     pub(crate) sender: Sender<std::result::Result<Value, AcpResponseError>>,
     pub(crate) gemini_config_reply: Option<GeminiConfigReply>,
 }

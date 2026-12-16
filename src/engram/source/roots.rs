@@ -1321,12 +1321,19 @@ pub(crate) const ENGRAM_ONE_CALL_DIR_SPELLING: &str = if cfg!(windows) {
     ""
 };
 
+/// Direct single-command remedy clause for shells that cannot parse `&&`
+/// (such as Windows PowerShell 5.1 in a Gemini session whose workdir is at
+/// the main checkout while its named root is a linked worktree).
+fn engram_direct_command_clause(command: &str) -> String {
+    format!("directly as `{command}` (without `Set-Location`, `pushd`, `&&`, or another wrapper)")
+}
+
 /// The host line once a recognised test of a turn started in `ran_in`,
 /// outside the worktree the turn is measured in (`measured_in`), and so gets
 /// no credit whether or not it finishes: that is when a missing name costs
 /// something. `template` is the test to name in the one-call form, when the
 /// form could carry it (`engram_one_call_template`). Left for a test that gets
-/// no check by `engram_uncredited_test_line` in src/engram/check/one_call.rs.
+/// no check by `engram_uncredited_test_line_for_agent` in src/engram/check/one_call.rs.
 pub(crate) fn engram_source_root_withheld_line(
     ran_in: &FsPath,
     measured_in: &str,
@@ -1334,12 +1341,47 @@ pub(crate) fn engram_source_root_withheld_line(
     child: bool,
     template: Option<&str>,
 ) -> String {
+    engram_source_root_withheld_line_with_clause(
+        ran_in,
+        measured_in,
+        named,
+        child,
+        template.map(|test| engram_one_call_clause(test, &engram_source_root_display(measured_in))),
+    )
+}
+
+/// [`engram_source_root_withheld_line`] using a direct shell-runnable command
+/// form (such as `node "<root>\scripts\test-launcher.mjs" ...` for Windows
+/// PowerShell 5.1) instead of `pushd "DIR" && ...`.
+pub(crate) fn engram_source_root_withheld_line_direct(
+    ran_in: &FsPath,
+    measured_in: &str,
+    named: bool,
+    child: bool,
+    direct_command: Option<&str>,
+) -> String {
+    engram_source_root_withheld_line_with_clause(
+        ran_in,
+        measured_in,
+        named,
+        child,
+        direct_command.map(engram_direct_command_clause),
+    )
+}
+
+fn engram_source_root_withheld_line_with_clause(
+    ran_in: &FsPath,
+    measured_in: &str,
+    named: bool,
+    child: bool,
+    remedy_clause: Option<String>,
+) -> String {
     let measured_in = engram_source_root_display(measured_in);
     // A delegated session names no root, so it is told where to run them.
     let remedy = if child {
         "run the tests in your workdir, where your turns are measured".to_owned()
     } else if named {
-        match template.map(|test| engram_one_call_clause(test, &measured_in)) {
+        match remedy_clause {
             Some(clause) => format!(
                 "run the tests in that root, {clause}, or name the worktree you work in with \
                  termal_name_source_root"
@@ -1418,12 +1460,41 @@ pub(crate) struct EngramRemedyFacts<'test> {
 /// A test run after another command on its line may have been meant for
 /// another project, so its remedy is offered only for the case it was meant
 /// here. Which line a test that gets no check leaves, and with which
-/// `reason`, is decided by `engram_uncredited_test_line` in
+/// `reason`, is decided by `engram_uncredited_test_line_for_agent` in
 /// src/engram/check/one_call.rs.
 pub(crate) fn engram_source_root_unconfirmed_line(
     measured_in: &str,
     reason: EngramUnconfirmedReason<'_>,
     facts: EngramRemedyFacts<'_>,
+) -> String {
+    engram_source_root_unconfirmed_line_with_direct(measured_in, reason, facts, None)
+}
+
+/// [`engram_source_root_unconfirmed_line`] using a direct shell-runnable
+/// command form instead of `pushd "DIR" && ...` (never emitting `&&` for a
+/// Windows PowerShell 5.1 session).
+pub(crate) fn engram_source_root_unconfirmed_line_direct(
+    measured_in: &str,
+    reason: EngramUnconfirmedReason<'_>,
+    facts: EngramRemedyFacts<'_>,
+    direct_command: Option<&str>,
+) -> String {
+    engram_source_root_unconfirmed_line_with_direct(
+        measured_in,
+        reason,
+        EngramRemedyFacts {
+            template: None,
+            ..facts
+        },
+        direct_command,
+    )
+}
+
+fn engram_source_root_unconfirmed_line_with_direct(
+    measured_in: &str,
+    reason: EngramUnconfirmedReason<'_>,
+    facts: EngramRemedyFacts<'_>,
+    direct_command: Option<&str>,
 ) -> String {
     let measured_in = engram_source_root_display(measured_in);
     let lead = if matches!(
@@ -1463,7 +1534,9 @@ pub(crate) fn engram_source_root_unconfirmed_line(
              takes neither"
             .to_owned(),
     };
-    let remedy = if let Some(test) = facts.template {
+    let remedy = if let Some(command) = direct_command {
+        format!("{lead} it {}", engram_direct_command_clause(command))
+    } else if let Some(test) = facts.template {
         format!("{lead} it {}", engram_one_call_clause(test, &measured_in))
     } else if facts.reports_directory {
         format!(

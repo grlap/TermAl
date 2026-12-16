@@ -97,7 +97,58 @@ pub(crate) fn engram_observed_focused_launch(
         EngramObservationProvenance::Claude(_) => EngramShellDialect::Bash,
         _ => EngramShellDialect::Unknown,
     };
-    engram_check_command_with(command, |line| engram_parse_focused_launch(line, runtime))
+    engram_check_command_with(command, |line| {
+        engram_parse_focused_launch(line, runtime, |launch| launch.observes_launch_only())
+    })
+}
+
+/// Plain and committed detached workers can both write under an open check.
+/// Only the observation path above applies verification eligibility.
+pub(crate) fn engram_detached_focused_writer(command: &str) -> Option<EngramCheckCommand> {
+    engram_parse_focused_launch(command.trim(), EngramShellDialect::Unknown, |launch| {
+        launch.detached
+    })
+}
+
+/// Writer-only fallback. Node can run a noncanonical script path (including
+/// dot segments) even when we cannot establish a root for verification.
+pub(crate) fn engram_possible_absolute_launchers(command: &str) -> Vec<String> {
+    if !command.contains("focused") {
+        return Vec::new();
+    }
+    let (line, dialect) = engram_unwrap_shell_command(command);
+    let plausible = |line: &str| {
+        let line = engram_one_call_prefix(line.trim()).map_or(line, |(_, test)| test);
+        let words = engram_shell_word_spans_as(line, dialect == EngramShellDialect::Bash)?;
+        let start = engram_focused_launch_env_prefix_len(line, dialect, &words)?;
+        let [(_, program), (_, script), (_, mode), ..] = &words[start..] else {
+            return None;
+        };
+        (mode == "focused"
+            && engram_program_name(program) == "node"
+            && std::path::Path::new(script).has_root()
+            && script
+                .rsplit(['/', '\\'])
+                .next()
+                .is_some_and(|name| name.eq_ignore_ascii_case("test-launcher.mjs")))
+        .then(|| script.clone())
+    };
+    // PowerShell can strip typographic delimiters before Node sees argv.
+    // Keep both readings for writer uncertainty only. Neither proves credit.
+    let mut scripts = Vec::new();
+    scripts.extend(plausible(&line));
+    if matches!(
+        dialect,
+        EngramShellDialect::PowerShell | EngramShellDialect::Unknown
+    ) && engram_has_typographic_quote(&line)
+    {
+        scripts.extend(plausible(
+            &line
+                .replace(['‘', '’', '‚', '‛'], "'")
+                .replace(['“', '”', '„', '‟'], "\""),
+        ));
+    }
+    scripts
 }
 
 fn engram_check_command_with(
@@ -173,12 +224,56 @@ pub(crate) fn engram_plain_check_command_in(
             .collect::<Vec<_>>()
     })
     .filter(|words| engram_pipe_argv_keeps_native_boundary(words));
-    let simple = (!has_pipe || pipe_words.is_some())
-        && !(line.contains(['&', ';', '<', '>', '`', '\n', '\r']) || line.contains("$("));
+    // A bare absolute launcher invocation (`node "<root>/scripts/test-launcher.mjs" ...`)
+    // may quote a valid worktree path containing shell operator characters such as `&`
+    // (e.g. `C:\repo\R&D`). Qualify it with the quote-aware shell scanner across the
+    // applicable dialect(s) so quoted path characters stay literal while any unquoted
+    // operator, pipe, expression, or expansion still fails closed.
+    let quoted_absolute_launcher_words = (!has_pipe
+        && !line.contains(['`', '\n', '\r', '$'])
+        && !(matches!(
+            dialect,
+            EngramShellDialect::Cmd | EngramShellDialect::Unknown
+        ) && line.contains(['%', '!']))
+        && line.contains(['&', ';', '<', '>']))
+    .then(|| {
+        let scan = engram_scan_shell_words(&line, dialect)?;
+        if scan.unquoted_pipe
+            || scan.unquoted_command_operator
+            || scan.ambiguous_quote_escape
+            || scan.unquoted_expression
+        {
+            return None;
+        }
+        if dialect == EngramShellDialect::Unknown {
+            let bash_scan = engram_scan_shell_words(&line, EngramShellDialect::Bash)?;
+            if bash_scan.unquoted_pipe
+                || bash_scan.unquoted_command_operator
+                || bash_scan.ambiguous_quote_escape
+                || bash_scan.unquoted_expression
+            {
+                return None;
+            }
+        }
+        let words: Vec<String> = scan.words.into_iter().map(|(_, word)| word).collect();
+        (engram_program_name(words.first()?) == "node"
+            && words
+                .get(1)
+                .is_some_and(|script| engram_is_absolute_launcher_script(script))
+            && matches!(
+                words.get(2).map(String::as_str),
+                Some("focused" | "full" | "live")
+            ))
+        .then_some(words)
+    })
+    .flatten();
+    let simple = quoted_absolute_launcher_words.is_some()
+        || ((!has_pipe || pipe_words.is_some())
+            && !(line.contains(['&', ';', '<', '>', '`', '\n', '\r']) || line.contains("$(")));
     let literal_pipe = has_pipe && simple;
     // Keep qualified text intact: the legacy whitespace normalizer has no
     // Bash escape model, while argv above was read from the original bytes.
-    let normalized = if literal_pipe {
+    let normalized = if literal_pipe || quoted_absolute_launcher_words.is_some() {
         line.trim().to_owned()
     } else {
         engram_collapse_whitespace(&line)
@@ -187,6 +282,8 @@ pub(crate) fn engram_plain_check_command_in(
     // follows it can only mask its exit status, which `simple` records.
     let words = if literal_pipe {
         pipe_words?
+    } else if let Some(words) = quoted_absolute_launcher_words {
+        words
     } else {
         // An explicit Bash wrapper may still be observed as a compound Test;
         // decoding its tokens supplies no eligible exit or pipe exemption.
@@ -279,6 +376,7 @@ pub(crate) fn engram_focused_launch_dialect(
 fn engram_parse_focused_launch(
     command: &str,
     runtime: EngramShellDialect,
+    accept: impl FnOnce(&FocusedLauncher<'_>) -> bool,
 ) -> Option<EngramCheckCommand> {
     let (line, wrapper) = engram_unwrap_shell_command(command);
     let dialect = engram_focused_launch_dialect(wrapper, runtime);
@@ -306,8 +404,9 @@ fn engram_parse_focused_launch(
         .skip(argv_start)
         .map(|(_, word)| word)
         .collect();
-    let program = engram_program_name(&argv[0]);
-    engram_is_launch_only_focused_command(&program, &argv[1..]).then(|| EngramCheckCommand {
+    let program = engram_program_name(argv.first()?);
+    let launch = engram_focused_launcher(&program, &argv[1..])?.ok()?;
+    accept(&launch).then(|| EngramCheckCommand {
         kind: EngramVerificationKind::Test,
         normalized: line.trim().to_owned(),
         simple: true,
@@ -495,6 +594,10 @@ struct EngramShellWordScan {
     unquoted_expression: bool,
 }
 
+pub(super) fn engram_has_typographic_quote(line: &str) -> bool {
+    line.chars().any(|ch| matches!(ch, '\u{2018}'..='\u{201f}'))
+}
+
 fn engram_scan_shell_words(line: &str, dialect: EngramShellDialect) -> Option<EngramShellWordScan> {
     let bash = dialect == EngramShellDialect::Bash;
     let mut words = Vec::new();
@@ -503,10 +606,8 @@ fn engram_scan_shell_words(line: &str, dialect: EngramShellDialect) -> Option<En
     let mut unquoted_expression = false;
     // PowerShell also recognizes typographic quotes, which this decoder does
     // not model. Without explicit Bash context they cannot prove containment.
-    let mut ambiguous_quote_escape = dialect != EngramShellDialect::Bash
-        && line
-            .chars()
-            .any(|character| matches!(character, '\u{2018}'..='\u{201f}'));
+    let mut ambiguous_quote_escape =
+        dialect != EngramShellDialect::Bash && engram_has_typographic_quote(line);
     let mut current = String::new();
     let mut start = None;
     let mut chars = line.char_indices().peekable();
@@ -750,6 +851,40 @@ pub(crate) fn engram_focused_launcher_words<'a>(
     }))
 }
 
+/// Whether `script` is a canonical local absolute path to `scripts/test-launcher.mjs`
+/// (with no variables, wildcards, `..`, or network prefixes). Filesystem canonicalization
+/// and worktree-root validation still gate placement in `paths.rs`.
+pub(crate) fn engram_is_absolute_launcher_script(script: &str) -> bool {
+    if script.is_empty()
+        || engram_has_typographic_quote(script)
+        || script.starts_with('~')
+        || script.contains(['$', '%', '!', '`', '"', '\'', '\r', '\n'])
+        || engram_network_path(script)
+    {
+        return false;
+    }
+    if cfg!(windows) {
+        let bytes = script.as_bytes();
+        if !(bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && matches!(bytes[2], b'\\' | b'/'))
+            || bytes[2..].contains(&b':')
+        {
+            return false;
+        }
+    } else if !script.starts_with('/') || script.contains('\\') {
+        return false;
+    }
+    let normalized = script.replace('\\', "/");
+    if !normalized.ends_with("/scripts/test-launcher.mjs") || normalized.contains("//") {
+        return false;
+    }
+    normalized
+        .split('/')
+        .all(|step| step != "." && step != "..")
+}
+
 pub(crate) fn engram_focused_launcher<'a>(
     program: &str,
     args: &'a [String],
@@ -758,10 +893,10 @@ pub(crate) fn engram_focused_launcher<'a>(
         return None;
     };
     if program != "node"
-        || !matches!(
+        || !(matches!(
             script.replace('\\', "/").as_str(),
             "scripts/test-launcher.mjs" | "./scripts/test-launcher.mjs"
-        )
+        ) || engram_is_absolute_launcher_script(script))
         || mode != "focused"
     {
         return None;
@@ -1006,7 +1141,27 @@ pub(crate) fn engram_acp_command_exit(agent: AcpAgent, update: &Value) -> Engram
     if let Some(code) = update
         .pointer("/rawOutput/exitCode")
         .and_then(Value::as_i64)
+        .or_else(|| {
+            (agent == AcpAgent::Gemini)
+                .then(|| {
+                    update
+                        .pointer("/rawOutput/exit_code")
+                        .and_then(Value::as_i64)
+                })
+                .flatten()
+        })
     {
+        // A failed Gemini tool call can carry a zero in its output even
+        // though the provider did not confirm successful execution.
+        if agent == AcpAgent::Gemini
+            && code == 0
+            && matches!(
+                update.get("status").and_then(Value::as_str),
+                Some("failed" | "error")
+            )
+        {
+            return EngramCommandExit::Unknown;
+        }
         return EngramCommandExit::Code(code);
     }
     if agent == AcpAgent::Kimi {

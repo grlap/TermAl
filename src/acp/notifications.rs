@@ -40,10 +40,39 @@ pub(crate) fn handle_acp_notification(
 ) -> Result<()> {
     match method {
         "session/update" => {
-            let generation = runtime_state
-                .lock()
-                .expect("ACP runtime state mutex poisoned")
-                .observation_turn_generation;
+            let generation = {
+                let runtime = runtime_state
+                    .lock()
+                    .expect("ACP runtime state mutex poisoned");
+                if runtime.is_loading_history {
+                    return Ok(());
+                }
+                // Tool IDs are local to the provider conversation. Never give
+                // another conversation's frame the current prompt's owner.
+                if agent == AcpAgent::Gemini
+                    && matches!(
+                        message
+                            .pointer("/params/update/sessionUpdate")
+                            .and_then(Value::as_str),
+                        Some("tool_call" | "tool_call_update")
+                    )
+                {
+                    let conversation = message.pointer("/params/sessionId").and_then(Value::as_str);
+                    if !runtime.gemini_prompt_active
+                        || runtime.observation_turn_generation.is_none()
+                        || conversation.is_none_or(|id| id.trim().is_empty())
+                        || conversation != runtime.current_session_id.as_deref()
+                    {
+                        return Ok(());
+                    }
+                    if turn_state.gemini_call_conversation.as_deref() != conversation {
+                        turn_state.gemini_calls.clear();
+                        turn_state.gemini_finished_calls.clear();
+                        turn_state.gemini_call_conversation = runtime.current_session_id.clone();
+                    }
+                }
+                runtime.observation_turn_generation
+            };
             recorder.set_observation_provenance(match generation {
                 Some(turn_generation) => EngramObservationProvenance::Runtime {
                     token: runtime_token.clone(),
@@ -51,14 +80,6 @@ pub(crate) fn handle_acp_notification(
                 },
                 None => EngramObservationProvenance::Ambient,
             });
-            if runtime_state
-                .lock()
-                .expect("ACP runtime state mutex poisoned")
-                .is_loading_history
-            {
-                return Ok(());
-            }
-
             let Some(update) = message.pointer("/params/update") else {
                 log_unhandled_acp_event(agent, "ACP session/update missing params.update", message);
                 return Ok(());
@@ -132,6 +153,13 @@ pub(crate) fn handle_acp_notification(
             )?;
         }
         "error" => {
+            if agent == AcpAgent::Gemini {
+                runtime_state
+                    .lock()
+                    .expect("ACP runtime state mutex poisoned")
+                    .gemini_prompt_active = false;
+                turn_state.retire_gemini_calls();
+            }
             let payload = message.get("params").unwrap_or(message);
             let detail = summarize_error(payload);
             state.fail_turn_if_runtime_matches(session_id, runtime_token, &detail)?;

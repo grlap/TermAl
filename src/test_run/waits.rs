@@ -24,6 +24,7 @@ use crate::delegations::{
     delegation_wait_parent_eligibility_locked, non_empty_trimmed,
     queue_delegation_wait_resume_locked, truncate_to_byte_limit_with_marker,
 };
+use crate::engram::check::engram_unassociated_launch_remedy;
 use crate::engram::verification_record::{
     TestRunVerificationAck, engram_verification_record_registration_bound,
     engram_verification_record_unassociable_locked,
@@ -1213,9 +1214,22 @@ impl AppState {
                             && let Some(reason) =
                                 engram_verification_record_unassociable_locked(&inner, registration)
                         {
+                            let remedy = inner
+                                .find_session_index(&registration.initiating_session_id)
+                                .map(|index| {
+                                    let session = &inner.sessions[index].session;
+                                    engram_unassociated_launch_remedy(
+                                        session.agent,
+                                        &session.workdir,
+                                        &registration.worktree,
+                                    )
+                                })
+                                .unwrap_or_else(|| {
+                                    "run `node scripts/test-launcher.mjs ...` directly in the named root without an outer wrapper or conflicting STARTED output".to_owned()
+                                });
                             notices.push(format!(
-                                "Registered test run `{}` currently has no associated or open direct launcher observation in this worktree ({}). Registration tracks the run and this wait will resume on its outcome, but without an unambiguous direct launcher observation it cannot earn host verification credit; run `node scripts/test-launcher.mjs ...` directly in the named root without an outer wrapper or conflicting STARTED output.",
-                                registration.run_id, reason
+                                "Registered test run `{}` currently has no associated or open direct launcher observation in this worktree ({}). Registration tracks the run and this wait will resume on its outcome, but without an unambiguous direct launcher observation it cannot earn host verification credit; {}.",
+                                registration.run_id, reason, remedy
                             ));
                         }
                     }

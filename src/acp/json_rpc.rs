@@ -213,9 +213,16 @@ pub(crate) fn start_gemini_prompt_request(
                 }
                 // Admit this exact frame to the sole writer. Subsequent
                 // reader observations are ordered after this admission.
+                runtime.gemini_prompt_active = true;
                 AdmittedGeminiPrompt(frame)
             };
-            admitted.write(writer).map_err(transport)
+            admitted.write(writer).map_err(|error| {
+                runtime_state
+                    .lock()
+                    .expect("ACP runtime state mutex poisoned")
+                    .gemini_prompt_active = false;
+                transport(error)
+            })
         },
     )
 }
@@ -272,6 +279,7 @@ fn start_acp_json_rpc_request_with_writer(
         .insert(
             request_id.clone(),
             AcpPendingResponder {
+                is_prompt: method == "session/prompt",
                 sender: tx,
                 gemini_config_reply,
             },

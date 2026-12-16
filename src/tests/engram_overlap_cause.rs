@@ -526,6 +526,124 @@ fn check_overlap(turn: &EOCheckedTurn) -> (bool, Option<String>) {
 }
 
 #[test]
+fn gemini_detached_absolute_launcher_overlaps_an_open_check_in_its_linked_worktree() {
+    let straight = ('"', '"');
+    for (input, prefix, segment, (open, close)) in [
+        ("commit", false, "", straight),
+        ("plain", false, "", straight),
+        ("commit", true, "", straight),
+        ("plain", true, "", straight),
+        ("plain", false, "sub/", straight),
+        ("plain", false, "./", straight),
+        ("commit", true, "./", straight),
+        ("plain", false, "", ('“', '”')),
+        ("commit", false, "", ('“', '”')),
+    ] {
+        let (turn, worktree) =
+            ordinary_carried_turn_for(&format!("gemini-detached-{input}"), Agent::Gemini);
+        let relative = format!("{segment}scripts/test-launcher.mjs");
+        let script = worktree.join(&relative);
+        fs::create_dir_all(script.parent().unwrap()).unwrap();
+        fs::write(&script, "// launcher fixture").unwrap();
+        start_check_in(&turn, &worktree);
+        assert_eq!(check_overlap(&turn), (false, None));
+
+        let main = reported_directory(&turn.root);
+        let pushd = if prefix {
+            format!("pushd \"{}\" && ", engram_source_root_display(&main))
+        } else {
+            String::new()
+        };
+        // Keep the original spelling, even when canonicalization would erase "./".
+        let root = engram_source_root_display(&reported_directory(&worktree));
+        let path = format!("{root}/{relative}");
+        let path = if cfg!(windows) {
+            path.replace('/', "\\")
+        } else {
+            path
+        };
+        let command = format!(
+            "{pushd}node {open}{path}{close} focused --detach --notify session-1 --input {input} -- cargo test"
+        );
+        turn.recorder()
+            .command_started_in("detached", &command, Some(&command), Some(&main))
+            .expect("the second command starts in main and launches its worker in the linked root");
+        assert!(check_overlap(&turn).0, "{command}");
+        assert_eq!(
+            engram_observed_focused_launch(&command, &EngramObservationProvenance::Ambient)
+                .is_some(),
+            input == "commit" && segment.is_empty() && (open, close) == straight,
+            "only canonical committed input gets a detached launch observation"
+        );
+        if open == '“' && input == "plain" {
+            let mut recorder = turn.recorder();
+            recorder
+                .command_completed_with_exit(
+                    "detached",
+                    &command,
+                    "STARTED",
+                    CommandStatus::Success,
+                    EngramCommandExit::Code(0),
+                )
+                .unwrap();
+            recorder
+                .command_completed_with_exit(
+                    "check",
+                    SIZE_TEST,
+                    "running 1 test\ntest result: ok. 1 passed",
+                    CommandStatus::Success,
+                    EngramCommandExit::Code(0),
+                )
+                .unwrap();
+            turn.wait_for_snapshots();
+            let request = turn.finish();
+            let checks = request["occurrence"]["observed_checks"].as_array().unwrap();
+            assert_eq!(checks.len(), 1, "the plain launch adds no check");
+            assert_eq!(checks[0]["observed_result"], "passed");
+            assert!(checks[0].get("source_basis").is_none());
+            assert_ordinary_observation_has_no_native_credit(&turn, &request);
+        }
+    }
+}
+
+#[test]
+fn a_gemini_writer_without_a_claim_overlaps_only_the_checkout_its_launcher_can_reach() {
+    let (turn, worktree) = ordinary_carried_turn("gemini-other-writer");
+    let project = turn.record(|record| record.session.project_id.clone().unwrap());
+    let writer = create_test_project_session(&turn.state, Agent::Gemini, &project, &turn.root);
+    turn.state.note_engram_session_worktree_off_lock(&writer);
+    set_status(&turn, &writer, SessionStatus::Active);
+    let mut recorder = SessionRecorder::new(turn.state.clone(), writer.clone());
+    let main = reported_directory(&turn.root);
+    let launch = |root: &FsPath| {
+        let script = root.join("scripts/test-launcher.mjs");
+        fs::create_dir_all(script.parent().unwrap()).unwrap();
+        fs::write(&script, "// launcher fixture").unwrap();
+        let path = engram_source_root_display(&reported_directory(&script));
+        format!("node “{path}” focused --detach --notify session-1 --input plain -- cargo test")
+    };
+    let local = launch(&turn.root);
+    let linked = launch(&worktree);
+    start_check_in(&turn, &worktree);
+    recorder
+        .command_started_in("local", &local, Some(&local), Some(&main))
+        .unwrap();
+    assert_eq!(check_overlap(&turn), (false, None));
+    recorder
+        .command_started_in("linked", &linked, Some(&linked), Some(&main))
+        .unwrap();
+    let (overlapped, cause) = check_overlap(&turn);
+    assert!(overlapped && cause.is_some_and(|why| why.contains(&writer)));
+    assert!(
+        engram_observed_focused_launch(&linked, &EngramObservationProvenance::Ambient).is_none()
+    );
+    let inner = turn.state.inner.lock().unwrap();
+    let record = &inner.sessions[inner.find_session_index(&writer).unwrap()];
+    assert!(record.engram.work_binding.is_none());
+    assert!(record.engram.active_turn_checks.is_empty() && record.engram.carried_checks.is_empty());
+}
+
+#[test]
 fn an_own_command_placed_in_another_worktree_leaves_an_open_check_unmarked() {
     // A command of the holder that runs in the main checkout, not the named
     // root the check runs in, cannot write under it: a search or a read of

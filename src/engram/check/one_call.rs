@@ -13,7 +13,7 @@
 // DIR, written in Git Bash's spelling of a drive (`engram_embedded_test`,
 // `EngramNearMiss`, `engram_one_call_git_bash_dir`), and which host line a
 // recognised test that gets no check leaves for the agent, with which remedy
-// (`engram_uncredited_test_line`). Does not own the recognition of a plain
+// (`engram_uncredited_test_line_for_agent`). Does not own the recognition of a plain
 // test line or the wording of a check's evidence
 // (`recognition.rs`), where a check is credited
 // (`engram_check_worktree_from` in `paths.rs`), the wording of
@@ -26,19 +26,22 @@
 
 use crate::engram::check::launcher_stages::engram_launcher_verdict;
 use crate::engram::check::paths::{
-    engram_exact_path_key, engram_has_unquoted_expression, engram_is_msys_drive_path,
+    engram_absolute_launcher_script_root, engram_check_worktree_from, engram_exact_path_key,
+    engram_has_absolute_launcher_script, engram_has_unquoted_expression, engram_is_msys_drive_path,
     engram_msys_drive_path, engram_network_path, engram_resolve_shell_move,
     engram_worktree_root_path,
 };
 use crate::engram::check::recognition::{
     EngramCheckCommand, EngramCommandExit, EngramShellDialect, engram_check_command,
-    engram_check_line, engram_check_outcome, engram_is_result_line, engram_launcher_stage_line,
-    engram_plain_check_command, engram_truncate_utf8, engram_unwrap_shell_command,
+    engram_check_line, engram_check_outcome, engram_is_absolute_launcher_script,
+    engram_is_result_line, engram_launcher_stage_line, engram_plain_check_command,
+    engram_shell_word_spans_as, engram_truncate_utf8, engram_unwrap_shell_command,
 };
 use crate::engram::host_adapter::EngramExecutionOutcome;
 use crate::engram::source::{
     EngramRemedyFacts, EngramUnconfirmedReason, engram_source_root_display,
-    engram_source_root_unconfirmed_line, engram_source_root_withheld_line,
+    engram_source_root_unconfirmed_line, engram_source_root_unconfirmed_line_direct,
+    engram_source_root_withheld_line, engram_source_root_withheld_line_direct,
 };
 #[cfg(test)]
 use crate::engram::turn_checks::EngramTurnCheckEnd;
@@ -373,6 +376,152 @@ impl EngramUncreditedLine {
     }
 }
 
+/// Agent-based heuristic for whether `agent` uses a Windows shell where
+/// `pushd "DIR" && TEST` is not runnable (Windows PowerShell 5.1) and therefore
+/// needs a single-command direct launcher remedy instead. The emitted
+/// `node "<abs>" ...` form is shell-neutral and also runs cleanly in `cmd.exe`
+/// and PowerShell 7.
+pub(crate) fn engram_windows_powershell_remedy(agent: Agent) -> bool {
+    cfg!(windows) && agent == Agent::Gemini
+}
+
+/// Actionable direct-launcher remedy clause for unassociated registered runs.
+/// Uses purely in-memory path comparisons so callers may invoke it under the
+/// state lock. On Windows PowerShell 5.1 sessions whose workdir differs from
+/// the named linked worktree, emits the single-command absolute launcher form
+/// that PowerShell 5.1 can run directly.
+pub(crate) fn engram_unassociated_launch_remedy(
+    agent: Agent,
+    session_workdir: &str,
+    run_worktree: &str,
+) -> String {
+    engram_unassociated_launch_remedy_for_shell(
+        engram_windows_powershell_remedy(agent),
+        session_workdir,
+        run_worktree,
+    )
+}
+
+fn engram_direct_launcher_script(root: &str) -> Option<String> {
+    if root.is_empty() || root.chars().any(char::is_control) {
+        return None;
+    }
+    let script = if cfg!(windows) {
+        format!(
+            "{}\\scripts\\test-launcher.mjs",
+            root.replace('/', "\\").trim_end_matches('\\')
+        )
+    } else {
+        format!("{}/scripts/test-launcher.mjs", root.trim_end_matches('/'))
+    };
+    engram_is_absolute_launcher_script(&script).then_some(script)
+}
+
+pub(crate) fn engram_unassociated_launch_remedy_for_shell(
+    windows_powershell_shell: bool,
+    session_workdir: &str,
+    run_worktree: &str,
+) -> String {
+    if windows_powershell_shell {
+        let display_root = engram_source_root_display(run_worktree);
+        let workdir_key = engram_exact_path_key(FsPath::new(session_workdir)).to_lowercase();
+        let root_key = engram_exact_path_key(FsPath::new(&display_root)).to_lowercase();
+        if !display_root.is_empty()
+            && workdir_key != root_key
+            && let Some(script) = engram_direct_launcher_script(&display_root)
+        {
+            return format!(
+                "run `node \"{script}\" ...` directly without `Set-Location`, `pushd`, `&&`, an outer wrapper, or conflicting STARTED output"
+            );
+        }
+    }
+    "run `node scripts/test-launcher.mjs ...` directly in the named root without an outer wrapper or conflicting STARTED output".to_owned()
+}
+
+/// Builds a single-command direct launcher invocation runnable in Windows
+/// PowerShell 5.1 (no `&&`, no `;`, no `Set-Location`) targeting `measured_in`.
+/// Runs off the state lock and checks that `<measured_in>/scripts/test-launcher.mjs`
+/// actually resolves to `measured_in`, so projects without the launcher fall back
+/// to command-less worktree guidance. For bare non-launcher tests, only emits a
+/// root-based focused launcher command when `bare_at_worktree_root` confirms the
+/// test ran at the repository root (avoiding misleading root commands for
+/// subdirectory tests such as `npm test` in `ui/`).
+pub(crate) fn engram_windows_launcher_remedy(
+    check: &EngramCheckCommand,
+    measured_in: &FsPath,
+    bare_at_worktree_root: bool,
+) -> Option<String> {
+    if check.dialect == EngramShellDialect::Bash {
+        // Explicit Bash wrappers may carry Bash-escaped argument boundaries
+        // (such as `foo\ bar`) that PowerShell would split; emit command-free
+        // guidance instead of rewriting across incompatible shell dialects.
+        return None;
+    }
+    let root = engram_source_root_display(&measured_in.to_string_lossy());
+    let script = engram_direct_launcher_script(&root)?;
+    if !check.simple {
+        return None;
+    }
+    let command = if check.program == "node"
+        && check
+            .argv
+            .get(1)
+            .is_some_and(|arg| arg.replace('\\', "/").ends_with("test-launcher.mjs"))
+        && matches!(
+            check.argv.get(2).map(String::as_str),
+            Some("focused" | "full" | "live")
+        ) {
+        let spans = engram_shell_word_spans_as(&check.normalized, false)?;
+        let rest = check.normalized.get(spans.get(2)?.0..)?;
+        if rest.len() > ENGRAM_ONE_CALL_REMEDY_TEST_MAX_BYTES {
+            return None;
+        }
+        format!("node \"{script}\" {rest}")
+    } else {
+        if !bare_at_worktree_root || check.normalized.len() > ENGRAM_ONE_CALL_REMEDY_TEST_MAX_BYTES
+        {
+            return None;
+        }
+        format!(
+            "node \"{script}\" focused --input commit -- {}",
+            check.normalized
+        )
+    };
+    // Replacing the script does not relocate an absolute stage argument.
+    // Validate the actual retry with the same placement rules as a start.
+    let retry = engram_check_command(&command)?;
+    if !retry.simple || !engram_has_absolute_launcher_script(&retry) {
+        return None;
+    }
+    let target = engram_check_worktree_from(&retry, measured_in, Some(&[None]), None)?;
+    (engram_exact_path_key(&target.root) == engram_exact_path_key(measured_in)).then_some(command)
+}
+
+/// [`engram_uncredited_test_line_with_shell`] selecting the shell-appropriate
+/// remedy for `agent`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn engram_uncredited_test_line_for_agent(
+    check: &EngramCheckCommand,
+    near_miss: Option<EngramNearMiss>,
+    workdir: &str,
+    places: Option<&[Option<String>]>,
+    credit_root: Option<(&FsPath, &str)>,
+    child: bool,
+    reports_directory: bool,
+    agent: Agent,
+) -> Option<EngramUncreditedLine> {
+    engram_uncredited_test_line_with_shell(
+        check,
+        near_miss,
+        workdir,
+        places,
+        credit_root,
+        child,
+        reports_directory,
+        engram_windows_powershell_remedy(agent),
+    )
+}
+
 /// The host line for a recognised test of a mediated turn that gets no
 /// check, told once before the agent's next prompt, finished or not, with a
 /// remedy that counts: the test ran after another command on its line, or
@@ -388,7 +537,8 @@ impl EngramUncreditedLine {
 /// network path is never resolved here, on the runtime's event reader, since
 /// that can block for a network timeout (`engram_network_path`). Resolves on
 /// the file system, so never under the state lock.
-pub(crate) fn engram_uncredited_test_line(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn engram_uncredited_test_line_with_shell(
     check: &EngramCheckCommand,
     near_miss: Option<EngramNearMiss>,
     workdir: &str,
@@ -396,6 +546,7 @@ pub(crate) fn engram_uncredited_test_line(
     credit_root: Option<(&FsPath, &str)>,
     child: bool,
     reports_directory: bool,
+    windows_powershell_shell: bool,
 ) -> Option<EngramUncreditedLine> {
     if engram_network_path(workdir) {
         return None;
@@ -407,6 +558,33 @@ pub(crate) fn engram_uncredited_test_line(
     let measured_key = engram_exact_path_key(&measured_in);
     let measured_text = measured_in.to_string_lossy();
     let named = credit_root.is_some();
+    let bare_at_worktree_root = near_miss.is_none() && {
+        let ran_dir = if let Some(directory) = check.directory.as_deref() {
+            engram_resolve_shell_move(None, directory)
+                .filter(|dir| !engram_network_path(dir))
+                .map(PathBuf::from)
+        } else {
+            places
+                .and_then(|places| places.last())
+                .map(|place| match place {
+                    Some(place) => FsPath::new(workdir).join(place),
+                    None => PathBuf::from(workdir),
+                })
+                .filter(|dir| !engram_network_path(&dir.to_string_lossy()))
+        };
+        ran_dir.is_some_and(|dir| {
+            engram_exact_path_key(&engram_worktree_root_path(&dir)) == engram_exact_path_key(&dir)
+        })
+    };
+    let direct_remedy = windows_powershell_shell
+        .then(|| engram_windows_launcher_remedy(check, &measured_in, bare_at_worktree_root))
+        .flatten();
+    let with_stage_guidance = |mut line: String| {
+        if direct_remedy.is_none() {
+            line.push_str(" Use stage paths inside the worktree where this turn is measured.");
+        }
+        line
+    };
     // The form's own line but for its test, or for its DIR's spelling, is
     // told the form, with the test left to the agent where it is not alone:
     // TermAl cannot rebuild a bare test from a piped or wrapped one.
@@ -414,11 +592,15 @@ pub(crate) fn engram_uncredited_test_line(
         near_miss,
         Some(EngramNearMiss::AfterPushd | EngramNearMiss::GitBashDir { .. })
     );
-    let template = engram_one_call_template(check, &measured_in).or_else(|| {
-        (form_but_for_one_part
-            && engram_one_call_reads(&engram_source_root_display(&measured_text)))
-        .then(|| format!("<{}>", check.kind.label()))
-    });
+    let template = if windows_powershell_shell {
+        None
+    } else {
+        engram_one_call_template(check, &measured_in).or_else(|| {
+            (form_but_for_one_part
+                && engram_one_call_reads(&engram_source_root_display(&measured_text)))
+            .then(|| format!("<{}>", check.kind.label()))
+        })
+    };
     let template = template.as_deref();
     let facts = EngramRemedyFacts {
         template,
@@ -428,6 +610,31 @@ pub(crate) fn engram_uncredited_test_line(
             || engram_exact_path_key(&engram_worktree_root_path(FsPath::new(workdir)))
                 == measured_key,
     };
+    let format_withheld = |ran_in: &FsPath| {
+        if windows_powershell_shell {
+            with_stage_guidance(engram_source_root_withheld_line_direct(
+                ran_in,
+                &measured_text,
+                named,
+                child,
+                direct_remedy.as_deref(),
+            ))
+        } else {
+            engram_source_root_withheld_line(ran_in, &measured_text, named, child, template)
+        }
+    };
+    let format_unconfirmed = |reason: EngramUnconfirmedReason<'_>| {
+        if windows_powershell_shell {
+            with_stage_guidance(engram_source_root_unconfirmed_line_direct(
+                &measured_text,
+                reason,
+                facts,
+                direct_remedy.as_deref(),
+            ))
+        } else {
+            engram_source_root_unconfirmed_line(&measured_text, reason, facts)
+        }
+    };
     if let Some(near_miss) = near_miss {
         let reason = match near_miss {
             EngramNearMiss::AfterCommand => EngramUnconfirmedReason::InsideLine,
@@ -436,9 +643,7 @@ pub(crate) fn engram_uncredited_test_line(
                 EngramUnconfirmedReason::OneCallGitBashDir { test_alone }
             }
         };
-        return Some(EngramUncreditedLine::Placement(
-            engram_source_root_unconfirmed_line(&measured_text, reason, facts),
-        ));
+        return Some(EngramUncreditedLine::Placement(format_unconfirmed(reason)));
     }
     // A one-call line started in its own directory, if its `pushd` ran at
     // all: one whose directory does not resolve never ran its test.
@@ -449,25 +654,29 @@ pub(crate) fn engram_uncredited_test_line(
         }
         let ran_in = engram_worktree_root_path(FsPath::new(&directory));
         return Some(if engram_exact_path_key(&ran_in) != measured_key {
-            EngramUncreditedLine::Placement(engram_source_root_withheld_line(
-                &ran_in,
-                &measured_text,
-                named,
-                child,
-                template,
-            ))
+            EngramUncreditedLine::Placement(format_withheld(&ran_in))
         } else {
             EngramUncreditedLine::Arguments(engram_uncredited_arguments_line(check))
         });
     }
-    let Some(places) = places else {
-        return Some(EngramUncreditedLine::Placement(
-            engram_source_root_unconfirmed_line(
-                &measured_text,
+    if engram_has_absolute_launcher_script(check) {
+        return Some(match engram_absolute_launcher_script_root(check) {
+            Some(ran_in) if engram_exact_path_key(&ran_in) != measured_key => {
+                EngramUncreditedLine::Placement(format_withheld(&ran_in))
+            }
+            Some(_) => EngramUncreditedLine::Arguments(engram_uncredited_arguments_line(check)),
+            // Unresolvable absolute launcher (nested, linked, missing, or
+            // ambiguous shell quoting): report as placement unconfirmed rather
+            // than blaming stage arguments when the shell is already at root.
+            None => EngramUncreditedLine::Placement(format_unconfirmed(
                 EngramUnconfirmedReason::ShellUnknown,
-                facts,
-            ),
-        ));
+            )),
+        });
+    }
+    let Some(places) = places else {
+        return Some(EngramUncreditedLine::Placement(format_unconfirmed(
+            EngramUnconfirmedReason::ShellUnknown,
+        )));
     };
     let started_in = places
         .iter()
@@ -491,19 +700,15 @@ pub(crate) fn engram_uncredited_test_line(
     // TermAl cannot confirm where it ran.
     let last = roots.last()?;
     if engram_exact_path_key(last) != measured_key {
-        return Some(EngramUncreditedLine::Placement(
-            engram_source_root_withheld_line(last, &measured_text, named, child, template),
-        ));
+        return Some(EngramUncreditedLine::Placement(format_withheld(last)));
     }
     roots
         .iter()
         .zip(&started_in)
         .find(|(root, _)| engram_exact_path_key(root) != measured_key)
         .map(|(_, place)| {
-            EngramUncreditedLine::Placement(engram_source_root_unconfirmed_line(
-                &measured_text,
+            EngramUncreditedLine::Placement(format_unconfirmed(
                 EngramUnconfirmedReason::ShellMayReturn(place),
-                facts,
             ))
         })
         .or_else(|| {

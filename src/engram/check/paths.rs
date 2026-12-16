@@ -9,7 +9,9 @@
 
 use crate::engram::check::recognition::{
     EngramCheckCommand, EngramCommandExit, EngramShellDialect, engram_check_line,
-    engram_is_launch_only_focused_command, engram_program_name, engram_shell_words_as,
+    engram_focused_launch_env_prefix_len, engram_is_absolute_launcher_script,
+    engram_is_launch_only_focused_command, engram_program_name, engram_shell_word_spans_as,
+    engram_shell_words_as,
 };
 use crate::engram::source::{EngramBasisPlace, EngramWorkSourceRoot};
 use crate::engram::turn_checks::{EngramHost, EngramLostMove, engram_command_position};
@@ -778,9 +780,33 @@ pub(crate) fn engram_check_worktree_from(
     directories: Option<&[Option<String>]>,
     credit_root: Option<(&FsPath, &str)>,
 ) -> Option<EngramCheckTarget> {
-    engram_check_target_from(check, directories, |cwd| {
+    engram_check_target_from(check, workdir, directories, |cwd| {
         engram_check_worktree_in(check, workdir, cwd, credit_root)
     })
+}
+
+/// Without a validated check target, only an absolute focused launcher can
+/// establish a linked stage root independently of the shell cwd. A retained
+/// claim alone must not place an unowned full launch in that checkout.
+/// Keep the session checkout fallback for artifacts actually produced there.
+pub(crate) fn engram_observed_check_root(
+    check: &EngramCheckCommand,
+    workdir: &FsPath,
+    directories: Option<&[Option<String>]>,
+    source_root: Option<&EngramWorkSourceRoot>,
+) -> Option<PathBuf> {
+    let named = source_root
+        .filter(|_| {
+            check.argv.get(2).is_some_and(|mode| mode == "focused")
+                && engram_has_absolute_launcher_script(check)
+        })
+        .map(|root| (FsPath::new(&root.root), root.common_dir_key.as_str()));
+    engram_check_worktree_from(check, workdir, directories, named)
+        .or_else(|| {
+            named?;
+            engram_check_worktree_from(check, workdir, directories, None)
+        })
+        .map(|target| target.root)
 }
 
 pub(crate) fn engram_launcher_observation_worktree(
@@ -791,7 +817,19 @@ pub(crate) fn engram_launcher_observation_worktree(
 ) -> Option<EngramCheckTarget> {
     let credit_root =
         source_root.map(|root| (FsPath::new(&root.root), root.common_dir_key.as_str()));
-    engram_check_target_from(check, directories, |cwd| {
+    engram_check_target_from(check, workdir, directories, |cwd| {
+        if engram_has_absolute_launcher_script(check) {
+            // Absolute launcher invocations (whether direct or paired with an
+            // explicit `pushd "DIR" && ...`) must prove both script-root
+            // resolution and stage-argument containment so nested/linked scripts
+            // and cross-worktree stage arguments cannot earn named-root credit.
+            let target = engram_check_worktree_in(check, workdir, cwd, credit_root)?;
+            let expected = credit_root.map_or_else(
+                || engram_worktree_root_path(workdir),
+                |(root, _)| root.to_path_buf(),
+            );
+            return engram_dart_worktree_matches(&expected, &target.root).then_some(target);
+        }
         engram_check_directory_target(workdir, cwd, credit_root, true)
     })
 }
@@ -811,14 +849,128 @@ pub(crate) fn engram_dart_worktree_matches(expected: &FsPath, observed: &FsPath)
     )
 }
 
+/// A possible writer can overlap another session's check even when its
+/// script spelling is insufficient for verification. Follow only local paths.
+pub(crate) fn engram_launcher_writer_worktree(script: &str) -> Option<String> {
+    let script = engram_resolve_local_path(None, FsPath::new(script), true)?;
+    let root = engram_local_worktree_root(script.parent()?)?;
+    Some(engram_path_key(&root))
+}
+
+/// Resolves a canonical local absolute launcher script path
+/// (`<worktree>/scripts/test-launcher.mjs`) to its exact Git worktree root.
+/// Fails closed on network paths, escaping symlinks/junctions, missing files,
+/// non-regular files, or scripts inside a nested subdirectory.
+pub(crate) fn engram_resolve_absolute_launcher_script_root(script: &str) -> Option<PathBuf> {
+    if !engram_is_absolute_launcher_script(script) {
+        return None;
+    }
+    let path = FsPath::new(script);
+    if engram_is_untrusted_link_target(path) {
+        return None;
+    }
+    let canonical_script = engram_resolve_local_path(None, path, false)?;
+    let metadata = fs::symlink_metadata(&canonical_script).ok()?;
+    if !metadata.is_file() || workspace_path_is_link_or_reparse(&canonical_script, &metadata) {
+        return None;
+    }
+    if canonical_script.file_name().and_then(|name| name.to_str()) != Some("test-launcher.mjs") {
+        return None;
+    }
+    let scripts_dir = canonical_script.parent()?;
+    if scripts_dir.file_name().and_then(|name| name.to_str()) != Some("scripts") {
+        return None;
+    }
+    let derived_root = scripts_dir.parent()?;
+    if !engram_is_local_regular_dir(derived_root) {
+        return None;
+    }
+    let lexical_scripts = path.parent()?;
+    let lexical_scripts_meta = fs::symlink_metadata(lexical_scripts).ok()?;
+    if !lexical_scripts_meta.is_dir()
+        || workspace_path_is_link_or_reparse(lexical_scripts, &lexical_scripts_meta)
+    {
+        return None;
+    }
+    let lexical_root = engram_resolve_local_path(None, lexical_scripts.parent()?, true)?;
+    if !engram_fallback_same_root(&lexical_root, derived_root) {
+        return None;
+    }
+    let worktree_root = engram_local_worktree_root(derived_root)?;
+    engram_fallback_same_root(&worktree_root, derived_root).then_some(worktree_root)
+}
+
+/// Whether `check` invokes `node` on a lexically absolute launcher script path.
+pub(crate) fn engram_has_absolute_launcher_script(check: &EngramCheckCommand) -> bool {
+    check.program == "node"
+        && matches!(
+            check.argv.get(2).map(String::as_str),
+            Some("focused" | "full" | "live")
+        )
+        && check
+            .argv
+            .get(1)
+            .is_some_and(|script| engram_is_absolute_launcher_script(script))
+}
+
+/// For a simple direct launcher invocation (`node "<root>/scripts/test-launcher.mjs" focused|full|live ...`)
+/// without an explicit `pushd` one-call directory, returns the canonical Git worktree root that
+/// `scripts/test-launcher.mjs` itself sets as its repository and stage cwd.
+pub(crate) fn engram_absolute_launcher_script_root(check: &EngramCheckCommand) -> Option<PathBuf> {
+    if !check.simple || check.directory.is_some() || !engram_has_absolute_launcher_script(check) {
+        return None;
+    }
+    let line = engram_check_line(&check.normalized, check.simple);
+    if engram_has_unquoted_expression(line) {
+        return None;
+    }
+    let root = engram_resolve_absolute_launcher_script_root(check.argv.get(1)?)?;
+    if check.dialect == EngramShellDialect::Unknown {
+        let bash_words = engram_shell_words_as(line, true)?;
+        let bash_root = engram_resolve_absolute_launcher_script_root(bash_words.get(1)?)?;
+        if !engram_fallback_same_root(&bash_root, &root) {
+            return None;
+        }
+    }
+    Some(root)
+}
+
 fn engram_check_target_from(
     check: &EngramCheckCommand,
+    workdir: &FsPath,
     directories: Option<&[Option<String>]>,
     resolve: impl Fn(Option<&str>) -> Option<EngramCheckTarget>,
 ) -> Option<EngramCheckTarget> {
     if let Some(directory) = check.directory.as_deref() {
         let directory = engram_resolve_shell_move(None, directory)?;
         return resolve(Some(&directory));
+    }
+    if engram_has_absolute_launcher_script(check) {
+        // Never fall back to shell cwd when a lexically absolute launcher script
+        // fails filesystem root resolution (nested/linked/missing/compound).
+        let script_root = engram_absolute_launcher_script_root(check)?;
+        // The launcher sets its stage cwd from import.meta.url. Independently
+        // require one known shell origin in the session or launcher checkout.
+        let [cwd] = directories? else { return None };
+        if !workdir.is_absolute() {
+            return None;
+        }
+        let session = engram_resolve_local_path(None, workdir, true)?;
+        let start = match cwd {
+            None => session.clone(),
+            Some(cwd) if !cwd.trim().is_empty() => {
+                engram_resolve_local_path(Some(&session), FsPath::new(cwd), true)?
+            }
+            Some(_) => return None,
+        };
+        let origin = engram_local_worktree_root(&start)?;
+        if !engram_is_local_regular_dir(&start)
+            || (origin != script_root && origin != engram_local_worktree_root(&session)?)
+        {
+            return None;
+        }
+        let script_root = script_root.to_string_lossy().into_owned();
+        return resolve(Some(&script_root));
     }
     let mut target = None;
     for directory in directories? {
@@ -937,7 +1089,22 @@ pub(crate) fn engram_check_worktree_in(
         vec![check.argv.clone()]
     } else {
         match check.dialect {
-            EngramShellDialect::Bash => vec![engram_shell_words_as(line, true)?],
+            EngramShellDialect::Bash => {
+                // Always re-decode `line` with Bash escape rules (whether the
+                // check came from `engram_check_command` or `engram_observed_focused_launch`),
+                // stripping only validated leading env assignments on launch-only
+                // focused invocations so `words[1]` stays the launcher script.
+                let spans = engram_shell_word_spans_as(line, true)?;
+                let skip = if engram_is_launch_only_focused_command(
+                    &check.program,
+                    check.argv.get(1..).unwrap_or(&[]),
+                ) {
+                    engram_focused_launch_env_prefix_len(line, EngramShellDialect::Bash, &spans)?
+                } else {
+                    0
+                };
+                vec![spans.into_iter().skip(skip).map(|(_, word)| word).collect()]
+            }
             EngramShellDialect::PowerShell | EngramShellDialect::Cmd => {
                 vec![check.argv.clone()]
             }
@@ -945,6 +1112,23 @@ pub(crate) fn engram_check_worktree_in(
                 vec![check.argv.clone(), engram_shell_words_as(line, true)?]
             }
         }
+    };
+    let has_absolute_script = engram_has_absolute_launcher_script(check);
+    if has_absolute_script
+        && check.dialect != EngramShellDialect::Bash
+        && super::recognition::engram_has_typographic_quote(line)
+    {
+        return None;
+    }
+    // `scripts/test-launcher.mjs` sets its repository and stage cwd to its own
+    // derived worktree root (`root`), never the caller's shell subdirectory
+    // (`directory`). Resolve stage arguments from `root` for absolute launcher
+    // invocations so parent-relative paths under a `pushd <subdir>` cannot
+    // escape the worktree at execution.
+    let argument_base = if has_absolute_script {
+        root.as_path()
+    } else {
+        directory.as_path()
     };
     let leads_out = |value: &str| {
         value.starts_with('~')
@@ -954,7 +1138,7 @@ pub(crate) fn engram_check_worktree_in(
             || engram_network_path(value)
             || (!value.is_empty()
                 && !engram_path_within(
-                    &engram_exact_path_key(&engram_canonical_path(&directory.join(value))),
+                    &engram_exact_path_key(&engram_canonical_path(&argument_base.join(value))),
                     &root_key,
                 ))
     };
@@ -972,6 +1156,21 @@ pub(crate) fn engram_check_worktree_in(
     const PINNED_BINARY_FLAG: &str = "--engram-binary";
     let launcher = check.program == "node";
     let named_elsewhere = readings.iter().any(|words| {
+        if has_absolute_script {
+            let script_matches_root = words
+                .get(1)
+                .and_then(|script| engram_resolve_absolute_launcher_script_root(script))
+                .is_some_and(|resolved| engram_exact_path_key(&resolved) == root_key);
+            if !script_matches_root {
+                return true;
+            }
+            return words.iter().enumerate().skip(2).any(|(index, word)| {
+                let pinned_binary = launcher
+                    && (words[index - 1] == PINNED_BINARY_FLAG
+                        || word.starts_with(&format!("{PINNED_BINARY_FLAG}=")));
+                !pinned_binary && engram_argument_values(word).into_iter().any(escapes)
+            });
+        }
         words.iter().enumerate().skip(1).any(|(index, word)| {
             let pinned_binary = launcher
                 && (words[index - 1] == PINNED_BINARY_FLAG

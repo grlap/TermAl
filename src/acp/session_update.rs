@@ -58,92 +58,93 @@ pub(crate) fn handle_acp_session_update(
                 recorder.text_delta(text)?;
             }
         }
-        "tool_call" => {
+        "tool_call" | "tool_call_update" => {
             finish_acp_thinking(recorder, turn_state, agent)?;
-            recorder.finish_streaming_text()?;
-            if let Some((key, command)) = acp_tool_identity(update) {
-                let (ran, cwd) = (acp_tool_command(update), acp_tool_cwd(update));
-                match update.get("status").and_then(Value::as_str) {
-                    Some("completed" | "failed" | "error") => {
-                        finish_acp_tool_call(
-                            recorder,
-                            &key,
-                            &command,
-                            ran,
-                            cwd,
-                            update,
-                            agent,
-                            EngramHost::acp_command_exit(agent, update),
-                        )?;
+            let create = update_type == "tool_call";
+            if create {
+                recorder.finish_streaming_text()?;
+            }
+            let Some((key, command)) = acp_tool_identity(update, agent) else {
+                return Ok(());
+            };
+            let status = update.get("status").and_then(Value::as_str);
+            let cancelled = matches!(status, Some("cancelled" | "canceled"));
+            let terminal = cancelled || matches!(status, Some("completed" | "failed" | "error"));
+            let starts = !terminal && (create || matches!(status, Some("pending" | "in_progress")));
+            let ran = acp_tool_command(update, agent);
+            let cwd = acp_tool_cwd(update);
+            let gemini = agent == AcpAgent::Gemini;
+            if gemini {
+                let origin = &recorder.recorder_state.observation_provenance;
+                if turn_state.gemini_call_origin != *origin {
+                    turn_state.retire_gemini_calls();
+                    turn_state.gemini_call_origin = origin.clone();
+                }
+                // Only a create opens an invocation. A progress delta must
+                // never recreate a closed call, even if it repeats rawInput.
+                if key.trim().is_empty()
+                    || turn_state.gemini_finished_calls.contains(&key)
+                    || (!create && !turn_state.gemini_calls.contains_key(&key))
+                {
+                    return Ok(());
+                }
+                if create && !terminal {
+                    if let Some(previous) = turn_state.gemini_calls.get_mut(&key) {
+                        previous.conflicted = true;
                     }
-                    Some("cancelled" | "canceled") => {
-                        finish_acp_tool_call(
-                            recorder,
-                            &key,
-                            &command,
-                            ran,
-                            cwd,
-                            update,
-                            agent,
-                            EngramCommandExit::Unknown,
-                        )?;
+                    turn_state.gemini_calls.entry(key.clone()).or_default();
+                }
+                if terminal {
+                    turn_state.gemini_finished_calls.insert(key.clone());
+                }
+                if let Some(call) = turn_state.gemini_calls.get_mut(&key) {
+                    // An end cannot supply its own missing start evidence.
+                    if terminal && call.command.is_none() {
+                        call.conflicted = true;
                     }
-                    status => {
-                        // Kimi's pending create is the placeholder its provider streams
-                        // the call's arguments into; the call is dispatched only by the
-                        // later frame that carries its input, and a command registered
-                        // from the placeholder would begin a check before its first
-                        // snapshot (`named_late` in the turn's checks).
-                        if agent != AcpAgent::Kimi || status != Some("pending") {
-                            recorder.command_started_in(&key, &command, ran, cwd)?;
-                        }
-                    }
+                    call.observe(update, ran, cwd);
                 }
             }
-        }
-        "tool_call_update" => {
-            finish_acp_thinking(recorder, turn_state, agent)?;
-            if let Some((key, command)) = acp_tool_identity(update) {
-                let (ran, cwd) = (acp_tool_command(update), acp_tool_cwd(update));
-                match update.get("status").and_then(Value::as_str) {
-                    Some("pending") | Some("in_progress") => {
-                        // Kimi streams the call's arguments as content-only
-                        // updates before dispatch; one carrying the call's
-                        // input is its start (or re-states it).
-                        if agent != AcpAgent::Kimi || update.get("rawInput").is_some() {
-                            recorder.command_started_in(&key, &command, ran, cwd)?;
-                        }
-                    }
-                    Some("completed" | "failed" | "error") => {
-                        // What the call ran, or where, may be told only as
-                        // it ends.
-                        finish_acp_tool_call(
-                            recorder,
-                            &key,
-                            &command,
-                            ran,
-                            cwd,
-                            update,
-                            agent,
-                            EngramHost::acp_command_exit(agent, update),
-                        )?;
-                    }
-                    Some("cancelled" | "canceled") => {
-                        finish_acp_tool_call(
-                            recorder,
-                            &key,
-                            &command,
-                            ran,
-                            cwd,
-                            update,
-                            agent,
-                            EngramCommandExit::Unknown,
-                        )?;
-                    }
-                    // An update without a status may still say what the call
-                    // runs, or where.
-                    _ => recorder.command_described(&key, ran, cwd)?,
+            if terminal {
+                // Consume the open invocation on either terminal frame shape.
+                // An unmatched end can still update its card, never prove a run.
+                let open = turn_state.gemini_calls.remove(&key);
+                let reported = if gemini {
+                    open.as_ref()
+                        .filter(|call| !call.conflicted && !cancelled)
+                        .and_then(|call| call.command.as_deref())
+                } else {
+                    ran
+                };
+                let exit = if cancelled || (gemini && reported.is_none()) {
+                    EngramCommandExit::Unknown
+                } else {
+                    EngramHost::acp_command_exit(agent, update)
+                };
+                finish_acp_tool_call(
+                    recorder,
+                    &key,
+                    reported.unwrap_or(&command),
+                    reported,
+                    cwd,
+                    update,
+                    agent,
+                    exit,
+                )?;
+            } else if starts {
+                // Kimi streams inputs into a pending placeholder before dispatch.
+                let placeholder = if create {
+                    status == Some("pending")
+                } else {
+                    update.get("rawInput").is_none()
+                };
+                if agent != AcpAgent::Kimi || !placeholder {
+                    let display =
+                        ran.or_else(|| turn_state.gemini_calls.get(&key)?.command.as_deref());
+                    recorder.command_started_in(&key, display.unwrap_or(&command), ran, cwd)?;
                 }
+            } else {
+                recorder.command_described(&key, ran, cwd)?;
             }
         }
         kind if is_acp_config_update_kind(kind, agent) => {
@@ -199,6 +200,7 @@ pub(super) fn finish_acp_turn_state(
     turn_state: &mut AcpTurnState,
     agent: AcpAgent,
 ) -> Result<()> {
+    turn_state.retire_gemini_calls();
     finish_acp_thinking(recorder, turn_state, agent)?;
     recorder.finish_streaming_text()
 }

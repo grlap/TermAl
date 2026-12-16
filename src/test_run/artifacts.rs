@@ -331,7 +331,7 @@ impl AppState {
         };
         let fingerprint = EngramHost::check_fingerprint(&command);
         let tool_identity = sha256_hex(key.as_bytes());
-        let (row, output_owner) = {
+        let (row, output_owner, gemini) = {
             let inner = self.inner.lock().expect("state mutex poisoned");
             let Some(index) = inner.find_session_index(session_id) else {
                 return;
@@ -357,7 +357,11 @@ impl AppState {
                 .pending_launcher_outputs
                 .get(&row.execution_id)
                 .copied();
-            (row, owner)
+            (
+                row,
+                owner,
+                inner.sessions[index].session.agent == crate::wire::Agent::Gemini,
+            )
         };
         // Native runs already own their original reservation and artifact.
         // Console locators, previews and persisted-output metadata cannot
@@ -458,7 +462,7 @@ impl AppState {
         };
         let launch = engram_focused_launcher(&command.program, &command.argv[1..])
             .and_then(Result::ok)
-            .filter(|launch| launch.detached);
+            .filter(|launch| launch.detached || gemini);
         let worktree_matches = if launch.is_some() {
             engram_dart_worktree_matches(
                 FsPath::new(&row.summary.worktree),
@@ -491,11 +495,16 @@ impl AppState {
             refuse(ArtifactModeMismatch, &[(ModeMatches, false)]);
             return;
         }
-        // Bind the launch observation to the actual worker request,
-        // even if the shell decoded a word differently.
+        // A Gemini terminal delta can name a different run by the same owner
+        // in this checkout. Check its foreground request as well as detached
+        // launches. Automatic input selection can produce either input kind.
         if let Some(launch) = launch
             && (disk.preset != TestRunPreset::Focused
-                || (launch.detached && (disk.detached != Some(true) || !disk.committed_input))
+                || disk.detached != Some(launch.detached)
+                || (launch.detached && !disk.committed_input)
+                || launch
+                    .input
+                    .is_some_and(|kind| (kind == "commit") != disk.committed_input)
                 || !disk.matches_focused_argv(launch.inner))
         {
             refuse(ArtifactRequestMismatch, &[(ObservationMatches, false)]);

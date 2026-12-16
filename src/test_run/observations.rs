@@ -9,9 +9,9 @@ use crate::claude::{
 };
 use crate::declared_run::DeclaredRunReservation;
 use crate::engram::check::{
-    EngramCheckCommand, EngramCommandExit, engram_check_worktree_from,
-    engram_is_launch_only_focused_command, engram_launcher_observation_worktree,
-    engram_local_project_root, engram_observed_focused_launch, engram_project_launcher_worktree,
+    EngramCheckCommand, EngramCommandExit, engram_is_launch_only_focused_command,
+    engram_launcher_observation_worktree, engram_local_project_root, engram_observed_check_root,
+    engram_observed_focused_launch, engram_project_launcher_worktree,
 };
 use crate::engram::declared_tests::{EngramDeclaredBinding, engram_declared_start};
 use crate::engram::host_adapter::{
@@ -844,16 +844,20 @@ impl AppState {
                 )
             })
         } else {
-            engram_check_worktree_from(command, workdir, places.as_deref(), None)
-                .map(|target| target.root)
-                .or_else(|| {
-                    engram_project_launcher_worktree(
-                        command,
-                        workdir,
-                        local_project_root.as_deref().map(FsPath::new),
-                        places.as_deref(),
-                    )
-                })
+            engram_observed_check_root(
+                command,
+                workdir,
+                places.as_deref(),
+                pending.origin.source_root.as_ref(),
+            )
+            .or_else(|| {
+                engram_project_launcher_worktree(
+                    command,
+                    workdir,
+                    local_project_root.as_deref().map(FsPath::new),
+                    places.as_deref(),
+                )
+            })
         };
         let worktree = target
             .map(|root| test_run_display_path(&root))

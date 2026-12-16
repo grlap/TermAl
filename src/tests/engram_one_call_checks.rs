@@ -4,7 +4,7 @@
 // directory it did not run in; the check it starts, credited to DIR wherever
 // the shell was, and what it does to the presumed shell and the worktrees it
 // may write in; the outcome of its end; and the host lines a test that gets
-// no check leaves for the agent (`engram_uncredited_test_line`), naming the
+// no check leaves for the agent (`engram_uncredited_test_line_for_agent`), naming the
 // form with its directory left to the agent where the form could carry the
 // test, and a fallback where it could not, a lost shell found again first;
 // and which sessions the named-root line tells the form up front. Does not

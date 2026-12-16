@@ -658,12 +658,14 @@ impl HarnessTurn {
                 });
                 let runtime_state = Arc::new(Mutex::new(AcpRuntimeState {
                     observation_turn_generation: Some(generation),
+                    current_session_id: Some("harness-conversation".into()),
+                    gemini_prompt_active: acp == AcpAgent::Gemini,
                     ..Default::default()
                 }));
                 let mut apply = |update: Value| {
                     handle_acp_notification(
                         "session/update",
-                        &json!({"params": {"update": update}}),
+                        &json!({"params": {"sessionId":"harness-conversation","update": update}}),
                         &self.state,
                         &self.session_id,
                         &token,
@@ -977,6 +979,8 @@ fn replaced_acp_readers_and_old_turns_cannot_write_successor_observations() {
         };
         let runtime_state = Arc::new(Mutex::new(AcpRuntimeState {
             observation_turn_generation: Some(old_generation),
+            current_session_id: Some("harness-conversation".into()),
+            gemini_prompt_active: acp == AcpAgent::Gemini,
             ..Default::default()
         }));
         let (input_tx, _input_rx) = mpsc::channel();
@@ -985,7 +989,7 @@ fn replaced_acp_readers_and_old_turns_cannot_write_successor_observations() {
         for token in [&old_token, &new_token] {
             handle_acp_notification(
                 "session/update",
-                &json!({"params": {"update": {
+                &json!({"params": {"sessionId":"harness-conversation","update": {
                     "sessionUpdate": "tool_call", "toolCallId": "stale-command",
                     "title": format!("Running: {SIZE_TEST}"), "status": "in_progress",
                     "kind": "execute", "rawInput": {"command": SIZE_TEST}
@@ -1016,7 +1020,7 @@ fn replaced_acp_readers_and_old_turns_cannot_write_successor_observations() {
         runtime_state.lock().unwrap().observation_turn_generation = Some(old_generation + 1);
         handle_acp_notification(
             "session/update",
-            &json!({"params": {"update": {
+            &json!({"params": {"sessionId":"harness-conversation","update": {
                 "sessionUpdate": "tool_call", "toolCallId": "current-command",
                 "title": format!("Running: {SIZE_TEST}"), "status": "in_progress",
                 "kind": "execute", "rawInput": {"command": SIZE_TEST}

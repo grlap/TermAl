@@ -296,6 +296,7 @@ impl SessionRecorder {
     pub(crate) fn command_completed_with_reported_command(
         &mut self,
         key: &str,
+        display_command: &str,
         command: &str,
         reported_command: Option<&str>,
         output: &str,
@@ -305,6 +306,7 @@ impl SessionRecorder {
         recorder_command_completed_reported(
             self,
             key,
+            display_command,
             command,
             reported_command,
             output,
@@ -1032,6 +1034,7 @@ fn recorder_command_completed<R: SessionRecorderAccess>(
         recorder,
         key,
         command,
+        command,
         Some(command),
         output,
         status,
@@ -1045,6 +1048,7 @@ fn recorder_command_completed<R: SessionRecorderAccess>(
 fn recorder_command_completed_reported<R: SessionRecorderAccess>(
     recorder: &mut R,
     key: &str,
+    display_command: &str,
     command: &str,
     reported_command: Option<&str>,
     output: &str,
@@ -1063,7 +1067,7 @@ fn recorder_command_completed_reported<R: SessionRecorderAccess>(
         .or_insert_with(|| state_for_entry.allocate_message_id())
         .clone();
 
-    state.upsert_command_message(&session_id, &message_id, command, output, status)?;
+    state.upsert_command_message(&session_id, &message_id, display_command, output, status)?;
     // A Running reply is not an end. A simple launcher's explicit
     // NotFinished reply may still contain its RUN locator; the observation
     // owner preserves that nonterminal exit and the original invocation.

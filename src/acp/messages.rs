@@ -56,6 +56,15 @@ pub(crate) fn handle_acp_message(
                 .expect("ACP pending requests mutex poisoned")
                 .remove(&key);
             if let Some(responder) = responder {
+                // The reader outlives the prompt. Discard incomplete calls on
+                // either response before the writer can dispatch another turn.
+                if responder.is_prompt && agent == AcpAgent::Gemini {
+                    runtime_state
+                        .lock()
+                        .expect("ACP runtime state mutex poisoned")
+                        .gemini_prompt_active = false;
+                    turn_state.retire_gemini_calls();
+                }
                 let response = if let Some(result) = message.get("result") {
                     if let Some(scope) = responder.gemini_config_reply {
                         let mut runtime = runtime_state

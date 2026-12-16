@@ -511,6 +511,7 @@ fn fail_pending_acp_requests_releases_waiters() {
         .insert(
             "req-1".to_owned(),
             AcpPendingResponder {
+                is_prompt: false,
                 sender: tx,
                 gemini_config_reply: None,
             },

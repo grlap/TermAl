@@ -7,7 +7,9 @@ use crate::engram::check::build::{
     engram_validated_focused_stage_result,
 };
 use crate::engram::check::one_call::engram_one_call_prefix;
-use crate::engram::check::paths::{engram_msys_drive_path, engram_network_path};
+use crate::engram::check::paths::{
+    engram_msys_drive_path, engram_network_path, engram_resolve_absolute_launcher_script_root,
+};
 use crate::engram::check::recognition::{
     EngramCheckCommand, EngramCommandExit, EngramShellDialect, engram_check_command_in,
     engram_focused_launch_dialect, engram_focused_launch_env_prefix_len, engram_focused_launcher,
@@ -130,6 +132,15 @@ pub(crate) fn engram_focused_launcher_kind_for_command(
         }
         let normalized = engram_msys_drive_path(&directory);
         return engram_focused_launcher_kind_in_dir(FsPath::new(normalized.as_ref()));
+    }
+    if let Some(spans) = engram_shell_word_spans_as(command.trim(), false)
+        && spans
+            .first()
+            .is_some_and(|(_, program)| engram_program_name(program) == "node")
+        && let Some((_, script)) = spans.get(1)
+        && let Some(derived_root) = engram_resolve_absolute_launcher_script_root(script)
+    {
+        return engram_focused_launcher_kind_in_dir(&derived_root);
     }
     let Some(directories) = directories.filter(|directories| !directories.is_empty()) else {
         return EngramFocusedLauncherKind::Unknown;

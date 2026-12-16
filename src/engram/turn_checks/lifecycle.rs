@@ -11,17 +11,20 @@ use crate::engram::check::engram_launcher_output_ran_no_stage;
 use crate::engram::check::{EngramBuildDiagnostic, engram_build_toolchain_command};
 use crate::engram::check::{
     EngramCheckCommand, EngramCheckTarget, EngramCommandExit, EngramShellDialect, EngramShellMove,
-    engram_check_command, engram_check_command_in, engram_check_command_like,
-    engram_check_fingerprint, engram_check_worktree_from, engram_command_directories,
-    engram_exact_path_key, engram_launcher_observation_worktree, engram_local_project_root,
-    engram_note_shell_move, engram_observed_focused_launch, engram_path_key,
-    engram_project_launcher_worktree, engram_resolve_shell_move, engram_settle_shell_move,
-    engram_shell_move, engram_shell_position, engram_unwrap_shell_command, engram_worktree_root,
-    engram_worktree_root_path, engram_wrapper_sets_directory,
+    engram_absolute_launcher_script_root, engram_check_command, engram_check_command_in,
+    engram_check_command_like, engram_check_fingerprint, engram_check_worktree_from,
+    engram_command_directories, engram_detached_focused_writer, engram_exact_path_key,
+    engram_has_absolute_launcher_script, engram_launcher_observation_worktree,
+    engram_launcher_writer_worktree, engram_local_project_root, engram_note_shell_move,
+    engram_observed_check_root, engram_observed_focused_launch, engram_one_call_prefix,
+    engram_path_key, engram_possible_absolute_launchers, engram_project_launcher_worktree,
+    engram_resolve_shell_move, engram_settle_shell_move, engram_shell_move, engram_shell_position,
+    engram_unwrap_shell_command, engram_worktree_root, engram_worktree_root_path,
+    engram_wrapper_sets_directory,
 };
 use crate::engram::check::{
     EngramNearMiss, EngramUncreditedLine, engram_check_command_outcome, engram_embedded_test,
-    engram_uncredited_test_line,
+    engram_unassociated_launch_remedy, engram_uncredited_test_line_for_agent,
 };
 #[cfg(test)]
 use crate::engram::check::{engram_cargo_toolchain_selector, engram_toolchain_label};
@@ -763,6 +766,30 @@ pub(crate) fn engram_command_worktrees(
         worktrees.push(None);
     }
     if let Some(ran) = ran {
+        // The shell move below covers pushd's directory. Independently track
+        // the worker launched from the script, even for detached plain input.
+        // Keep uncertain placement as well as any plausible worker roots.
+        // None alone covers only where the writer's own session works.
+        let worker = engram_one_call_prefix(ran.trim()).map_or(ran, |(_, line)| line);
+        let absolute = engram_check_command(worker)
+            .or_else(|| engram_detached_focused_writer(worker))
+            .filter(engram_has_absolute_launcher_script);
+        if let Some(script_root) = absolute
+            .as_ref()
+            .and_then(engram_absolute_launcher_script_root)
+        {
+            worktrees.push(Some(engram_worktree_root(&script_root)));
+        } else {
+            let scripts = engram_possible_absolute_launchers(worker);
+            if absolute.is_some() || !scripts.is_empty() {
+                worktrees.push(None);
+                for script in scripts {
+                    if let Some(root) = engram_launcher_writer_worktree(&script) {
+                        worktrees.push(Some(root));
+                    }
+                }
+            }
+        }
         let (script, _) = engram_unwrap_shell_command(ran);
         let lines = if script == ran {
             vec![ran]
@@ -1535,6 +1562,8 @@ fn engram_observed_command_worktree(
     let candidates = if let Some(directory) = command.directory.as_ref() {
         one_call = [Some(engram_resolve_shell_move(None, directory)?)];
         &one_call[..]
+    } else if let Some(script_root) = engram_absolute_launcher_script_root(command) {
+        return script_root.join(".git").exists().then_some(script_root);
     } else {
         directories?
     };
@@ -1656,6 +1685,7 @@ impl AppState {
         // read under a brief lock, so the test's target can be resolved on
         // the file system off it.
         let (
+            session_agent,
             workdir,
             local_project_root,
             credit_root,
@@ -1678,6 +1708,7 @@ impl AppState {
                 return;
             };
             let (
+                session_agent,
                 workdir,
                 local_project_root,
                 named_root,
@@ -1709,6 +1740,7 @@ impl AppState {
                     record.session.project_id.as_deref(),
                 );
                 (
+                    record.session.agent,
                     record.session.workdir.clone(),
                     local_project_root,
                     // A turn whose claim names a source root credits tests there.
@@ -1753,6 +1785,7 @@ impl AppState {
                 Vec::new()
             };
             (
+                session_agent,
                 workdir,
                 local_project_root,
                 named_root,
@@ -1904,13 +1937,12 @@ impl AppState {
                     )
                 })
                 .map(|root| test_run_display_path(&root)),
-                None => engram_check_worktree_from(
+                None => engram_observed_check_root(
                     command,
                     FsPath::new(&workdir),
                     places.as_deref(),
-                    None,
+                    test_run_origin.source_root.as_ref(),
                 )
-                .map(|target| target.root)
                 .or_else(|| {
                     engram_project_launcher_worktree(
                         command,
@@ -1944,7 +1976,7 @@ impl AppState {
         });
         // A recognised test of a mediated turn that gets no check is told
         // why, once, before the agent's next prompt
-        // (`engram_uncredited_test_line`); so is a test run after another
+        // (`engram_uncredited_test_line_for_agent`); so is a test run after another
         // command on its line, or after the one-call form's `pushd` with
         // something the form does not take (`engram_embedded_test`,
         // `EngramNearMiss`), never a check at all.
@@ -1975,7 +2007,7 @@ impl AppState {
                 target
                     .is_none()
                     .then(|| {
-                        engram_uncredited_test_line(
+                        engram_uncredited_test_line_for_agent(
                             check,
                             None,
                             &workdir,
@@ -1983,13 +2015,14 @@ impl AppState {
                             credit,
                             child,
                             reported.is_some(),
+                            session_agent,
                         )
                     })
                     .flatten()
             } else {
                 ran.and_then(|ran| Some((engram_embedded_test(ran)?, EngramNearMiss::of(ran))))
                     .and_then(|(check, near_miss)| {
-                        engram_uncredited_test_line(
+                        engram_uncredited_test_line_for_agent(
                             &check,
                             Some(near_miss),
                             &workdir,
@@ -1997,6 +2030,7 @@ impl AppState {
                             credit,
                             child,
                             reported.is_some(),
+                            session_agent,
                         )
                     })
             }
@@ -2516,6 +2550,7 @@ impl AppState {
                     && engram.running_command_keys.contains_key(key))
                 .then(|| {
                     (
+                        record.session.agent,
                         record.session.workdir.clone(),
                         engram_command_directories(record, key, cwd),
                         engram
@@ -2609,7 +2644,7 @@ impl AppState {
         // Admission and remedy classification share the start path's readers,
         // including their filesystem work, entirely outside the state lock.
         let argument_refusal = feedback.as_ref().and_then(
-            |(workdir, directories, credit_root, child, reports_directory)| {
+            |(session_agent, workdir, directories, credit_root, child, reports_directory)| {
                 let check = ran.and_then(engram_check_command)?;
                 let credit = credit_root
                     .as_ref()
@@ -2624,7 +2659,7 @@ impl AppState {
                 {
                     return None;
                 }
-                engram_uncredited_test_line(
+                engram_uncredited_test_line_for_agent(
                     &check,
                     None,
                     workdir,
@@ -2632,12 +2667,13 @@ impl AppState {
                     credit,
                     *child,
                     *reports_directory,
+                    *session_agent,
                 )
                 .and_then(EngramUncreditedLine::into_arguments)
             },
         );
         let unsupported_focused = if argument_refusal.is_none() {
-            feedback.as_ref().and_then(|(workdir, directories, ..)| {
+            feedback.as_ref().and_then(|(_, workdir, directories, ..)| {
                 let effective = ran.map(|ran| (ran, dialect)).or_else(|| {
                     cwd.and_then(|_| {
                         prior_detached_notice
@@ -2716,7 +2752,7 @@ impl AppState {
             && record.active_turn_generation == turn_generation
             && feedback
                 .as_ref()
-                .is_some_and(|(workdir, ..)| *workdir == record.session.workdir)
+                .is_some_and(|(_, workdir, ..)| *workdir == record.session.workdir)
             && record.engram.work_binding.is_some()
             && runtime_observation_check_owner(record).is_some()
             && record.engram.running_command_keys.contains_key(key)
@@ -3723,7 +3759,12 @@ pub(crate) fn collect_unassociated_launch_notices_locked(
         }
         match registration.verification_record.as_ref() {
             Some(TestRunVerificationAck::Unassociated { reason, .. }) => {
-                notices.push((run_id.clone(), reason.clone(), true));
+                notices.push((
+                    run_id.clone(),
+                    registration.worktree.clone(),
+                    reason.clone(),
+                    true,
+                ));
                 resolved.push(run_id.clone());
                 continue;
             }
@@ -3748,7 +3789,7 @@ pub(crate) fn collect_unassociated_launch_notices_locked(
             continue;
         }
         if let Some(reason) = engram_verification_record_unassociable_locked(inner, registration) {
-            notices.push((run_id.clone(), reason, false));
+            notices.push((run_id.clone(), registration.worktree.clone(), reason, false));
             resolved.push(run_id.clone());
         }
     }
@@ -3762,7 +3803,7 @@ pub(crate) fn collect_unassociated_launch_notices_locked(
             .retain(|id| !resolved.iter().any(|done| done == id));
     }
     let mut published = Vec::new();
-    for (run_id, reason, already_unassociated) in notices {
+    for (run_id, worktree, reason, already_unassociated) in notices {
         if !record
             .engram
             .unassociated_launch_notice_runs
@@ -3781,8 +3822,13 @@ pub(crate) fn collect_unassociated_launch_notices_locked(
                     "[TermAl] Registered test run `{run_id}` is already unassociated (no host verification credit): {reason}. Registration tracks the run, but a direct launcher invocation that unambiguously reports this run's directory is required for host verification credit."
                 )
             } else {
+                let remedy = engram_unassociated_launch_remedy(
+                    record.session.agent,
+                    &record.session.workdir,
+                    &worktree,
+                );
                 format!(
-                    "[TermAl] Registered test run `{run_id}` currently has no associated or open direct launcher observation ({reason}). Registration tracks the run, but without an unambiguous direct launcher observation it cannot earn host verification credit; run `node scripts/test-launcher.mjs ...` directly in the named root without an outer wrapper or conflicting STARTED output."
+                    "[TermAl] Registered test run `{run_id}` currently has no associated or open direct launcher observation ({reason}). Registration tracks the run, but without an unambiguous direct launcher observation it cannot earn host verification credit; {remedy}."
                 )
             };
             eprintln!("engram> session={session_id} {notice}");

@@ -467,21 +467,33 @@ impl FocusedNodeFixture {
         if !known_bash {
             assert!(turn.record(|record| record.engram.active_turn_checks.len() == 1));
         }
+        let root = turn.root.clone();
+        Self::for_started(turn, root, provenance, command, native, args)
+    }
+
+    fn for_started(
+        turn: EOCheckedTurn,
+        root: PathBuf,
+        provenance: EngramObservationProvenance,
+        command: String,
+        native: i64,
+        args: &[&str],
+    ) -> Self {
         let run = format!("test-{}", Uuid::new_v4());
-        let directory = engram_git_run_directory(&turn.root).unwrap().join(&run);
+        let directory = engram_git_run_directory(&root).unwrap().join(&run);
         fs::create_dir_all(&directory).unwrap();
         let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         let source_id = launcher_source_id_fixture();
         let state = if native == 0 { "passed" } else { "failed" };
-        let request = json!({"runId":run,"root":turn.root,"owner":turn.session_id,
+        let request = json!({"runId":run,"root":root,"owner":turn.session_id,
             "started":now,"full":false,"detached":false,"sourceId":source_id,
             "stages":[{"name":"focused","command":"node","args":args}]});
-        let mut stage_command = vec![json!(turn.root.join("node.exe"))];
+        let mut stage_command = vec![json!(root.join("node.exe"))];
         stage_command.extend(args.iter().map(|arg| json!(arg)));
         let results = json!({"runId":run,"owner":turn.session_id,"started":now,"ended":now,
             "state":state,"exitCode":native,"sourceIdBefore":source_id,"sourceIdAfter":source_id,
             "stages":[{"name":"focused","state":state,"code":native,"started":now,"ended":now,
-                "cwd":turn.root,"command":stage_command,
+                "cwd":root,"command":stage_command,
                 "tests":{"runner":"node-test","passed":u32::from(native == 0),"failed":u32::from(native != 0),"ignored":0}}]});
         let output = format!(
             "{} {run} exit={native}\nfocused: {state}\nresults: {}\n",
@@ -509,7 +521,7 @@ impl FocusedNodeFixture {
         );
     }
 
-    fn finish(&self, exit: EngramCommandExit) -> Value {
+    fn write_artifacts(&self) {
         for (name, value) in [
             ("request.json", &self.request),
             ("results.json", &self.results),
@@ -521,6 +533,10 @@ impl FocusedNodeFixture {
             )
             .unwrap();
         }
+    }
+
+    fn finish(&self, exit: EngramCommandExit) -> Value {
+        self.write_artifacts();
         let mut recorder = self.turn.recorder();
         recorder.set_observation_provenance(self.provenance.clone());
         recorder
@@ -575,6 +591,91 @@ fn node_refs(turn: &EOCheckedTurn) -> Vec<String> {
     let check = node_diagnostic(turn);
     let end = check.end.as_ref().unwrap();
     engram_check_refs(&check.command, end.exit, &end.result_lines)
+}
+
+#[test]
+fn gemini_sparse_end_identifies_only_its_open_linked_node_check() {
+    let _placement = TestTempRootDirectoryScope::repository_local();
+    let turn = EOCheckedTurn::start_named_for("gemini-node", Agent::Gemini);
+    let root = turn.root.join(".worktrees/wt");
+    let script = root.join("scripts/test-launcher.mjs");
+    fs::create_dir_all(script.parent().unwrap()).unwrap();
+    fs::write(&script, "// fixture").unwrap();
+    let command = format!(
+        "node \"{}\" focused --input commit -- node --test fixture.test.mjs",
+        engram_source_root_display(&script.to_string_lossy())
+    );
+    let provenance = turn.record(|record| EngramObservationProvenance::Runtime {
+        token: record.runtime.runtime_token().unwrap(),
+        turn_generation: record.active_turn_generation,
+    });
+    let mut recorder = turn.recorder();
+    recorder.set_observation_provenance(provenance.clone());
+    let mut calls = AcpTurnState::default();
+    let (tx, _rx) = mpsc::channel();
+    let frame = |turn: &EOCheckedTurn,
+                 calls: &mut AcpTurnState,
+                 recorder: &mut SessionRecorder,
+                 update: Value| {
+        handle_acp_session_update(
+            &update,
+            &turn.state,
+            &turn.session_id,
+            &tx,
+            calls,
+            recorder,
+            AcpAgent::Gemini,
+        )
+        .unwrap();
+    };
+    frame(
+        &turn,
+        &mut calls,
+        &mut recorder,
+        json!({
+            "sessionUpdate":"tool_call", "status":"in_progress", "toolCallId":"node",
+            "kind":"execute", "rawInput":{"CommandLine":command}
+        }),
+    );
+    turn.wait_for_snapshots();
+    let fixture = FocusedNodeFixture::for_started(
+        turn,
+        root,
+        provenance,
+        command,
+        0,
+        &["--test", "fixture.test.mjs"],
+    );
+    fixture.assert_started();
+    fixture.write_artifacts();
+    let terminal = |id: &str, exit: i64| {
+        json!({
+            "sessionUpdate":"tool_call_update", "status":"completed", "toolCallId":id,
+            "rawOutput":{"output":fixture.output, "exit_code":exit}
+        })
+    };
+    frame(
+        &fixture.turn,
+        &mut calls,
+        &mut recorder,
+        terminal("foreign", 0),
+    );
+    assert!(node_diagnostic(&fixture.turn).end.is_none());
+    frame(
+        &fixture.turn,
+        &mut calls,
+        &mut recorder,
+        terminal("node", 0),
+    );
+    fixture.turn.wait_for_snapshots();
+    assert!(calls.gemini_calls.is_empty());
+    frame(
+        &fixture.turn,
+        &mut calls,
+        &mut recorder,
+        terminal("node", 1),
+    );
+    one_node_test(&fixture.turn.finish(), "passed");
 }
 
 #[test]

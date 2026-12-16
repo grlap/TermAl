@@ -54,15 +54,17 @@ pub(crate) use self::launcher_stages::{
 pub(crate) use self::one_call::{
     EngramNearMiss, EngramUncreditedLine, engram_check_command_outcome, engram_embedded_test,
     engram_one_call_offered_up_front, engram_one_call_prefix, engram_one_call_reads,
-    engram_uncredited_test_line,
+    engram_unassociated_launch_remedy, engram_uncredited_test_line_for_agent,
 };
 pub(crate) use self::paths::{
     ENGRAM_LOST_PLACES_LIMIT, EngramCheckTarget, EngramShellCommands, EngramShellDirectory,
-    EngramShellMove, engram_canonical_path, engram_canonical_path_key, engram_change_names_target,
-    engram_changes_directory, engram_check_worktree_from, engram_command_directories,
-    engram_dart_worktree_matches, engram_directory_shortcut, engram_exact_path_key,
-    engram_launcher_observation_worktree, engram_literal_directory, engram_local_project_root,
-    engram_msys_drive_path, engram_network_path, engram_note_shell_move, engram_path_key,
+    EngramShellMove, engram_absolute_launcher_script_root, engram_canonical_path,
+    engram_canonical_path_key, engram_change_names_target, engram_changes_directory,
+    engram_check_worktree_from, engram_command_directories, engram_dart_worktree_matches,
+    engram_directory_shortcut, engram_exact_path_key, engram_has_absolute_launcher_script,
+    engram_launcher_observation_worktree, engram_launcher_writer_worktree,
+    engram_literal_directory, engram_local_project_root, engram_msys_drive_path,
+    engram_network_path, engram_note_shell_move, engram_observed_check_root, engram_path_key,
     engram_path_within, engram_project_launcher_worktree, engram_resolve_shell_move,
     engram_settle_shell_move, engram_shell_commands, engram_shell_move, engram_shell_position,
     engram_word_changes_directory, engram_worktree_root, engram_worktree_root_path,
@@ -78,10 +80,11 @@ pub(crate) use self::recognition::{
     engram_check_command, engram_check_command_in, engram_check_command_like,
     engram_check_fingerprint, engram_check_result_lines, engram_check_showed_passing_tests,
     engram_claude_command_exit, engram_codex_command_exit, engram_collapse_whitespace,
-    engram_focused_launcher, engram_focused_launcher_words, engram_is_launch_only_focused_command,
-    engram_is_test_command, engram_normalized_check_fingerprint, engram_observed_focused_launch,
-    engram_program_name, engram_shell_words, engram_truncate_utf8, engram_unwrap_shell_command,
-    engram_wrapper_sets_directory,
+    engram_detached_focused_writer, engram_focused_launcher, engram_focused_launcher_words,
+    engram_is_launch_only_focused_command, engram_is_test_command,
+    engram_normalized_check_fingerprint, engram_observed_focused_launch,
+    engram_possible_absolute_launchers, engram_program_name, engram_shell_words,
+    engram_truncate_utf8, engram_unwrap_shell_command, engram_wrapper_sets_directory,
 };
 
 #[cfg(test)]
