@@ -864,6 +864,10 @@ pub(crate) struct PersistFence {
     /// this, not by the clock both are measured on.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) retry_acknowledgement: bool,
+    /// Keeps an owned recovery wake fence pending across transient SQLite write
+    /// failures so it rides the writer's existing backoff instead of spinning
+    /// or stranding the retained queue head.
+    pub(crate) retain_across_write_failures: bool,
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -905,6 +909,7 @@ impl PersistFence {
                 on_acknowledged: Mutex::new(None),
                 on_resolved: Mutex::new(None),
                 retry_acknowledgement: false,
+                retain_across_write_failures: false,
             },
             PersistFenceWaiter { completion },
         )
@@ -914,6 +919,11 @@ impl PersistFence {
     /// (`retry_acknowledgement`).
     pub(crate) fn retry_acknowledgement(mut self) -> Self {
         self.retry_acknowledgement = true;
+        self
+    }
+
+    pub(crate) fn retain_across_write_failures(mut self) -> Self {
+        self.retain_across_write_failures = true;
         self
     }
 
@@ -1194,9 +1204,17 @@ impl PersistFenceBatch {
     }
 
     pub(crate) fn fail(&mut self, error: PersistFenceError) {
+        let retain_recovery = matches!(error, PersistFenceError::WriteFailed(_));
+        let mut retained = Vec::new();
         for fence in self.pending.drain(..) {
-            fence.finish(Err(error.clone()));
+            if retain_recovery && fence.retain_across_write_failures {
+                fence.completion.progress().phase = PersistFencePhase::Accepted;
+                retained.push(fence);
+            } else {
+                fence.finish(Err(error.clone()));
+            }
         }
+        self.pending = retained;
     }
 
     pub(crate) fn expire_resolved(&mut self) {
@@ -1289,11 +1307,25 @@ impl PersistFenceBatch {
                         fence.mark_acknowledgement_unmatched();
                         return true;
                     }
+                    Err(error) if fence.retain_across_write_failures => {
+                        eprintln!(
+                            "persist fence> retained recovery fence supersession check failed: {error:#}"
+                        );
+                        fence.mark_acknowledgement_unmatched();
+                        return true;
+                    }
                     Err(error) => fence.finish_acknowledgement(
                         Err(PersistFenceError::WriteFailed(format!("{error:#}"))),
                         Some(&error),
                     ),
                 },
+                Err(error) if fence.retain_across_write_failures => {
+                    eprintln!(
+                        "persist fence> retained recovery fence durability readback failed: {error:#}"
+                    );
+                    fence.mark_acknowledgement_unmatched();
+                    return true;
+                }
                 Err(error) => {
                     // The write itself committed; a read-back error fails this
                     // fence, not the worker's successful mutation watermark.

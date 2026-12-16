@@ -49,7 +49,7 @@ use crate::acceptance::{
     ensure_named_root_continuation_opening_binding_locked, record_settled_named_root_continuation,
 };
 use crate::acp::spawn_acp_runtime_with_environment;
-use crate::api::{TurnDispatchDeliveryOutcome, deliver_turn_dispatch};
+use crate::api::{TurnDispatchDeliveryOutcome, deliver_turn_dispatch, deliver_turn_dispatch_now};
 use crate::claude::{ClaudeRoleHookDelivery, spawn_claude_runtime_with_environment};
 use crate::codex::owned_server::CodexServerOwnership;
 use crate::codex::{CODEX_MODEL_DISCOVERY_TIMEOUT, spawn_codex_runtime_owned_by};
@@ -96,7 +96,9 @@ use crate::prompt_queue::QueuedTurnOwner;
 use crate::prompt_queue::clear_provider_capacity_retry;
 #[cfg(test)]
 use crate::prompt_queue::run_test_human_drain_capture_hook;
-use crate::prompt_queue::{HumanIntakeGenerations, HumanPromptDrain, HumanPromptOwnerChanged};
+use crate::prompt_queue::{
+    HumanIntakeGenerations, HumanPersistenceConfirmMode, HumanPromptDrain, HumanPromptOwnerChanged,
+};
 use crate::prompt_queue::{HumanResumeOwner, ordinary_known_unpromoted_head};
 use crate::prompt_queue::{
     PromptDeliveryDisposition, ProviderHandoffPrompt, mark_prompt_delivery_promoted,
@@ -1490,8 +1492,23 @@ impl AppState {
         &self,
         started: StartedQueuedTurn,
     ) -> TurnDispatchDeliveryOutcome {
+        self.finish_queued_turn_dispatch(started, deliver_turn_dispatch)
+    }
+
+    pub(crate) fn deliver_queued_turn_dispatch_now(
+        &self,
+        started: StartedQueuedTurn,
+    ) -> TurnDispatchDeliveryOutcome {
+        self.finish_queued_turn_dispatch(started, deliver_turn_dispatch_now)
+    }
+
+    fn finish_queued_turn_dispatch(
+        &self,
+        started: StartedQueuedTurn,
+        deliver: fn(&AppState, TurnDispatch) -> TurnDispatchDeliveryOutcome,
+    ) -> TurnDispatchDeliveryOutcome {
         let session_id = started.dispatch.session_id().to_owned();
-        let outcome = deliver_turn_dispatch(self, started.dispatch);
+        let outcome = deliver(self, started.dispatch);
         if matches!(&outcome, TurnDispatchDeliveryOutcome::Rejected(_))
             && !started.is_named_root_continuation
         {
@@ -1513,6 +1530,19 @@ impl AppState {
         session_id: &str,
         allow_blocked_dispatch: bool,
     ) -> Result<Option<StartedQueuedTurn>> {
+        self.dispatch_next_queued_turn_with_prompt_and_human_persistence_mode(
+            session_id,
+            allow_blocked_dispatch,
+            HumanPersistenceConfirmMode::Synchronous,
+        )
+    }
+
+    pub(crate) fn dispatch_next_queued_turn_with_prompt_and_human_persistence_mode(
+        &self,
+        session_id: &str,
+        allow_blocked_dispatch: bool,
+        human_persistence: HumanPersistenceConfirmMode,
+    ) -> Result<Option<StartedQueuedTurn>> {
         if let Err(err) = self.reconcile_never_woken_mailbox_notifications_for_session(session_id) {
             eprintln!(
                 "mailbox> failed reconciling notifications before queue drain for `{session_id}`: {err:#}"
@@ -1521,7 +1551,13 @@ impl AppState {
         if let Err(error) = self.revalidate_queued_mailbox_wakeups_before_dispatch(session_id) {
             return consume_mailbox_relay_hold(Err(error));
         }
-        self.start_next_queued_turn_off_lock(session_id, allow_blocked_dispatch, false)
+        self.start_next_queued_turn_off_lock_for_owner_with_mode(
+            session_id,
+            allow_blocked_dispatch,
+            false,
+            None,
+            human_persistence,
+        )
     }
 
     pub(crate) fn dispatch_next_queued_turn_for_mailbox_relay(
@@ -1637,7 +1673,24 @@ impl AppState {
         session_id: &str,
         allow_blocked_dispatch: bool,
         orphaned_workflow_only: bool,
+        owner: Option<QueuedDrainOwner>,
+    ) -> Result<Option<StartedQueuedTurn>> {
+        self.start_next_queued_turn_off_lock_for_owner_with_mode(
+            session_id,
+            allow_blocked_dispatch,
+            orphaned_workflow_only,
+            owner,
+            HumanPersistenceConfirmMode::Synchronous,
+        )
+    }
+
+    fn start_next_queued_turn_off_lock_for_owner_with_mode(
+        &self,
+        session_id: &str,
+        allow_blocked_dispatch: bool,
+        orphaned_workflow_only: bool,
         mut owner: Option<QueuedDrainOwner>,
+        human_persistence: HumanPersistenceConfirmMode,
     ) -> Result<Option<StartedQueuedTurn>> {
         loop {
             if let Some(
@@ -1695,11 +1748,12 @@ impl AppState {
                     }) => Some(*intake),
                     _ => None,
                 };
-                let drained = self.start_human_queued_turn_owned(
+                let drained = self.start_human_queued_turn_owned_with_mode(
                     session_id,
                     human_resume,
                     selected_human.as_mut(),
                     intake,
+                    human_persistence,
                 );
                 let drained = match drained {
                     Err(error)

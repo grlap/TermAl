@@ -37,7 +37,6 @@
 // machinery.
 
 use crate::api::deliver_turn_dispatch;
-use crate::engram::unadmitted::engram_opening_waits_for_predecessor;
 use crate::orchestrators::transitions::{
     acknowledge_pending_orchestrator_transition, build_orchestrator_destination_prompt,
     mark_deadlocked_orchestrator_instances, next_pending_transition_action,
@@ -45,14 +44,16 @@ use crate::orchestrators::transitions::{
 use crate::orchestrators::{
     OrchestratorInstanceStatus, PendingTransitionAction, stamp_orchestrator_template_now,
 };
+use crate::prompt_queue::HumanPersistenceConfirmMode;
 use crate::session::{
     QueuedPromptSource, SessionRuntime, clear_stopped_orchestrator_queued_prompts,
     queue_orchestrator_prompt_on_record, record_has_archived_codex_thread,
 };
 use crate::state::{AppState, SESSION_NOT_RUNNING_CONFLICT_MESSAGE, StopSessionOptions};
+use crate::turn::ordinary_queue_dispatch_is_held;
 use crate::turns::stamp_now;
 use crate::wire::{ApiError, PendingPrompt, SessionStatus, StateResponse};
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 use axum::http::StatusCode;
 use std::collections::{HashMap, HashSet};
 
@@ -522,20 +523,20 @@ impl AppState {
         stop_result
     }
 
-    /// Whether the transition prompt `prompt_id` has left the destination's
-    /// queue as a started turn: it is no longer queued and its message is in
-    /// the session's transcript.
-    fn orchestrator_prompt_was_started(&self, session_id: &str, prompt_id: &str) -> bool {
+    /// Whether the transition prompt `prompt_id` is still queued on the
+    /// destination session or already moved into its transcript, checked under
+    /// a single state lock so a concurrent drain cannot hide it between checks.
+    fn orchestrator_prompt_present_or_started(&self, session_id: &str, prompt_id: &str) -> bool {
         let inner = self.inner.lock().expect("state mutex poisoned");
         inner
             .find_session_index(session_id)
             .map(|index| &inner.sessions[index])
             .is_some_and(|record| {
-                !record
+                record
                     .queued_prompts
                     .iter()
                     .any(|queued| queued.pending_prompt.id == prompt_id)
-                    && record
+                    || record
                         .session
                         .messages
                         .iter()
@@ -648,19 +649,14 @@ impl AppState {
                         return Ok(true);
                     }
 
-                    let should_dispatch_now = !matches!(
-                        inner.sessions[destination_session_index].session.status,
-                        SessionStatus::Active | SessionStatus::Approval | SessionStatus::Stopping
+                    let should_dispatch_now = !ordinary_queue_dispatch_is_held(
+                        &inner,
+                        &inner.sessions[destination_session_index],
+                        false,
                     ) && inner.sessions[destination_session_index]
                         .queued_prompts
                         .is_empty()
                         && !record_has_archived_codex_thread(
-                            &inner.sessions[destination_session_index],
-                        )
-                        // A destination whose next opening waits for a
-                        // predecessor keeps the prompt queued; the release
-                        // of that wait dispatches it.
-                        && !engram_opening_waits_for_predecessor(
                             &inner.sessions[destination_session_index],
                         );
                     let message_id = inner.next_message_id();
@@ -699,21 +695,30 @@ impl AppState {
             #[cfg(test)]
             self.runtime_observation_lifetime
                 .observe("orchestrator_transition_accepted");
-            let Some(dispatch) = self.dispatch_next_queued_turn(&destination_session_id, false)?
+            let Some(started) = self
+                .dispatch_next_queued_turn_with_prompt_and_human_persistence_mode(
+                    &destination_session_id,
+                    false,
+                    HumanPersistenceConfirmMode::AsyncBackground,
+                )?
             else {
-                // The prompt was saved and the state lock released before
-                // this dispatch. Another drain of the destination's queue,
-                // such as the end of a wait for its closing read, may have
-                // started that very prompt in between: the transition has
-                // started, and the pass goes on.
-                if self.orchestrator_prompt_was_started(&destination_session_id, &prompt_id) {
-                    return Ok(true);
+                // The transition prompt was saved and the state lock released
+                // before this dispatch. Check queue and transcript under one
+                // state lock: another drain may have started it, or an
+                // async-confirming Human head / hold may have left it queued
+                // for a later drain. If the prompt was canceled or replaced in
+                // between, warn and keep the pass running so other ready
+                // orchestrator transitions still advance.
+                if !self.orchestrator_prompt_present_or_started(&destination_session_id, &prompt_id)
+                {
+                    eprintln!(
+                        "orchestrator transition warning> queued prompt `{}` for session `{}` was canceled or replaced before dispatch; continuing remaining transitions",
+                        prompt_id, destination_session_id
+                    );
                 }
-                return Err(anyhow!(
-                    "queued orchestrator transition prompt disappeared before dispatch"
-                ));
+                return Ok(true);
             };
-            if let Err(err) = deliver_turn_dispatch(self, dispatch)
+            if let Err(err) = deliver_turn_dispatch(self, started.dispatch)
                 .into_background_result("orchestrator lifecycle")
             {
                 eprintln!(

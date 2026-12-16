@@ -62,8 +62,8 @@ use crate::messages::{
 };
 use crate::orchestrators::transitions::schedule_orchestrator_transitions_for_completed_session;
 use crate::prompt_queue::{
-    PromptDeliveryOutcome, apply_prompt_delivery_outcome, discard_deferred_stop_callbacks,
-    settle_retired_runtime_attempt,
+    HumanPersistenceConfirmMode, PromptDeliveryOutcome, apply_prompt_delivery_outcome,
+    discard_deferred_stop_callbacks, settle_retired_runtime_attempt,
 };
 use crate::prompt_queue::{
     QueuePauseCause, QueuePauseReason, TurnFailureKind, queue_pause_summary,
@@ -1062,19 +1062,82 @@ impl AppState {
         }
 
         if should_dispatch_next {
-            self.resume_pending_orchestrator_transitions()?;
-            if let Some(started) = self.dispatch_next_queued_turn_with_prompt(session_id, false)? {
-                self.deliver_queued_turn_dispatch(started)
-                    .into_background_result("turn completion queue drain")
-                    .map_err(|err| {
-                        anyhow!("failed to deliver queued turn dispatch: {}", err.message)
-                    })?;
-            }
+            self.resume_pending_orchestrator_transitions_after_runtime_terminal(session_id, token)?;
+            self.drain_queued_turn_after_runtime_terminal(
+                session_id,
+                token,
+                "turn completion queue drain",
+            )?;
         } else {
-            self.resume_pending_orchestrator_transitions()?;
+            self.resume_pending_orchestrator_transitions_after_runtime_terminal(session_id, token)?;
         }
 
         Ok(true)
+    }
+
+    fn resume_pending_orchestrator_transitions_after_runtime_terminal(
+        &self,
+        session_id: &str,
+        token: &RuntimeToken,
+    ) -> Result<()> {
+        if let Err(error) = self.resume_pending_orchestrator_transitions() {
+            if matches!(token, RuntimeToken::Codex(_)) {
+                eprintln!(
+                    "shared Codex terminal drain> session={session_id} isolated orchestrator transition error: {error:#}"
+                );
+                return Ok(());
+            }
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    fn drain_queued_turn_after_runtime_terminal(
+        &self,
+        session_id: &str,
+        token: &RuntimeToken,
+        delivery_label: &str,
+    ) -> Result<()> {
+        let shared_codex = matches!(token, RuntimeToken::Codex(_));
+        let confirm_mode = if shared_codex {
+            HumanPersistenceConfirmMode::AsyncBackground
+        } else {
+            HumanPersistenceConfirmMode::Synchronous
+        };
+        let next = self.dispatch_next_queued_turn_with_prompt_and_human_persistence_mode(
+            session_id,
+            false,
+            confirm_mode,
+        );
+        let started = match next {
+            Ok(started) => started,
+            Err(error) if shared_codex => {
+                eprintln!(
+                    "shared Codex terminal drain> session={session_id} isolated queued follow-up start error: {error:#}"
+                );
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        };
+        if let Some(started) = started {
+            let delivery = self
+                .deliver_queued_turn_dispatch(started)
+                .into_background_result(delivery_label);
+            if let Err(err) = delivery {
+                if shared_codex {
+                    eprintln!(
+                        "shared Codex terminal drain> session={session_id} isolated queued follow-up delivery error: {}",
+                        err.message
+                    );
+                    return Ok(());
+                }
+                return Err(anyhow!(
+                    "failed to deliver queued turn dispatch: {}",
+                    err.message
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Records a rejected runtime-command delivery as one durable terminal
@@ -1584,14 +1647,31 @@ impl AppState {
                 "state warning> failed to refresh delegation after atomic turn failure: {error:#}"
             );
         }
-        self.resume_pending_orchestrator_transitions()?;
-        if preserve_accepted_turn_state && has_queued_prompts {
-            if let Some(started) = self.dispatch_next_queued_turn_with_prompt(session_id, false)? {
-                self.deliver_queued_turn_dispatch(started)
-                    .into_background_result("turn failure queue drain")
-                    .map_err(|error| {
-                        anyhow!("failed to deliver queued turn dispatch: {}", error.message)
-                    })?;
+        if let Some(token) = match mode {
+            AtomicTurnFailureMode::MatchingRuntime { token, .. }
+            | AtomicTurnFailureMode::RejectedDelivery { token, .. } => Some(token),
+            AtomicTurnFailureMode::MissingRuntime { .. } => None,
+        } {
+            self.resume_pending_orchestrator_transitions_after_runtime_terminal(session_id, token)?;
+            if preserve_accepted_turn_state && has_queued_prompts {
+                self.drain_queued_turn_after_runtime_terminal(
+                    session_id,
+                    token,
+                    "turn failure queue drain",
+                )?;
+            }
+        } else {
+            self.resume_pending_orchestrator_transitions()?;
+            if preserve_accepted_turn_state && has_queued_prompts {
+                if let Some(started) =
+                    self.dispatch_next_queued_turn_with_prompt(session_id, false)?
+                {
+                    self.deliver_queued_turn_dispatch(started)
+                        .into_background_result("turn failure queue drain")
+                        .map_err(|error| {
+                            anyhow!("failed to deliver queued turn dispatch: {}", error.message)
+                        })?;
+                }
             }
         }
         Ok(true)
@@ -1867,16 +1947,14 @@ impl AppState {
         }
 
         if should_dispatch_next {
-            self.resume_pending_orchestrator_transitions()?;
-            if let Some(started) = self.dispatch_next_queued_turn_with_prompt(session_id, false)? {
-                self.deliver_queued_turn_dispatch(started)
-                    .into_background_result("turn stop queue drain")
-                    .map_err(|err| {
-                        anyhow!("failed to deliver queued turn dispatch: {}", err.message)
-                    })?;
-            }
+            self.resume_pending_orchestrator_transitions_after_runtime_terminal(session_id, token)?;
+            self.drain_queued_turn_after_runtime_terminal(
+                session_id,
+                token,
+                "turn stop queue drain",
+            )?;
         } else {
-            self.resume_pending_orchestrator_transitions()?;
+            self.resume_pending_orchestrator_transitions_after_runtime_terminal(session_id, token)?;
         }
 
         Ok(())
@@ -2096,14 +2174,12 @@ impl AppState {
         }
 
         if should_dispatch_next {
-            self.resume_pending_orchestrator_transitions()?;
-            if let Some(started) = self.dispatch_next_queued_turn_with_prompt(session_id, false)? {
-                self.deliver_queued_turn_dispatch(started)
-                    .into_background_result("turn reset queue drain")
-                    .map_err(|err| {
-                        anyhow!("failed to deliver queued turn dispatch: {}", err.message)
-                    })?;
-            }
+            self.resume_pending_orchestrator_transitions_after_runtime_terminal(session_id, token)?;
+            self.drain_queued_turn_after_runtime_terminal(
+                session_id,
+                token,
+                "turn reset queue drain",
+            )?;
         }
 
         Ok(())
@@ -2547,16 +2623,14 @@ impl AppState {
         };
 
         if should_dispatch_next {
-            self.resume_pending_orchestrator_transitions()?;
-            if let Some(started) = self.dispatch_next_queued_turn_with_prompt(session_id, false)? {
-                self.deliver_queued_turn_dispatch(started)
-                    .into_background_result("turn recovery queue drain")
-                    .map_err(|err| {
-                        anyhow!("failed to deliver queued turn dispatch: {}", err.message)
-                    })?;
-            }
+            self.resume_pending_orchestrator_transitions_after_runtime_terminal(session_id, token)?;
+            self.drain_queued_turn_after_runtime_terminal(
+                session_id,
+                token,
+                "turn recovery queue drain",
+            )?;
         } else {
-            self.resume_pending_orchestrator_transitions()?;
+            self.resume_pending_orchestrator_transitions_after_runtime_terminal(session_id, token)?;
         }
         if let Some(result) = clear_codex_runtime_result {
             result?;

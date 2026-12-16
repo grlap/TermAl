@@ -7,6 +7,9 @@ mod queue_promotion;
 #[path = "human_prompt_row_fence.rs"]
 mod human_prompt_row_fence;
 
+#[path = "shared_codex_human_persistence.rs"]
+mod shared_codex_human_persistence;
+
 fn message(id: &str) -> Message {
     Message::Text {
         id: id.to_owned(),

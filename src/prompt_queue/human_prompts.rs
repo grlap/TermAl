@@ -3,7 +3,7 @@
 // Historical control records never authorize or delay an independent turn.
 
 use crate::acceptance::acceptance_evaluation_followup_admission_locked;
-use crate::api::deliver_turn_dispatch;
+use crate::api::{TurnDispatchDeliveryOutcome, deliver_turn_dispatch_now};
 use crate::delegations::{
     DELEGATION_NO_LONGER_STARTABLE_MESSAGE, delegated_child_dispatch_is_blocked_locked,
     reserved_followup_is_admissible_locked, validate_delegation_followup_child_locked,
@@ -25,7 +25,8 @@ use crate::orchestrators::transitions::{
     build_orchestrator_destination_prompt, orchestrator_template_session_for_runtime_session,
 };
 use crate::persist::{
-    PersistFence, PersistFenceError, PersistFenceTarget, PersistSessionWriteStamp,
+    PersistFence, PersistFenceError, PersistFenceTarget, PersistFenceWaiter,
+    PersistSessionWriteStamp,
 };
 use crate::project_environment::project_environment_for_session_locked;
 use crate::prompt_queue::human_queue_choices::HumanResumeOwner;
@@ -45,12 +46,12 @@ use crate::prompt_queue::selection::{
 };
 use crate::runtime::{DispatchTurnResult, TurnDispatch};
 use crate::session::{
-    QueuedPromptRecord, QueuedPromptSource, prioritize_user_queued_prompts,
+    QueuedPromptRecord, QueuedPromptSource, RuntimeToken, prioritize_user_queued_prompts,
     queue_prompt_on_record_with_source, record_has_archived_codex_thread, sync_pending_prompts,
 };
 use crate::state::{AppState, PersistRequest, QueuePromotionSnapshot, SessionRecord, StateInner};
 use crate::turn::{QueuedResumeIntent, StartedQueuedTurn, claude_reset_needs_off_lock_cleanup};
-use crate::turns::{parse_prompt_image_attachments, stamp_now};
+use crate::turns::{make_preview, parse_prompt_image_attachments, stamp_now};
 use crate::wire::{
     Agent, ApiError, DelegationRecord, ExplicitPromptOrigin, PendingPrompt, SendMessageRequest,
     SessionLiveActivity, SessionStatus,
@@ -130,6 +131,98 @@ pub(crate) fn run_test_human_drain_capture_hook(
     hook.map(|hook| TestHumanDrainCompletion(hook()))
 }
 
+#[cfg(test)]
+static TEST_HUMAN_AFTER_PROMOTION_COMMIT_HOOKS: std::sync::LazyLock<
+    std::sync::Mutex<HashMap<(usize, String), Box<dyn FnOnce() + Send>>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+
+#[cfg(test)]
+pub(crate) struct TestHumanAfterPromotionCommitHookOwner((usize, String));
+#[cfg(test)]
+impl Drop for TestHumanAfterPromotionCommitHookOwner {
+    fn drop(&mut self) {
+        TEST_HUMAN_AFTER_PROMOTION_COMMIT_HOOKS
+            .lock()
+            .unwrap()
+            .remove(&self.0);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn install_test_human_after_promotion_commit_hook(
+    state: &AppState,
+    session_id: &str,
+    hook: Box<dyn FnOnce() + Send>,
+) -> TestHumanAfterPromotionCommitHookOwner {
+    let key = (Arc::as_ptr(&state.inner) as usize, session_id.to_owned());
+    assert!(
+        TEST_HUMAN_AFTER_PROMOTION_COMMIT_HOOKS
+            .lock()
+            .unwrap()
+            .insert(key.clone(), hook)
+            .is_none()
+    );
+    TestHumanAfterPromotionCommitHookOwner(key)
+}
+
+#[cfg(test)]
+fn run_test_human_after_promotion_commit_hook(state: &AppState, session_id: &str) {
+    let key = (Arc::as_ptr(&state.inner) as usize, session_id.to_owned());
+    if let Some(hook) = TEST_HUMAN_AFTER_PROMOTION_COMMIT_HOOKS
+        .lock()
+        .unwrap()
+        .remove(&key)
+    {
+        hook();
+    }
+}
+
+#[cfg(test)]
+static TEST_HUMAN_BEFORE_FAILURE_SETTLEMENT_LOCK_HOOKS: std::sync::LazyLock<
+    std::sync::Mutex<HashMap<(usize, String), Box<dyn FnOnce() + Send>>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+
+#[cfg(test)]
+pub(crate) struct TestHumanBeforeFailureSettlementLockHookOwner((usize, String));
+#[cfg(test)]
+impl Drop for TestHumanBeforeFailureSettlementLockHookOwner {
+    fn drop(&mut self) {
+        TEST_HUMAN_BEFORE_FAILURE_SETTLEMENT_LOCK_HOOKS
+            .lock()
+            .unwrap()
+            .remove(&self.0);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn install_test_human_before_failure_settlement_lock_hook(
+    state: &AppState,
+    session_id: &str,
+    hook: Box<dyn FnOnce() + Send>,
+) -> TestHumanBeforeFailureSettlementLockHookOwner {
+    let key = (Arc::as_ptr(&state.inner) as usize, session_id.to_owned());
+    assert!(
+        TEST_HUMAN_BEFORE_FAILURE_SETTLEMENT_LOCK_HOOKS
+            .lock()
+            .unwrap()
+            .insert(key.clone(), hook)
+            .is_none()
+    );
+    TestHumanBeforeFailureSettlementLockHookOwner(key)
+}
+
+#[cfg(test)]
+fn run_test_human_before_failure_settlement_lock_hook(state: &AppState, session_id: &str) {
+    let key = (Arc::as_ptr(&state.inner) as usize, session_id.to_owned());
+    if let Some(hook) = TEST_HUMAN_BEFORE_FAILURE_SETTLEMENT_LOCK_HOOKS
+        .lock()
+        .unwrap()
+        .remove(&key)
+    {
+        hook();
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct HumanPromptTurn {
     pub(crate) prompt_id: String,
@@ -163,14 +256,36 @@ pub(crate) fn human_prompt_handoff_allowed(record: &SessionRecord, generation: u
 
 pub(crate) enum HumanPromptDrain {
     Absent,
+    /// The Human head is currently held, rolled back, or awaiting off-thread
+    /// persistence confirmation; callers must stop draining without falling
+    /// through to non-Human prompts.
     Held,
     Started(StartedQueuedTurn),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HumanPersistenceConfirmMode {
+    Synchronous,
+    /// Confirm the Human promotion row fence on `persist_settlement_lifetime`
+    /// so shared runtime event readers (such as the shared Codex app-server
+    /// reader) never block or exit on one session's persistence delay.
+    AsyncBackground,
+}
+
+struct PendingHumanPromotionConfirmation {
+    started: StartedQueuedTurn,
+    unsent: Option<UnsentHumanPromotion>,
+    retry_after_deadline: bool,
+    image: HumanPromptPersistenceImage,
+    waiter: PersistFenceWaiter,
+    deadline: std::time::Instant,
 }
 
 const HUMAN_PROMPT_PERSISTENCE_BUDGET: std::time::Duration = std::time::Duration::from_secs(20);
 // Writer stalls can outlast the interactive deadline. Keep one recovery
 // wake pending while the writer catches up without blocking a reader.
-const HUMAN_PROMPT_RECOVERY_BUDGET: std::time::Duration = std::time::Duration::from_secs(120);
+pub(crate) const HUMAN_PROMPT_RECOVERY_BUDGET: std::time::Duration =
+    std::time::Duration::from_secs(120);
 
 // The original dispatch remains on this stack until its row is acknowledged.
 // Only this exact promotion can be undone without risking a provider replay.
@@ -184,6 +299,10 @@ pub(crate) struct UnsentHumanPromotion {
     history_stamp: u64,
     preview: String,
     activity: Option<SessionLiveActivity>,
+    /// Pause epoch of the automatic persistence-recovery pause cleared by this
+    /// promotion, if any. Shutdown rollback releases only that owned pause and
+    /// never clears an operator pause.
+    auto_recovery_pause_owned: Option<u64>,
 }
 
 impl UnsentHumanPromotion {
@@ -209,17 +328,34 @@ impl UnsentHumanPromotion {
             history_stamp: record.prompt_history_mutation_stamp,
             preview: record.session.preview.clone(),
             activity: record.session.live_activity.clone(),
+            auto_recovery_pause_owned: None,
         })
     }
 
+    pub(crate) fn with_auto_recovery_pause_owned(mut self, pause_epoch: Option<u64>) -> Self {
+        self.auto_recovery_pause_owned = pause_epoch;
+        self
+    }
+
     fn matches(&self, record: &SessionRecord, dispatch: &TurnDispatch) -> bool {
+        self.matches_identity(
+            record,
+            dispatch.runtime_token(),
+            dispatch.active_turn_generation(),
+        )
+    }
+
+    fn matches_identity(
+        &self,
+        record: &SessionRecord,
+        runtime_token: &RuntimeToken,
+        active_turn_generation: u64,
+    ) -> bool {
         self.owner.matches(record)
             && self.generations == HumanIntakeGenerations::capture(record)
-            && self.owner.active_turn_generation == dispatch.active_turn_generation()
+            && self.owner.active_turn_generation == active_turn_generation
             && PersistSessionWriteStamp::capture(record).covers(&self.row)
-            && record
-                .runtime
-                .matches_runtime_token(dispatch.runtime_token())
+            && record.runtime.matches_runtime_token(runtime_token)
             && !record.runtime_stop_in_progress
             && record.session.status == SessionStatus::Active
             && record.body_sequence.value == self.body_sequence
@@ -866,54 +1002,232 @@ impl AppState {
         owner.matches(record).then_some((owner, minimum))
     }
 
+    fn release_owned_persistence_recovery_pause_on_shutdown(
+        &self,
+        session_id: &str,
+        owner: &HumanResumeOwner,
+    ) {
+        let mut inner = self.inner.lock().expect("state mutex poisoned");
+        if !(self.host_is_shutting_down() || self.persist_settlement_lifetime.is_stopped()) {
+            return;
+        }
+        let Some(index) = inner.find_visible_session_index(session_id) else {
+            return;
+        };
+        let record = &mut inner.sessions[index];
+        if !owner.matches(record) || record.engram.operator_paused {
+            return;
+        }
+        let Some(head) = record
+            .queued_prompts
+            .iter()
+            .find(|queued| queued.pending_prompt.id == owner.queue.prompt_id)
+            .filter(|queued| ordinary_queue_entry_is_runnable(record, queued))
+        else {
+            return;
+        };
+        let preview = make_preview(&head.pending_prompt.text);
+        if record.orchestrator_auto_dispatch_blocked
+            && record
+                .queue_pause_reason
+                .as_ref()
+                .is_some_and(|reason| reason.cause == QueuePauseCause::HumanStartFailed)
+        {
+            record.set_auto_dispatch_blocked(false);
+            if record.session.status == SessionStatus::Error {
+                record.session.status = SessionStatus::Idle;
+            }
+            record.session.preview = preview;
+            inner.stamp_session_at_index(index);
+        }
+    }
+
     fn retry_human_after_persistence_deadline(
         &self,
         session_id: &str,
-        mut owner: HumanResumeOwner,
+        owner: HumanResumeOwner,
         minimum: PersistSessionWriteStamp,
     ) {
         let clock = self.engram_budget_clock();
         let (fence, _) = PersistFence::new_with_clock(
             PersistFenceTarget::HumanPromptRow {
                 session_id: session_id.to_owned(),
-                minimum,
+                minimum: minimum.clone(),
             },
             clock.now() + HUMAN_PROMPT_RECOVERY_BUDGET,
             clock,
         );
         let state = self.clone();
         let session_id = session_id.to_owned();
-        let fence = fence.on_resolved(move |result| {
-            if result.is_err() {
-                return;
-            }
-            // Promotion waits for its own durable image. The writer must be
-            // free to acknowledge it, and this caller may have no Tokio runtime.
-            let settlement_lifetime = state.persist_settlement_lifetime.clone();
-            let log_session_id = session_id.clone();
-            match settlement_lifetime.spawn("human-prompt-persistence-retry", move || {
-                match state.start_human_queued_turn_with_selection(
-                    &session_id, true, Some(&mut owner),
-                ) {
-                    Ok(HumanPromptDrain::Started(started)) => {
-                        let _ = deliver_turn_dispatch(&state, started.dispatch);
+        let fence = fence
+            .retain_across_write_failures()
+            .on_resolved(move |result| {
+                match result {
+                    Ok(()) => {
+                        if state.host_is_shutting_down()
+                            || state.persist_settlement_lifetime.is_stopped()
+                        {
+                            state.release_owned_persistence_recovery_pause_on_shutdown(
+                                &session_id,
+                                &owner,
+                            );
+                            return;
+                        }
+                        // Promotion waits for its own durable image. The writer must be
+                        // free to acknowledge it, and this caller may have no Tokio runtime.
+                        let settlement_lifetime = state.persist_settlement_lifetime.clone();
+                        let log_session_id = session_id.clone();
+                        let fallback_state = state.clone();
+                        let fallback_session_id = session_id.clone();
+                        let owner_slot =
+                            std::sync::Arc::new(std::sync::Mutex::new(Some(owner)));
+                        let worker_owner = owner_slot.clone();
+                        match settlement_lifetime.spawn("human-prompt-persistence-retry", move || {
+                            let Some(mut owner) = worker_owner
+                                .lock()
+                                .expect("human recovery owner mutex poisoned")
+                                .take()
+                            else {
+                                return;
+                            };
+                            if state.host_is_shutting_down() {
+                                state.release_owned_persistence_recovery_pause_on_shutdown(
+                                    &session_id,
+                                    &owner,
+                                );
+                                return;
+                            }
+                            match state.start_human_queued_turn_owned_with_mode(
+                                &session_id,
+                                true,
+                                Some(&mut owner),
+                                None,
+                                HumanPersistenceConfirmMode::AsyncBackground,
+                            ) {
+                                Ok(HumanPromptDrain::Started(started)) => {
+                                    let _ = deliver_turn_dispatch_now(&state, started.dispatch);
+                                }
+                                Ok(HumanPromptDrain::Held) if state.host_is_shutting_down() => {
+                                    state.release_owned_persistence_recovery_pause_on_shutdown(
+                                        &session_id,
+                                        &owner,
+                                    );
+                                }
+                                Ok(HumanPromptDrain::Absent | HumanPromptDrain::Held) => {}
+                                Err(error) if error.is::<HumanPromptOwnerChanged>() => {}
+                                Err(error) => {
+                                    eprintln!("human prompt> session={session_id} persistence recovery failed: {error:#}");
+                                }
+                            }
+                        }) {
+                            Ok(true) => {}
+                            Ok(false) => {
+                                if let Some(owner) = owner_slot
+                                    .lock()
+                                    .expect("human recovery owner mutex poisoned")
+                                    .take()
+                                {
+                                    fallback_state
+                                        .release_owned_persistence_recovery_pause_on_shutdown(
+                                            &fallback_session_id,
+                                            &owner,
+                                        );
+                                } else {
+                                    eprintln!(
+                                        "human prompt> suppressed persistence recovery for session `{log_session_id}` during persist shutdown; the prompt stays held"
+                                    );
+                                }
+                            }
+                            Err(error) => eprintln!(
+                                "human prompt> could not start persistence recovery; the prompt stays held: {error}"
+                            ),
+                        }
                     }
-                    Ok(HumanPromptDrain::Absent | HumanPromptDrain::Held) => {}
-                    Err(error) if error.is::<HumanPromptOwnerChanged>() => {}
-                    Err(error) => {
-                        eprintln!("human prompt> session={session_id} persistence recovery failed: {error:#}");
+                    Err(PersistFenceError::Shutdown) => {
+                        state.release_owned_persistence_recovery_pause_on_shutdown(
+                            &session_id,
+                            &owner,
+                        );
                     }
+                    Err(PersistFenceError::WorkerStopped | PersistFenceError::Deadline)
+                        if state.host_is_shutting_down()
+                            || state.persist_settlement_lifetime.is_stopped() =>
+                    {
+                        state.release_owned_persistence_recovery_pause_on_shutdown(
+                            &session_id,
+                            &owner,
+                        );
+                    }
+                    Err(PersistFenceError::Deadline) => {
+                        let settlement_lifetime = state.persist_settlement_lifetime.clone();
+                        let log_session_id = session_id.clone();
+                        let fallback_state = state.clone();
+                        let fallback_session_id = session_id.clone();
+                        let owner_slot =
+                            std::sync::Arc::new(std::sync::Mutex::new(Some(owner)));
+                        let worker_owner = owner_slot.clone();
+                        match settlement_lifetime.spawn("human-prompt-persistence-retry-rearm", move || {
+                            let Some(owner) = worker_owner
+                                .lock()
+                                .expect("human recovery owner mutex poisoned")
+                                .take()
+                            else {
+                                return;
+                            };
+                            if state.host_is_shutting_down() {
+                                state.release_owned_persistence_recovery_pause_on_shutdown(
+                                    &session_id,
+                                    &owner,
+                                );
+                                return;
+                            }
+                            let still_owned = {
+                                let inner = state.inner.lock().expect("state mutex poisoned");
+                                inner
+                                    .find_visible_session_index(&session_id)
+                                    .is_some_and(|index| owner.matches(&inner.sessions[index]))
+                            };
+                            if still_owned {
+                                if state.host_is_shutting_down() {
+                                    state.release_owned_persistence_recovery_pause_on_shutdown(
+                                        &session_id,
+                                        &owner,
+                                    );
+                                } else {
+                                    state.retry_human_after_persistence_deadline(
+                                        &session_id,
+                                        owner,
+                                        minimum,
+                                    );
+                                }
+                            }
+                        }) {
+                            Ok(true) => {}
+                            Ok(false) => {
+                                if let Some(owner) = owner_slot
+                                    .lock()
+                                    .expect("human recovery owner mutex poisoned")
+                                    .take()
+                                {
+                                    fallback_state
+                                        .release_owned_persistence_recovery_pause_on_shutdown(
+                                            &fallback_session_id,
+                                            &owner,
+                                        );
+                                } else {
+                                    eprintln!(
+                                        "human prompt> suppressed persistence recovery re-arm for session `{log_session_id}` during persist shutdown; the prompt stays held"
+                                    );
+                                }
+                            }
+                            Err(error) => eprintln!(
+                                "human prompt> could not start persistence recovery re-arm; the prompt stays held: {error}"
+                            ),
+                        }
+                    }
+                    Err(_) => {}
                 }
-            }) {
-                Ok(true) => {}
-                Ok(false) => eprintln!(
-                    "human prompt> suppressed persistence recovery for session `{log_session_id}` during persist shutdown; the prompt stays held"
-                ),
-                Err(error) => eprintln!(
-                    "human prompt> could not start persistence recovery; the prompt stays held: {error}"
-                ),
-            }
-        });
+            });
         // If the writer stops or refuses this fence, the existing pause and
         // explicit Resume own the retained prompt.
         let _ = self.persist_tx.send(PersistRequest::Fence(Box::new(fence)));
@@ -941,8 +1255,25 @@ impl AppState {
         &self,
         session_id: &str,
         explicit_resume: bool,
+        selection: Option<&mut HumanResumeOwner>,
+        intake: Option<HumanIntakeGenerations>,
+    ) -> Result<HumanPromptDrain> {
+        self.start_human_queued_turn_owned_with_mode(
+            session_id,
+            explicit_resume,
+            selection,
+            intake,
+            HumanPersistenceConfirmMode::Synchronous,
+        )
+    }
+
+    pub(crate) fn start_human_queued_turn_owned_with_mode(
+        &self,
+        session_id: &str,
+        explicit_resume: bool,
         mut selection: Option<&mut HumanResumeOwner>,
         intake: Option<HumanIntakeGenerations>,
+        confirm_mode: HumanPersistenceConfirmMode,
     ) -> Result<HumanPromptDrain> {
         let selected = {
             let inner = self.inner.lock().expect("state mutex poisoned");
@@ -1006,9 +1337,49 @@ impl AppState {
             self.schedule_engram_context_nudge(session_id);
         }
         let mut rechecked_launch = false;
-        let retry_after_deadline = selection
-            .as_ref()
-            .is_none_or(|owner| owner.persistence_recovery.is_none());
+        let retry_after_deadline =
+            matches!(confirm_mode, HumanPersistenceConfirmMode::AsyncBackground)
+                || selection
+                    .as_ref()
+                    .is_none_or(|owner| owner.persistence_recovery.is_none());
+        // Register the tracked settlement worker before committing any
+        // provisional promotion so `persist_settlement_lifetime.stop_and_join()`
+        // cannot return and take the final shutdown cut before either this
+        // worker owns the promotion or rollback is committed.
+        let async_worker_tx = if matches!(
+            confirm_mode,
+            HumanPersistenceConfirmMode::AsyncBackground
+        ) {
+            let (tx, rx) = std::sync::mpsc::sync_channel::<PendingHumanPromotionConfirmation>(1);
+            let worker_state = self.clone();
+            let worker_session_id = session_id.to_owned();
+            match self.persist_settlement_lifetime.spawn(
+                "human-prompt-promotion-confirm",
+                move || {
+                    if let Ok(payload) = rx.recv() {
+                        worker_state.complete_async_human_promotion_persistence(
+                            &worker_session_id,
+                            payload,
+                        );
+                    }
+                },
+            ) {
+                Ok(true) => Some(tx),
+                Ok(false) => {
+                    // Settlement is already stopped for shutdown: leave the
+                    // queued prompt untouched and runnable without promoting.
+                    return Ok(HumanPromptDrain::Held);
+                }
+                Err(error) => {
+                    eprintln!(
+                        "human prompt> session={session_id} could not start async promotion confirmation ({error}); prompt stays held"
+                    );
+                    return Ok(HumanPromptDrain::Held);
+                }
+            }
+        } else {
+            None
+        };
         let (started, fence, unsent) = loop {
             if let Err(error) = self.prepare_dedicated_runtime_reset_for_human_off_lock(
                 session_id,
@@ -1071,6 +1442,8 @@ impl AppState {
             }
             let queued = record.queued_prompts[position].clone();
             if self.host_is_shutting_down()
+                || (matches!(confirm_mode, HumanPersistenceConfirmMode::AsyncBackground)
+                    && self.persist_settlement_lifetime.is_stopped())
                 || human_start_is_held(&inner, index, &queued, explicit_resume)
                 || !ordinary_queue_entry_is_runnable(record, &queued)
             {
@@ -1208,7 +1581,20 @@ impl AppState {
                 fence
             };
             self.publish_started_turn_message_delta(&inner, revision, started.message_delta);
-            let unsent = UnsentHumanPromotion::capture(&inner.sessions[index], snapshot, &queued);
+            let auto_recovery_pause_owned = selection
+                .as_ref()
+                .is_some_and(|owner| owner.persistence_recovery.is_some())
+                .then(|| {
+                    (snapshot.auto_dispatch_blocked
+                        && !snapshot.operator_paused
+                        && snapshot.queue_pause_reason.as_ref().is_some_and(|reason| {
+                            reason.cause == QueuePauseCause::HumanStartFailed
+                        }))
+                    .then_some(snapshot.pause_epoch)
+                })
+                .flatten();
+            let unsent = UnsentHumanPromotion::capture(&inner.sessions[index], snapshot, &queued)
+                .map(|unsent| unsent.with_auto_recovery_pause_owned(auto_recovery_pause_owned));
             break (
                 StartedQueuedTurn {
                     dispatch: started.dispatch,
@@ -1219,66 +1605,317 @@ impl AppState {
                 unsent,
             );
         };
-        let confirmation = fence
-            .map_err(HumanPromptPersistenceFailure::Local)
-            .and_then(|fence| self.confirm_human_prompt_persistence_typed(fence));
-        if let Err(error) = confirmation {
-            let deadline = matches!(
-                error,
-                HumanPromptPersistenceFailure::Acknowledgement(PersistFenceError::Deadline)
-            );
-            if deadline
-                && unsent.is_some_and(|unsent| {
-                    self.retain_unsent_human_promotion(
+        #[cfg(test)]
+        run_test_human_after_promotion_commit_hook(self, session_id);
+        let shutdown_active =
+            || self.host_is_shutting_down() || self.persist_settlement_lifetime.is_stopped();
+        match confirm_mode {
+            HumanPersistenceConfirmMode::Synchronous => {
+                let confirmation = fence
+                    .map_err(HumanPromptPersistenceFailure::Local)
+                    .and_then(|fence| self.confirm_human_prompt_persistence_typed(fence));
+                if let Err(error) = confirmation {
+                    return self.settle_human_promotion_persistence_failure(
                         session_id,
                         &started,
                         unsent,
                         retry_after_deadline,
-                    )
-                })
-            {
-                return Ok(HumanPromptDrain::Held);
+                        error,
+                        false,
+                    );
+                }
+                Ok(HumanPromptDrain::Started(started))
             }
-            let error = error.into_api_error();
-            // This stack still owns dispatch; it has never reached a provider.
-            // Use the existing exact runtime/generation terminal owner so a
-            // late ACK cannot strand Active or terminalize a successor. The
-            // conservative queue marker is retained.
-            let settlement = self.fail_rejected_turn_delivery(
+            HumanPersistenceConfirmMode::AsyncBackground => {
+                let async_worker_tx =
+                    async_worker_tx.expect("async background mode spawns worker before promotion");
+                match fence {
+                    Ok(None) => {
+                        if shutdown_active() {
+                            self.hold_or_retain_unsent_human_for_shutdown(
+                                session_id, &started, unsent,
+                            );
+                            return Ok(HumanPromptDrain::Held);
+                        }
+                        Ok(HumanPromptDrain::Started(started))
+                    }
+                    Err(error) => {
+                        if shutdown_active() {
+                            self.hold_or_retain_unsent_human_for_shutdown(
+                                session_id, &started, unsent,
+                            );
+                            return Ok(HumanPromptDrain::Held);
+                        }
+                        self.settle_human_promotion_persistence_failure(
+                            session_id,
+                            &started,
+                            unsent,
+                            retry_after_deadline,
+                            HumanPromptPersistenceFailure::Local(error),
+                            true,
+                        )
+                    }
+                    Ok(Some(image)) => {
+                        if shutdown_active() {
+                            self.hold_or_retain_unsent_human_for_shutdown(
+                                session_id, &started, unsent,
+                            );
+                            return Ok(HumanPromptDrain::Held);
+                        }
+                        let clock = self.engram_budget_clock();
+                        let deadline = clock.now() + HUMAN_PROMPT_PERSISTENCE_BUDGET;
+                        let (persist_fence, waiter) = PersistFence::new_with_clock(
+                            PersistFenceTarget::HumanPromptRow {
+                                session_id: image.session_id.clone(),
+                                minimum: image.minimum.clone(),
+                            },
+                            deadline,
+                            clock,
+                        );
+                        if self
+                            .persist_tx
+                            .send(PersistRequest::Fence(Box::new(persist_fence)))
+                            .is_err()
+                        {
+                            if shutdown_active() {
+                                self.hold_or_retain_unsent_human_for_shutdown(
+                                    session_id, &started, unsent,
+                                );
+                                return Ok(HumanPromptDrain::Held);
+                            }
+                            return match self.confirm_human_prompt_persistence_disconnected(&image)
+                            {
+                                Ok(()) => Ok(HumanPromptDrain::Started(started)),
+                                Err(error) => self.settle_human_promotion_persistence_failure(
+                                    session_id,
+                                    &started,
+                                    unsent,
+                                    retry_after_deadline,
+                                    error,
+                                    true,
+                                ),
+                            };
+                        }
+                        let payload = PendingHumanPromotionConfirmation {
+                            started,
+                            unsent,
+                            retry_after_deadline,
+                            image,
+                            waiter,
+                            deadline,
+                        };
+                        if let Err(std::sync::mpsc::SendError(payload)) =
+                            async_worker_tx.send(payload)
+                        {
+                            payload.waiter.abandon();
+                            if shutdown_active() {
+                                self.hold_or_retain_unsent_human_for_shutdown(
+                                    session_id,
+                                    &payload.started,
+                                    payload.unsent,
+                                );
+                            } else if !payload.unsent.is_some_and(|unsent| {
+                                self.retain_unsent_human_promotion_with_preview(
+                                    session_id,
+                                    &payload.started,
+                                    unsent,
+                                    false,
+                                    "Could not hand off human prompt persistence confirmation. Resume the queued prompt.",
+                                )
+                            }) {
+                                let _ = self.settle_human_promotion_persistence_failure(
+                                    session_id,
+                                    &payload.started,
+                                    None,
+                                    false,
+                                    HumanPromptPersistenceFailure::Local(ApiError::internal(
+                                        "could not hand off human prompt persistence confirmation worker",
+                                    )),
+                                    true,
+                                );
+                            }
+                            eprintln!(
+                                "human prompt> session={session_id} could not hand off async promotion confirmation; prompt stays held"
+                            );
+                        }
+                        Ok(HumanPromptDrain::Held)
+                    }
+                }
+            }
+        }
+    }
+
+    fn complete_async_human_promotion_persistence(
+        &self,
+        session_id: &str,
+        pending: PendingHumanPromotionConfirmation,
+    ) {
+        let result = pending
+            .waiter
+            .wait_until(pending.deadline)
+            .unwrap_or(Err(PersistFenceError::Deadline));
+        if matches!(result, Err(PersistFenceError::Deadline)) {
+            eprintln!(
+                "human prompt> session={} row cut={} persistence acknowledgement deadline: {}",
+                pending.image.session_id,
+                pending.image.minimum.mutation_stamp,
+                pending.waiter.progress().describe(),
+            );
+        }
+        let shutdown_active =
+            || self.host_is_shutting_down() || self.persist_settlement_lifetime.is_stopped();
+        if shutdown_active() {
+            self.hold_or_retain_unsent_human_for_shutdown(
+                session_id,
+                &pending.started,
+                pending.unsent,
+            );
+            return;
+        }
+        match result {
+            Ok(()) => {
+                let runtime_token = pending.started.dispatch.runtime_token().clone();
+                let active_turn_generation = pending.started.dispatch.active_turn_generation();
+                let queued = pending.started.queued.clone();
+                let outcome = self.deliver_queued_turn_dispatch_now(pending.started);
+                if matches!(outcome, TurnDispatchDeliveryOutcome::Held { error: None })
+                    && shutdown_active()
+                {
+                    if let Some(unsent) = pending.unsent {
+                        let _ = self.retain_unsent_human_promotion_for_shutdown(
+                            session_id,
+                            &runtime_token,
+                            active_turn_generation,
+                            &queued,
+                            unsent,
+                        );
+                    }
+                    return;
+                }
+                if let Err(error) =
+                    outcome.into_background_result("async human prompt persistence confirmation")
+                {
+                    eprintln!(
+                        "human prompt> session={session_id} delivery failed after async persistence confirmation: {}",
+                        error.message
+                    );
+                }
+            }
+            Err(error) => {
+                let _ = self.settle_human_promotion_persistence_failure(
+                    session_id,
+                    &pending.started,
+                    pending.unsent,
+                    pending.retry_after_deadline,
+                    HumanPromptPersistenceFailure::Acknowledgement(error),
+                    true,
+                );
+            }
+        }
+    }
+
+    fn hold_or_retain_unsent_human_for_shutdown(
+        &self,
+        session_id: &str,
+        started: &StartedQueuedTurn,
+        unsent: Option<UnsentHumanPromotion>,
+    ) {
+        if unsent.is_some_and(|unsent| {
+            self.retain_unsent_human_promotion_for_shutdown(
                 session_id,
                 started.dispatch.runtime_token(),
                 started.dispatch.active_turn_generation(),
-                &error.message,
-            );
-            // Rejected-delivery terminalization deliberately leaves receipt
-            // settlement to its sole unsent dispatch owner, as delivery does.
-            self.note_prompt_handoff_outcome(
-                session_id,
-                Some(started.dispatch.active_turn_generation()),
-                PromptDeliveryOutcome::Rejected(error.message.clone()),
-                None,
-            );
-            if deadline {
-                // The event reader can keep handling other turns even when
-                // this owner could only use conservative terminalization.
-                if let Err(settlement) = settlement {
-                    eprintln!(
-                        "human prompt> session={session_id} failed to record the unsent turn after a persistence deadline: {settlement:#}"
-                    );
-                }
-                return Ok(HumanPromptDrain::Held);
-            }
-            return Err(match settlement {
-                Ok(_) => anyhow!(error.message),
-                Err(settlement) => anyhow!(
-                    "{}; failed to record unsent human turn: {settlement:#}",
-                    error.message
-                ),
-            });
+                &started.queued,
+                unsent,
+            )
+        }) {
+            return;
         }
-        Ok(HumanPromptDrain::Started(started))
+        self.hold_unsent_dispatch_for_shutdown(&started.dispatch);
     }
 
+    fn settle_human_promotion_persistence_failure(
+        &self,
+        session_id: &str,
+        started: &StartedQueuedTurn,
+        unsent: Option<UnsentHumanPromotion>,
+        retry_after_deadline: bool,
+        error: HumanPromptPersistenceFailure,
+        isolate_caller: bool,
+    ) -> Result<HumanPromptDrain> {
+        let recoverable_preview = match &error {
+            HumanPromptPersistenceFailure::Acknowledgement(PersistFenceError::Deadline) => {
+                Some("Persistence acknowledgement missed its deadline. Resume the queued prompt.")
+            }
+            HumanPromptPersistenceFailure::Acknowledgement(PersistFenceError::WriteFailed(_))
+                if isolate_caller =>
+            {
+                Some("Persistence write failed before sending. Resume the queued prompt.")
+            }
+            _ => None,
+        };
+        if let Some(preview) = recoverable_preview {
+            if unsent.is_some_and(|unsent| {
+                self.retain_unsent_human_promotion_with_preview(
+                    session_id,
+                    started,
+                    unsent,
+                    retry_after_deadline,
+                    preview,
+                )
+            }) {
+                return Ok(HumanPromptDrain::Held);
+            }
+        }
+        let deadline = matches!(
+            error,
+            HumanPromptPersistenceFailure::Acknowledgement(PersistFenceError::Deadline)
+        );
+        let error = error.into_api_error();
+        // This stack still owns dispatch; it has never reached a provider.
+        // Use the existing exact runtime/generation terminal owner so a
+        // late ACK cannot strand Active or terminalize a successor. The
+        // conservative queue marker is retained.
+        let settlement = self.fail_rejected_turn_delivery(
+            session_id,
+            started.dispatch.runtime_token(),
+            started.dispatch.active_turn_generation(),
+            &error.message,
+        );
+        // Rejected-delivery terminalization deliberately leaves receipt
+        // settlement to its sole unsent dispatch owner, as delivery does.
+        self.note_prompt_handoff_outcome(
+            session_id,
+            Some(started.dispatch.active_turn_generation()),
+            PromptDeliveryOutcome::Rejected(error.message.clone()),
+            None,
+        );
+        if deadline || isolate_caller {
+            // The event reader can keep handling other turns even when
+            // this owner could only use conservative terminalization.
+            if let Err(settlement) = settlement {
+                eprintln!(
+                    "human prompt> session={session_id} failed to record the unsent turn after persistence failure ({}): {settlement:#}",
+                    error.message
+                );
+            } else if !deadline {
+                eprintln!(
+                    "human prompt> session={session_id} isolated persistence failure on background drain: {}",
+                    error.message
+                );
+            }
+            return Ok(HumanPromptDrain::Held);
+        }
+        Err(match settlement {
+            Ok(_) => anyhow!(error.message),
+            Err(settlement) => anyhow!(
+                "{}; failed to record unsent human turn: {settlement:#}",
+                error.message
+            ),
+        })
+    }
+
+    #[cfg(test)]
     pub(crate) fn retain_unsent_human_promotion(
         &self,
         session_id: &str,
@@ -1286,7 +1923,26 @@ impl AppState {
         unsent: UnsentHumanPromotion,
         retry: bool,
     ) -> bool {
+        self.retain_unsent_human_promotion_with_preview(
+            session_id,
+            started,
+            unsent,
+            retry,
+            "Persistence acknowledgement missed its deadline. Resume the queued prompt.",
+        )
+    }
+
+    fn retain_unsent_human_promotion_with_preview(
+        &self,
+        session_id: &str,
+        started: &StartedQueuedTurn,
+        unsent: UnsentHumanPromotion,
+        retry: bool,
+        preview: &str,
+    ) -> bool {
         let prompt_id = &started.queued.pending_prompt.id;
+        #[cfg(test)]
+        run_test_human_before_failure_settlement_lock_hook(self, session_id);
         let mut inner = self.inner.lock().expect("state mutex poisoned");
         let Some(index) = inner
             .find_visible_session_index(session_id)
@@ -1294,6 +1950,84 @@ impl AppState {
         else {
             return false;
         };
+        // Re-check shutdown under the state lock so a shutdown published while
+        // waiting for the lock rolls back cleanly instead of writing a
+        // HumanStartFailed pause into the final SQLite cut.
+        let shutdown_active =
+            self.host_is_shutting_down() || self.persist_settlement_lifetime.is_stopped();
+        Self::restore_unsent_human_promotion_locked(
+            &mut inner,
+            index,
+            started.dispatch.active_turn_generation(),
+            &started.queued,
+            unsent,
+            (!shutdown_active).then_some(preview),
+        );
+        if let Err(error) = self.commit_session_locked(&mut inner, session_id) {
+            self.publish_state_locked(&inner);
+            eprintln!(
+                "human prompt> session={session_id} prompt={prompt_id} unsent promotion restored in memory: {error:#}"
+            );
+            return true;
+        }
+        let recovery = (!shutdown_active && retry)
+            .then(|| Self::human_persistence_recovery(&inner.sessions[index], prompt_id))
+            .flatten();
+        drop(inner);
+        if let Some((owner, minimum)) = recovery {
+            self.retry_human_after_persistence_deadline(session_id, owner, minimum);
+        }
+        true
+    }
+
+    fn retain_unsent_human_promotion_for_shutdown(
+        &self,
+        session_id: &str,
+        runtime_token: &RuntimeToken,
+        active_turn_generation: u64,
+        queued: &QueuedPromptRecord,
+        unsent: UnsentHumanPromotion,
+    ) -> bool {
+        let prompt_id = &queued.pending_prompt.id;
+        let mut inner = self.inner.lock().expect("state mutex poisoned");
+        let Some(index) = inner
+            .find_visible_session_index(session_id)
+            .filter(|index| {
+                unsent.matches_identity(
+                    &inner.sessions[*index],
+                    runtime_token,
+                    active_turn_generation,
+                )
+            })
+        else {
+            return false;
+        };
+        Self::restore_unsent_human_promotion_locked(
+            &mut inner,
+            index,
+            active_turn_generation,
+            queued,
+            unsent,
+            None,
+        );
+        if let Err(error) = self.commit_session_locked(&mut inner, session_id) {
+            self.publish_state_locked(&inner);
+            eprintln!(
+                "human prompt> session={session_id} prompt={prompt_id} shutdown rollback restored in memory: {error:#}"
+            );
+        }
+        true
+    }
+
+    fn restore_unsent_human_promotion_locked(
+        inner: &mut StateInner,
+        index: usize,
+        active_turn_generation: u64,
+        queued: &QueuedPromptRecord,
+        unsent: UnsentHumanPromotion,
+        error_preview: Option<&str>,
+    ) {
+        let prompt_id = &queued.pending_prompt.id;
         let record = &mut inner.sessions[index];
         let mut snapshot = unsent.snapshot;
         // Keep unrelated appends and current authority. The selected Human
@@ -1308,22 +2042,45 @@ impl AppState {
         snapshot.restart_recovery = record.restart_recovery.take();
         let body_sequence = record.body_sequence.clone();
         let pause_epoch = record.auto_dispatch_pause_epoch;
+        let live_operator_paused = record.engram.operator_paused;
+        let auto_recovery_pause_owned = unsent.auto_recovery_pause_owned;
         let previous_root = record
             .engram
             .observed_source_root()
             .map(|source| source.root.clone());
-        record.restore_queue_promotion(snapshot, started.queued.clone(), prompt_id);
+        record.restore_queue_promotion(snapshot, queued.clone(), prompt_id);
         // The earlier Active state was already published. Never recycle its
         // generation or the transcript sequence consumed by its message.
-        record.active_turn_generation = started.dispatch.active_turn_generation();
+        record.active_turn_generation = active_turn_generation;
         record.provider_handoff_observations.prepared = None;
         record.body_sequence = body_sequence;
         record.body_sequence.replacement_pending = true;
         record.auto_dispatch_pause_epoch = pause_epoch;
-        record.pause_auto_dispatch(QueuePauseReason::now(QueuePauseCause::HumanStartFailed));
-        record.session.status = SessionStatus::Error;
-        record.session.preview =
-            "Persistence acknowledgement missed its deadline. Resume the queued prompt.".to_owned();
+        if let Some(preview) = error_preview {
+            record.pause_auto_dispatch(QueuePauseReason::now(QueuePauseCause::HumanStartFailed));
+            record.session.status = SessionStatus::Error;
+            record.session.preview = preview.to_owned();
+        } else if auto_recovery_pause_owned.is_some_and(|owned_epoch| {
+            !live_operator_paused
+                && pause_epoch == owned_epoch
+                && !record.engram.operator_paused
+                && record.orchestrator_auto_dispatch_blocked
+                && record
+                    .queue_pause_reason
+                    .as_ref()
+                    .is_some_and(|reason| reason.cause == QueuePauseCause::HumanStartFailed)
+        }) {
+            // Automatic recovery already consumed its wake; shutdown rollback
+            // releases only that owned persistence-failure pause so the
+            // confirmed-unsent prompt reloads runnable without manual Resume.
+            record.set_auto_dispatch_blocked(false);
+            if record.session.status == SessionStatus::Error {
+                record.session.status = SessionStatus::Idle;
+            }
+            record.session.preview = make_preview(&queued.pending_prompt.text);
+        } else if record.session.status == SessionStatus::Active {
+            record.session.status = SessionStatus::Idle;
+        }
         // The watcher may have installed the provisional turn's root while
         // we waited for persistence outside the state lock.
         let restored_root = inner.sessions[index]
@@ -1342,21 +2099,6 @@ impl AppState {
         if let Some(stamp) = inner.stamp_session_at_index(index) {
             inner.sessions[index].prompt_history_mutation_stamp = stamp;
         }
-        if let Err(error) = self.commit_session_locked(&mut inner, session_id) {
-            self.publish_state_locked(&inner);
-            eprintln!(
-                "human prompt> session={session_id} prompt={prompt_id} unsent promotion restored in memory: {error:#}"
-            );
-            return true;
-        }
-        let recovery = retry
-            .then(|| Self::human_persistence_recovery(&inner.sessions[index], prompt_id))
-            .flatten();
-        drop(inner);
-        if let Some((owner, minimum)) = recovery {
-            self.retry_human_after_persistence_deadline(session_id, owner, minimum);
-        }
-        true
     }
 }
 
@@ -1431,27 +2173,7 @@ impl AppState {
             .send(PersistRequest::Fence(Box::new(fence)))
             .is_err()
         {
-            let inner = self.inner.lock().expect("state mutex poisoned");
-            let record = inner
-                .find_session_index(&image.session_id)
-                .map(|index| &inner.sessions[index])
-                .ok_or_else(|| {
-                    HumanPromptPersistenceFailure::Local(ApiError::not_found("session not found"))
-                })?;
-            if !PersistSessionWriteStamp::capture(record).covers(&image.minimum) {
-                return Err(HumanPromptPersistenceFailure::Local(ApiError::conflict(
-                    "human prompt row incarnation changed before persistence acknowledgement",
-                )));
-            }
-            // This synchronous own-row commit proves the captured cut or its
-            // successor, including cancellation. A sibling cannot ACK it.
-            self.persist_session_internal_locked(&inner, &image.session_id)
-                .map_err(|error| {
-                    HumanPromptPersistenceFailure::Local(ApiError::internal(format!(
-                        "human prompt persistence failed: {error:#}"
-                    )))
-                })?;
-            return Ok(());
+            return self.confirm_human_prompt_persistence_disconnected(&image);
         }
         let result = waiter
             .wait_until(deadline)
@@ -1465,5 +2187,32 @@ impl AppState {
             );
         }
         result.map_err(HumanPromptPersistenceFailure::Acknowledgement)
+    }
+
+    fn confirm_human_prompt_persistence_disconnected(
+        &self,
+        image: &HumanPromptPersistenceImage,
+    ) -> Result<(), HumanPromptPersistenceFailure> {
+        let inner = self.inner.lock().expect("state mutex poisoned");
+        let record = inner
+            .find_session_index(&image.session_id)
+            .map(|index| &inner.sessions[index])
+            .ok_or_else(|| {
+                HumanPromptPersistenceFailure::Local(ApiError::not_found("session not found"))
+            })?;
+        if !PersistSessionWriteStamp::capture(record).covers(&image.minimum) {
+            return Err(HumanPromptPersistenceFailure::Local(ApiError::conflict(
+                "human prompt row incarnation changed before persistence acknowledgement",
+            )));
+        }
+        // This synchronous own-row commit proves the captured cut or its
+        // successor, including cancellation. A sibling cannot ACK it.
+        self.persist_session_internal_locked(&inner, &image.session_id)
+            .map_err(|error| {
+                HumanPromptPersistenceFailure::Local(ApiError::internal(format!(
+                    "human prompt persistence failed: {error:#}"
+                )))
+            })?;
+        Ok(())
     }
 }

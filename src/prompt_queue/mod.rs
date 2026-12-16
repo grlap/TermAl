@@ -45,9 +45,9 @@ mod queued_turn_owner;
 mod selection;
 
 pub(crate) use self::human_prompts::{
-    HumanIntakeGenerations, HumanPromptDrain, HumanPromptOwnerChanged, HumanPromptPersistenceImage,
-    HumanPromptTurn, HumanResetTarget, explicit_human_request, human_prompt_handoff_allowed,
-    human_prompt_turn_is_current, require_human_runtime_reset_owner,
+    HumanIntakeGenerations, HumanPersistenceConfirmMode, HumanPromptDrain, HumanPromptOwnerChanged,
+    HumanPromptPersistenceImage, HumanPromptTurn, HumanResetTarget, explicit_human_request,
+    human_prompt_handoff_allowed, human_prompt_turn_is_current, require_human_runtime_reset_owner,
 };
 #[cfg(windows)]
 pub(crate) use self::human_prompts::{capture_human_reset_resume, transfer_human_reset_resume};
