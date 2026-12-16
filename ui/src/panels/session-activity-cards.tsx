@@ -4,7 +4,7 @@
 // Transient agent activity must never add or remove transcript height.
 
 import { memo, useId } from "react";
-import { useTestRunWaitPrompt } from "../test-run-waits-context";
+import { useSessionWaits } from "../session-waits-context";
 import {
   DELEGATION_FAN_IN_AUTHOR_LABEL,
   isDelegationFanInText,
@@ -34,9 +34,12 @@ import {
 } from "./session-message-leaves";
 
 export function SessionActivityStrip(options: SessionActivityOptions) {
-  const wait = useTestRunWaitPrompt(options.session.id, options.session.status);
-  const activity = resolveSessionActivity({ ...options, testRunWaitPrompt: wait.prompt });
-  const announcement = resolveSessionActivity({ ...options, testRunWaitPrompt: wait.announcement });
+  const contextWaits = useSessionWaits(options.session.id);
+  const sessionWaits =
+    options.sessionWaits ??
+    (options.session.status === "idle" ? contextWaits : undefined);
+  const activity = resolveSessionActivity({ ...options, sessionWaits });
+  const announcement = activity;
   const tooltipId = useId();
   return (
     <div

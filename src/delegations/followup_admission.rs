@@ -37,6 +37,7 @@ use crate::wire::{
     ApiError, Author, DelegationMode, DelegationRecord, DelegationStatus, Message, SessionStatus,
 };
 use anyhow::{Result, bail};
+use std::collections::BTreeSet;
 use uuid::Uuid;
 
 pub(crate) struct FollowupAdmissionReservation {
@@ -522,17 +523,24 @@ impl AppState {
                 rearm_terminal_delegation_for_followup_locked(inner, index)
             })
         });
+        let mut recovered_ack_runs = BTreeSet::new();
         let committed = if full_snapshot {
-            self.commit_persisted_delta_locked_with_outcome(inner)
+            self.commit_persisted_delta_locked_raw(inner)
         } else {
-            self.bump_revision_and_persist_locked_with_outcome(inner)
+            self.bump_revision_and_persist_locked_raw(inner)
         }
+        .map(|(revision, outcome, ack_runs)| {
+            recovered_ack_runs = ack_runs;
+            (revision, outcome)
+        })
         .and_then(|(revision, outcome)| {
             if let Some(session_id) = session_id {
                 outcome.require_session_saved(session_id)?;
             }
             if full_snapshot {
                 self.publish_state_locked(inner);
+            } else {
+                self.publish_session_waits_for_runs_locked(inner, &recovered_ack_runs);
             }
             Ok(revision)
         });
@@ -568,6 +576,7 @@ impl AppState {
                         if let Some((index, parent)) = parent_before {
                             *inner.session_mut_by_index(index).expect("validated parent") = parent;
                         }
+                        self.publish_session_waits_for_runs_locked(inner, &recovered_ack_runs);
                         return Err(error);
                     }
                     self.fail_undelivered_followup_locked(
@@ -577,6 +586,7 @@ impl AppState {
                         false,
                     );
                 }
+                self.publish_session_waits_for_runs_locked(inner, &recovered_ack_runs);
                 return Err(error);
             }
         };
@@ -673,7 +683,12 @@ impl AppState {
             }
             let (committed, refresh) =
                 match self.commit_followup_wait_refresh_locked(&mut inner, Some(delegation_id)) {
-                    Ok((revision, refresh)) => (Ok(revision), refresh),
+                    Ok((revision, refresh)) => {
+                        if !refresh.did_mutate() {
+                            self.publish_session_waits_for_delegation_locked(&inner, delegation_id);
+                        }
+                        (Ok(revision), refresh)
+                    }
                     Err(error) => (Err(error), DelegationWaitRefresh::default()),
                 };
             (committed, inner.revision, refresh, reservation.failure)

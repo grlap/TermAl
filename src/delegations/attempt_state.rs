@@ -104,7 +104,7 @@ pub(crate) fn delegation_hold_is_live(inner: &StateInner, record: &DelegationRec
         return false;
     };
     inner
-        .find_session_index(&record.child_session_id)
+        .indexed_session(&record.child_session_id)
         .and_then(|index| delegation_child_hold(&inner.sessions[index]))
         .is_some_and(|live| live.prompt_id == hold.prompt_id)
 }

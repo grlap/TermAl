@@ -57,6 +57,8 @@ export type StateResponse = {
     remoteId: string; code: string; stale: boolean; detail: string; recoveryAction: string;
   }>;
   testRunWaits?: import("./test-run-waits").TestRunWaitRecord[];
+  sessionWaitsSeq?: number;
+  sessionWaits?: import("./session-waits").SessionWaitsMap;
   testRuns?: import("./test-runs").TestRunSummary[];
   testRunOverview?: import("./test-run-overview").TestRunOverview;
   revision: number;

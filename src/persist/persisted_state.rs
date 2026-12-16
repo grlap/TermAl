@@ -87,6 +87,7 @@ use crate::session::{
     QueuedPromptRecord, SessionBodySequence, SessionRestartRecovery, SessionRuntime,
     sync_codex_thread_state, sync_pending_prompts,
 };
+use crate::session_waits::{PublishedSessionWaits, SessionIdIndex};
 use crate::state::{
     AppState, DurableGeminiConversation, EngramProjectResetFences, SessionRecord, StateInner,
     StateProjectionCache, next_state_lock_epoch, validate_persisted_remote_configs,
@@ -825,6 +826,9 @@ impl PersistedState {
             cold_transcripts: ColdTranscriptState::default(),
             workspace_layouts: self.workspace_layouts.into(),
             sessions: sessions.into(),
+            session_id_index: Mutex::new(SessionIdIndex::default()),
+            published_session_waits: Mutex::new(PublishedSessionWaits::default()),
+            unpersisted_verification_ack_overrides: Mutex::new(HashMap::new()),
             quarantined_persisted_session_ids: self.quarantined_persisted_session_ids,
             quarantined_persisted_delegation_ids: self.quarantined_persisted_delegation_ids,
             // Mutation stamps are in-memory only — start at `0` on each
@@ -951,6 +955,15 @@ impl PersistedState {
         });
         // Pending host lines are not persisted; a settlement none carried yet is.
         AppState::present_undelivered_settlements_at_load(&mut inner);
+        *inner
+            .session_id_index
+            .lock()
+            .expect("session id index poisoned") = SessionIdIndex::from_sessions(&inner.sessions);
+        *inner
+            .published_session_waits
+            .lock()
+            .expect("published session waits mutex poisoned") =
+            PublishedSessionWaits::from_state_inner(&inner);
         Ok(inner)
     }
 }

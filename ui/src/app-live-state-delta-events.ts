@@ -45,6 +45,7 @@ const DELTA_EVENT_SCOPE = {
   testRunWaitCreated: "global",
   testRunWaitConsumed: "global",
   testRunWaitResumeDispatchFailed: "global",
+  sessionWaitsUpdated: "global",
   delegationCreated: "global",
   delegationWaitCreated: "global",
   delegationWaitConsumed: "global",

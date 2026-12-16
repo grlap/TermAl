@@ -1292,7 +1292,7 @@ impl AppState {
         inner.test_runs.observations_durable.remove(&id);
         inner.test_runs.observations_failed.remove(&id);
         let before = inner.revision;
-        let result = self.commit_persisted_delta_locked_with_dispatch(inner);
+        let result = self.commit_persisted_delta_locked_with_dispatch_and_recovered_acks(inner);
         // The commit allocates its revision before attempting persistence.
         // Even a failed write publishes the factual tracking failure at that
         // revision, after its disposition is known, without a second commit
@@ -1300,11 +1300,16 @@ impl AppState {
         // that could not allocate a revision publishes nothing: the current
         // revision already belongs to an earlier change.
         let revision = (inner.revision != before).then_some(inner.revision);
+        let mut sync_confirmed = false;
+        let mut recovered_ack_runs = BTreeSet::new();
         match result {
-            Ok((_, PersistDispatch::Synchronous)) => {
+            Ok((_, PersistDispatch::Synchronous, ack_runs)) => {
                 inner.test_runs.observations_durable.insert(id);
+                sync_confirmed = true;
+                recovered_ack_runs = ack_runs;
             }
-            Ok((_, PersistDispatch::BackgroundQueued)) => {
+            Ok((_, PersistDispatch::BackgroundQueued, ack_runs)) => {
+                recovered_ack_runs = ack_runs;
                 // The deadline runs on the state's budget clock, which is real
                 // time in production; a fixture driving these steps by hand
                 // chooses a scripted one.
@@ -1341,6 +1346,14 @@ impl AppState {
         {
             let run = test_run_public_observation(inner, row);
             self.publish_delta_locked(inner, DeltaEvent::TestRunChanged { revision, run });
+        }
+        if sync_confirmed {
+            // A merged observation emits `TestRunChanged` under its launcher
+            // card id; also reproject execution-pinned waits under this lock.
+            recovered_ack_runs.insert(observation.execution_id.clone());
+        }
+        if !recovered_ack_runs.is_empty() {
+            self.publish_session_waits_for_runs_locked(inner, &recovered_ack_runs);
         }
         self.compact_test_runs_locked(inner);
     }
@@ -1436,24 +1449,39 @@ impl AppState {
         // Live observation saves have a visible revision, including on write
         // failure. A compacted-only proof save remains private until its delta.
         let mut first_revision = None;
+        let mut recovered_ack_runs = BTreeSet::new();
         let dispatch = if observations.is_empty() {
-            self.persist_internal_locked_with_dispatch(inner).ok()
+            match self.persist_internal_locked_with_dispatch_and_recovered_acks(inner) {
+                Ok((dispatch, ack_runs)) => {
+                    recovered_ack_runs = ack_runs;
+                    Some(dispatch)
+                }
+                Err(_) => None,
+            }
         } else {
             let before = inner.revision;
-            let result = self.commit_persisted_delta_locked_with_dispatch(inner);
+            let result = self.commit_persisted_delta_locked_with_dispatch_and_recovered_acks(inner);
             // The commit allocates its revision before it persists, so a failed
             // write still owns that revision; a failed allocation owns none and
             // must never republish the revision already in use.
             first_revision = (inner.revision != before).then_some(inner.revision);
-            result.ok().map(|(_, dispatch)| dispatch)
+            match result {
+                Ok((_, dispatch, ack_runs)) => {
+                    recovered_ack_runs = ack_runs;
+                    Some(dispatch)
+                }
+                Err(_) => None,
+            }
         };
         let mut ids = Vec::with_capacity(observations.len());
+        let mut sync_confirmed_ids = Vec::new();
         for row in observations {
             let id = row.execution_id.clone();
             ids.push(id.clone());
             match dispatch {
                 Some(PersistDispatch::Synchronous) => {
-                    inner.test_runs.observations_durable.insert(id);
+                    inner.test_runs.observations_durable.insert(id.clone());
+                    sync_confirmed_ids.push(id);
                 }
                 Some(PersistDispatch::BackgroundQueued) => {
                     // The same budget clock as a single observation's fence.
@@ -1526,6 +1554,14 @@ impl AppState {
                     self.publish_delta_locked(inner, DeltaEvent::TestRunChanged { revision, run });
                 }
             }
+        }
+        for run_id in &sync_confirmed_ids {
+            // Synchronous fallback writes never queue a background fence;
+            // reproject waits pinned to merged execution ids under this lock.
+            recovered_ack_runs.insert(run_id.clone());
+        }
+        if !recovered_ack_runs.is_empty() {
+            self.publish_session_waits_for_runs_locked(inner, &recovered_ack_runs);
         }
         for row in compacted {
             self.publish_test_run_compact_risk_locked(inner, &row);
@@ -1717,6 +1753,7 @@ impl AppState {
             );
 
             let mut settled = Vec::new();
+            let mut affected_wait_run_ids = BTreeSet::new();
             if !completed.is_empty() {
                 let mut pending = pending.0.lock().expect("test observation mutex poisoned");
                 for (id, waiter, result) in completed {
@@ -1742,6 +1779,7 @@ impl AppState {
                     }
                     if result.is_ok() {
                         inner.test_runs.observations_durable.insert(id.clone());
+                        affected_wait_run_ids.insert(id.clone());
                     } else {
                         inner.test_runs.observations_failed.insert(id.clone());
                     }
@@ -1749,11 +1787,25 @@ impl AppState {
                     settled.push(id);
                 }
             }
+            // Coalesce confirmed execution ids, canonical launcher run ids, and
+            // any recovered verification ACKs across the page so pending wait
+            // owners are scanned and reprojected once under this state lock.
             for run in test_run_changed_observation_summaries(&inner, &settled) {
-                if let Ok(revision) = self.commit_delta_locked(&mut inner) {
-                    self.publish_delta_locked(&inner, DeltaEvent::TestRunChanged { revision, run });
+                if let Ok((revision, recovered_ack_runs)) = self.commit_delta_locked_raw(&mut inner)
+                {
+                    affected_wait_run_ids.extend(recovered_ack_runs);
+                    if !inner.test_runs.transport_batch_pending
+                        && !crate::session_waits::observation_write_unconfirmed(&inner, &run.run_id)
+                    {
+                        affected_wait_run_ids.insert(run.run_id.clone());
+                    }
+                    self.publish_test_run_delta_deferring_waits_locked(
+                        &inner,
+                        DeltaEvent::TestRunChanged { revision, run },
+                    );
                 }
             }
+            self.publish_session_waits_for_runs_locked(&inner, &affected_wait_run_ids);
             (repair_count, settled.len(), obsolete, runtimes.len())
         };
         if repairs + settled + obsolete + completed_count > 0 {

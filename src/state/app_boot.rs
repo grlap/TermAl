@@ -81,6 +81,7 @@ use crate::persist::{
 use crate::prompt_queue::RuntimeRetrySlots;
 use crate::remote::RemoteRegistry;
 use crate::response_board::convert_deleted_project_response_board_tab;
+use crate::session_waits::PublishedSessionWaits;
 #[cfg(test)]
 use crate::state::PersistDelta;
 #[cfg(test)]
@@ -760,6 +761,11 @@ impl AppState {
             &persistence_path,
             &mut boot_persistence_connection,
         )?;
+        *inner
+            .published_session_waits
+            .lock()
+            .expect("published session waits mutex poisoned") =
+            PublishedSessionWaits::from_state_inner(&inner);
         log_startup_phase("federation_boot", &mut phase_started);
         let host_workdir = engram_host_workdir(&persistence_path)?;
         inner.engram_host_adapter = Arc::new(EngramHostAdapter::new(host_workdir.clone()));

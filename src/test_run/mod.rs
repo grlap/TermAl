@@ -174,6 +174,7 @@ pub(crate) use self::registration_target::{
 };
 pub(crate) use self::remote_waits::{
     RemoteTestRunFacts, RemoteTestRunWaitRecovery, remote_test_run_reference,
+    remote_test_run_wait_current, remote_test_run_wait_verdict,
 };
 pub(crate) use self::routes::{
     InterruptTestRunMonitoringRequest, create_test_run_wait, get_test_run, get_test_run_results,
@@ -195,8 +196,11 @@ pub(crate) use self::typed_launch::{
     typed_registration_matches_observation, typed_registration_pair_is_durable,
 };
 pub(crate) use self::waits::{
-    CreateTestRunWaitRequest, TestRunWaitConsumedReason, TestRunWaitRecord, TestRunWaitResponse,
-    consume_test_run_waits_for_stopped_session_locked,
+    CreateTestRunWaitRequest, TestRunWaitConsumedReason, TestRunWaitObservationUnknownReason,
+    TestRunWaitRecord, TestRunWaitResponse, TestRunWaitRunLabel, TestRunWaitVerdict,
+    consume_test_run_waits_for_stopped_session_locked, test_run_wait_identity_matches,
+    test_run_wait_label_registration_any_locked, test_run_wait_observation_verdict,
+    test_run_wait_record_verdict_effective_locked,
 };
 
 #[cfg(test)]

@@ -60,6 +60,7 @@ mod worktree_location;
 mod worktree_owner;
 
 // What the rest of termal uses from the child modules.
+pub(crate) use self::attempt_state::delegation_hold_is_live;
 pub(crate) use self::child_outcome::{
     DelegationChildOutcome, ParsedDelegationResult, child_current_turn_window_complete,
     delegation_child_authoritative_output_for_delegation,
@@ -401,7 +402,7 @@ impl StateInner {
             .delegation_for_child(&self.delegations, child_session_id)
     }
 
-    fn indexed_delegation(&self, delegation_id: &str) -> Option<usize> {
+    pub(crate) fn indexed_delegation(&self, delegation_id: &str) -> Option<usize> {
         self.delegation_catalog_children
             .lock()
             .expect("catalog child index poisoned")

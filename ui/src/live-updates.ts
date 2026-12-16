@@ -125,6 +125,7 @@ export type SessionDeltaEvent = Exclude<
   | { type: "testRunWaitCreated" }
   | { type: "testRunWaitConsumed" }
   | { type: "testRunWaitResumeDispatchFailed" }
+  | { type: "sessionWaitsUpdated" }
   | { type: "orchestratorsUpdated" }
   | { type: "delegationCreated" }
   | { type: "delegationWaitCreated" }

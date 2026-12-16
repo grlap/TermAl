@@ -283,11 +283,23 @@ fn image(fixture: &RefreshFixture, events: &mut broadcast::Receiver<String>) -> 
     ));
     let disk = serde_json::to_value(PersistedState::from_inner(&disk)).unwrap();
     let mut deltas = Vec::<serde_json::Value>::new();
+    let mut session_waits_deltas = Vec::<serde_json::Value>::new();
     while let Ok(payload) = events.try_recv() {
-        deltas.push(serde_json::from_str(&payload).unwrap());
+        let delta: serde_json::Value = serde_json::from_str(&payload).unwrap();
+        if delta.get("type").and_then(serde_json::Value::as_str) == Some("sessionWaitsUpdated") {
+            session_waits_deltas.push(delta);
+        } else {
+            deltas.push(delta);
+        }
     }
     normalize(
-        json!({"memory": memory, "disk": disk, "deltas": deltas, "runtimePresent": runtime_present}),
+        json!({
+            "memory": memory,
+            "disk": disk,
+            "deltas": deltas,
+            "sessionWaitsDeltas": session_waits_deltas,
+            "runtimePresent": runtime_present,
+        }),
         &substitutions,
     )
 }

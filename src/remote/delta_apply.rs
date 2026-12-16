@@ -1835,7 +1835,8 @@ impl AppState {
             | DeltaEvent::TestRunsInvalidated { .. }
             | DeltaEvent::TestRunWaitCreated { .. }
             | DeltaEvent::TestRunWaitConsumed { .. }
-            | DeltaEvent::TestRunWaitResumeDispatchFailed { .. } => {
+            | DeltaEvent::TestRunWaitResumeDispatchFailed { .. }
+            | DeltaEvent::SessionWaitsUpdated { .. } => {
                 // Delegations are local parent/child session relationships.
                 // Cross-machine delegation is a non-goal for this phase, so
                 // consume the remote revision without mirroring the payload.

@@ -73,6 +73,9 @@ mod wait_observations;
 pub(crate) use wait_observations::*;
 mod wait_records;
 use wait_records::*;
+pub(crate) use wait_records::{
+    test_run_wait_label_registration_any_locked, test_run_wait_record_verdict_effective_locked,
+};
 /// How long registration waits for the forced rescan when an id is unknown.
 #[cfg(not(test))]
 const TEST_RUN_WAIT_FORCED_RESCAN_BOUND: Duration = Duration::from_secs(1);
@@ -728,7 +731,10 @@ pub(crate) fn test_run_wait_identity(
     }
 }
 
-fn test_run_wait_identity_matches(label: &TestRunWaitRunLabel, disk: &TestRunDisk) -> bool {
+pub(crate) fn test_run_wait_identity_matches(
+    label: &TestRunWaitRunLabel,
+    disk: &TestRunDisk,
+) -> bool {
     // Keep the run/request/locator fence. Source equality uses the launcher's
     // own observations, without an independent parent-held expected value.
     label.request_identity.as_ref().is_none_or(|identity| {
@@ -1395,6 +1401,7 @@ impl AppState {
             let waits = std::mem::take(&mut inner.test_run_waits);
             let mut remaining = Vec::with_capacity(waits.len());
             let mut consumed: Vec<(TestRunWaitRecord, TestRunWaitConsumedReason)> = Vec::new();
+            let mut progress_sessions: Vec<String> = Vec::new();
             let mut progress_changed = false;
             for mut wait in waits {
                 match delegation_wait_parent_eligibility_locked(&inner, &wait.session_id) {
@@ -1441,6 +1448,7 @@ impl AppState {
                         // Named the records that reached an outcome; kept
                         // for those still being sent.
                         progress_changed = true;
+                        progress_sessions.push(wait.session_id.clone());
                         remaining.push(wait);
                     } else {
                         consumed.push((wait, TestRunWaitConsumedReason::Completed));
@@ -1683,6 +1691,7 @@ impl AppState {
                 if follow_up {
                     // Resumed, and kept for the later resumes its marks ask.
                     progress_changed = true;
+                    progress_sessions.push(wait.session_id.clone());
                     remaining.push(wait);
                 } else {
                     consumed.push((wait, TestRunWaitConsumedReason::Completed));
@@ -1705,6 +1714,9 @@ impl AppState {
                             std::slice::from_ref(wait),
                             *reason,
                         );
+                    }
+                    if !progress_sessions.is_empty() {
+                        self.publish_session_waits_for_sessions_locked(&inner, progress_sessions);
                     }
                     refresh.revision = Some(revision);
                 }

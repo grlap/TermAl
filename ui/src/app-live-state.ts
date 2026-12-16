@@ -193,6 +193,12 @@ import {
 } from "./app-live-state-transport";
 import { reconcileAdoptedSessionsWorkspace } from "./app-live-state-workspace-reconciliation";
 import { WaitDeltaWatermark } from "./wait-delta-watermark";
+import {
+  areSessionWaitsMapsEqual,
+  SessionWaitsWatermark,
+  type SessionWaitsMap,
+  type SessionWaitsUpdatedDelta,
+} from "./session-waits";
 import { TailReadBackstopSchedule } from "./tail-read-backstop-schedule";
 
 function rememberServerInstanceId(
@@ -312,6 +318,9 @@ export function useAppLiveState(
     if (overview) setTestRuns(current => current.length ? [] : current);
   }
   const [testRunWaits, setTestRunWaits] = useState<readonly TestRunWaitRecord[]>([]);
+  const [sessionWaits, setSessionWaits] = useState<SessionWaitsMap>({});
+  const sessionWaitsRef = useRef<SessionWaitsMap>({});
+  const sessionWaitsWatermarkRef = useRef(new SessionWaitsWatermark());
   const [testRunWaitFailures, setTestRunWaitFailures] = useState<import("./test-run-waits").TestRunWaitFailures>({});
   const seenTestRunWaitFailuresRef = useRef(new Map<string, import("./test-run-waits").TestRunWaitFailure>());
   const testRunWaitWatermarkRef = useRef(new WaitDeltaWatermark());
@@ -674,6 +683,18 @@ export function useAppLiveState(
 
     delegationWaitsRef.current = nextWaits;
     setDelegationWaits(nextWaits);
+  }
+
+  function applySessionWaitsDeltaLocally(delta: SessionWaitsUpdatedDelta) {
+    const { applied, next } = sessionWaitsWatermarkRef.current.applyDelta(
+      sessionWaitsRef.current,
+      delta,
+    );
+    if (!applied || areSessionWaitsMapsEqual(sessionWaitsRef.current, next)) {
+      return;
+    }
+    sessionWaitsRef.current = next;
+    setSessionWaits(next);
   }
 
   function adoptSessions(
@@ -1795,6 +1816,16 @@ export function useAppLiveState(
     if (testRunWaitWatermarkRef.current.snapshotCovers(nextState.revision, nextState.serverInstanceId)) {
       setTestRunWaits(current => JSON.stringify(current) === JSON.stringify(nextState.testRunWaits ?? []) ? current : nextState.testRunWaits ?? []);
     }
+    const { adopted, next } = sessionWaitsWatermarkRef.current.adoptOptionalSnapshot(
+      nextState.sessionWaitsSeq ?? 0,
+      nextState.serverInstanceId,
+      sessionWaitsRef.current,
+      nextState.sessionWaits,
+    );
+    if (adopted && !areSessionWaitsMapsEqual(sessionWaitsRef.current, next)) {
+      sessionWaitsRef.current = next;
+      setSessionWaits(next);
+    }
   }
 
   // Header slices, shared by full and diff adoption; both pass absolute slices.
@@ -2008,6 +2039,7 @@ export function useAppLiveState(
     adoptState,
     adoptStateDiff,
     applyDelegationWaitDeltaLocally,
+    applySessionWaitsDeltaLocally,
     cancelStaleSendResponseRecoveryPollForSessions,
     clearRecoveredBackendRequestError,
     codexStateRef,
@@ -2087,6 +2119,7 @@ export function useAppLiveState(
     testRunActivities,
     testRunViewRevision,
     testRunWaits,
+    sessionWaits,
     testRunWaitFailures,
     dismissTestRunWaitFailure,
     adoptCreatedSessionResponse,

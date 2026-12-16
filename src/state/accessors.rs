@@ -1473,6 +1473,13 @@ impl AppState {
         let mirrored_delegation_child_ids = mirrored_delegation_child_ids(&sessions)
             .map(str::to_owned)
             .collect();
+        let (session_waits_seq, session_waits) = {
+            let published = inner
+                .published_session_waits
+                .lock()
+                .expect("published session waits mutex poisoned");
+            (published.seq, published.by_session.clone())
+        };
         StateResponse {
             remote_transport_statuses: self.remote_registry.transport_statuses(),
             revision: inner.revision,
@@ -1494,6 +1501,8 @@ impl AppState {
             delegation_waits: inner.delegation_waits.clone(),
             test_run_overview: TestRunOverviewSnapshot::captured(projection),
             test_run_waits: inner.test_run_waits.clone(),
+            session_waits_seq,
+            session_waits,
             pending_engram_mcp_revocation_session_ids: Vec::new(),
         }
     }

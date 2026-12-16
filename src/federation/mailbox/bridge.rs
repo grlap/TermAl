@@ -206,6 +206,16 @@ impl TermalDelegationMcpBridge {
                     );
                     let mut listed =
                         mailbox_peer_session_row(metadata_state, summary.unwrap_or(&Value::Null));
+                    listed["waits"] =
+                        if metadata_local_host == Some(row.binding.identity.host_id.as_str()) {
+                            session_waits_for_native_row(
+                                metadata_state,
+                                &row.binding.identity.session_id,
+                                Some(&row.binding.identity.host_id),
+                            )
+                        } else {
+                            Value::String("unavailable".to_owned())
+                        };
                     listed["sessionId"] = row.session_id.into();
                     listed["name"] = name.into();
                     listed["localName"] = row.name.into();
@@ -265,6 +275,32 @@ fn mailbox_participant_summary<'a>(
     matches.next().is_none().then_some(first)
 }
 
+fn session_waits_for_native_row(
+    state: &Value,
+    native_session_id: &str,
+    expected_host_id: Option<&str>,
+) -> Value {
+    let Some(waits_map) = state.get("sessionWaits").and_then(Value::as_object) else {
+        return Value::String("unavailable".to_owned());
+    };
+    match waits_map.get(native_session_id) {
+        Some(Value::Array(items)) => {
+            if let Some(expected_host) = expected_host_id
+                && items.iter().any(|item| {
+                    item.get("hostId")
+                        .and_then(Value::as_str)
+                        .is_some_and(|host| host != expected_host)
+                })
+            {
+                return Value::String("unavailable".to_owned());
+            }
+            Value::Array(items.clone())
+        }
+        None => Value::Array(Vec::new()),
+        Some(_) => Value::String("unavailable".to_owned()),
+    }
+}
+
 fn mailbox_peer_session_row(state: &Value, session: &Value) -> Value {
     let queue_paused = session.get("queuePaused").and_then(Value::as_bool);
     // The reason travels beside the strict session rows; see StateResponse.
@@ -275,6 +311,15 @@ fn mailbox_peer_session_row(state: &Value, session: &Value) -> Value {
         .filter(|_| queue_paused == Some(true))
         .cloned()
         .unwrap_or(Value::Null);
+    let waits = if session.get("remoteId").is_none_or(Value::is_null) {
+        session
+            .get("id")
+            .and_then(Value::as_str)
+            .map(|id| session_waits_for_native_row(state, id, None))
+            .unwrap_or_else(|| Value::String("unavailable".to_owned()))
+    } else {
+        Value::String("unavailable".to_owned())
+    };
     json!({
         "sessionId": session.get("id").cloned().unwrap_or(Value::Null),
         "name": session.get("name").cloned().unwrap_or(Value::Null),
@@ -286,6 +331,7 @@ fn mailbox_peer_session_row(state: &Value, session: &Value) -> Value {
         "workdir": session.get("workdir").cloned().unwrap_or(Value::Null),
         "preview": session.get("preview").cloned().unwrap_or(Value::Null),
         "projectId": session.get("projectId").cloned().unwrap_or(Value::Null),
+        "waits": waits,
     })
 }
 

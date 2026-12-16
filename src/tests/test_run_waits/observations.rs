@@ -354,6 +354,18 @@ fn a_wait_between_provider_end_and_declared_verdict_never_consumes_provisional_p
             "exit 0 is still provisional"
         );
         assert_eq!(fixture.pending_waits().len(), 1);
+        let projected = &fixture.state.snapshot().session_waits[&fixture.session];
+        assert_eq!(projected.len(), 1);
+        assert_eq!(projected[0].satisfied_count, 0);
+        assert_eq!(
+            projected[0].members[0].condition,
+            crate::session_waits::SessionWaitMemberCondition::Outstanding
+        );
+        assert_eq!(projected[0].members[0].reason, "running");
+        assert_eq!(
+            projected[0].members[0].verdict,
+            Some(crate::session_waits::SessionWaitRunVerdict::None)
+        );
         if let Some(bytes) = artifact {
             fs::create_dir_all(fixture.root.join(".termal-results")).unwrap();
             fs::write(fixture.root.join(".termal-results/flutter.json"), bytes).unwrap();

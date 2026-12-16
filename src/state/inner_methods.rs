@@ -725,8 +725,14 @@ impl StateInner {
         if record.prompt_history_mutation_stamp == 0 && !record.session.prompt_history.is_empty() {
             record.prompt_history_mutation_stamp = stamp;
         }
+        let session_id = record.session.id.clone();
         self.sessions.push(record);
-        self.sessions.len() - 1
+        let index = self.sessions.len() - 1;
+        self.session_id_index
+            .lock()
+            .expect("session id index poisoned")
+            .observe_push(&self.sessions, session_id, index);
+        index
     }
 
     /// Removes the session at `index`, recording its id in
@@ -741,6 +747,10 @@ impl StateInner {
             return None;
         }
         let record = self.sessions.remove(index);
+        self.session_id_index
+            .lock()
+            .expect("session id index poisoned")
+            .rebuild(&self.sessions);
         self.retain_named_root_sighting_settlements(
             record
                 .engram
@@ -825,6 +835,10 @@ impl StateInner {
             }
             retained
         });
+        self.session_id_index
+            .lock()
+            .expect("session id index poisoned")
+            .rebuild(&self.sessions);
         self.retain_named_root_sighting_settlements(settled_sightings);
         // Their outstanding Claude work outlives them, in the same section.
         for (session_id, work) in &orphaned {
@@ -1011,6 +1025,21 @@ impl StateInner {
         // transcript is durable; it is read from SQLite on demand.
         let limit = self.cold_trim_limit(index);
         detach_retained_session_messages(&mut self.sessions[index], limit)
+    }
+
+    /// Keyed O(1) lookup of any session (including hidden/internal records)
+    /// by TermAl session id, synced to `sessions`'s structural stamp.
+    pub(crate) fn indexed_session(&self, session_id: &str) -> Option<usize> {
+        self.session_id_index
+            .lock()
+            .expect("session id index poisoned")
+            .lookup(&self.sessions, session_id)
+    }
+
+    /// Keyed O(1) lookup of a visible (non-hidden) session by TermAl session id.
+    pub(crate) fn indexed_visible_session(&self, session_id: &str) -> Option<usize> {
+        let index = self.indexed_session(session_id)?;
+        (!self.sessions[index].hidden).then_some(index)
     }
 
     /// Returns the index of any session, including internal records, by

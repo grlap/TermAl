@@ -3,6 +3,7 @@
 // Split from: ui/src/panels/AgentSessionPanel.tsx.
 // Activity presentation uses explicit session state, never transcript residency.
 import { runnableQueuedPrompts } from "../queued-prompt-runnable";
+import { describeSessionWaitActivity, type SessionWaitView } from "../session-waits";
 import type { Session } from "../types";
 
 export type SessionActivitySource = Pick<
@@ -25,16 +26,14 @@ export type SessionActivityOptions = {
   session: SessionActivitySource;
   isSending?: boolean;
   isStopping?: boolean;
-  delegationWaitPrompt?: string | null;
-  testRunWaitPrompt?: string | null;
+  sessionWaits?: readonly SessionWaitView[];
 };
 
 export function resolveSessionActivity({
   session,
   isSending = false,
   isStopping = false,
-  delegationWaitPrompt = null,
-  testRunWaitPrompt = null,
+  sessionWaits = [],
 }: SessionActivityOptions) {
   const prompt = session.liveActivity?.prompt.trim() || null;
   // Delivery history rows never run again, so only runnable rows can make the
@@ -67,10 +66,10 @@ export function resolveSessionActivity({
   if (session.queuePaused && runnable.length > 0) {
     return describe("paused", "has a paused queue", pendingPrompt);
   }
-  if (delegationWaitPrompt) {
-    return describe("waiting", testRunWaitPrompt ? "is waiting for delegated sessions and test runs" : "is waiting for delegated sessions", [delegationWaitPrompt, testRunWaitPrompt].filter(Boolean).join("; "));
+  const waitActivity = describeSessionWaitActivity(sessionWaits);
+  if (waitActivity) {
+    return describe("waiting", waitActivity.label, waitActivity.prompt);
   }
-  if (testRunWaitPrompt) return describe("waiting", "is waiting for test runs", testRunWaitPrompt);
   if (runnable.length > 0) {
     return describe("queued", "is starting the next turn", pendingPrompt, true);
   }

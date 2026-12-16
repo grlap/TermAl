@@ -94,7 +94,7 @@ pub(super) fn test_run_wait_matching_observation<'a>(
         .then_some(row)
 }
 
-pub(super) fn test_run_wait_observation_verdict(
+pub(crate) fn test_run_wait_observation_verdict(
     inner: &StateInner,
     label: &TestRunWaitRunLabel,
     project_removed: bool,

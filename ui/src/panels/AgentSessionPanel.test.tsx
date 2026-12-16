@@ -1081,12 +1081,35 @@ describe("AgentSessionPanel conversation caching", () => {
     renderSessionPanelWithDefaults({
       activeSession,
     });
-    render(<SessionActivityStrip session={activeSession} delegationWaitPrompt="Waiting on 1 delegation wait covering 2 delegated sessions: review fan-in" />);
+    render(
+      <SessionActivityStrip
+        session={activeSession}
+        sessionWaits={[
+          {
+            waitId: "wait-review-1",
+            kind: "delegations",
+            sessionId: activeSession.id,
+            mode: "all",
+            title: "review fan-in",
+            createdAt: "2026-05-09T00:00:00Z",
+            registration: "pending",
+            members: [
+              { id: "delegation-1", origin: { kind: "local" }, condition: "outstanding", reason: "running" },
+              { id: "delegation-2", origin: { kind: "local" }, condition: "outstanding", reason: "running" },
+            ],
+            satisfiedCount: 0,
+            attentionCount: 0,
+            totalCount: 2,
+            delivery: "awaitingCondition",
+          },
+        ]}
+      />,
+    );
 
     expect(screen.getByRole("status")).toHaveTextContent("Codex is waiting for delegated sessions");
     expect(document.querySelector(".activity-card-live")).toBeNull();
     expect(screen.getByRole("tooltip")).toHaveTextContent(
-      "Waiting on 1 delegation wait covering 2 delegated sessions: review fan-in",
+      "Waiting for all of 2 delegated sessions (0/2 done): delegation-1 (running), delegation-2 (running) — review fan-in",
     );
   });
 

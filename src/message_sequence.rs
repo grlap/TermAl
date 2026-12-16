@@ -16,6 +16,18 @@ pub(crate) struct SequenceStamp {
     generation: u64,
 }
 
+impl SequenceStamp {
+    pub(crate) fn same_structure(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.identity, &other.identity)
+            && self.structural_generation == other.structural_generation
+    }
+
+    pub(crate) fn is_next_structure_of(&self, previous: &Self) -> bool {
+        Arc::ptr_eq(&self.identity, &previous.identity)
+            && self.structural_generation == previous.structural_generation.wrapping_add(1)
+    }
+}
+
 impl PartialEq for SequenceStamp {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.identity, &other.identity)

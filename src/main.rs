@@ -1155,6 +1155,7 @@ mod session;
 #[cfg(test)]
 use session::*;
 mod handoffs;
+mod session_waits;
 use handoffs::*;
 
 use prompt_queue::resume_paused_queues;
