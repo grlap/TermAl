@@ -100,7 +100,9 @@ use crate::runtime::{
 use crate::session::{RuntimeToken, SessionRuntime, set_record_codex_thread_state};
 use crate::state::{AppState, SessionRecord};
 use crate::turn::recorders::{BorrowedSessionRecorder, TurnRecorder};
-use crate::turns::{codex_error_will_retry, log_unhandled_codex_event, stamp_now, summarize_error};
+use crate::turns::{
+    codex_error_will_retry, log_unhandled_codex_event, stamp_response_now, summarize_error,
+};
 use crate::wire::{
     ApprovalDecision, Author, CodexApprovalPolicy, CodexRateLimits, CodexThreadState,
     CommandStatus, McpElicitationAction, McpElicitationRequestPayload, Message, SessionStatus,
@@ -1892,7 +1894,7 @@ fn handle_shared_codex_task_complete(
             anchor_message_id,
             Message::SubagentResult {
                 id: state.allocate_message_id(),
-                timestamp: stamp_now(),
+                timestamp: stamp_response_now(),
                 author: Author::Assistant,
                 title: "Subagent completed".to_owned(),
                 summary: trimmed.to_owned(),
@@ -2052,7 +2054,7 @@ fn push_shared_codex_turn_notice(
     let message = Message::Text {
         attachments: Vec::new(),
         id: state.allocate_message_id(),
-        timestamp: stamp_now(),
+        timestamp: stamp_response_now(),
         author: Author::Assistant,
         text: trimmed.to_owned(),
         expanded_text: None,

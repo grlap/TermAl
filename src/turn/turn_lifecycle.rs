@@ -85,7 +85,7 @@ use crate::state::{AppState, RuntimeStopOwnerKind, SessionRecord, StateInner, St
 use crate::test_run::{
     TestRunWaitConsumedReason, consume_test_run_waits_for_stopped_session_locked,
 };
-use crate::turns::{make_preview, stamp_now};
+use crate::turns::{make_preview, stamp_response_now};
 use crate::wire::{ApprovalDecision, Author, InteractionRequestState, Message, SessionStatus};
 use anyhow::{Result, anyhow};
 
@@ -713,7 +713,7 @@ impl AppState {
                     record.session.messages.push(Message::Text {
                         attachments: Vec::new(),
                         id: message_id,
-                        timestamp: stamp_now(),
+                        timestamp: stamp_response_now(),
                         author: Author::Assistant,
                         text: detail.clone(),
                         expanded_text: None,
@@ -1017,7 +1017,7 @@ impl AppState {
                 record.session.messages.push(Message::Text {
                     attachments: Vec::new(),
                     id: message_id,
-                    timestamp: stamp_now(),
+                    timestamp: stamp_response_now(),
                     author: Author::Assistant,
                     text: format!("Turn failed: {cleaned}"),
                     expanded_text: None,
@@ -1484,7 +1484,7 @@ impl AppState {
                         Message::Text {
                             attachments: Vec::new(),
                             id: message_id,
-                            timestamp: stamp_now(),
+                            timestamp: stamp_response_now(),
                             author: Author::Assistant,
                             text: format!("Turn failed: {cleaned}"),
                             expanded_text: None,
@@ -1695,7 +1695,7 @@ impl AppState {
             record.session.messages.push(Message::Text {
                 attachments: Vec::new(),
                 id: message_id,
-                timestamp: stamp_now(),
+                timestamp: stamp_response_now(),
                 author: Author::Assistant,
                 text: cleaned.to_owned(),
                 expanded_text: None,
@@ -2443,7 +2443,7 @@ impl AppState {
                         record.session.messages.push(Message::Text {
                             attachments: Vec::new(),
                             id: message_id,
-                            timestamp: stamp_now(),
+                            timestamp: stamp_response_now(),
                             author: Author::Assistant,
                             text: format!("Turn failed: {detail}"),
                             expanded_text: None,

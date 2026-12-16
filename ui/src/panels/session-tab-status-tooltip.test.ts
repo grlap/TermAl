@@ -45,6 +45,18 @@ function createProject(overrides: Partial<Project> = {}): Project {
   };
 }
 
+it("keeps a time-only response undated and omits Last response when there is none", () => {
+  const lastResponse = (lastResponseTimestamp: string | null) =>
+    buildSessionTooltipRows(
+      createSessionSummary({ lastResponseTimestamp }),
+      new Map(),
+      new Map(),
+    ).find((row) => row.key === "Last response");
+
+  expect(lastResponse("13:17:18")?.value).toBe("13:17:18");
+  expect(lastResponse(null)).toBeUndefined();
+});
+
 it("shows Gemini's reported level separately from a pending reasoning choice", () => {
   const session = createSessionSummary({
     agent: "Gemini",

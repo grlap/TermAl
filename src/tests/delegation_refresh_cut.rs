@@ -163,12 +163,13 @@ fn normalize(
             serde_json::Value::Array(rows) => rows.iter().for_each(|row| times(row, found)),
             serde_json::Value::Object(fields) => {
                 for (key, row) in fields {
-                    if matches!(key.as_str(), "timestamp" | "completedAt" | "failedAt") {
-                        if let Some(text) = row.as_str() {
-                            if chrono::NaiveTime::parse_from_str(text, "%H:%M:%S").is_ok() {
-                                found.insert(text.to_owned());
-                            }
-                        }
+                    if matches!(key.as_str(), "timestamp" | "completedAt" | "failedAt")
+                        && let Some(text) = row.as_str()
+                        && (chrono::NaiveTime::parse_from_str(text, "%H:%M:%S").is_ok()
+                            || chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S")
+                                .is_ok())
+                    {
+                        found.insert(text.to_owned());
                     }
                     times(row, found);
                 }
@@ -203,7 +204,7 @@ fn normalize(
     // sequence, revision, wait id, status, prompt and mutation stamp.
     let mut timestamps = BTreeSet::new();
     times(&value, &mut timestamps);
-    // Replace the complete RFC3339 value before its HH:MM:SS substring.
+    // Replace complete RFC3339 and host-local values before their HH:MM:SS substring.
     let mut timestamps = timestamps.into_iter().collect::<Vec<_>>();
     timestamps.sort_by_key(|time| std::cmp::Reverse(time.len()));
     let mut substitutions = substitutions.to_vec();
@@ -227,6 +228,8 @@ fn delegation_refresh_normalization_masks_overlapping_timestamps() {
                     "completedAt": timestamp,
                     "failedAt": timestamp,
                     "text": "Refresh complete."
+                }, {
+                    "timestamp": format!("2026-11-10 {timestamp}")
                 }],
                 "restartRecovery": {
                     "restartedAt": format!("2026-11-11T{timestamp}.{fraction}+00:00")
@@ -245,6 +248,8 @@ fn delegation_refresh_normalization_masks_overlapping_timestamps() {
                         "completedAt": "$time",
                         "failedAt": "$time",
                         "text": "Refresh complete."
+                    }, {
+                        "timestamp": "$time"
                     }],
                     "restartRecovery": {"restartedAt": "$time"},
                     "sessions": {"$session": {"id": "$session", "revision": 42}},

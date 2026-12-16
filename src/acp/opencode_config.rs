@@ -20,7 +20,7 @@ use crate::runtime::{
 };
 use crate::session::AcpAgent;
 use crate::state::AppState;
-use crate::turns::stamp_now;
+use crate::turns::stamp_response_now;
 use crate::wire::{Author, Message, SessionModelOption};
 use anyhow::{Result, anyhow, bail};
 use serde_json::{Value, json};
@@ -1000,7 +1000,7 @@ fn push_opencode_config_reconciliation_failure_notice(
         Message::Text {
             attachments: Vec::new(),
             id: state.allocate_message_id(),
-            timestamp: stamp_now(),
+            timestamp: stamp_response_now(),
             author: Author::Assistant,
             text: format!(
                 "OpenCode config update warning: TermAl could not reconcile the latest \

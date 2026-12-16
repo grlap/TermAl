@@ -30,7 +30,7 @@ use crate::runtime::{
 use crate::session::interaction::dedupe_agent_commands;
 use crate::session::runtime::RuntimeToken;
 use crate::state::{AppState, RuntimeMatchOutcome};
-use crate::turns::stamp_now;
+use crate::turns::stamp_response_now;
 use crate::wire::{
     Agent, AgentCommand, AgentCommandKind, Author, CODEX_NOTICE_CAP, CodexApprovalPolicy,
     CodexNotice, CodexRateLimits, CodexReasoningEffort, CodexSandboxMode, CursorMode, DeltaEvent,
@@ -355,7 +355,7 @@ impl AppState {
                 Message::Text {
                     attachments: Vec::new(),
                     id: self.allocate_message_id(),
-                    timestamp: stamp_now(),
+                    timestamp: stamp_response_now(),
                     author: Author::Assistant,
                     text: notice,
                     expanded_text: None,

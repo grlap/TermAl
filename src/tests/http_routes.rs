@@ -3662,20 +3662,32 @@ async fn codex_thread_action_routes_update_session_state() {
     state
         .set_external_session_id(&session_id, "thread-live".to_owned())
         .unwrap();
-    state
-        .push_message(
-            &session_id,
-            Message::Text {
-                attachments: Vec::new(),
-                id: state.allocate_message_id(),
-                timestamp: stamp_now(),
-                author: Author::Assistant,
-                text: "stale local message".to_owned(),
-                expanded_text: None,
-                source: None,
-            },
-        )
-        .unwrap();
+    // Matching text in a replay does not identify the original local reply.
+    for (author, text, timestamp) in [
+        (Author::You, "Current diff state", "23:59:55"),
+        (Author::Assistant, "Rollback synced.", "2026-11-30 23:59:59"),
+        (Author::You, "Continue", "00:00:01"),
+        (
+            Author::Assistant,
+            "stale local message",
+            "2026-12-01 00:00:02",
+        ),
+    ] {
+        state
+            .push_message(
+                &session_id,
+                Message::Text {
+                    attachments: Vec::new(),
+                    id: state.allocate_message_id(),
+                    timestamp: timestamp.to_owned(),
+                    author,
+                    text: text.to_owned(),
+                    expanded_text: None,
+                    source: None,
+                },
+            )
+            .unwrap();
+    }
     let (runtime, input_rx, _process) = test_shared_codex_runtime("shared-codex-route-actions");
     install_single_wire_codex_fixture(&state, Some(runtime));
 
@@ -3697,7 +3709,7 @@ async fn codex_thread_action_routes_update_session_state() {
                     assert_eq!(method, expected_method);
                     assert_eq!(params["threadId"], "thread-live");
                     if method == "thread/rollback" {
-                        assert_eq!(params["numTurns"], 2);
+                        assert_eq!(params["numTurns"], 1);
                         let _ = response_tx.send(Ok(json!({
                             "thread": {
                                 "preview": "Rolled back preview",
@@ -3791,7 +3803,7 @@ async fn codex_thread_action_routes_update_session_state() {
             .method("POST")
             .uri(format!("/api/sessions/{session_id}/codex/thread/rollback"))
             .header("content-type", "application/json")
-            .body(Body::from(r#"{"numTurns":2}"#))
+            .body(Body::from(r#"{"numTurns":1}"#))
             .unwrap(),
     )
     .await;
@@ -3810,10 +3822,15 @@ async fn codex_thread_action_routes_update_session_state() {
         rollback_session.messages.first(),
         Some(Message::Text { author: Author::You, text, .. }) if text == "Current diff state"
     ));
-    assert!(matches!(
-        rollback_session.messages.get(1),
-        Some(Message::Text { author: Author::Assistant, text, .. }) if text == "Rollback synced."
-    ));
+    assert!(
+        matches!(
+            rollback_session.messages.get(1),
+            Some(Message::Text { author: Author::Assistant, text, timestamp, .. })
+                if text == "Rollback synced." && chrono::NaiveTime::parse_from_str(timestamp, "%H:%M:%S").is_ok()
+        ),
+        "replayed replies must keep a time only: {:?}",
+        rollback_session.messages.get(1)
+    );
     assert!(!rollback_session.messages.iter().any(
         |message| matches!(message, Message::Markdown { title, .. }
             if title == "Archived Codex thread"
@@ -3844,7 +3861,7 @@ async fn codex_thread_rollback_route_falls_back_when_history_is_unavailable() {
             Message::Text {
                 attachments: Vec::new(),
                 id: state.allocate_message_id(),
-                timestamp: stamp_now(),
+                timestamp: "2026-11-30 23:59:59".to_owned(),
                 author: Author::Assistant,
                 text: "local history".to_owned(),
                 expanded_text: None,
@@ -3904,7 +3921,8 @@ async fn codex_thread_rollback_route_falls_back_when_history_is_unavailable() {
         .session;
     assert!(matches!(
         session.messages.first(),
-        Some(Message::Text { text, .. }) if text == "local history"
+        Some(Message::Text { text, timestamp, .. })
+            if text == "local history" && timestamp == "2026-11-30 23:59:59"
     ));
     assert!(matches!(
         session.messages.last(),

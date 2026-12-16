@@ -33,7 +33,7 @@ use crate::test_run::{
     test_run_runtime_identity,
 };
 use crate::test_run::{TEST_RUN_PATH_MAX_BYTES, test_run_display_path};
-use crate::turns::{infer_command_output_language, shell_language, stamp_now};
+use crate::turns::{infer_command_output_language, shell_language, stamp_response_now};
 use crate::wire::{Agent, ApiError, Author, CommandStatus, Message, SessionStatus};
 use anyhow::Result;
 use serde_json::{Value, json};
@@ -251,7 +251,7 @@ impl DeferredFocusedStart {
             command,
             worktree: test_run_display_path(&target.root),
             started_at,
-            card_time: stamp_now(),
+            card_time: stamp_response_now(),
             preceding_message,
         }))
     }

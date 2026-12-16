@@ -47,7 +47,7 @@ use crate::session::{SessionRestartRecovery, restart_recovery_is_suppressed};
 use crate::state::{
     StateInner, normalize_local_user_facing_path, normalize_workspace_layout_paths,
 };
-use crate::turns::{LOCAL_REMOTE_ID, default_local_remote_id, stamp_now};
+use crate::turns::{LOCAL_REMOTE_ID, default_local_remote_id, stamp_response_now};
 use crate::wire::{Agent, Author, DelegationMode, Message, SessionStatus};
 use anyhow::{Result, anyhow};
 use chrono::Local;
@@ -323,7 +323,7 @@ impl StateInner {
                 Message::Text {
                     attachments: Vec::new(),
                     id: message_id,
-                    timestamp: stamp_now(),
+                    timestamp: stamp_response_now(),
                     author: Author::Assistant,
                     text: recovery.text,
                     expanded_text: recovery.expanded_text,

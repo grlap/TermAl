@@ -35,6 +35,21 @@ vi.mock("./api", async (importOriginal) => {
 });
 
 describe("MessageCard", () => {
+  it("keeps the transcript clock compact for dated replies and older messages", () => {
+    const message: TextMessage = {
+      id: "reply",
+      type: "text",
+      author: "assistant",
+      timestamp: "2026-11-30 23:59:59",
+      text: "Answer",
+    };
+    const callbacks = { onApprovalDecision: vi.fn(), onUserInputSubmit: vi.fn() };
+    const { rerender } = render(<MessageCard {...callbacks} message={message} />);
+    expect(screen.getByText("23:59:59")).toBeVisible();
+    rerender(<MessageCard {...callbacks} message={{ ...message, timestamp: "09:12" }} />);
+    expect(screen.getByText("09:12")).toBeVisible();
+  });
+
   it("leaves progress decoration to the trailing activity line through appends and settling", () => {
     const message: TextMessage = {
       id: "progress-answer",

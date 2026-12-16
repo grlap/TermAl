@@ -15,7 +15,7 @@ use crate::messages::{
 use crate::paths::{normalize_path_best_effort, normalize_user_facing_path};
 use crate::session::RuntimeToken;
 use crate::state::{AppState, FileChangeTrackingDiagnostic, PersistRequest, SessionRecord};
-use crate::turns::{LOCAL_REMOTE_ID, stamp_now};
+use crate::turns::{LOCAL_REMOTE_ID, stamp_response_now};
 use crate::wire::{Author, Message};
 use crate::workspace_watch::{
     WORKSPACE_PUBLICATION_ENTRIES, WORKSPACE_PUBLICATION_PATH_BYTES, bound_workspace_publication,
@@ -383,7 +383,7 @@ fn publish_unresolved_file_change_capture(
         record,
         Message::Markdown {
             id: message_id,
-            timestamp: stamp_now(),
+            timestamp: stamp_response_now(),
             author: Author::Assistant,
             title: "Unresolved file changes".to_owned(),
             markdown: format!(

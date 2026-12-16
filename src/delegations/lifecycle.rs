@@ -33,7 +33,7 @@ use crate::session::{
     KillableRuntime, SessionRuntime, clear_all_pending_requests, sync_pending_prompts,
 };
 use crate::state::StateInner;
-use crate::turns::stamp_now;
+use crate::turns::{stamp_now, stamp_response_now};
 use crate::wire::{
     Author, DelegationFinding, DelegationMode, DelegationResult, DelegationStatus, Message,
     ParallelAgentStatus, SessionStatus,
@@ -713,7 +713,7 @@ pub(crate) fn detach_delegation_child_runtime_locked(
         let message = Message::Text {
             attachments: Vec::new(),
             id: message_id,
-            timestamp: stamp_now(),
+            timestamp: stamp_response_now(),
             author: Author::Assistant,
             text,
             expanded_text: None,

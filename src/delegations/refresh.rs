@@ -38,7 +38,7 @@ use crate::delegations::{
 use crate::messages::{global_message_index, push_message_on_record, session_message_count};
 use crate::session::{shutdown_removed_runtime, shutdown_terminal_delegation_child_runtime};
 use crate::state::{AppState, SessionRecord, StateInner};
-use crate::turns::stamp_now;
+use crate::turns::{stamp_now, stamp_response_now};
 use crate::wire::{
     AcceptanceEvaluationSubmission, Author, DelegationFinding, DelegationMode, DelegationRecord,
     DelegationResult, DelegationStatus, Message, ParallelAgentProgress, ParallelAgentSource,
@@ -273,7 +273,7 @@ pub(crate) fn add_parent_delegation_card_locked(
         .expect("parent session index should be valid");
     let message = Message::ParallelAgents {
         id: message_id.clone(),
-        timestamp: stamp_now(),
+        timestamp: stamp_response_now(),
         author: Author::Assistant,
         agents: vec![agent],
     };

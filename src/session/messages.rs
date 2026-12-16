@@ -46,7 +46,9 @@ use crate::messages::{
 use crate::state::AppState;
 #[cfg(test)]
 use crate::state::sse_broadcast::TEST_AFTER_TEXT_COMMIT;
-use crate::turns::{infer_command_output_language, make_preview, shell_language, stamp_now};
+use crate::turns::{
+    infer_command_output_language, make_preview, shell_language, stamp_response_now,
+};
 use crate::wire::{
     Author, CommandStatus, DeltaEvent, Message, ParallelAgentProgress, SessionLiveActivity,
     SessionStatus, parallel_agents_preview_text,
@@ -623,7 +625,7 @@ impl AppState {
                 } else {
                     let message = Message::Command {
                         id: message_id.to_owned(),
-                        timestamp: stamp_now(),
+                        timestamp: stamp_response_now(),
                         author: Author::Assistant,
                         command: command.to_owned(),
                         command_language: command_language.clone(),
@@ -880,7 +882,7 @@ impl AppState {
                 } else {
                     let message = Message::ParallelAgents {
                         id: message_id.to_owned(),
-                        timestamp: stamp_now(),
+                        timestamp: stamp_response_now(),
                         author: Author::Assistant,
                         agents: agents.clone(),
                     };

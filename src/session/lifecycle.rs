@@ -106,7 +106,7 @@ use crate::turn::{
     EngramMcpRuntimeRevocationShutdownBatch, QueuedResumeIntent, StartedQueuedTurn,
     take_pending_engram_mcp_revocation_after_stop_failure_locked,
 };
-use crate::turns::{LOCAL_REMOTE_ID, make_preview, stamp_now};
+use crate::turns::{LOCAL_REMOTE_ID, make_preview, stamp_response_now};
 use crate::wire::{
     ApiError, Author, DelegationMode, DelegationStatus, HumanPromptSelection, Message,
     SessionStatus, StateResponse,
@@ -1235,7 +1235,7 @@ impl AppState {
                 Message::Text {
                     attachments: Vec::new(),
                     id: message_id,
-                    timestamp: stamp_now(),
+                    timestamp: stamp_response_now(),
                     author: Author::Assistant,
                     text: failure_text,
                     expanded_text: None,
@@ -1673,7 +1673,7 @@ impl AppState {
                 record.session.messages.push(Message::Text {
                     attachments: Vec::new(),
                     id: message_id,
-                    timestamp: stamp_now(),
+                    timestamp: stamp_response_now(),
                     author: Author::Assistant,
                     text: terminal_text,
                     expanded_text: None,

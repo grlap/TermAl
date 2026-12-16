@@ -79,7 +79,8 @@ use crate::turn::{
 };
 use crate::turns::{
     AppPreferences, EngramHostSettings, LOCAL_REMOTE_ID, RemoteTransport,
-    default_engram_binary_path, default_local_remote_id, default_model_preference, stamp_now,
+    default_engram_binary_path, default_local_remote_id, default_model_preference,
+    stamp_response_now,
 };
 use crate::wire::{
     Agent, ApiError, Author, CreateProjectRequest, CreateProjectResponse, CreateSessionRequest,
@@ -565,7 +566,7 @@ fn append_engram_mcp_rotation_notices_locked(
             Message::Text {
                 attachments: Vec::new(),
                 id: message_id,
-                timestamp: stamp_now(),
+                timestamp: stamp_response_now(),
                 author: Author::Assistant,
                 text: NEXT_SEND.to_owned(),
                 expanded_text: None,
@@ -643,7 +644,7 @@ fn append_engram_cleanup_degraded_notices_locked(
             Message::Text {
                 attachments: Vec::new(),
                 id: message_id,
-                timestamp: stamp_now(),
+                timestamp: stamp_response_now(),
                 author: Author::Assistant,
                 text: notice.to_owned(),
                 expanded_text: None,

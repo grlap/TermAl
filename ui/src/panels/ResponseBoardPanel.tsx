@@ -20,6 +20,7 @@ import {
   type ResponseBoardTab,
 } from "../api";
 import { getErrorMessage } from "../app-utils";
+import { formatMessageClock } from "../message-card-meta";
 import { MessageCard } from "../message-cards";
 import {
   createResponseBoardInvalidationSource,
@@ -1330,7 +1331,7 @@ export function ResponseBoardPanel({
                 <span className="response-board-card-title">
                   {card.sourceSessionName}
                 </span>
-                <time>{card.snapshot.timestamp}</time>
+                <time>{formatMessageClock(card.snapshot.timestamp)}</time>
                 <button
                   type="button"
                   className="response-board-remove"

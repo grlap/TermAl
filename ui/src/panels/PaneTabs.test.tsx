@@ -962,7 +962,7 @@ describe("PaneTabs", () => {
     expect(tooltip).toHaveTextContent("High");
   });
 
-  it("shows the last assistant response time in the status tooltip", async () => {
+  it("keeps the last assistant response date and time after a follow-up past midnight", async () => {
     renderPaneTabs({
       sessionLookup: new Map([
         [
@@ -973,21 +973,21 @@ describe("PaneTabs", () => {
                 author: "you",
                 id: "prompt-1",
                 text: "First prompt",
-                timestamp: "09:12:00",
+                timestamp: "23:59:30",
                 type: "text",
               },
               {
                 author: "assistant",
                 id: "assistant-1",
                 text: "First answer",
-                timestamp: "09:12:08",
+                timestamp: "2026-11-30 23:59:59",
                 type: "text",
               },
               {
                 author: "you",
                 id: "prompt-2",
                 text: "Follow-up prompt",
-                timestamp: "09:13:00",
+                timestamp: "2026-12-01 00:00:01",
                 type: "text",
               },
             ],
@@ -1007,8 +1007,8 @@ describe("PaneTabs", () => {
 
     const tooltip = await screen.findByRole("tooltip");
     expect(tooltip).toHaveTextContent("Last response:");
-    expect(tooltip).toHaveTextContent("09:12:08");
-    expect(tooltip).not.toHaveTextContent("09:13:00");
+    expect(tooltip).toHaveTextContent("2026-11-30 23:59:59");
+    expect(tooltip).not.toHaveTextContent("00:00:01");
   });
 
   it("prefers the live model label in the status tooltip", async () => {

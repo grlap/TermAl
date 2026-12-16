@@ -1516,12 +1516,21 @@ fn borrowed_session_recorder_uses_shared_message_and_request_logic() {
         .find(|record| record.session.id == session_id)
         .expect("Codex session should exist");
 
-    assert!(record.session.messages.iter().any(|message| {
-        matches!(message, Message::Text { text, .. } if text == "Initial text")
-    }));
-    assert!(record.session.messages.iter().any(|message| {
-        matches!(message, Message::Text { text, .. } if text == "streamed text")
-    }));
+    for expected in ["Initial text", "streamed text"] {
+        let timestamp = record
+            .session
+            .messages
+            .iter()
+            .find_map(|message| match message {
+                Message::Text {
+                    text, timestamp, ..
+                } if text == expected => Some(timestamp),
+                _ => None,
+            })
+            .expect("recorded assistant reply");
+        chrono::NaiveDateTime::parse_from_str(timestamp, "%Y-%m-%d %H:%M:%S")
+            .expect("both ordinary and streamed replies carry the host date and time");
+    }
     assert!(record.session.messages.iter().any(|message| {
         matches!(
             message,

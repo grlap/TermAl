@@ -53,7 +53,7 @@ use crate::runtime::{
     reset_recorder_state_fields,
 };
 use crate::state::AppState;
-use crate::turns::{shell_language, stamp_now};
+use crate::turns::{shell_language, stamp_response_now};
 use crate::wire::{
     ApprovalDecision, Author, ChangeType, CommandStatus, InteractionRequestState,
     McpElicitationRequestPayload, Message, ParallelAgentProgress, UserInputQuestion,
@@ -393,7 +393,7 @@ impl SessionRecorder {
             &session_id,
             Message::UserInputRequest {
                 id: message_id,
-                timestamp: stamp_now(),
+                timestamp: stamp_response_now(),
                 author: Author::Assistant,
                 title: title.to_owned(),
                 detail: detail.to_owned(),
@@ -422,7 +422,7 @@ impl SessionRecorder {
             &session_id,
             Message::UserInputRequest {
                 id: message_id.clone(),
-                timestamp: stamp_now(),
+                timestamp: stamp_response_now(),
                 author: Author::Assistant,
                 title: title.to_owned(),
                 detail: detail.to_owned(),
@@ -451,7 +451,7 @@ impl SessionRecorder {
             &self.session_id,
             Message::UserInputRequest {
                 id: message_id.clone(),
-                timestamp: stamp_now(),
+                timestamp: stamp_response_now(),
                 author: Author::Assistant,
                 title: "Kimi needs your input".to_owned(),
                 detail: "Choose an answer or skip this question.".to_owned(),
@@ -555,7 +555,7 @@ where
         &session_id,
         Message::Approval {
             id: message_id.clone(),
-            timestamp: stamp_now(),
+            timestamp: stamp_response_now(),
             author: Author::Assistant,
             title: title.to_owned(),
             command: command.to_owned(),
@@ -586,7 +586,7 @@ fn recorder_push_codex_user_input_request<R: SessionRecorderAccess>(
         &session_id,
         Message::UserInputRequest {
             id: message_id.clone(),
-            timestamp: stamp_now(),
+            timestamp: stamp_response_now(),
             author: Author::Assistant,
             title: title.to_owned(),
             detail: detail.to_owned(),
@@ -618,7 +618,7 @@ fn recorder_push_codex_mcp_elicitation_request<R: SessionRecorderAccess>(
         &session_id,
         Message::McpElicitationRequest {
             id: message_id.clone(),
-            timestamp: stamp_now(),
+            timestamp: stamp_response_now(),
             author: Author::Assistant,
             title: title.to_owned(),
             detail: detail.to_owned(),
@@ -650,7 +650,7 @@ fn recorder_push_codex_app_request<R: SessionRecorderAccess>(
         &session_id,
         Message::CodexAppRequest {
             id: message_id.clone(),
-            timestamp: stamp_now(),
+            timestamp: stamp_response_now(),
             author: Author::Assistant,
             title: title.to_owned(),
             detail: detail.to_owned(),
@@ -693,7 +693,7 @@ fn recorder_push_approval<R: SessionRecorderAccess>(
         &session_id,
         Message::Approval {
             id: state.allocate_message_id(),
-            timestamp: stamp_now(),
+            timestamp: stamp_response_now(),
             author: Author::Assistant,
             title: title.to_owned(),
             command: command.to_owned(),
@@ -724,7 +724,7 @@ fn recorder_push_text<R: SessionRecorderAccess>(recorder: &mut R, text: &str) ->
         Message::Text {
             attachments: Vec::new(),
             id: state.allocate_message_id(),
-            timestamp: stamp_now(),
+            timestamp: stamp_response_now(),
             author: Author::Assistant,
             text: trimmed.to_owned(),
             expanded_text: None,
@@ -755,7 +755,7 @@ fn recorder_push_subagent_result<R: SessionRecorderAccess>(
         &session_id,
         Message::SubagentResult {
             id: state.allocate_message_id(),
-            timestamp: stamp_now(),
+            timestamp: stamp_response_now(),
             author: Author::Assistant,
             title: title.to_owned(),
             summary: trimmed.to_owned(),
@@ -791,7 +791,7 @@ fn recorder_text_delta<R: SessionRecorderAccess>(recorder: &mut R, delta: &str) 
                 Message::Text {
                     attachments: Vec::new(),
                     id: message_id.clone(),
-                    timestamp: stamp_now(),
+                    timestamp: stamp_response_now(),
                     author: Author::Assistant,
                     text: String::new(),
                     expanded_text: None,
@@ -836,7 +836,7 @@ fn recorder_replace_streaming_text<R: SessionRecorderAccess>(
                 Message::Text {
                     attachments: Vec::new(),
                     id: state.allocate_message_id(),
-                    timestamp: stamp_now(),
+                    timestamp: stamp_response_now(),
                     author: Author::Assistant,
                     text: trimmed.to_owned(),
                     expanded_text: None,
@@ -890,7 +890,7 @@ fn recorder_push_thinking<R: SessionRecorderAccess>(
         &session_id,
         Message::Thinking {
             id: state.allocate_message_id(),
-            timestamp: stamp_now(),
+            timestamp: stamp_response_now(),
             author: Author::Assistant,
             title: title.to_owned(),
             lines,
@@ -920,7 +920,7 @@ fn recorder_push_diff<R: SessionRecorderAccess>(
         &session_id,
         Message::Diff {
             id: message_id.clone(),
-            timestamp: stamp_now(),
+            timestamp: stamp_response_now(),
             author: Author::Assistant,
             change_set_id: Some(diff_change_set_id(&message_id)),
             file_path: file_path.to_owned(),
@@ -1126,7 +1126,7 @@ fn recorder_error<R: SessionRecorderAccess>(recorder: &mut R, detail: &str) -> R
         Message::Text {
             attachments: Vec::new(),
             id: state.allocate_message_id(),
-            timestamp: stamp_now(),
+            timestamp: stamp_response_now(),
             author: Author::Assistant,
             text: format!("Error: {cleaned}"),
             expanded_text: None,

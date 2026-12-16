@@ -839,10 +839,15 @@ fn fork_codex_thread_creates_a_new_local_session() {
                     "Watch archive transitions.".to_owned(),
                 ]
     ));
-    assert!(matches!(
-        forked_session.messages.get(2),
-        Some(Message::Text { author: Author::Assistant, text, .. }) if text == "I found the bug."
-    ));
+    assert!(
+        matches!(
+            forked_session.messages.get(2),
+            Some(Message::Text { author: Author::Assistant, text, timestamp, .. })
+                if text == "I found the bug."
+                    && chrono::NaiveTime::parse_from_str(timestamp, "%H:%M:%S").is_ok()
+        ),
+        "an undated reply must not inherit the date of the fork"
+    );
     assert!(matches!(
         forked_session.messages.get(3),
         Some(Message::Command {

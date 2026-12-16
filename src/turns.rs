@@ -1031,7 +1031,13 @@ fn sanitize_attachment_file_name(value: &str) -> String {
     }
 }
 
-/// Stamps now.
+/// Host-local clock for prompts, activity and undated history.
 pub(crate) fn stamp_now() -> String {
     Local::now().format("%H:%M:%S").to_string()
+}
+
+/// Capture the host's date and clock together when creating a new assistant message.
+/// Replaying an undated transcript must not give it the date of the import.
+pub(crate) fn stamp_response_now() -> String {
+    Local::now().format("%Y-%m-%d %H:%M:%S").to_string()
 }

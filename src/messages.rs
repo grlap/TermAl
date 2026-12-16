@@ -25,7 +25,8 @@ use crate::diff_change_set_id;
 use crate::file_event_attribution::FileChangeTrackingLifetime;
 use crate::state::{ACTIVE_TURN_FILE_CHANGE_GRACE, AppState, SessionRecord, StateInner};
 use crate::turns::{
-    infer_command_output_language, shell_language, short_file_name, stamp_now, summarize_error,
+    infer_command_output_language, shell_language, short_file_name, stamp_now, stamp_response_now,
+    summarize_error,
 };
 use crate::wire::{
     ApprovalDecision, Author, ChangeType, CommandStatus, DeltaEvent, InteractionRequestState,
@@ -743,7 +744,7 @@ pub(crate) fn push_active_turn_file_changes_on_record(
         record,
         Message::FileChanges {
             id: message_id,
-            timestamp: stamp_now(),
+            timestamp: stamp_response_now(),
             author: Author::Assistant,
             title,
             files,
@@ -761,7 +762,7 @@ pub(crate) fn push_session_markdown_note_on_record(
 ) {
     let message = Message::Markdown {
         id: message_id,
-        timestamp: stamp_now(),
+        timestamp: stamp_response_now(),
         author: Author::Assistant,
         title: title.to_owned(),
         markdown,

@@ -25,7 +25,7 @@ use crate::state::{AppState, SessionRecord};
 use crate::test_run::{
     TestRunWaitConsumedReason, consume_test_run_waits_for_stopped_session_locked,
 };
-use crate::turns::{make_preview, stamp_now};
+use crate::turns::{make_preview, stamp_response_now};
 use crate::wire::{ApiError, Author, Message, SessionStatus, StateResponse};
 
 impl AppState {
@@ -89,7 +89,7 @@ impl AppState {
                         Message::Text {
                             attachments: Vec::new(),
                             id: message_id,
-                            timestamp: stamp_now(),
+                            timestamp: stamp_response_now(),
                             author: Author::Assistant,
                             text: SESSION_STOPPED_BY_USER_MESSAGE.to_owned(),
                             expanded_text: None,

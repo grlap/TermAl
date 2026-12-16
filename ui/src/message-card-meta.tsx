@@ -15,6 +15,12 @@ import {
   useMessageMetaResponseBoardDragStart,
 } from "./message-meta-marker-menu-context";
 
+// STATUS needs the full host-local reply stamp. Keep cards on the same clock
+// without converting it to the viewer's time zone or guessing a legacy date.
+export function formatMessageClock(timestamp: string): string {
+  return timestamp.replace(/^\d{4}-\d{2}-\d{2} (\d{2}:\d{2}:\d{2})$/, "$1");
+}
+
 export function promptCommandMetaLabel(
   text: string,
   expandedText?: string | null,
@@ -121,7 +127,7 @@ export function MessageMeta({
       )}
       <span className="message-meta-end">
         {trailing}
-        <span>{timestamp}</span>
+        <span>{formatMessageClock(timestamp)}</span>
       </span>
     </div>
   );

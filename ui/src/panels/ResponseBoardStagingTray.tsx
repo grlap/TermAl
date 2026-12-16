@@ -3,6 +3,7 @@
 // Split from ResponseBoardPanel.tsx.
 
 import type { ResponseBoardCard } from "../api";
+import { formatMessageClock } from "../message-card-meta";
 import { MessageCard } from "../message-cards";
 
 export const RESPONSE_BOARD_STAGED_CARD_MIME =
@@ -51,7 +52,7 @@ export function ResponseBoardStagingTray({
                   aria-hidden="true"
                 />
                 <span>{card.sourceSessionName}</span>
-                <small>{card.snapshot.timestamp}</small>
+                <small>{formatMessageClock(card.snapshot.timestamp)}</small>
               </button>
             </li>
           ))
