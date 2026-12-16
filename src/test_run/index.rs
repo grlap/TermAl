@@ -4836,6 +4836,7 @@ impl AppState {
             work.persistence.unobserved_helpers += 1;
             points.mark("terminals_retained");
             // Run waits may settle from here on (`refresh_test_run_waits`).
+            let was_scanned_once = inner.test_runs.scanned_once;
             inner.test_runs.scanned_once = true;
             inner.test_run_scan_generation += 1;
             if inner.revision != transport_revision {
@@ -4916,6 +4917,9 @@ impl AppState {
                     // at that revision, unlike an equal-revision global delta.
                     self.publish_state_locked(&inner);
                 }
+            }
+            if !was_scanned_once {
+                self.publish_session_waits_for_test_run_wait_owners_locked(&inner);
             }
             points.mark("published");
             if !failed {

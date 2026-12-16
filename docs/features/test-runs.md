@@ -1876,7 +1876,7 @@ for the shared wire contract, truth rules, and `sessionWaitsSeq` ordering.
   never inferred from a running card or notification target.
 - The UI performs zero client-side wait derivation, zero per-wait HTTP run
   reads, and zero elapsed-time polling timers: all per-member conditions,
-  reasons (`running`, `passed`, `failed`, `interrupted`, `unknown`,
+  reasons (`pending`, `running`, `passed`, `failed`, `interrupted`, `unknown`,
   `unconfirmed`, `completionPending`, `observationUnavailable`,
   `producerUnsupported`, `noPid`, `heartbeatStale`, `processGone`,
   `resultsUnreadable`, `remoteConflict`, `recordMissing`),

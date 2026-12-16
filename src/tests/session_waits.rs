@@ -728,6 +728,7 @@ fn v4_v5_test_run_follow_up_evidence_reused_run_id_isolation_and_remote_origin()
                 remote_label,
             ],
         });
+        inner.test_runs.scanned_once = true;
         state.commit_locked(&mut inner).unwrap();
     }
 
@@ -5157,4 +5158,219 @@ fn v22_deleting_owning_project_projects_observation_member_as_record_missing_in_
     let snap_post_refresh = state.snapshot();
     assert_eq!(snap_post_refresh.session_waits_seq, seq_before + 1);
     assert_post_delete_wait(&snap_post_refresh.session_waits[&owner][0]);
+}
+
+#[test]
+fn pre_first_scan_boot_projection_keeps_unindexed_local_wait_members_pending_until_first_scan() {
+    for (label, keep_first_run_on_disk) in
+        [("present-and-absent", true), ("empty-first-scan", false)]
+    {
+        let state = test_app_state();
+        let root = state
+            .test_temp_root
+            .as_ref()
+            .unwrap()
+            .path()
+            .join(format!("pre-first-scan-boot-{label}"));
+        fs::create_dir_all(&root).unwrap();
+        let project_id = create_test_project(&state, &root, &format!("PreFirstScan-{label}"));
+        let owner = create_test_project_session(&state, Agent::Codex, &project_id, &root);
+
+        let write_running_discovery = |run_id: &str| -> PathBuf {
+            let dir = root.join(".git").join("review-runs").join(run_id);
+            fs::create_dir_all(&dir).unwrap();
+            let req = json!({
+                "runId": run_id,
+                "root": test_run_display_path(&root),
+                "owner": owner,
+                "creatorPid": std::process::id(),
+                "started": "2026-12-16T06:00:00.000Z",
+                "full": false,
+                "detached": false,
+                "input": "commit",
+                "stages": [{"name": "focused", "command": "cargo", "args": ["test"]}]
+            });
+            let res = json!({
+                "runId": run_id,
+                "state": "running",
+                "pid": std::process::id(),
+                "started": "2026-12-16T06:00:00.000Z",
+                "full": false,
+                "stages": [{
+                    "name": "focused",
+                    "state": "running",
+                    "started": "2026-12-16T06:00:01.000Z",
+                    "command": ["cargo", "test"]
+                }]
+            });
+            fs::write(dir.join("request.json"), serde_json::to_vec(&req).unwrap()).unwrap();
+            fs::write(dir.join("results.json"), serde_json::to_vec(&res).unwrap()).unwrap();
+            dir
+        };
+
+        let first_id = format!("test-boot-first-{label}");
+        let second_id = format!("test-boot-second-{label}");
+        let first_dir = write_running_discovery(&first_id);
+        let second_dir = write_running_discovery(&second_id);
+        assert!(state.refresh_test_runs());
+
+        let created = state
+            .create_test_run_wait(
+                &owner,
+                serde_json::from_value(json!({
+                    "runIds": [&first_id, &second_id],
+                    "mode": "all"
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        assert!(!created.resume_prompt_queued);
+        let wait_id = created.wait.id.clone();
+
+        let persistence_path = state.persistence_path.as_ref().clone();
+        state.shutdown_persist_blocking();
+
+        // Remove the second run directory (and in the empty-first-scan case,
+        // the first as well) before rebooting so the first startup scan must
+        // confirm presence or absence from disk.
+        fs::remove_dir_all(&second_dir).unwrap();
+        if !keep_first_run_on_disk {
+            fs::remove_dir_all(&first_dir).unwrap();
+        }
+
+        // Mirror `AppState::new_with_paths` boot state deterministically without
+        // starting background discovery/broadcast threads or probing real HOME.
+        let loaded = load_state(persistence_path.as_path())
+            .expect("persisted SQLite state should load")
+            .expect("persisted SQLite state should exist");
+        *loaded
+            .published_session_waits
+            .lock()
+            .expect("published session waits mutex poisoned") =
+            crate::session_waits::PublishedSessionWaits::from_state_inner(&loaded);
+        let reloaded = test_app_state();
+        *reloaded.inner.lock().unwrap() = loaded;
+        assert!(
+            !reloaded.inner.lock().unwrap().test_runs.scanned_once,
+            "case {label}: fresh boot must start with scanned_once = false"
+        );
+
+        let boot_snap = reloaded.snapshot();
+        let boot_wait = boot_snap.session_waits[&owner]
+            .iter()
+            .find(|wait| wait.wait_id == wait_id)
+            .expect("persisted test-run wait should project on boot");
+        assert_eq!(boot_wait.members.len(), 2, "case {label}");
+        for member in &boot_wait.members {
+            assert_eq!(
+                member.origin,
+                SessionWaitMemberOrigin::Local,
+                "case {label}"
+            );
+            assert_eq!(
+                member.condition,
+                SessionWaitMemberCondition::Outstanding,
+                "case {label}: unindexed local member {} must project Outstanding before first scan",
+                member.id
+            );
+            assert_eq!(member.reason, "pending", "case {label}");
+            assert_eq!(
+                member.verdict,
+                Some(SessionWaitRunVerdict::None),
+                "case {label}"
+            );
+        }
+
+        let mut rx = reloaded.state_broadcast_senders.delta_events.subscribe();
+        let seq_before = boot_snap.session_waits_seq;
+
+        let _ = reloaded.refresh_test_runs();
+        assert!(
+            reloaded.inner.lock().unwrap().test_runs.scanned_once,
+            "case {label}: first startup scan must set scanned_once = true"
+        );
+
+        let deltas = drain_session_wait_deltas(&mut rx);
+        assert_eq!(
+            deltas.len(),
+            1,
+            "case {label}: completing the first scan must publish exactly one SessionWaitsUpdated delta"
+        );
+        let after_snap = reloaded.snapshot();
+        assert_eq!(after_snap.session_waits_seq, seq_before + 1, "case {label}");
+        let after_wait = after_snap.session_waits[&owner]
+            .iter()
+            .find(|wait| wait.wait_id == wait_id)
+            .expect("wait should remain listed until wait refresh settles it");
+        if keep_first_run_on_disk {
+            assert_eq!(
+                after_wait.members[0].condition,
+                SessionWaitMemberCondition::Outstanding,
+                "case {label}: present running run must stay Outstanding after first scan"
+            );
+            assert_eq!(after_wait.members[0].reason, "running", "case {label}");
+            assert_eq!(
+                after_wait.members[0].verdict,
+                Some(SessionWaitRunVerdict::None),
+                "case {label}"
+            );
+        } else {
+            assert_eq!(
+                after_wait.members[0].condition,
+                SessionWaitMemberCondition::Unknown,
+                "case {label}: absent run must become Unknown after empty first scan"
+            );
+            assert_eq!(
+                after_wait.members[0].reason, "recordMissing",
+                "case {label}"
+            );
+            assert_eq!(
+                after_wait.members[0].verdict,
+                Some(SessionWaitRunVerdict::Unknown),
+                "case {label}"
+            );
+        }
+        assert_eq!(
+            after_wait.members[1].condition,
+            SessionWaitMemberCondition::Unknown,
+            "case {label}: absent run must become Unknown after first scan"
+        );
+        assert_eq!(
+            after_wait.members[1].reason, "recordMissing",
+            "case {label}"
+        );
+        assert_eq!(
+            after_wait.members[1].verdict,
+            Some(SessionWaitRunVerdict::Unknown),
+            "case {label}"
+        );
+        match &deltas[0] {
+            DeltaEvent::SessionWaitsUpdated {
+                seq,
+                session_id,
+                waits,
+                ..
+            } => {
+                assert_eq!(*seq, seq_before + 1, "case {label}");
+                assert_eq!(session_id, &owner, "case {label}");
+                assert_eq!(waits, &after_snap.session_waits[&owner], "case {label}");
+            }
+            _ => panic!("case {label}: expected SessionWaitsUpdated"),
+        }
+
+        // A subsequent unchanged scan must emit no duplicate wait delta.
+        let _ = reloaded.refresh_test_runs();
+        assert!(
+            drain_session_wait_deltas(&mut rx).is_empty(),
+            "case {label}: second unchanged scan must emit no duplicate SessionWaitsUpdated delta"
+        );
+        assert_eq!(
+            reloaded.snapshot().session_waits_seq,
+            seq_before + 1,
+            "case {label}"
+        );
+
+        reloaded.shutdown_persist_blocking();
+        drop(state);
+    }
 }
