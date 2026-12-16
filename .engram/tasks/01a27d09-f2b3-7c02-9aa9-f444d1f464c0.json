@@ -1,0 +1,28 @@
+{
+  "id": "01a27d09-f2b3-7c02-9aa9-f444d1f464c0",
+  "external_ref": null,
+  "title": "Remove redundant delegation-mcp bridge init/drop test in src/tests/cli.rs",
+  "outcome": "Remove or fold the redundant `cli_delegation_mcp_bridge_initializes_and_drops_without_tokio_runtime` test in `src/tests/cli.rs` into the existing non-server dispatch test.",
+  "acceptance": [
+    "The redundant `cli_delegation_mcp_bridge_initializes_and_drops_without_tokio_runtime` unit test in `src/tests/cli.rs` is removed or consolidated into the existing synchronous dispatch test without weakening coverage of non-server no-runtime dispatch.",
+    "Focused CLI unit tests pass cleanly on the clean committed change."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "delegation-mcp",
+    "tests"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
