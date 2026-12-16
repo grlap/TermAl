@@ -580,6 +580,23 @@ async fn remote_typed_full_in_linked_worktree_with_unrelated_local_claim_keeps_l
         .native_completion
         .as_ref()
         .expect("native completion succeeds for the private linked worktree");
+    let indexed = fixture.summary(&id);
+    assert_eq!(
+        indexed.registration.superseded_run_ids,
+        [retained.execution_id.clone()]
+    );
+    assert!(indexed.registration.verification_record_ids.is_empty());
+    assert!(
+        indexed.registration.bound_work_ids.is_empty(),
+        "the full index must not report the runner's unrelated claim as an admitted binding: {:?}",
+        indexed.registration.bound_work_ids
+    );
+    let durable = fixture
+        .state
+        .read_durable_native_test_run(&registration)
+        .unwrap()
+        .expect("the original request and registration are retained");
+    assert_eq!(durable.completion.as_ref(), Some(&retained.completion));
     assert_eq!(
         retained.completion.result.verdict,
         native_test_completion::Verdict::Pass

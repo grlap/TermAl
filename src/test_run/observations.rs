@@ -2134,9 +2134,16 @@ pub(crate) fn test_run_enrich_artifact_summary_from_observations<'a>(
         if run.registration.observed_at.is_none() {
             run.registration.observed_at = observed.registration.observed_at;
         }
-        run.registration
-            .bound_work_ids
-            .extend(observed.registration.bound_work_ids);
+        // Without evidence the observation describes the runner's claim,
+        // which may belong to another worktree. Keep that hint only for
+        // discovered artifacts with no registration of their own.
+        if !row.evidence.is_empty()
+            || run.registration.registration_state.as_deref() == Some("discovered")
+        {
+            run.registration
+                .bound_work_ids
+                .extend(observed.registration.bound_work_ids);
+        }
         run.registration
             .verification_record_ids
             .extend(observed.registration.verification_record_ids);
