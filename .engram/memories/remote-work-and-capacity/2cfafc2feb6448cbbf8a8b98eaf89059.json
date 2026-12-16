@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "remote-work-and-capacity",
+    "revision_id": "2cfafc2feb6448cbbf8a8b98eaf89059",
+    "previous": "d48f72b3a46b4adba25816f756df5e76",
+    "body_sha256": "afad49a94353a6b1a891396738548e6d39d518cb9e85bec0934a06bc1cfd4dd9",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=medium",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-12-16T05:03:40.337285100Z"
+    }
+  },
+  "body": "Run each project’s tests in that project’s registered session and private worktree on the target host. Use authenticated TermAl sessions and the repository’s authorized Git refs. Agents must never use SSH, SCP or a side-channel remote shell, including as fallback. Route a broken remote step to the coordinator. Mac and Windows B may supply acceptance evidence that satisfies the item. A remote result and a registered verification record have their own requirements.\n\nPlacement plan stated directly by Greg on 2026-12-16 UTC: route new coding work and partial or focused author checks for TermAl and Engram to DL560. Windows B runs final FULL integration gates. Platform-specific checks still run on their required platform. Claim, implement, test and review, then obtain the acceptance verdict required by the active policy and close in its local store. Sync the result using Engram. Central handles landings, reviews, evaluations and docs-only checks. Independent DL560 and Windows B tests start concurrently. No central queue, slot reservation or scheduler GO applies to them. Keep private targets and dependency directories.\n\nGreg’s direct placement instruction, reaffirmed after the Central restart on 2026-12-15 UTC: Windows B has 96 GB of RAM and is the default host for Windows FULL builds and integration gates in both TermAl and Engram. Central handles integration coordination; use DL560 for Linux-specific checks under the platform requirements. Keep one FULL queue per project; unrelated projects may run independently on WinB with isolated worktrees and targets. Use the existing exact committed-input preflight, authorized integration ref and native runner route. Keep any already-running gate on its original host. If Windows B cannot run the next eligible gate or the gate requires a different host, record and coordinate the concrete reason before choosing the alternative. A qualifying exact-input FULL already run for that package counts once.\n\nDL560 defaults to CARGO_BUILD_JOBS=48 unless the command specifies -j. Windows B uses Cargo’s normal parallelism by default. Override it for a specific run only when the run’s requirements or a concrete host resource conflict calls for it. Keep private target/tmp and unchanged HOME. A Windows B rustc ICE before a test result may be repeated on identical input in a fresh root and target. Record each attempt on the compiler defect and report two consecutive ICEs before any third attempt. Investigate actual test failures.\n\nFor a candidate moving from DL560 to Windows B, use the approved Git test ref and exact committed input, with the Central Merger coordinating the native WinB runner. Return the original result with run ID and source evidence. The domain directory does not imply a direct satellite-to-satellite native wake."
+}
