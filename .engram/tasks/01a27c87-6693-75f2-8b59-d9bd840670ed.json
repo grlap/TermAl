@@ -1,0 +1,27 @@
+{
+  "id": "01a27c87-6693-75f2-8b59-d9bd840670ed",
+  "external_ref": null,
+  "title": "Clarify the coordination SQLite WAL observer installation comment",
+  "outcome": "Keep the SQLite connection opener's comment consistent with the coordination observers attached by the stores.",
+  "acceptance": [
+    "The comment distinguishes the observer attached by each coordination store constructor from the primary state writer's per-tick WAL observations."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "diagnostics",
+    "documentation"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
