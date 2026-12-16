@@ -1,0 +1,31 @@
+{
+  "id": "01a27d64-0343-7900-87a5-74d995bc2e08",
+  "external_ref": null,
+  "title": "Attribute TermAl and coordination SQLite growth without writes",
+  "outcome": "Record what proportion of each Central store is database/WAL, free pages or live payload using supported diagnostics and an authorized consistent snapshot, with no new production copy assumed.",
+  "acceptance": [
+    "For each store, report DB and WAL size, page size and count, freelist, auto-vacuum mode, and available counts and payload bytes by table. Clearly mark unavailable measures and the exact source and observation boundary.",
+    "Distinguish retained rows from reclaimable free pages in one evidence note. Reuse the existing retention report. No raw live-store access, deletion, vacuum or production mutation."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "Critical",
+    "dump-2",
+    "greg-reported",
+    "performance",
+    "storage"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a27d57-0dcb-7bf2-b30d-81100a12fe92",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,31 @@
+{
+  "id": "01a27d64-02f8-7dc2-9538-2bd8137f30d8",
+  "external_ref": null,
+  "title": "Bound resident transcript bytes using only durable prefix eviction",
+  "outcome": "Extend existing per-session retained-message trimming with incremental byte accounting, leaving historical-session cold eligibility for follow-up.",
+  "acceptance": [
+    "Evict only complete durable prefixes when count or byte limits are reached. Oversized durable messages remain readable through transcript paging and unpersisted output remains resident.",
+    "Deterministic focused tests preserve original positions and ordering, oversized body paging, restart behavior and existing active or watched sessions."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "Critical",
+    "dump-2",
+    "greg-reported",
+    "memory",
+    "performance"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a27d57-0d92-7f40-a90e-d773d1a74d26",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

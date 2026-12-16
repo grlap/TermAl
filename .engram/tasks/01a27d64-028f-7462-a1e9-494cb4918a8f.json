@@ -1,0 +1,31 @@
+{
+  "id": "01a27d64-028f-7462-a1e9-494cb4918a8f",
+  "external_ref": null,
+  "title": "Box heavy optional delegation payloads without changing their representation",
+  "outcome": "Shrink the inline delegation record by moving optional heavy payloads out of line. Preserve residency, summary membership and serialization behavior.",
+  "acceptance": [
+    "Absent and populated result, submitted review and acceptance evaluation payloads preserve their exact wire and SQLite JSON representation and round-trip through existing consumers.",
+    "A deterministic structural check and ordinary focused tests demonstrate a smaller inline record without changing delegation membership, eviction, recovery or broadcast behavior."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "Critical",
+    "dump-2",
+    "greg-reported",
+    "memory",
+    "performance"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a27d57-0cef-7721-8d94-25f372023659",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
