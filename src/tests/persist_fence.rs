@@ -22,6 +22,9 @@ mod import_reconciliation;
 #[path = "persist_transcript_conflict.rs"]
 mod transcript_conflict;
 
+#[path = "persist_session_removal.rs"]
+mod session_removal;
+
 struct FenceFixture {
     cache: SqlitePersistConnectionCache,
     root: TestTempRoot,

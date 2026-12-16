@@ -2691,18 +2691,22 @@ fn write_persist_delta_statements(
     let mut persisted_session_ids = Vec::new();
     if !delta.removed_session_ids.is_empty() || !serialized_sessions.is_empty() {
         let _group = persist_statement_group_scope(PersistStatementGroup::Sessions);
-        for session_id in &delta.removed_session_ids {
-            tx.execute(
-                "DELETE FROM sessions WHERE id = ?1",
-                rusqlite::params![session_id],
-            )
-            .with_context(|| {
-                format!(
-                    "failed to remove session `{}` from `{}`",
-                    session_id,
-                    path.display()
-                )
-            })?;
+        if !delta.removed_session_ids.is_empty() {
+            // Reuse the statement and its cascade programs for the entire removal batch.
+            let mut remove_session = tx
+                .prepare_cached("DELETE FROM sessions WHERE id = ?1")
+                .with_context(|| {
+                    format!("failed to prepare session removals from `{}`", path.display())
+                })?;
+            for session_id in &delta.removed_session_ids {
+                remove_session.execute([session_id]).with_context(|| {
+                    format!(
+                        "failed to remove session `{}` from `{}`",
+                        session_id,
+                        path.display()
+                    )
+                })?;
+            }
         }
         for session in serialized_sessions {
             let rejected =
