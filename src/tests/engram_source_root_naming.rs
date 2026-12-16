@@ -98,6 +98,9 @@ mod binding;
 #[path = "engram_named_root_stale_fence.rs"]
 mod stale_fence;
 
+#[path = "engram_named_root_retained_bound_recovery.rs"]
+mod retained_bound_recovery;
+
 #[path = "engram_named_root_registration_refresh.rs"]
 mod registration_refresh;
 

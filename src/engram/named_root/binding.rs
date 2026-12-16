@@ -1471,6 +1471,7 @@ impl AppState {
         retirement: EngramRootRetirement,
         read: Option<(
             &EngramBindingTarget,
+            &EngramControlWorkBinding,
             &EngramRootReadFence,
             &EngramNamedRootState,
         )>,
@@ -1488,7 +1489,7 @@ impl AppState {
                 ApiError::conflict("replay retirement has no canonical run association")
             })?;
             let target = read
-                .map(|(target, _, _)| target.clone())
+                .map(|(target, _, _, _)| target.clone())
                 .or_else(|| {
                     Self::engram_source_root_target_locked(&inner, &event.reporter)
                         .ok()
@@ -1506,22 +1507,22 @@ impl AppState {
             ));
         }
         let mut inner = self.inner.lock().expect("state mutex poisoned");
-        if let Some((target, fence, _)) = read {
+        if let Some((target, read_binding, fence, _)) = read {
             let current =
                 Self::engram_source_root_target_locked(&inner, &target.connection.session_id)
                     .ok()
                     .flatten();
             if !fence.same_store(&inner, &target.project_id)
                 || current.as_ref().is_none_or(|current| {
+                    // Session binding stability is enforced by comparing `work_binding`
+                    // against the snapshot captured before the readback.
                     current.connection != target.connection
                         || current.work_binding != target.work_binding
                         || current.settings.authority_store_key
                             != target.settings.authority_store_key
                 })
-                || target.work_binding.as_ref().is_none_or(|binding| {
-                    binding.claim_id != event.root.claim_id
-                        || !fence.still_current(&inner, &event.root.store, binding)
-                })
+                || read_binding.claim_id != event.root.claim_id
+                || !fence.still_current(&inner, &event.root.store, read_binding)
             {
                 return Err(ApiError::conflict(
                     "named-root authority changed during replay readback",
@@ -1541,8 +1542,14 @@ impl AppState {
         inner.engram_named_root_journal[index].confirmed = Some((event.clone(), receipt.clone()));
         inner.engram_named_root_journal[index].pending = None;
         inner.engram_named_root_journal[index].retire(retirement);
-        if let Some((target, _, state)) = read {
-            if let Some(session) = inner.find_session_index(&target.connection.session_id) {
+        if let Some((target, _, _, state)) = read {
+            if let Some(session) = inner.find_session_index(&target.connection.session_id)
+                && inner.sessions[session]
+                    .engram
+                    .work_binding
+                    .as_ref()
+                    .is_some_and(|binding| binding.claim_id == event.root.claim_id)
+            {
                 inner.sessions[session].engram.named_root = Some(state.clone());
             }
             let generation = match state {
@@ -2082,6 +2089,39 @@ impl AppState {
         }
     }
 
+    pub(crate) fn reconcile_engram_orphaned_named_root_for_focused_claim_until(
+        &self,
+        session_id: &str,
+        active_session_binding: Option<&EngramControlWorkBinding>,
+        focused_claim_binding: &EngramControlWorkBinding,
+        state: Option<EngramNamedRootState>,
+        fence: &EngramRootReadFence,
+        expected_connection: Option<&EngramConnectionConfig>,
+        deadline: std::time::Instant,
+    ) -> Result<(), EngramRootReconcileFailure> {
+        let outcome = self.reconcile_engram_named_root_route_inner_classified_until(
+            session_id,
+            active_session_binding,
+            Some(focused_claim_binding),
+            state,
+            fence,
+            expected_connection,
+            deadline,
+            None,
+            None,
+        )?;
+        match outcome {
+            EngramRootReconcileOutcome::Confirmed | EngramRootReconcileOutcome::NoClaim => Ok(()),
+            EngramRootReconcileOutcome::EvidenceWithheld {
+                reason: EngramRootEvidenceUncertainty::OwnerChanged,
+                ..
+            } => Ok(()),
+            EngramRootReconcileOutcome::EvidenceWithheld { reason, .. } => {
+                Err(EngramRootReconcileFailure::EvidenceWithheld(reason))
+            }
+        }
+    }
+
     pub(crate) fn reconcile_engram_named_root_route_classified_until(
         &self,
         session_id: &str,
@@ -2093,6 +2133,33 @@ impl AppState {
         guard: Option<EngramAcknowledgedRootGuard>,
         expected_runtime: Option<&Option<RuntimeToken>>,
     ) -> Result<EngramRootReconcileOutcome, EngramRootReconcileFailure> {
+        self.reconcile_engram_named_root_route_inner_classified_until(
+            session_id,
+            binding,
+            binding,
+            state,
+            fence,
+            expected_connection,
+            deadline,
+            guard,
+            expected_runtime,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn reconcile_engram_named_root_route_inner_classified_until(
+        &self,
+        session_id: &str,
+        expected_session_binding: Option<&EngramControlWorkBinding>,
+        binding: Option<&EngramControlWorkBinding>,
+        state: Option<EngramNamedRootState>,
+        fence: &EngramRootReadFence,
+        expected_connection: Option<&EngramConnectionConfig>,
+        deadline: std::time::Instant,
+        guard: Option<EngramAcknowledgedRootGuard>,
+        expected_runtime: Option<&Option<RuntimeToken>>,
+    ) -> Result<EngramRootReconcileOutcome, EngramRootReconcileFailure> {
+        let same_session_binding = expected_session_binding == binding;
         let read_generation = fence.generation;
         let mut inner = self.inner.lock().expect("state mutex poisoned");
         let Some(index) = inner.find_session_index(session_id) else {
@@ -2106,7 +2173,7 @@ impl AppState {
             )
             .into());
         }
-        if inner.sessions[index].engram.work_binding.as_ref() != binding {
+        if inner.sessions[index].engram.work_binding.as_ref() != expected_session_binding {
             return Err(EngramTransportError::local_state(
                 "named-root read belongs to an earlier binding",
             )
@@ -2199,7 +2266,7 @@ impl AppState {
             if !Self::engram_root_work_is_current_locked(
                 &inner,
                 &target,
-                Some(binding),
+                expected_session_binding,
                 guard.as_ref(),
             ) {
                 return Err(EngramTransportError::local_state(
@@ -2214,13 +2281,20 @@ impl AppState {
                     && guard.still_withholding(&self.inner.lock().expect("state mutex poisoned"))
             }) {
                 Some(guard) => guard,
-                None => self
-                    .guard_engram_root_read_classified_until(&target, Some(binding), deadline)?
-                    .ok_or_else(|| {
-                        EngramRootReconcileFailure::Infrastructure(ApiError::internal(
-                            "claimed source-root recovery has no durable guard",
-                        ))
-                    })?,
+                None => if same_session_binding {
+                    self.guard_engram_root_read_classified_until(&target, Some(binding), deadline)?
+                } else {
+                    self.guard_engram_root_read_for_naming_classified_until(
+                        &target,
+                        Some(binding),
+                        deadline,
+                    )?
+                }
+                .ok_or_else(|| {
+                    EngramRootReconcileFailure::Infrastructure(ApiError::internal(
+                        "claimed source-root recovery has no durable guard",
+                    ))
+                })?,
             };
             let owner = guard.owner.clone();
             if state == Some(EngramNamedRootState::Unknown) {
@@ -2249,7 +2323,7 @@ impl AppState {
             if !Self::engram_root_work_is_current_locked(
                 &inner,
                 &target,
-                Some(binding),
+                expected_session_binding,
                 Some(&guard),
             ) {
                 return Err(EngramTransportError::local_state(
@@ -2288,9 +2362,17 @@ impl AppState {
         if let (Some(store), Some(binding), Some(state)) = (&store, binding, &state) {
             let orphan =
                 engram_root_journal(&inner.engram_named_root_journal, store, &binding.claim_id)
+                    .filter(|journal| {
+                        same_session_binding
+                            || journal
+                                .read_binding
+                                .as_ref()
+                                .is_some_and(|retained| engram_same_recovery_run(retained, binding))
+                    })
                     .and_then(|journal| journal.pending.as_ref())
                     .filter(|event| {
-                        !event.reporter.is_empty()
+                        (same_session_binding || event.kind == EngramNamedRootKind::Bound)
+                            && !event.reporter.is_empty()
                             && event.root.generation <= read_generation
                             && !Self::engram_root_reporter_available(&inner, event)
                     })
@@ -2302,6 +2384,13 @@ impl AppState {
                         | EngramNamedRootState::UnboundByRelease { .. }
                         | EngramNamedRootState::Bound { .. }
                 ) {
+                    let existing_selection = engram_work_source_root_for_claim(
+                        &inner.engram_work_source_roots,
+                        store,
+                        &binding.work_id,
+                        &binding.claim_id,
+                    )
+                    .cloned();
                     let journal = inner
                         .engram_named_root_journal
                         .iter_mut()
@@ -2319,21 +2408,38 @@ impl AppState {
                             .as_ref()
                             .is_some_and(|(_, proof, _)| proof.settles_intent(&event)),
                     });
-                    if journal
-                        .reconciliation
-                        .as_ref()
-                        .is_some_and(|read| read.settled)
-                    {
-                        journal.pending = None;
-                    }
-                    journal.retire(engram_root_retirement_for_state(state));
                     let settled = journal
                         .reconciliation
                         .as_ref()
                         .is_some_and(|read| read.settled);
-                    inner
-                        .engram_work_source_roots
-                        .retain(|root| &root.store != store || root.claim_id != binding.claim_id);
+                    let prior_confirmed_still_canonical = !same_session_binding
+                        && settled
+                        && journal.confirmed.as_ref().is_some_and(|(confirmed, _)| {
+                            confirmed.kind == EngramNamedRootKind::Bound
+                                && engram_root_event_matches_state(confirmed, Some(state))
+                                && !engram_named_root_read_obsoletes(
+                                    &confirmed.root,
+                                    Some(state),
+                                    read_generation,
+                                )
+                                && existing_selection.as_ref().is_some_and(|entry| {
+                                    entry.root == confirmed.root.root
+                                        && entry.generation == confirmed.root.generation
+                                        && engram_named_at_matches(
+                                            &entry.named_at,
+                                            &confirmed.root.named_at,
+                                        )
+                                })
+                        });
+                    if settled {
+                        journal.pending = None;
+                    }
+                    if !prior_confirmed_still_canonical && (same_session_binding || settled) {
+                        journal.retire(engram_root_retirement_for_state(state));
+                        inner.engram_work_source_roots.retain(|root| {
+                            &root.store != store || root.claim_id != binding.claim_id
+                        });
+                    }
                     inner.sessions[index].engram.set_pending_source_root_line(if settled {
                         "[TermAl] The previous naming session is unavailable. Its pending intent was retired by covering authoritative readback, without an event receipt. Name a valid worktree to establish a fresh generation; evidence remains withheld until then."
                     } else {
@@ -2382,7 +2488,9 @@ impl AppState {
                 }
             }
         }
-        inner.sessions[index].engram.named_root = state;
+        if same_session_binding {
+            inner.sessions[index].engram.named_root = state;
+        }
         engram_compact_root_journal(&mut inner);
         drop(inner);
         if let (Some(store), Some((guard, _, deadline))) = (&store, canonical) {

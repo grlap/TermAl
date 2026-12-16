@@ -33,6 +33,7 @@ pub(crate) struct TestEngramNamedRoots {
     // Mutates the test host at an actual ordinary naming refusal boundary.
     pub(crate) on_bind_refusal: Option<Box<dyn FnOnce() + Send>>,
     pub(crate) root_reads: BTreeMap<String, Value>,
+    pub(crate) scripted_root_reads: BTreeMap<String, std::collections::VecDeque<Value>>,
     pub(crate) root_read_failures: BTreeSet<String>,
     // Engram's own error for a named-root read of a claim, as sent on the
     // wire (`code`, `message`, optional typed `reason`).
@@ -270,6 +271,20 @@ impl TestEngramNamedRoots {
                 return Some(Err(EngramTransportError::remote(error.into_body())));
             }
             let claim = wire["claim_id"].as_str().unwrap();
+            if let Some(read) = self
+                .scripted_root_reads
+                .get_mut(claim)
+                .and_then(|queue| queue.pop_front())
+            {
+                if let (Some(run), Some(cut)) = (
+                    read["run_id"].as_str(),
+                    read["read_cut"]["position"].as_i64(),
+                ) {
+                    let entry = self.run_cuts.entry(run.to_owned()).or_default();
+                    *entry = (*entry).max(cut);
+                }
+                return Some(Ok(read));
+            }
             if let Some(read) = self.root_reads.get(claim) {
                 if let (Some(run), Some(cut)) = (
                     read["run_id"].as_str(),

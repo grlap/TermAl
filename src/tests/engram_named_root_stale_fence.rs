@@ -424,7 +424,19 @@ fn a_lost_reply_under_an_old_fence_still_confirms_its_own_event() {
         named.generation, generation,
         "the original event, not a new one"
     );
-    sequence.assert_named(&named, &sequence.first, 10);
+    // The confirmed journal event keeps its original recorded fence (10), while
+    // the live installed selection adopts the recovered claim fence (11) for new
+    // registrations and next-turn continuation queueing.
+    {
+        let inner = sequence.claimed.state.inner.lock().unwrap();
+        let confirmed_fence = inner
+            .engram_named_root_journal
+            .iter()
+            .find_map(|journal| journal.confirmed.as_ref())
+            .map(|(event, _)| event.root.claim_fence);
+        assert_eq!(confirmed_fence, Some(10));
+    }
+    sequence.assert_named(&named, &sequence.first, 11);
     assert_eq!(sequence.sent_fences(), [10, 10]);
 }
 

@@ -3,7 +3,7 @@
 
 use super::{EngramSourceRootResponse, EngramWorkSourceRoot, engram_work_source_root_for_work};
 use crate::engram::host_adapter::{
-    EngramAuthorityStoreKey, EngramBindingTarget, EngramControlWorkBinding,
+    EngramAuthorityStoreKey, EngramBindingTarget, EngramControlWorkBinding, EngramHeldClaim,
 };
 use crate::engram::named_root::{
     EngramAuthorityPhase, EngramNamedRootEvent, EngramNamedRootJournal, EngramNamedRootKind,
@@ -96,6 +96,33 @@ impl AppState {
     }
 }
 
+pub(super) fn validate_pending_bound_identity(
+    store: &EngramAuthorityStoreKey,
+    claim: &EngramHeldClaim,
+    event: &EngramNamedRootEvent,
+) -> Result<(), ApiError> {
+    if event.reporter.is_empty() || event.root.named_by_session != event.reporter {
+        return Err(ApiError::conflict(
+            "the retained pending source-root binding has an unconfirmed reporting identity; repeating this naming request will not resolve it",
+        ));
+    }
+    if event.root.store != *store
+        || event.root.work_id != claim.work_id
+        || event.root.claim_id != claim.claim_id
+        || event.root.claim_fence <= 0
+        || event.root.generation == 0
+        || i64::try_from(event.root.generation).is_err()
+        || event.root.named_at.is_empty()
+        || event.root.root.is_empty()
+        || event.end_reason.is_some()
+    {
+        return Err(ApiError::conflict(
+            "the retained pending source-root binding cannot prove its original identity or idempotency key; repeating this naming request will not resolve it",
+        ));
+    }
+    Ok(())
+}
+
 pub(super) struct ExactNamedRootRecovery {
     pub(super) event: EngramNamedRootEvent,
     pub(super) receipt: Option<EngramNamedRootReceipt>,
@@ -114,19 +141,30 @@ impl ExactNamedRootRecovery {
                 "exact named-root recovery requires the original local naming intent or confirmed receipt",
             )
         };
-        let journal = journal
-            .filter(|journal| {
-                journal.read_binding.as_ref() == Some(binding)
-                    && !journal.obsolete
-                    && journal.retirement.is_none()
-                    && journal.reconciliation.is_none()
-            })
-            .ok_or_else(missing)?;
+        let journal = journal.ok_or_else(missing)?;
+        if journal.obsolete || journal.retirement.is_some() || journal.reconciliation.is_some() {
+            return Err(ApiError::conflict(
+                "the retained local naming intent or receipt is no longer active; repeating exact recovery cannot restore a retired or reconciled binding",
+            ));
+        }
         let (event, receipt) = match (&journal.pending, &journal.confirmed) {
             (Some(event), _) => (event, None),
             (None, Some((event, receipt))) => (event, Some(receipt)),
             (None, None) => return Err(missing()),
         };
+        if journal.read_binding.as_ref() != Some(binding) {
+            return Err(ApiError::conflict(match journal.read_binding.as_ref() {
+                None => {
+                    "exact named-root recovery found a retained local naming intent or receipt, but its original canonical run association is missing; repeating exact recovery cannot restore it"
+                }
+                Some(retained) if !engram_same_recovery_run(retained, binding) => {
+                    "exact named-root recovery found a retained local naming intent or receipt, but the claim now belongs to a different canonical run; neither repeating exact recovery nor ordinary naming can restore the earlier run's binding"
+                }
+                Some(_) => {
+                    "exact named-root recovery found a retained local naming intent or receipt, but the claim's association changed; repeating exact recovery cannot resolve a changed association — retry the ordinary naming request instead"
+                }
+            }));
+        }
         if event.kind != EngramNamedRootKind::Bound
             || event.end_reason.is_some()
             || event.reporter != session
@@ -349,4 +387,69 @@ impl ExactNamedRootRecovery {
         self.check_receipt(receipt, proof)?;
         self.check_proof(proof)
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RetainedBoundProofLifecycle {
+    Live,
+    DefinitivelyClosed,
+    FenceAdvanced,
+    AuthorityUnconfirmed,
+}
+
+/// Validates that the latest canonical proof for a retained `Bound` replay still
+/// confirms live authority for the held claim before TermAl installs or stages
+/// the recovered selection. Definitive closure retires the replayed journal; an
+/// advanced fence or lapsed/unconfirmed claim retains pending recovery custody.
+pub(crate) fn classify_retained_bound_proof_lifecycle(
+    proof: &EngramNamedRootReadResponse,
+    session_id: &str,
+    held_claim_fence: i64,
+    same_session_claim: bool,
+    now: DateTime<chrono::Utc>,
+) -> RetainedBoundProofLifecycle {
+    if matches!(proof.run.state.as_str(), "completed" | "cancelled")
+        || proof
+            .claim
+            .as_ref()
+            .is_some_and(|claim| matches!(claim.state.as_str(), "released" | "completed"))
+    {
+        return RetainedBoundProofLifecycle::DefinitivelyClosed;
+    }
+    if !matches!(proof.run.state.as_str(), "claimed" | "active") {
+        return RetainedBoundProofLifecycle::AuthorityUnconfirmed;
+    }
+    let Some(claim) = proof.claim.as_ref() else {
+        return if same_session_claim {
+            RetainedBoundProofLifecycle::Live
+        } else {
+            RetainedBoundProofLifecycle::AuthorityUnconfirmed
+        };
+    };
+    if claim.state != "active" {
+        return RetainedBoundProofLifecycle::AuthorityUnconfirmed;
+    }
+    if claim
+        .holder
+        .as_deref()
+        .is_some_and(|holder| holder != session_id)
+    {
+        return RetainedBoundProofLifecycle::AuthorityUnconfirmed;
+    }
+    if claim.expires_at.as_deref().is_some_and(|expires_at| {
+        DateTime::parse_from_rfc3339(expires_at).map_or(true, |expires_at| {
+            expires_at.with_timezone(&chrono::Utc) <= now
+        })
+    }) {
+        return RetainedBoundProofLifecycle::AuthorityUnconfirmed;
+    }
+    if let Some(fence) = claim.fence {
+        if fence > held_claim_fence {
+            return RetainedBoundProofLifecycle::FenceAdvanced;
+        }
+        if fence < held_claim_fence {
+            return RetainedBoundProofLifecycle::AuthorityUnconfirmed;
+        }
+    }
+    RetainedBoundProofLifecycle::Live
 }

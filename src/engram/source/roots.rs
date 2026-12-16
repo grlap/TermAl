@@ -83,8 +83,17 @@ pub(crate) const ENGRAM_WORK_SOURCE_ROOT_LIMIT: usize = 64;
 
 mod exact_recovery;
 mod named_root_selection;
-use exact_recovery::ExactNamedRootRecovery;
+use exact_recovery::{
+    ExactNamedRootRecovery, RetainedBoundProofLifecycle, classify_retained_bound_proof_lifecycle,
+    validate_pending_bound_identity,
+};
 pub(crate) use named_root_selection::*;
+
+struct EngramNamedRootBindTarget {
+    target: EngramBindingTarget,
+    claim_focused: bool,
+    another_held_focused: bool,
+}
 
 /// One work's source root, persisted so a restart keeps it. It applies to the
 /// work's claim `claim_id` only, so a new claim on the same work does not
@@ -2127,6 +2136,7 @@ impl AppState {
             EngramNamingCustody::capture(&inner.sessions[index])
         };
         self.bind_fresh_engram_source_root_for_naming_until(target, association, deadline, &naming)
+            .map(|bound| bound.target)
     }
 
     fn bind_fresh_engram_source_root_for_naming_until(
@@ -2135,7 +2145,7 @@ impl AppState {
         association: &EngramRootIntentAssociation,
         deadline: std::time::Instant,
         naming: &EngramNamingCustody,
-    ) -> Result<EngramBindingTarget, ApiError> {
+    ) -> Result<EngramNamedRootBindTarget, ApiError> {
         let session_id = &target.connection.session_id;
         let owner = Uuid::new_v4();
         let current = |inner: &StateInner| {
@@ -2197,23 +2207,20 @@ impl AppState {
                 .map_err(|error| ApiError::bad_gateway(error.to_string()))?;
             // Naming addresses one held claim. A different focused claim is
             // not evidence that this exact association was released.
-            let exact = held
-                .items
-                .iter()
-                .find(|claim| {
-                    claim.work_id == association.binding.work_id
-                        && claim.claim_id == association.binding.claim_id
-                })
-                .and_then(|claim| {
-                    EngramRootIntentAssociation::validate(
-                        &association.store,
-                        &claim.work_id,
-                        &claim.claim_id,
-                        Some(claim.claim_fence),
-                        claim.control_binding.as_ref(),
-                    )
-                    .ok()
-                });
+            let exact_claim = held.items.iter().find(|claim| {
+                claim.work_id == association.binding.work_id
+                    && claim.claim_id == association.binding.claim_id
+            });
+            let exact = exact_claim.and_then(|claim| {
+                EngramRootIntentAssociation::validate(
+                    &association.store,
+                    &claim.work_id,
+                    &claim.claim_id,
+                    Some(claim.claim_fence),
+                    claim.control_binding.as_ref(),
+                )
+                .ok()
+            });
             if exact
                 .as_ref()
                 .is_none_or(|held| held.binding != association.binding)
@@ -2222,6 +2229,11 @@ impl AppState {
                     "the exact naming claim is no longer held",
                 ));
             }
+            let claim_focused = exact_claim.is_some_and(|claim| claim.focused);
+            let another_held_focused = held
+                .items
+                .iter()
+                .any(|other| other.focused && other.claim_id != association.binding.claim_id);
             // A refused acknowledgement must leave the prior association in
             // place. Reuse naming's bounded retry owner, fenced by the prior
             // association rather than requiring the requested one early.
@@ -2289,7 +2301,12 @@ impl AppState {
             }) {
                 return Self::engram_source_root_target_locked(&inner, session_id)
                     .map_err(ApiError::conflict)?
-                    .ok_or_else(|| ApiError::conflict("ordinary naming connection disappeared"));
+                    .ok_or_else(|| ApiError::conflict("ordinary naming connection disappeared"))
+                    .map(|target| EngramNamedRootBindTarget {
+                        target,
+                        claim_focused,
+                        another_held_focused,
+                    });
             }
             inner
                 .session_mut_by_index(index)
@@ -2324,6 +2341,11 @@ impl AppState {
             Self::engram_source_root_target_locked(&inner, session_id)
                 .map_err(ApiError::conflict)?
                 .ok_or_else(|| ApiError::conflict("ordinary naming connection disappeared"))
+                .map(|target| EngramNamedRootBindTarget {
+                    target,
+                    claim_focused,
+                    another_held_focused,
+                })
         })();
         let mut inner = self.inner.lock().expect("state mutex poisoned");
         if let Some(index) = inner.find_session_index(session_id) {
@@ -2634,7 +2656,7 @@ impl AppState {
                 return self.clear_obsolete_own_engram_root_until(session_id, root, deadline);
             }
         }
-        let claim = held
+        let mut claim = held
             .items
             .iter()
             .find(|claim| claim.work_id == work || claim.short_ref == work)
@@ -2760,15 +2782,20 @@ impl AppState {
         // drain holds until naming settles instead of dropping as unverified.
         let _naming_in_flight =
             EngramNamingWorkInFlightGuard::enter(self, &store, &claim.work_id, session_id);
-        let target =
-            engram_source_root_control_within(&clock, &mut control_left, left(), |budget| {
-                self.bind_fresh_engram_source_root_for_naming_until(
-                    target,
-                    &association,
-                    (clock.now() + budget).min(deadline),
-                    &naming,
-                )
-            })?;
+        let EngramNamedRootBindTarget {
+            target,
+            claim_focused,
+            another_held_focused,
+        } = engram_source_root_control_within(&clock, &mut control_left, left(), |budget| {
+            self.bind_fresh_engram_source_root_for_naming_until(
+                target,
+                &association,
+                (clock.now() + budget).min(deadline),
+                &naming,
+            )
+        })?;
+        claim.focused = claim_focused;
+        let focused_held_claim = claim.focused && !another_held_focused;
         // Read the requested claim's lifecycle without changing session focus.
         // Its exact held association was validated above; the connection can
         // read that run even while the caller remains bound to another claim.
@@ -2812,29 +2839,61 @@ impl AppState {
                 Ok((read, guard))
             })?;
         let remote_root = Some(authoritative_read.named_root.clone());
+        let same_session_claim = target
+            .work_binding
+            .as_ref()
+            .is_some_and(|binding| binding.claim_id == claim.claim_id);
+        let claim_association_readable = same_session_claim || focused_held_claim;
         if recovery.is_none()
             && let Some(intent) = self.engram_orphaned_root_intent(&store, &claim.claim_id)
         {
-            if !target
-                .work_binding
-                .as_ref()
-                .is_some_and(|binding| binding.claim_id == claim.claim_id)
-            {
+            let orphan_association_readable = match intent.kind {
+                EngramNamedRootKind::Bound => claim_association_readable,
+                EngramNamedRootKind::Ended => same_session_claim,
+            };
+            if !orphan_association_readable {
                 return Err(ApiError::conflict(
                     "focus this claim and start a turn before recovering its orphaned source-root intent",
                 ));
             }
             // A read never acknowledges a possibly executable transport send.
             // Only a covering canonical lifecycle proof settles its exact intent.
-            self.reconcile_engram_named_root_with_route_classified_until(
-                session_id,
-                target.work_binding.as_ref(),
-                remote_root.clone(),
-                &root_read_fence,
-                Some(&target.connection),
-                deadline,
-            )
-            .map_err(|error| {
+            let reconciled = if same_session_claim {
+                self.reconcile_engram_named_root_with_route_classified_until(
+                    session_id,
+                    target.work_binding.as_ref(),
+                    remote_root.clone(),
+                    &root_read_fence,
+                    Some(&target.connection),
+                    deadline,
+                )
+            } else {
+                let retained_read_binding = {
+                    let inner = self.inner.lock().expect("state mutex poisoned");
+                    engram_root_journal(&inner.engram_named_root_journal, &store, &claim.claim_id)
+                        .and_then(|journal| journal.read_binding.clone())
+                };
+                let Some(retained) = retained_read_binding else {
+                    return Err(ApiError::conflict(
+                        "the orphaned source-root intent has no exact canonical run association; repeating this naming request cannot settle it",
+                    ));
+                };
+                if !engram_same_recovery_run(&retained, &association.binding) {
+                    return Err(ApiError::conflict(
+                        "the orphaned source-root intent belongs to a different canonical run association; repeating this naming request cannot settle it",
+                    ));
+                }
+                self.reconcile_engram_orphaned_named_root_for_focused_claim_until(
+                    session_id,
+                    target.work_binding.as_ref(),
+                    &association.binding,
+                    remote_root.clone(),
+                    &root_read_fence,
+                    Some(&target.connection),
+                    deadline,
+                )
+            };
+            reconciled.map_err(|error| {
                 let mut error = match error {
                     EngramRootReconcileFailure::Infrastructure(error)
                     | EngramRootReconcileFailure::EvidenceWithheld(
@@ -2857,8 +2916,37 @@ impl AppState {
                 }
                 error
             })?;
+            let (current_pending, reconciled_this_intent) = {
+                let inner = self.inner.lock().expect("state mutex poisoned");
+                let journal =
+                    engram_root_journal(&inner.engram_named_root_journal, &store, &claim.claim_id);
+                (
+                    journal.and_then(|journal| journal.pending.clone()),
+                    journal
+                        .and_then(|journal| journal.reconciliation.as_ref())
+                        .is_some_and(|read| read.intent == intent),
+                )
+            };
+            if let Some(pending) = current_pending {
+                if pending == intent && !reconciled_this_intent {
+                    return Err(ApiError::conflict(format!(
+                        "claim ownership or authority state changed while reconciling pending binding for {} (generation {}); retry naming to re-read canonical state",
+                        pending.root.root, pending.root.generation,
+                    )));
+                }
+                if pending != intent {
+                    return Err(ApiError::conflict(format!(
+                        "another pending source-root binding for {} (generation {}) now blocks this claim; retry naming to settle it before creating a fresh generation",
+                        pending.root.root, pending.root.generation,
+                    )));
+                }
+                return Err(ApiError::conflict(format!(
+                    "the original reporter is unavailable and authoritative readback did not settle pending binding for {} (generation {}); repeating this naming request cannot clear it until canonical state proves its outcome",
+                    pending.root.root, pending.root.generation,
+                )));
+            }
             return Err(ApiError::conflict(
-                "the original reporter is unavailable; authoritative recovery was attempted. Retry naming a valid worktree for a fresh generation; evidence stays withheld until it succeeds",
+                "the original reporter is unavailable; authoritative recovery settled its pending intent. Retry naming a valid worktree for a fresh generation; evidence stays withheld until it succeeds",
             ));
         }
         // A lost binding reply must remain settleable even if its worktree
@@ -2889,6 +2977,7 @@ impl AppState {
         if recovery.is_none()
             && let Some(event) = missing_pending
         {
+            validate_pending_bound_identity(&store, &claim, &event)?;
             let receipt =
                 engram_source_root_control_within(&clock, &mut control_left, left(), |budget| {
                     self.send_engram_root_event(&target, &event, budget)
@@ -3022,15 +3111,13 @@ impl AppState {
                 .and_then(|journal| journal.pending.clone());
         let retrying = pending.is_some();
         if let Some(pending) = &pending {
-            if pending.kind == EngramNamedRootKind::Bound
-                && !target
-                    .work_binding
-                    .as_ref()
-                    .is_some_and(|binding| binding.claim_id == claim.claim_id)
-            {
-                return Err(ApiError::conflict(
-                    "focus this claim and start a new turn before retrying its uncertain root binding; its authoritative named_root state must be readable",
-                ));
+            if pending.kind == EngramNamedRootKind::Bound {
+                if !claim_association_readable {
+                    return Err(ApiError::conflict(
+                        "focus this claim and start a new turn before retrying its uncertain root binding; its authoritative named_root state must be readable",
+                    ));
+                }
+                validate_pending_bound_identity(&store, &claim, pending)?;
             }
             let same = match (&validated, pending.kind) {
                 (Some((root, _)), EngramNamedRootKind::Bound) => *root == pending.root.root,
@@ -3116,7 +3203,13 @@ impl AppState {
         }
         if let Some(pending) = &pending {
             if pending.kind == EngramNamedRootKind::Bound {
-                entry = Some(pending.root.clone());
+                // Keep the original immutable event and receipt unchanged,
+                // while adopting the live claim's current fence for the live
+                // selection after covering proof (matching kept-name adoption).
+                entry = Some(EngramWorkSourceRoot {
+                    claim_fence: claim.claim_fence.max(pending.root.claim_fence),
+                    ..pending.root.clone()
+                });
             }
         }
         if let Some(recovery) = &recovery {
@@ -3191,7 +3284,7 @@ impl AppState {
             {
                 let replay_fence =
                     EngramRootReadFence::capture(&self.inner.lock().expect("state mutex poisoned"));
-                let status = engram_source_root_control_within(
+                let post_replay_read = engram_source_root_control_within(
                     &clock,
                     &mut control_left,
                     left(),
@@ -3201,10 +3294,10 @@ impl AppState {
                             &association.binding,
                             (clock.now() + budget).min(deadline),
                         )
-                        .map(|read| Some(read.named_root))
                     },
                 )?;
-                if !engram_root_event_matches_state(&event, status.as_ref()) {
+                let status = Some(&post_replay_read.named_root);
+                if !engram_root_event_matches_state(&event, status) {
                     if matches!(status, None | Some(EngramNamedRootState::Unknown)) {
                         return Err(ApiError::bad_gateway(
                             "binding receipt replayed, but this Engram response cannot confirm its lifecycle; pending intent retained",
@@ -3214,12 +3307,55 @@ impl AppState {
                         &event,
                         &receipt.receipt,
                         None,
-                        engram_root_retirement_for_state(status.as_ref().unwrap()),
-                        Some((&target, &replay_fence, status.as_ref().unwrap())),
+                        engram_root_retirement_for_state(status.unwrap()),
+                        Some((
+                            &target,
+                            &association.binding,
+                            &replay_fence,
+                            status.unwrap(),
+                        )),
                     )?;
                     return Err(ApiError::conflict(
                         "the replayed event is no longer an active named root; name the worktree again to create a fresh generation",
                     ));
+                }
+                if recovery.is_none() {
+                    match classify_retained_bound_proof_lifecycle(
+                        &post_replay_read,
+                        session_id,
+                        claim.claim_fence,
+                        same_session_claim,
+                        chrono::Utc::now(),
+                    ) {
+                        RetainedBoundProofLifecycle::Live => {}
+                        RetainedBoundProofLifecycle::DefinitivelyClosed => {
+                            self.retire_engram_root_replay_checked(
+                                &event,
+                                &receipt.receipt,
+                                None,
+                                EngramRootRetirement::Unbound,
+                                Some((
+                                    &target,
+                                    &association.binding,
+                                    &replay_fence,
+                                    &post_replay_read.named_root,
+                                )),
+                            )?;
+                            return Err(ApiError::conflict(
+                                "the replayed event's claim or run is no longer active; name the worktree again under a live claim if needed",
+                            ));
+                        }
+                        RetainedBoundProofLifecycle::FenceAdvanced => {
+                            return Err(ApiError::conflict(
+                                "the held claim's fence advanced while settling its retained root binding; retry naming under the current fence",
+                            ));
+                        }
+                        RetainedBoundProofLifecycle::AuthorityUnconfirmed => {
+                            return Err(ApiError::conflict(
+                                "the held claim is no longer confirmed active while settling its retained root binding; renew or recover the claim and retry naming",
+                            ));
+                        }
+                    }
                 }
             }
             inner = self.inner.lock().expect("state mutex poisoned");
@@ -3283,6 +3419,46 @@ impl AppState {
                     "named-root selection changed before installation; the exact transition needs reconciliation",
                 ));
             }
+            if recovery.is_none() && retrying && event.kind == EngramNamedRootKind::Bound {
+                match classify_retained_bound_proof_lifecycle(
+                    &reply.proof,
+                    session_id,
+                    claim.claim_fence,
+                    same_session_claim,
+                    chrono::Utc::now(),
+                ) {
+                    RetainedBoundProofLifecycle::Live => {}
+                    RetainedBoundProofLifecycle::DefinitivelyClosed => {
+                        let replay_fence = EngramRootReadFence::capture(&inner);
+                        drop(inner);
+                        self.retire_engram_root_replay_checked(
+                            event,
+                            &reply.receipt,
+                            None,
+                            EngramRootRetirement::Unbound,
+                            Some((
+                                &target,
+                                &association.binding,
+                                &replay_fence,
+                                &reply.proof.named_root,
+                            )),
+                        )?;
+                        return Err(ApiError::conflict(
+                            "the replayed event's claim or run is no longer active; name the worktree again under a live claim if needed",
+                        ));
+                    }
+                    RetainedBoundProofLifecycle::FenceAdvanced => {
+                        return Err(ApiError::conflict(
+                            "the held claim's fence advanced while settling its retained root binding; retry naming under the current fence",
+                        ));
+                    }
+                    RetainedBoundProofLifecycle::AuthorityUnconfirmed => {
+                        return Err(ApiError::conflict(
+                            "the held claim is no longer confirmed active while settling its retained root binding; renew or recover the claim and retry naming",
+                        ));
+                    }
+                }
+            }
         }
         let index = inner.find_session_index(session_id).ok_or_else(|| {
             ApiError::conflict("naming session disappeared; transition remains pending")
@@ -3330,6 +3506,7 @@ impl AppState {
             .as_ref()
             .filter(|entry| kept.is_some_and(|previous| previous.claim_fence < entry.claim_fence))
             .cloned();
+        let installed_entry = entry.clone();
         if let Err(error) = engram_set_work_source_root(
             &mut inner.engram_work_source_roots,
             &store,
@@ -3361,7 +3538,13 @@ impl AppState {
         // turn when the held claim advances to a new fence.
         let turn_selection = transition
             .as_ref()
-            .map(|(event, _)| (&event.root, event.kind))
+            .map(|(event, _)| {
+                let root = match event.kind {
+                    EngramNamedRootKind::Bound => installed_entry.as_ref().unwrap_or(&event.root),
+                    EngramNamedRootKind::Ended => &event.root,
+                };
+                (root, event.kind)
+            })
             .or_else(|| {
                 adopted
                     .as_ref()
@@ -3784,10 +3967,6 @@ impl AppState {
         // turn's own prompt says the root is in effect. The queue stays
         // parked while this naming is in flight and is woken as it returns.
         let notice = if root.is_some() {
-            let another_held_focused = held
-                .items
-                .iter()
-                .any(|other| other.focused && other.claim_id != claim.claim_id);
             let continuation = self.queue_named_root_opening_continuation(
                 session_id,
                 &store,
