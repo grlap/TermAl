@@ -710,22 +710,27 @@ fn engram_apply_claude_hazards_to_record(
     if mixes_source {
         claude_mark_observation_mixed(record);
     }
+    let session_workdir = record.session.workdir.clone();
     let mut changed = mixes_source;
-    for job in &mut record.engram.unadmitted_closing_jobs {
+    if record.engram.unadmitted_closing_jobs.mutate_each(|job| {
         if job.trace.source_attribution_uncertain {
-            continue;
+            return false;
         }
         let root = match &job.scope.root {
             EngramNamedRootState::Bound { workspace_id, .. } => {
                 Some(engram_path_key(FsPath::new(workspace_id)))
             }
-            _ if job.scope.workdir == record.session.workdir => worktree.clone(),
+            _ if job.scope.workdir == session_workdir => worktree.clone(),
             _ => None,
         };
         if engram_observation_interference_cause(hazards, index, root.as_deref()).is_some() {
             job.trace.source_attribution_uncertain = true;
-            changed = true;
+            true
+        } else {
+            false
         }
+    }) {
+        changed = true;
     }
     changed
 }

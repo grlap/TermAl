@@ -169,20 +169,24 @@ fn late_claim_cannot_take_a_closed_turn(successor_started: bool) {
     let retry_job = {
         let mut inner = turn.state.inner.lock().unwrap();
         let record = inner.session_mut(&turn.session_id).unwrap();
-        let job = record
-            .engram
-            .unadmitted_closing_jobs
-            .iter_mut()
-            .find(|job| job.trace.host_turn_ref == original_ref)
-            .unwrap();
-        assert_eq!(
-            &*job, &failed,
-            "the failed closed-turn image was not rescoped by the later claim"
-        );
-        // The retry deadline has been observed above. Advance eligibility at
-        // this controlled worker boundary instead of waiting for wall time.
-        job.retry_at = "1970-01-01T00:00:00.000Z".into();
-        let retry_job = job.clone();
+        let mut retry_job = None;
+        let updated =
+            record
+                .engram
+                .unadmitted_closing_jobs
+                .update_by_turn_ref(&original_ref, |job| {
+                    assert_eq!(
+                        &*job, &failed,
+                        "the failed closed-turn image was not rescoped by the later claim"
+                    );
+                    // The retry deadline has been observed above. Advance eligibility at
+                    // this controlled worker boundary instead of waiting for wall time.
+                    job.retry_at = "1970-01-01T00:00:00.000Z".into();
+                    retry_job = Some(job.clone());
+                    true
+                });
+        assert!(updated);
+        let retry_job = retry_job.unwrap();
         turn.state
             .commit_session_locked(&mut inner, &turn.session_id)
             .expect("persist the changed retry image before releasing its worker");

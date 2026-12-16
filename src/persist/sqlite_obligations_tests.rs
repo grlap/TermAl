@@ -188,6 +188,9 @@ mod session_obligation_storage_tests {
             .unwrap()
             .remove("engramSessionObligations");
         replace_metadata(connection, &value);
+        connection
+            .execute_batch("DROP TABLE IF EXISTS session_engram_observations;")
+            .unwrap();
         if version == "2" {
             connection
                 .execute_batch(

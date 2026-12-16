@@ -253,7 +253,20 @@ fn assert_stop_capture_barrier(named: bool, uncertain: bool, label: &str) {
                 |row| row.get(0),
             )
             .unwrap();
-        serde_json::from_str(&raw).unwrap()
+        let mut parsed: PersistedSessionRecord = serde_json::from_str(&raw).unwrap();
+        if parsed.engram_observation_storage_version.is_some() {
+            let loaded = crate::persist::load_session_observations_for_session_in_tx(
+                &db,
+                &fixture.turn.session_id,
+            )
+            .unwrap();
+            parsed.engram_unadmitted_reports = loaded
+                .reports
+                .into_iter()
+                .map(|(_, report)| report)
+                .collect();
+        }
+        parsed
     };
     assert_eq!(
         saved
@@ -407,13 +420,14 @@ fn prepared_named_predecessor_retries_delivery_while_successor_runs() {
     {
         let mut inner = state.inner.lock().unwrap();
         let record = inner.session_mut(session_id).unwrap();
-        let report = record
-            .engram
-            .unadmitted_reports
-            .iter_mut()
-            .find(|report| report.host_turn_ref == job.trace.host_turn_ref)
-            .unwrap();
-        report.retry_at = "2000-01-01T00:00:00.000Z".to_owned();
+        let updated = record.engram.unadmitted_reports.update_by_turn_ref(
+            &job.trace.host_turn_ref,
+            |report| {
+                report.retry_at = "2000-01-01T00:00:00.000Z".to_owned();
+                true
+            },
+        );
+        assert!(updated);
         state.commit_session_locked(&mut inner, session_id).unwrap();
     }
     release.release();

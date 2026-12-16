@@ -371,7 +371,7 @@ fn settle_claim_transition(
                 ));
             }
         }
-        record.engram.unadmitted_closing_jobs.clone()
+        record.engram.unadmitted_closing_jobs.clone_values()
     })
 }
 

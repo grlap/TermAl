@@ -1052,7 +1052,7 @@ fn statements_split_by_group_and_sqlite_counters_reflect_actual_writer_work() {
     assert_eq!(stmts2["sqlite"]["cacheHits"]["status"], "measured");
     assert_eq!(stmts2["sqlite"]["cacheWrites"]["status"], "measured");
 
-    // Tick 3: removing one session and one delegation attributes 1 statement to each group.
+    // Tick 3 deletes the observation rows and the session in the sessions group.
     {
         let mut inner = state.inner.lock().unwrap();
         inner
@@ -1069,7 +1069,7 @@ fn statements_split_by_group_and_sqlite_counters_reflect_actual_writer_work() {
     }
     let (_, snap3) = run_delta(&mut cache, watermark);
     let stmts3 = &snap3["recent"][0]["statements"];
-    assert_eq!(stmts3["sessions"]["statements"], 1);
+    assert_eq!(stmts3["sessions"]["statements"], 2);
     assert_eq!(stmts3["transcriptRows"]["statements"], 0);
     assert_eq!(stmts3["delegations"]["statements"], 1);
 }

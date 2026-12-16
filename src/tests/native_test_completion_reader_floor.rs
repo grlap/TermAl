@@ -66,6 +66,9 @@ fn import_record() -> EngramImportReconciliationRecord {
 
 fn seed_source(connection: &rusqlite::Connection, version: &str, nonempty_import: bool) {
     ensure_sqlite_state_schema(connection).unwrap();
+    connection
+        .execute_batch("DROP TABLE IF EXISTS session_engram_observations;")
+        .unwrap();
     let mut units = read_metadata_units_unchecked(connection).unwrap();
     units.retain(|(field, _), _| field != NATIVE_TEST_FACTS_FIELD);
     if !matches!(
@@ -227,10 +230,21 @@ fn native_floor_migrates_ordinary_and_activated_sources_without_rewriting_raw_cu
                     SQLITE_SCHEMA_VERSION
                 }
             );
+            let after_image = image(&connection);
+            assert!(
+                after_image
+                    .iter()
+                    .any(|(name, _, rows)| name == "session_engram_observations" && rows.is_empty()),
+                "migration must create an empty session_engram_observations table"
+            );
             assert_eq!(
-                image(&connection)
+                after_image
                     .into_iter()
-                    .filter(|(name, _, _)| name != "meta" && name != "state_metadata_units")
+                    .filter(|(name, _, _)| {
+                        name != "meta"
+                            && name != "state_metadata_units"
+                            && name != "session_engram_observations"
+                    })
                     .collect::<Vec<_>>(),
                 other_tables
             );

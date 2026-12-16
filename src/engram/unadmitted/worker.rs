@@ -30,6 +30,9 @@ use crate::engram::unadmitted::delivery::{
     EngramRuntimeObservationReport, deliver_runtime_observation_attempt,
     runtime_observation_report_is_durable, runtime_observation_session_entry_is_durable,
 };
+use crate::engram::unadmitted::history_log::EngramObservationLog;
+#[cfg(test)]
+use crate::engram::unadmitted::history_log::record_test_observation_persist_stat;
 use crate::messages::{global_message_index, push_message_on_record, session_message_count};
 use crate::state::{AppState, SessionRecord};
 use crate::turn::ordinary_queue_dispatch_is_held;
@@ -339,13 +342,15 @@ pub(crate) const ENGRAM_TERMINAL_CLOSING_JOB_RETENTION: usize = 8;
 
 /// Removes the oldest discharged reports past the retention. Reports that are
 /// pending or locally failed still owe something, and never leave here.
-fn engram_evict_discharged_reports(reports: &mut Vec<EngramRuntimeObservationReport>) {
+fn engram_evict_discharged_reports(
+    reports: &mut EngramObservationLog<EngramRuntimeObservationReport>,
+) {
     let mut excess = reports
         .iter()
         .filter(|report| report.is_discharged())
         .count()
         .saturating_sub(ENGRAM_DISCHARGED_REPORT_RETENTION);
-    reports.retain(|report| {
+    reports.retain_tracked(|report| {
         let evict = excess > 0 && report.is_discharged();
         excess -= usize::from(evict);
         !evict
@@ -469,7 +474,7 @@ impl EngramTerminalClosingJobEvictionPlan {
         };
         let evicted = excess;
         let mut flags = eligible.into_iter();
-        state.unadmitted_closing_jobs.retain(|_| {
+        state.unadmitted_closing_jobs.retain_tracked(|_| {
             let is_eligible = flags.next().unwrap_or(false);
             let evict = excess > 0 && is_eligible;
             excess -= usize::from(evict);
@@ -507,13 +512,17 @@ pub(crate) fn engram_retained_closing_jobs(
     state: &EngramSessionState,
 ) -> Vec<EngramRuntimeClosingJob> {
     let Some((mut excess, eligible)) = evictable_terminal_closing_job_flags(state) else {
-        return state.unadmitted_closing_jobs.clone();
+        return state.unadmitted_closing_jobs.clone_values();
     };
     let mut retained = Vec::with_capacity(state.unadmitted_closing_jobs.len() - excess);
     for (job, is_eligible) in state.unadmitted_closing_jobs.iter().zip(eligible) {
         if excess > 0 && is_eligible {
             excess -= 1;
         } else {
+            #[cfg(test)]
+            record_test_observation_persist_stat(|stats| {
+                stats.history_body_clones += 1;
+            });
             retained.push(job.clone());
         }
     }
@@ -524,20 +533,21 @@ pub(crate) fn engram_retained_closing_jobs(
 /// retention keeps the most recently settled failures ahead of older
 /// settlements rather than immediately evicting an older-inserted job whose
 /// retries finished after younger siblings. When no later terminal entry
-/// exists, the job stays in its slot.
+/// exists, the job stays in its slot; when a later terminal entry exists,
+/// relocating the newly settled entry to the tail preserves both terminal
+/// settlement order and retrying FIFO order without rewriting any suffix rows.
 fn install_terminal_closing_job(
-    jobs: &mut Vec<EngramRuntimeClosingJob>,
+    jobs: &mut EngramObservationLog<EngramRuntimeClosingJob>,
     position: usize,
     failed: EngramRuntimeClosingJob,
 ) {
-    if let Some(last_terminal_after) = jobs[position + 1..]
+    let has_later_terminal = jobs.as_slice()[position + 1..]
         .iter()
-        .rposition(|job| job.terminal_failure.is_some())
-    {
-        jobs.remove(position);
-        jobs.insert(position + last_terminal_after + 1, failed);
+        .any(|job| job.terminal_failure.is_some());
+    if has_later_terminal {
+        jobs.move_to_tail(position, failed);
     } else {
-        jobs[position] = failed;
+        jobs.replace_at(position, failed);
     }
 }
 
@@ -1030,21 +1040,25 @@ impl AppState {
         match result {
             Ok(EngramRuntimeClosingOutcome::BindingRecoveryPending) => return Ok(false),
             Ok(EngramRuntimeClosingOutcome::Unclaimed) => {
-                state.unadmitted_closing_jobs.remove(position);
+                state.unadmitted_closing_jobs.remove_at(position);
             }
             Ok(EngramRuntimeClosingOutcome::Binding(scope)) => {
-                let job = &mut state.unadmitted_closing_jobs[position];
-                job.scope = scope;
-                job.attempts = 0;
-                job.retry_at = unadmitted_observation_timestamp();
-                job.last_error = None;
+                state.unadmitted_closing_jobs.update_at(position, |job| {
+                    job.scope = scope;
+                    job.attempts = 0;
+                    job.retry_at = unadmitted_observation_timestamp();
+                    job.last_error = None;
+                    true
+                });
             }
             Ok(EngramRuntimeClosingOutcome::Policy(policy)) => {
-                let job = &mut state.unadmitted_closing_jobs[position];
-                job.policy = Some(policy);
-                job.attempts = 0;
-                job.retry_at = unadmitted_observation_timestamp();
-                job.last_error = None;
+                state.unadmitted_closing_jobs.update_at(position, |job| {
+                    job.policy = Some(policy);
+                    job.attempts = 0;
+                    job.retry_at = unadmitted_observation_timestamp();
+                    job.last_error = None;
+                    true
+                });
             }
             Ok(EngramRuntimeClosingOutcome::FocusChanged {
                 binding,
@@ -1128,7 +1142,7 @@ impl AppState {
                     // published below, and the next opening waits for that.
                     mark_closing_focus_publishing(state, &expected.trace.host_turn_ref);
                 }
-                state.unadmitted_closing_jobs.remove(position);
+                state.unadmitted_closing_jobs.remove_at(position);
             }
             Ok(
                 EngramRuntimeClosingOutcome::ReportWithFocus { .. }
@@ -1187,7 +1201,7 @@ impl AppState {
                         mark_closing_focus_publishing(state, &expected.trace.host_turn_ref);
                     }
                 } else {
-                    state.unadmitted_closing_jobs[position] = failed;
+                    state.unadmitted_closing_jobs.replace_at(position, failed);
                     // The retry prepares the report under the association
                     // this turn opened with, and reads the focus again:
                     // nothing is published from this pass.
@@ -1383,7 +1397,7 @@ impl AppState {
             .is_empty())
         .then(|| inner.sessions[index].clone());
         let record = &mut inner.sessions[index];
-        record.engram.unadmitted_reports[position] = next;
+        record.engram.unadmitted_reports.replace_at(position, next);
         engram_evict_discharged_reports(&mut record.engram.unadmitted_reports);
         if let Some(baseline) = baseline {
             record.engram.runtime_checkpoint = Some(baseline);

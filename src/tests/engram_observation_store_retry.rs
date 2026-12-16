@@ -455,9 +455,12 @@ fn unknown_capture_failure_still_exhausts_with_named_recovery_guidance() {
     let mut fixture = ReportingTurn::new("unknown-store-failure", true, ReplyMode::Recorded, false);
     let mut job = close_without_worker(&mut fixture);
     job.attempts = ENGRAM_RUNTIME_OBSERVATION_MAX_ATTEMPTS - 1;
-    fixture
-        .turn
-        .record_mut(|record| record.engram.unadmitted_closing_jobs[0] = job.clone());
+    fixture.turn.record_mut(|record| {
+        record
+            .engram
+            .unadmitted_closing_jobs
+            .replace_at(0, job.clone());
+    });
     fixture
         .turn
         .state

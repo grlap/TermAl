@@ -9,17 +9,19 @@ use super::{
     SQLITE_DIRECT_PROMPT_PREDECESSOR, SQLITE_METADATA_KEY,
     SQLITE_NATIVE_TEST_COMPLETION_IMPORT_PREDECESSOR, SQLITE_NATIVE_TEST_COMPLETION_PREDECESSOR,
     SQLITE_PROMPT_HISTORY_STORAGE_KEY, SQLITE_PROMPT_HISTORY_STORAGE_VERSION,
-    SQLITE_SCHEMA_VERSION, SQLITE_TEST_REQUEST_CUSTODY_IMPORT_PREDECESSOR,
+    SQLITE_SCHEMA_VERSION, SQLITE_SESSION_OBSERVATIONS_IMPORT_PREDECESSOR,
+    SQLITE_SESSION_OBSERVATIONS_PREDECESSOR, SQLITE_TEST_REQUEST_CUSTODY_IMPORT_PREDECESSOR,
     SQLITE_TEST_REQUEST_CUSTODY_PREDECESSOR, configure_sqlite_state_connection,
 };
 use crate::engram::session_obligations::EngramSessionObligationLedger;
 use crate::persist::PersistedState;
 use crate::persist::SQLITE_IMPORT_RECONCILIATION_SCHEMA_VERSION;
 use crate::persist::{
-    SQLITE_METADATA_UNITS_SCHEMA, ensure_sqlite_message_overview_columns,
-    ensure_sqlite_message_rowid_storage, ensure_sqlite_metadata_units_rowid_storage,
-    is_sqlite_obligation_predecessor, metadata_unit_generation,
-    prepare_sqlite_obligation_reader_floor, project_metadata_units, read_persisted_metadata_json,
+    SQLITE_METADATA_UNITS_SCHEMA, SQLITE_SESSION_OBSERVATIONS_SCHEMA_SQL,
+    ensure_sqlite_message_overview_columns, ensure_sqlite_message_rowid_storage,
+    ensure_sqlite_metadata_units_rowid_storage, is_sqlite_obligation_predecessor,
+    metadata_unit_generation, prepare_sqlite_obligation_reader_floor, project_metadata_units,
+    read_persisted_metadata_json, sqlite_schema_version_has_session_observations_table,
     validate_sqlite_checkpoint_mirrors, write_metadata_units,
 };
 use crate::persist::{
@@ -90,6 +92,10 @@ pub(crate) const CURRENT_SQLITE_STATE_TABLE_COLUMNS: &[(&str, &[&str])] = &[
         &["field_name", "item_key", "kind", "value_json"],
     ),
     ("session_prompt_histories", &["session_id", "value_json"]),
+    (
+        "session_engram_observations",
+        &["session_id", "kind", "turn_ref", "seq", "value_json"],
+    ),
     ("delegations", &["id", "value_json"]),
     (
         "response_board_tabs",
@@ -131,9 +137,23 @@ const SQLITE_STATE_METADATA_AUTHORITY_TABLES: &[&str] = &[
     "messages",
     "session_overviews",
     "session_prompt_histories",
+    "session_engram_observations",
     "delegations",
     "board_cards",
 ];
+
+pub(super) fn expected_sqlite_state_table_columns_for_version(
+    version: &str,
+) -> Vec<(&'static str, &'static [&'static str])> {
+    let has_session_observations = sqlite_schema_version_has_session_observations_table(version);
+    CURRENT_SQLITE_STATE_TABLE_COLUMNS
+        .iter()
+        .copied()
+        .filter(|(table_name, _)| {
+            has_session_observations || *table_name != "session_engram_observations"
+        })
+        .collect()
+}
 
 fn sqlite_state_column_may_be_added_by_maintenance(table_name: &str, column_name: &str) -> bool {
     matches!(
@@ -289,11 +309,17 @@ pub(super) fn first_normalized_state_authority_table_with_rows(
     connection: &rusqlite::Connection,
 ) -> Result<Option<&'static str>> {
     for table_name in SQLITE_STATE_METADATA_AUTHORITY_TABLES {
-        if *table_name == "state_metadata_units"
-            && required_state_meta_value(connection, "schema_version")? == "2"
-        {
+        let schema_version = required_state_meta_value(connection, "schema_version")?;
+        if *table_name == "state_metadata_units" && schema_version == "2" {
             // This table is created only after the legacy authority has been
             // validated, inside the migration transaction.
+            continue;
+        }
+        if *table_name == "session_engram_observations"
+            && !sqlite_schema_version_has_session_observations_table(&schema_version)
+        {
+            // This table is created only when advancing to the
+            // session-observations reader floor, inside the migration transaction.
             continue;
         }
         // Table names come only from the static inventory above. SQLite does
@@ -419,6 +445,8 @@ fn read_startup_metadata(connection: &rusqlite::Connection) -> Result<Option<Per
     } else if matches!(
         required_state_meta_value(connection, "schema_version")?.as_str(),
         SQLITE_SCHEMA_VERSION
+            | SQLITE_SESSION_OBSERVATIONS_PREDECESSOR
+            | SQLITE_SESSION_OBSERVATIONS_IMPORT_PREDECESSOR
             | SQLITE_TEST_REQUEST_CUSTODY_PREDECESSOR
             | SQLITE_TEST_REQUEST_CUSTODY_IMPORT_PREDECESSOR
             | SQLITE_CHECKPOINT_RESULT_PREDECESSOR
@@ -514,7 +542,8 @@ pub(crate) fn validate_sqlite_state_schema_for_version(
         )));
     }
 
-    let missing_tables = CURRENT_SQLITE_STATE_TABLE_COLUMNS
+    let expected_tables = expected_sqlite_state_table_columns_for_version(expected_version);
+    let missing_tables = expected_tables
         .iter()
         .map(|(table_name, _)| *table_name)
         .filter(|table_name| !actual_tables.contains(*table_name))
@@ -524,7 +553,14 @@ pub(crate) fn validate_sqlite_state_schema_for_version(
             "missing required tables {missing_tables:?}; found tables {actual_tables:?}"
         )));
     }
-    validate_sqlite_state_table_columns(connection, CURRENT_SQLITE_STATE_TABLE_COLUMNS, true)?;
+    if !sqlite_schema_version_has_session_observations_table(expected_version)
+        && actual_tables.contains("session_engram_observations")
+    {
+        return Err(reject_unsupported_state_schema(
+            "`session_engram_observations` table under an unsupported predecessor floor",
+        ));
+    }
+    validate_sqlite_state_table_columns(connection, &expected_tables, true)?;
     let prompt_history_storage_version =
         required_state_meta_value(connection, SQLITE_PROMPT_HISTORY_STORAGE_KEY)?;
     if prompt_history_storage_version != SQLITE_PROMPT_HISTORY_STORAGE_VERSION {
@@ -562,6 +598,9 @@ fn initialize_current_sqlite_state_schema(connection: &rusqlite::Connection) -> 
     transaction
         .execute_batch(SQLITE_STATE_AUXILIARY_SCHEMA_SQL)
         .context("failed to initialize current SQLite auxiliary state schema")?;
+    transaction
+        .execute_batch(SQLITE_SESSION_OBSERVATIONS_SCHEMA_SQL)
+        .context("failed to initialize `session_engram_observations` table")?;
     transaction.execute_batch(SQLITE_METADATA_UNITS_SCHEMA)?;
     ensure_sqlite_message_overview_columns(&transaction)?;
     ensure_sqlite_response_board_schema(&transaction)?;
@@ -695,10 +734,8 @@ pub(super) fn ensure_sqlite_state_schema_for_load_with(
 
 #[cfg(test)]
 pub(crate) fn seed_current_state_auxiliary_tables(connection: &rusqlite::Connection) {
-    if !sqlite_state_user_table_names(connection)
-        .unwrap()
-        .contains("state_metadata_units")
-    {
+    let existing = sqlite_state_user_table_names(connection).unwrap();
+    if !existing.contains("state_metadata_units") {
         connection
             .execute_batch(SQLITE_METADATA_UNITS_SCHEMA)
             .unwrap();
@@ -706,6 +743,11 @@ pub(crate) fn seed_current_state_auxiliary_tables(connection: &rusqlite::Connect
     connection
         .execute_batch(SQLITE_STATE_AUXILIARY_SCHEMA_SQL)
         .expect("current auxiliary state tables should initialize");
+    if !existing.contains("session_engram_observations") {
+        connection
+            .execute_batch(SQLITE_SESSION_OBSERVATIONS_SCHEMA_SQL)
+            .expect("current session_engram_observations table should initialize");
+    }
 }
 
 /// Shared current core fixture. Tests may explicitly drop only the two

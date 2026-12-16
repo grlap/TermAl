@@ -224,24 +224,16 @@ impl EngramControlTransport for ObservationReplies {
                 rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
             )
             .unwrap();
-            let row: String = connection
-                .query_row(
-                    "SELECT value_json FROM sessions WHERE id = ?1",
-                    [session_id],
-                    |row| row.get(0),
-                )
-                .unwrap();
-            let row: Value = serde_json::from_str(&row).unwrap();
+            let loaded = crate::persist::load_session_observations_for_session_in_tx(
+                &connection,
+                session_id,
+            )
+            .unwrap();
             assert!(
-                row["engramUnadmittedReports"]
-                    .as_array()
-                    .unwrap()
+                loaded.reports.iter().any(|(_, report)| report
+                    .envelopes
                     .iter()
-                    .any(|report| report["envelopes"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .any(|envelope| envelope["request"] == wire)),
+                    .any(|envelope| envelope.request == wire)),
                 "the actual worker RPC must carry a request already present in committed SQLite"
             );
         }

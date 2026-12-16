@@ -9,9 +9,13 @@ use crate::cold_transcript::{
     DelegationLinkCut, persisted_session_transcript_starts_cold, start_persisted_session_cold,
 };
 use crate::engram::session_obligations::EngramSessionObligationLedger;
+use crate::engram::unadmitted::ENGRAM_OBSERVATION_STORAGE_VERSION;
 use crate::messages::normalize_prompt_history;
 use crate::persist::validate_sqlite_checkpoint_mirror;
-use crate::persist::{BootStateLoadPhase, BootStateLoadTimings};
+use crate::persist::{
+    BootStateLoadPhase, BootStateLoadTimings, LoadedSessionObservationsOutcome,
+    load_all_session_observations_for_boot, sqlite_state_user_table_names,
+};
 use crate::persist::{
     PersistedSessionRecord, normalize_persisted_session_prompt_history,
     validate_persisted_session_fields, validate_remote_proxy_identity,
@@ -83,6 +87,12 @@ pub(super) fn load_session_records_from_sqlite_with_skipped_and_timings(
     cold: Option<&ColdTranscriptBoot<'_>>,
     ledger: Option<&EngramSessionObligationLedger>,
 ) -> Result<(Vec<PersistedSessionRecord>, BTreeSet<String>, usize)> {
+    let mut boot_observations =
+        if sqlite_state_user_table_names(connection)?.contains("session_engram_observations") {
+            load_all_session_observations_for_boot(connection)?
+        } else {
+            std::collections::HashMap::new()
+        };
     let mut statement = connection
         .prepare("SELECT id, value_json FROM sessions ORDER BY rowid")
         .with_context(|| format!("failed to prepare session load from `{}`", path.display()))?;
@@ -160,6 +170,57 @@ pub(super) fn load_session_records_from_sqlite_with_skipped_and_timings(
         };
         let loaded_record = (|| -> Result<(PersistedSessionRecord, bool)> {
             let mut record = decoded?;
+            let obs_outcome = boot_observations.remove(&session_id);
+            match record.engram_observation_storage_version {
+                None => {
+                    if obs_outcome.is_some() {
+                        bail!(
+                            "legacy session `{session_id}` unexpectedly has rows in `session_engram_observations`"
+                        );
+                    }
+                }
+                Some(ENGRAM_OBSERVATION_STORAGE_VERSION) => {
+                    if !record.engram_unadmitted_closing_jobs.is_empty()
+                        || !record.engram_unadmitted_reports.is_empty()
+                    {
+                        bail!(
+                            "migrated session `{session_id}` still contains embedded Engram observation history"
+                        );
+                    }
+                    match obs_outcome {
+                        Some(LoadedSessionObservationsOutcome::Valid(loaded)) => {
+                            record.loaded_observation_closing_seqs =
+                                Some(loaded.closing_jobs.iter().map(|(seq, _)| *seq).collect());
+                            record.engram_unadmitted_closing_jobs = loaded
+                                .closing_jobs
+                                .into_iter()
+                                .map(|(_, job)| job)
+                                .collect();
+                            record.loaded_observation_report_seqs =
+                                Some(loaded.reports.iter().map(|(seq, _)| *seq).collect());
+                            record.engram_unadmitted_reports = loaded
+                                .reports
+                                .into_iter()
+                                .map(|(_, report)| report)
+                                .collect();
+                        }
+                        Some(LoadedSessionObservationsOutcome::Invalid(reason)) => {
+                            bail!(
+                                "session `{session_id}` has invalid persisted Engram observations: {reason}"
+                            );
+                        }
+                        None => {
+                            record.loaded_observation_closing_seqs = Some(Vec::new());
+                            record.loaded_observation_report_seqs = Some(Vec::new());
+                        }
+                    }
+                }
+                Some(version) => {
+                    bail!(
+                        "session `{session_id}` has unsupported `engramObservationStorageVersion` `{version}`"
+                    );
+                }
+            }
             // A finished delegation child reads no transcript row here; its
             // tail, history and result output are read from SQLite on demand,
             // and that read refuses a missing position, a body that does not

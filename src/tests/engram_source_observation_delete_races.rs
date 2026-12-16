@@ -325,7 +325,12 @@ fn ordinary_observation_delete_ack_requires_commit_receipt_and_current_owner() {
                 "commit acknowledgement lost".into(),
             )));
         } else if race == "owner_changed" {
-            fixture.record(|record| record.engram.unadmitted_reports[0].version += 1);
+            fixture.record(|record| {
+                record.engram.unadmitted_reports.update_at(0, |report| {
+                    report.version += 1;
+                    true
+                });
+            });
             fence.finish(Ok(()));
         } else {
             fence.finish(Ok(()));

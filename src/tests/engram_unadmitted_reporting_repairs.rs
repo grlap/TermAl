@@ -80,12 +80,30 @@ impl Drop for InstallBarrier {
 
 pub(super) fn stored_session(state: &AppState, session: &str) -> String {
     let db = open_sqlite_state_read_connection(&state.persistence_path).unwrap();
-    db.query_row(
-        "SELECT value_json FROM sessions WHERE id = ?1",
-        rusqlite::params![session],
-        |row| row.get(0),
-    )
-    .unwrap()
+    let raw: String = db
+        .query_row(
+            "SELECT value_json FROM sessions WHERE id = ?1",
+            rusqlite::params![session],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let mut parsed: PersistedSessionRecord = serde_json::from_str(&raw).unwrap();
+    if parsed.engram_observation_storage_version.is_some() {
+        let loaded =
+            crate::persist::load_session_observations_for_session_in_tx(&db, session).unwrap();
+        parsed.engram_unadmitted_closing_jobs = loaded
+            .closing_jobs
+            .into_iter()
+            .map(|(_, job)| job)
+            .collect();
+        parsed.engram_unadmitted_reports = loaded
+            .reports
+            .into_iter()
+            .map(|(_, report)| report)
+            .collect();
+        return serde_json::to_string(&parsed).unwrap();
+    }
+    raw
 }
 
 #[test]
@@ -946,13 +964,21 @@ fn unadmitted_review_settlement_needs_durable_removal_ack_before_delete() {
         {
             let mut inner = fixture.turn.state.inner.lock().unwrap();
             let index = inner.find_session_index(&fixture.turn.session_id).unwrap();
-            inner.sessions[index].engram.unadmitted_reports[setup].envelopes[0].delivery =
-                EngramRuntimeObservationDelivery::Pending {
-                    last_error: Some("reply not yet durable".to_owned()),
-                };
+            inner.sessions[index]
+                .engram
+                .unadmitted_reports
+                .update_at(setup, |report| {
+                    report.envelopes[0].delivery = EngramRuntimeObservationDelivery::Pending {
+                        last_error: Some("reply not yet durable".to_owned()),
+                    };
+                    true
+                });
             inner.stamp_session_at_index(index);
             fixture.turn.state.persist_internal_locked(&inner).unwrap();
-            inner.sessions[index].engram.unadmitted_reports[setup] = settled.clone();
+            inner.sessions[index]
+                .engram
+                .unadmitted_reports
+                .replace_at(setup, settled.clone());
             inner.stamp_session_at_index(index);
         }
         let original_writer = fixture.turn.state.persist_tx.clone();
@@ -1387,7 +1413,7 @@ fn unadmitted_review_actual_boot_archives_custody_before_new_router_adoption() {
                 .unwrap();
         assert_eq!(recovered, original);
         assert_eq!(
-            (closing_count, report_count),
+            (closing_count, report_count.clone_values()),
             (0, fixture.setup_reports.clone()),
             "the archived turn leaves no closing job and no report of its own"
         );
@@ -2339,14 +2365,82 @@ fn assert_runtime_custody_reader_refusal(binary: Option<&FsPath>, migrate_outbox
             );
         }
         persist_state_from_persisted(&path, &persisted).unwrap();
-        let connection = open_sqlite_state_read_connection(&path).unwrap();
-        let raw: String = connection
-            .query_row(
-                "SELECT value_json FROM sessions WHERE id=?1",
-                [&fixture.turn.session_id],
-                |row| row.get(0),
+        let connection = rusqlite::Connection::open(&path).unwrap();
+        let raw = if migrate_outbox {
+            // Reconstruct the pre-normalization `SQLITE_OBSERVATION_SCHEMA_VERSION`
+            // specimen on disk: embedded observation arrays in `sessions.value_json`,
+            // no `engramObservationStorageVersion` marker, and no normalized table.
+            let mut hydrated: PersistedSessionRecord = serde_json::from_str(
+                &connection
+                    .query_row(
+                        "SELECT value_json FROM sessions WHERE id=?1",
+                        [&fixture.turn.session_id],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .unwrap(),
             )
             .unwrap();
+            let loaded = crate::persist::load_session_observations_for_session_in_tx(
+                &connection,
+                &fixture.turn.session_id,
+            )
+            .unwrap();
+            hydrated.engram_observation_storage_version = None;
+            hydrated.engram_unadmitted_closing_jobs = loaded
+                .closing_jobs
+                .into_iter()
+                .map(|(_, job)| job)
+                .collect();
+            hydrated.engram_unadmitted_reports = loaded
+                .reports
+                .into_iter()
+                .map(|(_, report)| report)
+                .collect();
+            let legacy_raw = serde_json::to_string(&hydrated).unwrap();
+            connection
+                .execute(
+                    "UPDATE sessions SET value_json=?1 WHERE id=?2",
+                    rusqlite::params![&legacy_raw, &fixture.turn.session_id],
+                )
+                .unwrap();
+            connection
+                .execute_batch("DROP TABLE IF EXISTS session_engram_observations;")
+                .unwrap();
+            legacy_raw
+        } else {
+            let raw: String = connection
+                .query_row(
+                    "SELECT value_json FROM sessions WHERE id=?1",
+                    [&fixture.turn.session_id],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            let mut hydrated: PersistedSessionRecord = serde_json::from_str(&raw).unwrap();
+            let loaded = crate::persist::load_session_observations_for_session_in_tx(
+                &connection,
+                &fixture.turn.session_id,
+            )
+            .unwrap();
+            hydrated.engram_unadmitted_closing_jobs = loaded
+                .closing_jobs
+                .into_iter()
+                .map(|(_, job)| job)
+                .collect();
+            hydrated.engram_unadmitted_reports = loaded
+                .reports
+                .into_iter()
+                .map(|(_, report)| report)
+                .collect();
+            let encoded = serde_json::to_value(&hydrated).unwrap();
+            let value = encoded
+                .get(field)
+                .expect("actual runtime custody must be present");
+            assert!(
+                !value.is_null() && value.as_array().is_none_or(|items| !items.is_empty()),
+                "{phase}"
+            );
+            return (home, path, raw);
+        };
         let encoded: Value = serde_json::from_str(&raw).unwrap();
         let value = encoded
             .get(field)
@@ -2366,7 +2460,28 @@ fn assert_runtime_custody_reader_refusal(binary: Option<&FsPath>, migrate_outbox
     let observation = fixture.observation();
     assert!(observation.durable_before_send);
     let pending = snapshot(&fixture, "pending", "engramUnadmittedReports");
-    let retained: Value = serde_json::from_str(&pending.2).unwrap();
+    let retained: Value = if migrate_outbox {
+        serde_json::from_str(&pending.2).unwrap()
+    } else {
+        let db = open_sqlite_state_read_connection(&pending.1).unwrap();
+        let mut hydrated: PersistedSessionRecord = serde_json::from_str(&pending.2).unwrap();
+        let loaded = crate::persist::load_session_observations_for_session_in_tx(
+            &db,
+            &fixture.turn.session_id,
+        )
+        .unwrap();
+        hydrated.engram_unadmitted_closing_jobs = loaded
+            .closing_jobs
+            .into_iter()
+            .map(|(_, job)| job)
+            .collect();
+        hydrated.engram_unadmitted_reports = loaded
+            .reports
+            .into_iter()
+            .map(|(_, report)| report)
+            .collect();
+        serde_json::to_value(&hydrated).unwrap()
+    };
     let setup = fixture.setup_reports.len();
     assert_eq!(
         retained["engramUnadmittedReports"].as_array().unwrap()[..setup].to_vec(),
@@ -2591,7 +2706,7 @@ fn a_malformed_retained_envelope_does_not_starve_a_later_valid_report() {
         let mut bad = good.clone();
         bad.host_turn_ref = "corrupt-retained-envelope".to_owned();
         bad.envelopes[0].request = json!({"invalid": "retained wire"});
-        inner.sessions[index].engram.unadmitted_reports = vec![bad, good];
+        inner.sessions[index].engram.unadmitted_reports = vec![bad, good].into();
         inner.stamp_session_at_index(index);
         fixture.turn.state.commit_locked(&mut inner).unwrap();
     }

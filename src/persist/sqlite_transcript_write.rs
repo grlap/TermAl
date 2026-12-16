@@ -6,7 +6,16 @@
 
 use super::{PersistStatementGroup, PersistTranscriptBaseline, persist_statement_group_scope};
 use crate::MessageSequence;
-use crate::persist::{PersistTranscriptIdentityConflict, write_serialized_persisted_messages};
+#[cfg(test)]
+use crate::engram::unadmitted::record_test_observation_persist_stat;
+use crate::engram::unadmitted::{
+    ENGRAM_OBSERVATION_STORAGE_VERSION, EngramObservationEntry, EngramObservationKind,
+    PersistedObservationRecord,
+};
+use crate::persist::{
+    PersistTranscriptIdentityConflict, SerializedObservationUpsert, SerializedObservationWrite,
+    write_serialized_persisted_messages, write_serialized_session_observations,
+};
 use crate::persist::{PersistedSessionRecord, validate_remote_proxy_identity};
 use crate::wire::Message;
 use anyhow::{Context, Result, bail};
@@ -56,6 +65,7 @@ pub(crate) struct SerializedPersistedSession {
     // when the startup guard would read one out of the row. Lets the write
     // cut check a row it has just written without reading it back.
     pub(crate) checkpoint_mirror: Option<String>,
+    pub(crate) observation_write: SerializedObservationWrite,
     pub(crate) messages: Vec<SerializedPersistedMessage>,
 }
 
@@ -100,7 +110,7 @@ pub(super) fn serialize_persisted_session_since(
             );
         }
     }
-    let mut metadata = record.clone_without_messages();
+    let mut metadata = record.clone_for_sqlite_metadata();
     let retained_end = record
         .message_start_index
         .checked_add(record.session.messages.len())
@@ -124,10 +134,16 @@ pub(super) fn serialize_persisted_session_since(
     // Prompt history has an independent mutation watermark and SQLite row. It
     // must not inflate the metadata JSON rewritten by every streaming commit.
     metadata.session.prompt_history.clear();
+    // Engram observation history lives in `session_engram_observations`. Mark
+    // the row migrated; `clone_for_sqlite_metadata` already leaves both
+    // embedded arrays and `observation_delta` empty without copying bodies.
+    metadata.engram_observation_storage_version = Some(ENGRAM_OBSERVATION_STORAGE_VERSION);
     metadata.session.message_count =
         u32::try_from(total_message_count).context("persisted transcript exceeds wire limit")?;
     metadata.session.messages_loaded = total_message_count == 0;
     metadata.message_start_index = 0;
+
+    let observation_write = serialize_persisted_session_observations(record)?;
 
     let mirror = metadata
         .historical_control
@@ -203,8 +219,126 @@ pub(super) fn serialize_persisted_session_since(
         prompt_history_value_json,
         value_json,
         checkpoint_mirror,
+        observation_write,
         messages,
     })
+}
+
+fn serialize_persisted_session_observations(
+    record: &PersistedSessionRecord,
+) -> Result<SerializedObservationWrite> {
+    if record.observation_delta_mode {
+        let Some(delta) = &record.observation_delta else {
+            return Ok(SerializedObservationWrite::NoOp);
+        };
+        if !delta.full_replace && delta.upserts.is_empty() && delta.deletes.is_empty() {
+            return Ok(SerializedObservationWrite::NoOp);
+        }
+        let mut seen_keys = HashSet::with_capacity(delta.upserts.len());
+        let mut upserts = Vec::with_capacity(delta.upserts.len());
+        for upsert in &delta.upserts {
+            let (kind, turn_ref, value_json) = match &upsert.record {
+                PersistedObservationRecord::ClosingJob(job) => (
+                    EngramObservationKind::ClosingJob,
+                    job.turn_ref().to_owned(),
+                    serde_json::to_string(job)
+                        .context("failed to serialize persisted closing job")?,
+                ),
+                PersistedObservationRecord::Report(report) => (
+                    EngramObservationKind::Report,
+                    report.turn_ref().to_owned(),
+                    serde_json::to_string(report)
+                        .context("failed to serialize persisted observation report")?,
+                ),
+            };
+            if !seen_keys.insert((kind, turn_ref.clone())) {
+                bail!(
+                    "persisted session `{}` has duplicate Engram observation key `{}`/`{turn_ref}`",
+                    record.session.id,
+                    kind.as_sql_str()
+                );
+            }
+            let seq = i64::try_from(upsert.seq)
+                .context("persisted Engram observation sequence exceeds SQLite integer range")?;
+            #[cfg(test)]
+            record_test_observation_persist_stat(|stats| {
+                stats.history_encodes += 1;
+                stats.history_encoded_bytes += value_json.len();
+            });
+            upserts.push(SerializedObservationUpsert {
+                kind,
+                turn_ref,
+                seq,
+                value_json,
+            });
+        }
+        if delta.full_replace {
+            Ok(SerializedObservationWrite::FullReplace { upserts })
+        } else {
+            Ok(SerializedObservationWrite::Delta {
+                upserts,
+                deletes: delta.deletes.clone(),
+            })
+        }
+    } else {
+        #[cfg(test)]
+        record_test_observation_persist_stat(|stats| {
+            stats.history_full_snapshot_writes += 1;
+        });
+        let total =
+            record.engram_unadmitted_closing_jobs.len() + record.engram_unadmitted_reports.len();
+        let mut seen_keys = HashSet::with_capacity(total);
+        let mut upserts = Vec::with_capacity(total);
+        for (index, job) in record.engram_unadmitted_closing_jobs.iter().enumerate() {
+            let turn_ref = job.turn_ref().to_owned();
+            if !seen_keys.insert((EngramObservationKind::ClosingJob, turn_ref.clone())) {
+                bail!(
+                    "persisted session `{}` has duplicate Engram observation key `closing_job`/`{turn_ref}`",
+                    record.session.id
+                );
+            }
+            let seq = i64::try_from(index)
+                .context("persisted Engram observation sequence exceeds SQLite integer range")?;
+            let value_json =
+                serde_json::to_string(job).context("failed to serialize persisted closing job")?;
+            #[cfg(test)]
+            record_test_observation_persist_stat(|stats| {
+                stats.history_encodes += 1;
+                stats.history_encoded_bytes += value_json.len();
+            });
+            upserts.push(SerializedObservationUpsert {
+                kind: EngramObservationKind::ClosingJob,
+                turn_ref,
+                seq,
+                value_json,
+            });
+        }
+        for (index, report) in record.engram_unadmitted_reports.iter().enumerate() {
+            let turn_ref = report.turn_ref().to_owned();
+            if !seen_keys.insert((EngramObservationKind::Report, turn_ref.clone())) {
+                bail!(
+                    "persisted session `{}` has duplicate Engram observation key `report`/`{turn_ref}`",
+                    record.session.id
+                );
+            }
+            let seq = i64::try_from(index)
+                .context("persisted Engram observation sequence exceeds SQLite integer range")?;
+            let value_json = serde_json::to_string(report)
+                .context("failed to serialize persisted observation report")?;
+            #[cfg(test)]
+            record_test_observation_persist_stat(|stats| {
+                stats.history_encodes += 1;
+                stats.history_encoded_bytes += value_json.len();
+            });
+            upserts.push(SerializedObservationUpsert {
+                kind: EngramObservationKind::Report,
+                turn_ref,
+                seq,
+                value_json,
+            });
+        }
+        Ok(SerializedObservationWrite::FullReplace { upserts })
+    }
 }
 
 /// How many arrays and objects SQLite reads inside one another as JSON: it
@@ -336,6 +470,7 @@ pub(crate) fn write_serialized_persisted_session(
             )
         })?;
     }
+    write_serialized_session_observations(tx, &session.session_id, &session.observation_write)?;
     {
         let _group = persist_statement_group_scope(PersistStatementGroup::TranscriptRows);
         write_serialized_persisted_messages(tx, session)?;
@@ -389,6 +524,11 @@ pub(super) fn remove_missing_persisted_sessions(
         {
             continue;
         }
+        tx.execute(
+            "DELETE FROM session_engram_observations WHERE session_id = ?1",
+            rusqlite::params![session_id],
+        )
+        .context("failed to remove stale persisted Engram observations")?;
         tx.execute(
             "DELETE FROM sessions WHERE id = ?1",
             rusqlite::params![session_id],

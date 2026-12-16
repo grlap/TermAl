@@ -183,15 +183,31 @@ fn source_observation_live_delete_recovers_original_committed_reply() {
     entered_rx
         .recv_timeout(DEADLOCK_GUARD)
         .expect("the real producer committed before the boundary pause");
-    let retained = fixture.record(session, |record| {
+    let (retained_report, retained) = fixture.record(session, |record| {
         assert_eq!(record.engram.unadmitted_reports.len(), 1);
-        serde_json::to_value(&record.engram.unadmitted_reports[0]).unwrap()
+        let report = record.engram.unadmitted_reports[0].clone();
+        let value = serde_json::to_value(&report).unwrap();
+        (report, value)
     });
     let saved: Value =
         serde_json::from_str(&persisted_session_json(&fixture.live.state, session)).unwrap();
+    assert_eq!(
+        saved["engramObservationStorageVersion"],
+        json!(crate::engram::unadmitted::ENGRAM_OBSERVATION_STORAGE_VERSION),
+        "real committed session row marks normalized observation storage"
+    );
     assert!(
-        saved["engramUnadmittedReports"][0] == retained,
-        "real committed session row owns the original report"
+        saved.get("engramUnadmittedReports").is_none(),
+        "real committed session row omits inline observation history"
+    );
+    assert!(
+        crate::engram::unadmitted::runtime_observation_report_is_durable(
+            fixture.live.state.persistence_path.as_path(),
+            session,
+            &retained_report,
+        )
+        .unwrap(),
+        "normalized durable readback proves the committed original report"
     );
     let loaded = load_state(fixture.live.state.persistence_path.as_path())
         .unwrap()

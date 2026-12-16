@@ -75,14 +75,22 @@ async fn closing_jobs_http_counts_resident_states_utc_days_without_mutation_or_p
             job("2026-11-01T23:30:00-02:00", true),
             job("2026-11-02T00:00:00Z", false),
             job("2026-11-02T00:30:00+02:00", false),
-        ];
+        ]
+        .into();
         inner.sessions[1].engram.unadmitted_closing_jobs = vec![
             job("private-invalid-date", true),
             job("2026-02-30T00:00:00Z", false),
             job("2026-11-02T12:00:00.000Z", true),
-        ];
+        ]
+        .into();
         // Presence, not nonempty text, defines terminal custody.
-        inner.sessions[1].engram.unadmitted_closing_jobs[2].terminal_failure = Some(String::new());
+        inner.sessions[1]
+            .engram
+            .unadmitted_closing_jobs
+            .update_at(2, |entry| {
+                entry.terminal_failure = Some(String::new());
+                true
+            });
     }
     let before = retained(&state);
     let body = get_counts(&state).await;
@@ -141,7 +149,7 @@ async fn closing_jobs_http_distinguishes_terminal_reasons_and_retrying_errors() 
         other.terminal_failure = Some("private-text runtime_observation_scope_changed".into());
         let retrying = job("2026-11-02T00:00:00Z", false);
         inner.sessions[0].engram.unadmitted_closing_jobs =
-            vec![scope, source, exhausted, other, retrying];
+            vec![scope, source, exhausted, other, retrying].into();
     }
     let before = retained(&state);
     let body = get_counts(&state).await;

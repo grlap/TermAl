@@ -34,6 +34,9 @@ mod ordinary_handoff_reader_floor_tests {
     fn seed_units_store(connection: &rusqlite::Connection) {
         seed_current_state_core_tables(&connection);
         seed_current_state_auxiliary_tables(&connection);
+        connection
+            .execute_batch("DROP TABLE IF EXISTS session_engram_observations;")
+            .unwrap();
         seed_current_state_metadata(&connection);
         connection.execute("DELETE FROM state_metadata_units WHERE field_name IN ('engramSessionObligations','remoteTestRunFacts')", []).unwrap();
         connection

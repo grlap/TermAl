@@ -421,16 +421,19 @@ fn terminal_closing_diagnostics_release_journal_custody_after_reload() {
             .engram_named_root_journal
             .iter()
             .skip(1)
-            .map(|journal| {
+            .enumerate()
+            .map(|(idx, journal)| {
                 let mut scope = scope.clone();
                 scope.binding = journal.read_binding.clone();
-                let mut job = EngramRuntimeClosingJob::new(trace.clone(), None, scope);
+                let mut job_trace = trace.clone();
+                job_trace.host_turn_ref = format!("{}-{idx}", trace.host_turn_ref);
+                let mut job = EngramRuntimeClosingJob::new(job_trace, None, scope);
                 job.attempts = ENGRAM_RUNTIME_OBSERVATION_MAX_ATTEMPTS - 1;
                 job
             })
             .collect::<Vec<_>>();
         let terminal = jobs[0].clone();
-        inner.sessions[index].engram.unadmitted_closing_jobs = jobs;
+        inner.sessions[index].engram.unadmitted_closing_jobs = jobs.into();
         let before = inner.engram_named_root_journal.clone();
         assert_eq!(
             engram_root_journal_census(&inner).primary_reasons

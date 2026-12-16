@@ -28,6 +28,8 @@ fn reject_unversioned_direct_prompt_delivery(
         version,
         SQLITE_SCHEMA_VERSION
             | SQLITE_IMPORT_RECONCILIATION_SCHEMA_VERSION
+            | SQLITE_SESSION_OBSERVATIONS_PREDECESSOR
+            | SQLITE_SESSION_OBSERVATIONS_IMPORT_PREDECESSOR
             | SQLITE_TEST_REQUEST_CUSTODY_PREDECESSOR
             | SQLITE_TEST_REQUEST_CUSTODY_IMPORT_PREDECESSOR
     ) {
@@ -109,6 +111,8 @@ fn reject_unversioned_direct_prompt_policy(
     if matches!(
         version,
         SQLITE_SCHEMA_VERSION
+            | SQLITE_SESSION_OBSERVATIONS_PREDECESSOR
+            | SQLITE_SESSION_OBSERVATIONS_IMPORT_PREDECESSOR
             | SQLITE_TEST_REQUEST_CUSTODY_PREDECESSOR
             | SQLITE_TEST_REQUEST_CUSTODY_IMPORT_PREDECESSOR
             | SQLITE_IMPORT_RECONCILIATION_SCHEMA_VERSION
@@ -174,6 +178,7 @@ fn reject_unversioned_direct_prompt_policy(
 // is carried byte-for-byte to its sole corresponding successor.
 fn advance_sqlite_direct_prompt_reader_floor(connection: &rusqlite::Connection) -> Result<()> {
     let version = required_state_meta_value(connection, "schema_version")?;
+    reject_unversioned_session_observations(connection, &version)?;
     reject_unversioned_test_request_custody(connection, &version)?;
     let successor = match version.as_str() {
         SQLITE_DIRECT_PROMPT_PREDECESSOR | SQLITE_DIRECT_PROMPT_DELIVERY_PREDECESSOR => {
@@ -201,6 +206,7 @@ fn advance_sqlite_direct_prompt_reader_floor(connection: &rusqlite::Connection) 
         .checked_add(1)
         .ok_or_else(|| anyhow!("metadata generation exhausted"))?;
     direct_prompt_floor_fault("validated")?;
+    connection.execute_batch(SQLITE_SESSION_OBSERVATIONS_SCHEMA_SQL)?;
     connection.execute(
         "INSERT INTO meta(key,value) VALUES('metadata_units_generation',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
         [generation.to_string()])?;

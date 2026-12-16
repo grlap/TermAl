@@ -79,6 +79,7 @@ mod capture;
 mod closing;
 mod closing_job_counts;
 mod delivery;
+mod history_log;
 mod lifecycle;
 mod observation;
 mod runtime_observation_counts;
@@ -98,6 +99,16 @@ pub(crate) use self::closing_job_counts::get_closing_job_counts;
 pub(crate) use self::delivery::{
     EngramRuntimeObservationDelivery, EngramRuntimeObservationReport,
     runtime_observation_row_contains, runtime_observation_session_row,
+};
+pub(crate) use self::history_log::{
+    ENGRAM_OBSERVATION_STORAGE_VERSION, EngramObservationEntry, EngramObservationKey,
+    EngramObservationKind, EngramObservationLog, PersistedObservationDelta,
+    PersistedObservationRecord, SessionObservationPersistState,
+};
+#[cfg(test)]
+pub(crate) use self::history_log::{
+    record_test_observation_persist_stat, reset_test_observation_persist_stats,
+    test_observation_persist_stats,
 };
 pub(crate) use self::lifecycle::{
     ENGRAM_SETTLED_RECORD_LINE_PREFIX, EngramOtherRootNoticeRead, RECEIVED_NOTICE_CAPTURE_BUDGET,

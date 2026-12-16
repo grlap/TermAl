@@ -114,6 +114,7 @@ mod sqlite_schema_tests {
                 "messages".to_owned(),
                 "meta".to_owned(),
                 "response_board_tabs".to_owned(),
+                "session_engram_observations".to_owned(),
                 "session_overviews".to_owned(),
                 "session_prompt_histories".to_owned(),
                 "sessions".to_owned(),

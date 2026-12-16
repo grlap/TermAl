@@ -14,7 +14,19 @@ fn saved_job(fixture: &TwoClaims, turn: &str) -> EngramRuntimeClosingJob {
             |row| row.get(0),
         )
         .unwrap();
-    let saved: PersistedSessionRecord = serde_json::from_str(&raw).unwrap();
+    let mut saved: PersistedSessionRecord = serde_json::from_str(&raw).unwrap();
+    if saved.engram_observation_storage_version.is_some() {
+        let loaded = crate::persist::load_session_observations_for_session_in_tx(
+            &db,
+            &fixture.turn.session_id,
+        )
+        .unwrap();
+        saved.engram_unadmitted_closing_jobs = loaded
+            .closing_jobs
+            .into_iter()
+            .map(|(_, job)| job)
+            .collect();
+    }
     saved
         .engram_unadmitted_closing_jobs
         .into_iter()
@@ -30,14 +42,17 @@ fn update_retry_job(
     {
         let mut inner = fixture.turn.state.inner.lock().unwrap();
         let record = inner.session_mut(&fixture.turn.session_id).unwrap();
-        let job = record
+        let mut prepared = None;
+        let updated = record
             .engram
             .unadmitted_closing_jobs
-            .iter_mut()
-            .find(|job| job.trace.host_turn_ref == turn)
-            .unwrap();
-        update(job);
-        let prepared = job.clone();
+            .update_by_turn_ref(turn, |job| {
+                update(job);
+                prepared = Some(job.clone());
+                true
+            });
+        assert!(updated);
+        let prepared = prepared.unwrap();
         fixture
             .turn
             .state

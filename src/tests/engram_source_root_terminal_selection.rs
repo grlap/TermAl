@@ -93,15 +93,18 @@ fn exhausted_capture_releases_a_named_successor_without_a_fabricated_report() {
     let prepared = {
         let mut inner = fixture.turn.state.inner.lock().unwrap();
         let record = inner.session_mut(&fixture.turn.session_id).unwrap();
-        let retained = record
-            .engram
-            .unadmitted_closing_jobs
-            .iter_mut()
-            .find(|retained| retained.trace.host_turn_ref == job.trace.host_turn_ref)
-            .unwrap();
-        assert!(retained.policy.is_none());
-        retained.attempts = ENGRAM_RUNTIME_OBSERVATION_MAX_ATTEMPTS - 1;
-        let prepared = retained.clone();
+        let mut prepared = None;
+        let updated = record.engram.unadmitted_closing_jobs.update_by_turn_ref(
+            &job.trace.host_turn_ref,
+            |retained| {
+                assert!(retained.policy.is_none());
+                retained.attempts = ENGRAM_RUNTIME_OBSERVATION_MAX_ATTEMPTS - 1;
+                prepared = Some(retained.clone());
+                true
+            },
+        );
+        assert!(updated);
+        let prepared = prepared.unwrap();
         fixture
             .turn
             .state

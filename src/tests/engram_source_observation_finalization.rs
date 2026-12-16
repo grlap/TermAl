@@ -94,21 +94,15 @@ fn ordinary_observation_wal_uncommitted_or_rolled_back_report_is_not_durable() {
     connection
         .pragma_update(None, "journal_mode", "WAL")
         .unwrap();
-    let text: String = connection
-        .query_row(
-            "SELECT value_json FROM sessions WHERE id = ?1",
-            [&fixture.id],
-            |row| row.get(0),
-        )
-        .unwrap();
-    let mut row: Value = serde_json::from_str(&text).unwrap();
-    row["engramUnadmittedReports"] = json!([report]);
+    let encoded_report = serde_json::to_string(&report).unwrap();
     for commit in [false, true] {
         connection.execute_batch("BEGIN IMMEDIATE").unwrap();
         connection
             .execute(
-                "UPDATE sessions SET value_json = ?1 WHERE id = ?2",
-                rusqlite::params![row.to_string(), fixture.id],
+                "INSERT INTO session_engram_observations(session_id, kind, turn_ref, seq, value_json)
+                 VALUES(?1, 'report', ?2, 0, ?3)
+                 ON CONFLICT(session_id, kind, turn_ref) DO UPDATE SET seq = excluded.seq, value_json = excluded.value_json",
+                rusqlite::params![fixture.id, report.host_turn_ref, encoded_report],
             )
             .unwrap();
         assert!(
@@ -153,7 +147,12 @@ fn ordinary_observation_removal_fence_requires_the_exact_session_projection() {
     );
     fixture.persist();
     assert!(target.is_already_durable(&connection).unwrap());
-    fixture.record(|record| record.engram.unadmitted_reports[0].version += 1);
+    fixture.record(|record| {
+        record.engram.unadmitted_reports.update_at(0, |report| {
+            report.version += 1;
+            true
+        });
+    });
     let successor = fixture.removal_target();
     assert!(
         !successor.is_already_durable(&connection).unwrap(),

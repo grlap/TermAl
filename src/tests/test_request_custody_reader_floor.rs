@@ -25,6 +25,9 @@ use serde_json::json;
 fn primary(activated: bool) -> rusqlite::Connection {
     let connection = rusqlite::Connection::open_in_memory().unwrap();
     ensure_sqlite_state_schema(&connection).unwrap();
+    connection
+        .execute_batch("DROP TABLE IF EXISTS session_engram_observations;")
+        .unwrap();
     if activated {
         let journal = EngramImportReconciliationJournal::activated_empty();
         for ((field, key), (kind, encoded)) in engram_import_reconciliation_units(&journal).unwrap()

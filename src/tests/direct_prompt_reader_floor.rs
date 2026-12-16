@@ -239,6 +239,9 @@ fn direct_prompt_delivery_floor_failure_rolls_back_both_predecessors() {
 fn predecessor(activated: bool) -> rusqlite::Connection {
     let connection = rusqlite::Connection::open_in_memory().unwrap();
     ensure_sqlite_state_schema(&connection).unwrap();
+    connection
+        .execute_batch("DROP TABLE IF EXISTS session_engram_observations;")
+        .unwrap();
     if activated {
         let mut journal = EngramImportReconciliationJournal::activated_empty();
         journal.record(import_record()).unwrap();

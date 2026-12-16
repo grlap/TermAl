@@ -21,7 +21,13 @@ use crate::engram::unadmitted::capture::{
     unadmitted_observation_timestamp,
 };
 use crate::engram::unadmitted::observation::EngramObservedCheck;
-use crate::persist::open_sqlite_state_read_connection;
+#[cfg(test)]
+use crate::engram::unadmitted::record_test_observation_persist_stat;
+use crate::engram::unadmitted::{ENGRAM_OBSERVATION_STORAGE_VERSION, EngramObservationKind};
+use crate::persist::{
+    load_session_observations_for_session_in_tx, open_sqlite_state_read_connection,
+    read_single_session_observation_in_tx,
+};
 use anyhow::Result;
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
@@ -164,31 +170,111 @@ pub(crate) fn runtime_observation_report_is_durable(
     )
 }
 
+#[cfg(test)]
+std::thread_local! {
+    /// Fires inside `runtime_observation_session_entry_is_durable`'s single
+    /// `BEGIN DEFERRED` read transaction right after a table PK miss and before
+    /// the same-snapshot `sessions.value_json` legacy check.
+    pub(crate) static TEST_OBSERVATION_READBACK_AFTER_TABLE_MISS: std::cell::RefCell<
+        Option<Box<dyn FnOnce()>>,
+    > = const { std::cell::RefCell::new(None) };
+}
+
+fn parse_storage_version_marker(raw: Option<String>) -> Result<Option<u32>, EngramTransportError> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let parsed: Value = serde_json::from_str(&raw).map_err(|error| {
+        EngramTransportError::local_state(format!(
+            "runtime observation storage marker is invalid: {error}"
+        ))
+    })?;
+    if parsed.is_null() {
+        return Ok(None);
+    }
+    let version = parsed
+        .as_u64()
+        .and_then(|value| u32::try_from(value).ok())
+        .ok_or_else(|| {
+            EngramTransportError::local_state(format!(
+                "unsupported runtime observation storage marker: {raw}"
+            ))
+        })?;
+    if version != ENGRAM_OBSERVATION_STORAGE_VERSION {
+        return Err(EngramTransportError::local_state(format!(
+            "unsupported runtime observation storage version: {version}"
+        )));
+    }
+    Ok(Some(version))
+}
+
 pub(crate) fn runtime_observation_session_entry_is_durable(
     path: &FsPath,
     session_id: &str,
     field: &str,
     expected: &Value,
 ) -> Result<bool, EngramTransportError> {
-    let sql = match field {
-        "engramUnadmittedClosingJobs" => {
-            "SELECT value_json -> '$.engramUnadmittedClosingJobs' FROM sessions WHERE id = ?1"
-        }
-        "engramUnadmittedReports" => {
-            "SELECT value_json -> '$.engramUnadmittedReports' FROM sessions WHERE id = ?1"
-        }
+    let (kind, turn_ref, legacy_sql) = match field {
+        "engramUnadmittedClosingJobs" => (
+            EngramObservationKind::ClosingJob,
+            expected
+                .get("trace")
+                .and_then(|trace| trace.get("host_turn_ref"))
+                .and_then(Value::as_str),
+            "SELECT value_json -> '$.engramObservationStorageVersion', \
+                    value_json -> '$.engramUnadmittedClosingJobs' \
+             FROM sessions WHERE id = ?1",
+        ),
+        "engramUnadmittedReports" => (
+            EngramObservationKind::Report,
+            expected.get("host_turn_ref").and_then(Value::as_str),
+            "SELECT value_json -> '$.engramObservationStorageVersion', \
+                    value_json -> '$.engramUnadmittedReports' \
+             FROM sessions WHERE id = ?1",
+        ),
         _ => {
             return Err(EngramTransportError::local_state(format!(
                 "unsupported runtime observation readback field: {field}"
             )));
         }
     };
-    let db = open_sqlite_state_read_connection(path).map_err(|error| {
+    let mut db = open_sqlite_state_read_connection(path).map_err(|error| {
         EngramTransportError::local_state(format!("runtime observation read-back failed: {error}"))
     })?;
-    let raw = db
-        .query_row(sql, rusqlite::params![session_id], |row| {
-            row.get::<_, Option<String>>(0)
+    // Keep the PK point lookup and any legacy fallback inside ONE read snapshot
+    // so a concurrent legacy->migrated write cannot cause a false miss.
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)
+        .map_err(|error| {
+            EngramTransportError::local_state(format!(
+                "runtime observation read snapshot failed: {error}"
+            ))
+        })?;
+    if let Some(turn_ref) = turn_ref
+        && let Some(encoded) = read_single_session_observation_in_tx(
+            &tx, session_id, kind, turn_ref,
+        )
+        .map_err(|error| {
+            EngramTransportError::local_state(format!(
+                "runtime observation point read failed: {error}"
+            ))
+        })?
+    {
+        let parsed = parse_projected_observation_field(&encoded)?;
+        return Ok(parsed == *expected);
+    }
+    #[cfg(test)]
+    if let Some(hook) =
+        TEST_OBSERVATION_READBACK_AFTER_TABLE_MISS.with(|slot| slot.borrow_mut().take())
+    {
+        hook();
+    }
+    let raw = tx
+        .query_row(legacy_sql, rusqlite::params![session_id], |row| {
+            Ok((
+                row.get::<_, Option<String>>(0)?,
+                row.get::<_, Option<String>>(1)?,
+            ))
         })
         .optional()
         .map_err(|error| {
@@ -196,7 +282,13 @@ pub(crate) fn runtime_observation_session_entry_is_durable(
                 "runtime observation row read failed: {error}"
             ))
         })?;
-    let Some(Some(extracted)) = raw else {
+    let Some((storage_version_raw, extracted)) = raw else {
+        return Ok(false);
+    };
+    if parse_storage_version_marker(storage_version_raw)?.is_some() {
+        return Ok(false);
+    }
+    let Some(extracted) = extracted else {
         return Ok(false);
     };
     let parsed = parse_projected_observation_field(&extracted)?;
@@ -240,47 +332,19 @@ pub(crate) fn runtime_observation_reports_row(
     path: &FsPath,
     session_id: &str,
 ) -> Result<Option<Value>, EngramTransportError> {
-    let db = open_sqlite_state_read_connection(path).map_err(|error| {
+    let mut db = open_sqlite_state_read_connection(path).map_err(|error| {
         EngramTransportError::local_state(format!("runtime observation read-back failed: {error}"))
     })?;
-    let raw = db
-        .query_row(
-            "SELECT value_json -> '$.engramUnadmittedReports' FROM sessions WHERE id = ?1",
-            rusqlite::params![session_id],
-            |row| row.get::<_, Option<String>>(0),
-        )
-        .optional()
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)
         .map_err(|error| {
             EngramTransportError::local_state(format!(
-                "runtime observation row read failed: {error}"
+                "runtime observation read snapshot failed: {error}"
             ))
         })?;
-    let Some(reports) = raw else {
-        return Ok(None);
-    };
-    let mut selected = Map::with_capacity(1);
-    if let Some(reports) = reports {
-        selected.insert(
-            "engramUnadmittedReports".to_owned(),
-            parse_projected_observation_field(&reports)?,
-        );
-    }
-    Ok(Some(Value::Object(selected)))
-}
-
-// Read one session image so every member of a naming cut is checked against
-// the same SQLite row, using the observation outbox's exact-content rule while
-// projecting only the two observation arrays out of `sessions.value_json`.
-pub(crate) fn runtime_observation_session_row(
-    path: &FsPath,
-    session_id: &str,
-) -> Result<Option<Value>, EngramTransportError> {
-    let db = open_sqlite_state_read_connection(path).map_err(|error| {
-        EngramTransportError::local_state(format!("runtime observation read-back failed: {error}"))
-    })?;
-    let raw = db
+    let raw = tx
         .query_row(
-            "SELECT value_json -> '$.engramUnadmittedClosingJobs', \
+            "SELECT value_json -> '$.engramObservationStorageVersion', \
                     value_json -> '$.engramUnadmittedReports' \
              FROM sessions WHERE id = ?1",
             rusqlite::params![session_id],
@@ -297,21 +361,173 @@ pub(crate) fn runtime_observation_session_row(
                 "runtime observation row read failed: {error}"
             ))
         })?;
-    let Some((closing_jobs, reports)) = raw else {
+    let Some((storage_version_raw, legacy_reports)) = raw else {
         return Ok(None);
     };
-    let mut selected = Map::with_capacity(2);
-    if let Some(closing_jobs) = closing_jobs {
-        selected.insert(
-            "engramUnadmittedClosingJobs".to_owned(),
-            parse_projected_observation_field(&closing_jobs)?,
-        );
-    }
-    if let Some(reports) = reports {
+    let mut selected = Map::with_capacity(1);
+    if parse_storage_version_marker(storage_version_raw)?.is_some() {
+        let mut statement = tx
+            .prepare(
+                "SELECT turn_ref, seq, value_json
+                 FROM session_engram_observations
+                 WHERE session_id = ?1 AND kind = 'report'",
+            )
+            .map_err(|error| {
+                EngramTransportError::local_state(format!(
+                    "runtime observation reports query failed: {error}"
+                ))
+            })?;
+        let mut rows = statement
+            .query(rusqlite::params![session_id])
+            .map_err(|error| {
+                EngramTransportError::local_state(format!(
+                    "runtime observation reports query failed: {error}"
+                ))
+            })?;
+        let mut loaded: Vec<(u64, String, Value)> = Vec::new();
+        while let Some(row) = rows.next().map_err(|error| {
+            EngramTransportError::local_state(format!(
+                "runtime observation reports read failed: {error}"
+            ))
+        })? {
+            let turn_ref: String = row.get(0).map_err(|error| {
+                EngramTransportError::local_state(format!(
+                    "runtime observation report key invalid: {error}"
+                ))
+            })?;
+            let seq: i64 = row.get(1).map_err(|error| {
+                EngramTransportError::local_state(format!(
+                    "runtime observation report seq invalid: {error}"
+                ))
+            })?;
+            let seq = u64::try_from(seq).map_err(|_| {
+                EngramTransportError::local_state(format!(
+                    "runtime observation report seq negative: {seq}"
+                ))
+            })?;
+            let encoded: String = row.get(2).map_err(|error| {
+                EngramTransportError::local_state(format!(
+                    "runtime observation report payload invalid: {error}"
+                ))
+            })?;
+            #[cfg(test)]
+            record_test_observation_persist_stat(|stats| {
+                stats.history_sql_reads += 1;
+                stats.history_sql_read_bytes += encoded.len();
+            });
+            let parsed = parse_projected_observation_field(&encoded)?;
+            loaded.push((seq, turn_ref, parsed));
+        }
+        loaded.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        if !loaded.is_empty() {
+            selected.insert(
+                "engramUnadmittedReports".to_owned(),
+                Value::Array(loaded.into_iter().map(|(_, _, value)| value).collect()),
+            );
+        }
+    } else if let Some(reports) = legacy_reports {
         selected.insert(
             "engramUnadmittedReports".to_owned(),
             parse_projected_observation_field(&reports)?,
         );
+    }
+    Ok(Some(Value::Object(selected)))
+}
+
+// Read one session image so every member of a naming cut is checked against
+// the same SQLite snapshot, using the observation outbox's exact-content rule
+// while reading either `session_engram_observations` (migrated) or the
+// projected arrays out of `sessions.value_json` (legacy).
+pub(crate) fn runtime_observation_session_row(
+    path: &FsPath,
+    session_id: &str,
+) -> Result<Option<Value>, EngramTransportError> {
+    let mut db = open_sqlite_state_read_connection(path).map_err(|error| {
+        EngramTransportError::local_state(format!("runtime observation read-back failed: {error}"))
+    })?;
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)
+        .map_err(|error| {
+            EngramTransportError::local_state(format!(
+                "runtime observation read snapshot failed: {error}"
+            ))
+        })?;
+    let raw = tx
+        .query_row(
+            "SELECT value_json -> '$.engramObservationStorageVersion', \
+                    value_json -> '$.engramUnadmittedClosingJobs', \
+                    value_json -> '$.engramUnadmittedReports' \
+             FROM sessions WHERE id = ?1",
+            rusqlite::params![session_id],
+            |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|error| {
+            EngramTransportError::local_state(format!(
+                "runtime observation row read failed: {error}"
+            ))
+        })?;
+    let Some((storage_version_raw, legacy_closing_jobs, legacy_reports)) = raw else {
+        return Ok(None);
+    };
+    let mut selected = Map::with_capacity(2);
+    if parse_storage_version_marker(storage_version_raw)?.is_some() {
+        let loaded =
+            load_session_observations_for_session_in_tx(&tx, session_id).map_err(|error| {
+                EngramTransportError::local_state(format!(
+                    "runtime observation table read failed: {error}"
+                ))
+            })?;
+        #[cfg(test)]
+        RUNTIME_OBSERVATION_READBACK_BYTES.with(|bytes| bytes.set(bytes.get() + loaded.raw_bytes));
+        if !loaded.closing_jobs.is_empty() {
+            let values = loaded
+                .closing_jobs
+                .into_iter()
+                .map(|(_, job)| serde_json::to_value(job))
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .map_err(|error| {
+                    EngramTransportError::local_state(format!(
+                        "runtime observation closing-job projection failed: {error}"
+                    ))
+                })?;
+            selected.insert(
+                "engramUnadmittedClosingJobs".to_owned(),
+                Value::Array(values),
+            );
+        }
+        if !loaded.reports.is_empty() {
+            let values = loaded
+                .reports
+                .into_iter()
+                .map(|(_, report)| serde_json::to_value(report))
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .map_err(|error| {
+                    EngramTransportError::local_state(format!(
+                        "runtime observation report projection failed: {error}"
+                    ))
+                })?;
+            selected.insert("engramUnadmittedReports".to_owned(), Value::Array(values));
+        }
+    } else {
+        if let Some(closing_jobs) = legacy_closing_jobs {
+            selected.insert(
+                "engramUnadmittedClosingJobs".to_owned(),
+                parse_projected_observation_field(&closing_jobs)?,
+            );
+        }
+        if let Some(reports) = legacy_reports {
+            selected.insert(
+                "engramUnadmittedReports".to_owned(),
+                parse_projected_observation_field(&reports)?,
+            );
+        }
     }
     Ok(Some(Value::Object(selected)))
 }

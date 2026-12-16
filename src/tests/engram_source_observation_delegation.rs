@@ -38,11 +38,13 @@ fn ordinary_observation_pending_and_failed_reports_do_not_hold_a_running_delegat
     for terminal in [false, true] {
         if terminal {
             fixture.record(|record| {
-                record.engram.unadmitted_reports[0].envelopes[0].delivery =
-                    EngramRuntimeObservationDelivery::LocalFailure {
+                record.engram.unadmitted_reports.update_at(0, |report| {
+                    report.envelopes[0].delivery = EngramRuntimeObservationDelivery::LocalFailure {
                         code: "runtime_observation_retry_exhausted".into(),
                         message: "unknown outcome".into(),
-                    }
+                    };
+                    true
+                });
             });
         }
         let mut inner = fixture.state.inner.lock().unwrap();

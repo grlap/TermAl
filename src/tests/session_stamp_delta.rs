@@ -147,7 +147,14 @@ impl DurableSessionSnapshot {
                 .durable
                 .get(&selected.session.id)
                 .map(|json| serde_json::from_str::<Value>(json).unwrap());
-            let expected = serde_json::to_value(selected).unwrap();
+            let live_expected = {
+                let inner = state.inner.lock().unwrap();
+                inner
+                    .find_session_index(&selected.session.id)
+                    .map(|idx| PersistedSessionRecord::from_record(&inner.sessions[idx]))
+                    .unwrap_or_else(|| selected.clone())
+            };
+            let expected = serde_json::to_value(&live_expected).unwrap();
             let actual = serde_json::to_value(
                 reloaded
                     .iter()

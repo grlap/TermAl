@@ -66,9 +66,9 @@ use crate::engram::turn_checks::EngramRunningCodexTest;
 use crate::engram::turn_checks::{EngramBindMeasurement, EngramVerificationBindTarget};
 use crate::engram::turn_checks::{EngramTurnCheck, EngramUnendedClosure};
 use crate::engram::unadmitted::{
-    EngramClosingFocusHold, EngramRuntimeCheckpointBasis, EngramRuntimeClosingJob,
-    EngramRuntimeObservationReport, EngramRuntimeObservedTurn, EngramRuntimeOpeningRoot,
-    RuntimeScopeMismatch,
+    EngramClosingFocusHold, EngramObservationLog, EngramRuntimeCheckpointBasis,
+    EngramRuntimeClosingJob, EngramRuntimeObservationReport, EngramRuntimeObservedTurn,
+    EngramRuntimeOpeningRoot, RuntimeScopeMismatch,
 };
 use crate::host::command::Command;
 use crate::opencode::OPENCODE_CONFIG_AUTO;
@@ -2536,8 +2536,8 @@ pub(crate) struct EngramSessionState {
     pub(crate) evaluation_checkpoint: Option<EngramEvaluationCheckpoint>,
     /// Observation-only history is independent of grants and admission.
     pub(crate) unadmitted_active_turn: Option<EngramRuntimeObservedTurn>,
-    pub(crate) unadmitted_closing_jobs: Vec<EngramRuntimeClosingJob>,
-    pub(crate) unadmitted_reports: Vec<EngramRuntimeObservationReport>,
+    pub(crate) unadmitted_closing_jobs: EngramObservationLog<EngramRuntimeClosingJob>,
+    pub(crate) unadmitted_reports: EngramObservationLog<EngramRuntimeObservationReport>,
     /// Process-local coalescing flag, never restored as a live worker.
     pub(crate) unadmitted_worker_running: bool,
     /// The unique turn reference of the last observed turn this process
@@ -2687,8 +2687,8 @@ impl Default for EngramSessionState {
             runtime_checkpoint: None,
             evaluation_checkpoint: None,
             unadmitted_active_turn: None,
-            unadmitted_closing_jobs: Vec::new(),
-            unadmitted_reports: Vec::new(),
+            unadmitted_closing_jobs: EngramObservationLog::new(),
+            unadmitted_reports: EngramObservationLog::new(),
             unadmitted_worker_running: false,
             runtime_closed_turn_ref: None,
             closing_focus_hold: None,

@@ -196,9 +196,9 @@ pub(crate) fn closing_focus_publication_allowed(
 /// it. The refusal alone ends nothing: the observation worker ends the hold
 /// only once the store proves to hold no saved copy of that exact job
 /// (`release_closing_focus_hold_refused_by_store`).
-pub(crate) fn mark_closing_focus_row_refused(
+pub(crate) fn mark_closing_focus_row_refused<'a>(
     state: &mut EngramSessionState,
-    refused: &[EngramRuntimeClosingJob],
+    refused: impl IntoIterator<Item = &'a EngramRuntimeClosingJob>,
 ) {
     let Some(hold) = state
         .closing_focus_hold
@@ -208,7 +208,7 @@ pub(crate) fn mark_closing_focus_row_refused(
         return;
     };
     if let Some(job) = refused
-        .iter()
+        .into_iter()
         .find(|job| job.trace.host_turn_ref == hold.turn_ref)
     {
         hold.refused_job = Some(job.clone());

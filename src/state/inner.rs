@@ -39,6 +39,7 @@ use crate::engram::source::EngramSourceCapture;
 use crate::engram::source::{EngramSourceOwnerAuthority, EngramSourceOwnerPin};
 use crate::engram::source::{EngramSourceSightingOwner, EngramWorkSourceRoot};
 use crate::engram::turn_checks::EngramHazardIndexCache;
+use crate::engram::unadmitted::SessionObservationPersistState;
 use crate::engram::verification_record::{EngramVerificationRecordLook, TestRunVerificationAck};
 use crate::federation::diagnostics::{
     FederationAttestationObservation, FederationDurabilityDiagnostics,
@@ -248,6 +249,10 @@ pub(crate) struct StateInner {
     pub(crate) remote_confirmed_native_session_ids: HashMap<String, HashSet<String>>,
     /// Session records carry the serializable session plus runtime-only state.
     pub(crate) sessions: SessionSequence,
+    /// Committed observation-table persistence state keyed by session id and
+    /// matched to `SessionRecord::persist_incarnation`. Owned outside
+    /// `SessionRecord` so whole-record clone-and-restore cannot revert it.
+    pub(crate) engram_observation_persist: HashMap<String, SessionObservationPersistState>,
     /// Runtime-only keyed `session_id -> index` lookup aligned with `sessions`.
     pub(crate) session_id_index: Mutex<SessionIdIndex>,
     /// Single in-memory published wait-view table and its monotonic view sequence.
@@ -640,6 +645,7 @@ impl StateInner {
             workspace_layouts: PersistTracked::default(),
             last_mutation_stamp: 0,
             removed_session_ids: Vec::new(),
+            engram_observation_persist: HashMap::new(),
             claude_orphaned_work: Vec::new(),
             engram_hazard_index: EngramHazardIndexCache::default(),
         }

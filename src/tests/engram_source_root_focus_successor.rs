@@ -615,12 +615,16 @@ impl ParkedWorker {
         {
             let mut inner = turn.state.inner.lock().unwrap();
             let index = inner.find_session_index(&turn.session_id).unwrap();
-            for job in &mut inner.sessions[index].engram.unadmitted_closing_jobs {
-                job.retry_at = unadmitted_observation_timestamp();
-                if last {
-                    job.attempts = ENGRAM_RUNTIME_OBSERVATION_MAX_ATTEMPTS - 1;
-                }
-            }
+            inner.sessions[index]
+                .engram
+                .unadmitted_closing_jobs
+                .mutate_each(|job| {
+                    job.retry_at = unadmitted_observation_timestamp();
+                    if last {
+                        job.attempts = ENGRAM_RUNTIME_OBSERVATION_MAX_ATTEMPTS - 1;
+                    }
+                    true
+                });
             inner.stamp_session_at_index(index);
             turn.state
                 .persist_session_internal_locked(&inner, &turn.session_id)
@@ -876,9 +880,13 @@ fn a_closing_pass_overtaken_by_a_change_to_its_job_does_not_release_the_successo
     *f.transport.root_read_hook.lock().unwrap() = Some(Box::new(move || {
         let mut inner = state.inner.lock().unwrap();
         let index = inner.find_session_index(&session).unwrap();
-        for job in &mut inner.sessions[index].engram.unadmitted_closing_jobs {
-            job.last_error = Some("a change made while the pass was running".to_owned());
-        }
+        inner.sessions[index]
+            .engram
+            .unadmitted_closing_jobs
+            .mutate_each(|job| {
+                job.last_error = Some("a change made while the pass was running".to_owned());
+                true
+            });
         inner.stamp_session_at_index(index);
         state
             .persist_session_internal_locked(&inner, &session)
@@ -1338,9 +1346,10 @@ fn a_closing_row_the_store_refuses_does_not_keep_the_successor_waiting() {
     // The session's row changes once more, and the store refuses that write:
     // the closing job the worker holds never matches a saved row.
     f.turn.record_mut(|record| {
-        for job in &mut record.engram.unadmitted_closing_jobs {
+        record.engram.unadmitted_closing_jobs.mutate_each(|job| {
             job.last_error = Some("a change the store never saved".to_owned());
-        }
+            true
+        });
     });
     f.turn.record(|record| {
         assert!(engram_closing_focus_pending(record));
@@ -1463,7 +1472,7 @@ fn an_older_entry_the_store_never_saved_does_not_keep_the_worker_from_the_saved_
         older.trace.host_turn_ref = "an-older-turn".to_owned();
         older.scope.binding = Some(test_control_work_binding("an-older-item", 1));
         older.retry_at = "2000-01-01T00:00:00.000Z".to_owned();
-        record.engram.unadmitted_closing_jobs.insert(0, older);
+        record.engram.unadmitted_closing_jobs.insert_at(0, older);
     });
     let refused = collect_persist_delta_from_shared_state(&f.turn.state.inner, 0);
     assert!(
@@ -1580,9 +1589,13 @@ fn a_failed_closing_pass_overtaken_by_a_change_to_its_job_does_not_release_the_s
     *f.transport.focus_read_hook.lock().unwrap() = Some(Box::new(move || {
         let mut inner = state.inner.lock().unwrap();
         let index = inner.find_session_index(&session).unwrap();
-        for job in &mut inner.sessions[index].engram.unadmitted_closing_jobs {
-            job.last_error = Some("a change made while the pass was running".to_owned());
-        }
+        inner.sessions[index]
+            .engram
+            .unadmitted_closing_jobs
+            .mutate_each(|job| {
+                job.last_error = Some("a change made while the pass was running".to_owned());
+                true
+            });
         inner.stamp_session_at_index(index);
         state
             .persist_session_internal_locked(&inner, &session)
@@ -1707,16 +1720,17 @@ fn an_older_closing_job_publishes_nothing_under_a_later_turns_wait(label: &str, 
     {
         let mut inner = f.turn.state.inner.lock().unwrap();
         let index = inner.find_session_index(&f.turn.session_id).unwrap();
-        let older = inner.sessions[index]
+        let updated = inner.sessions[index]
             .engram
             .unadmitted_closing_jobs
-            .iter_mut()
-            .find(|job| job.trace.host_turn_ref == older_ref)
-            .expect("the older turn's closing job still has a retry");
-        older.retry_at = "2000-01-01T00:00:00.000Z".to_owned();
-        if fails {
-            older.attempts = ENGRAM_RUNTIME_OBSERVATION_MAX_ATTEMPTS - 1;
-        }
+            .update_by_turn_ref(&older_ref, |older| {
+                older.retry_at = "2000-01-01T00:00:00.000Z".to_owned();
+                if fails {
+                    older.attempts = ENGRAM_RUNTIME_OBSERVATION_MAX_ATTEMPTS - 1;
+                }
+                true
+            });
+        assert!(updated, "the older turn's closing job still has a retry");
         inner.stamp_session_at_index(index);
         f.turn
             .state

@@ -40,7 +40,7 @@ async fn exact_predecessor_reports_durable_readback_separately_from_delivery() {
         );
         let session = inner.sessions[0].session.id.clone();
         persist_state(&state.persistence_path, &inner).unwrap();
-        inner.sessions[0].engram.unadmitted_reports = retained.to_vec();
+        inner.sessions[0].engram.unadmitted_reports = retained.to_vec().into();
         session
     };
     let inspect = |turn: String| {
@@ -123,7 +123,10 @@ fn exact_predecessor_readback_does_not_join_stale_or_unavailable_report_custody(
     let moved = runtime_predecessor_diagnostic(&state, &session, &turn, || {
         let row = runtime_observation_session_row(&state.persistence_path, &session)?;
         let mut inner = state.inner.lock().unwrap();
-        inner.sessions[0].engram.unadmitted_reports[0] = retained.next_version();
+        inner.sessions[0]
+            .engram
+            .unadmitted_reports
+            .replace_at(0, retained.next_version());
         Ok(row)
     })
     .unwrap();
@@ -249,7 +252,10 @@ fn mixed_reports() -> Vec<EngramRuntimeObservationReport> {
 
 #[test]
 fn census_counts_historical_formats_as_unknown_without_rewriting_reports() {
-    let reports = mixed_reports();
+    let mut reports = mixed_reports();
+    for (index, report) in reports.iter_mut().enumerate() {
+        report.host_turn_ref = format!("private-turn-{index}");
+    }
     let bytes = serde_json::to_vec(&reports).unwrap();
     let reloaded: Vec<EngramRuntimeObservationReport> = serde_json::from_slice(&bytes).unwrap();
     let counts = runtime_observation_counts(reloaded.iter());
@@ -603,7 +609,10 @@ fn real_builder_quiet_changed_turns_and_spillover_checks_preserve_custody() {
 #[tokio::test]
 async fn host_surface_counts_all_resident_sessions_after_host_reload_without_touching_delivery() {
     let state = crate::tests::test_app_state();
-    let reports = mixed_reports();
+    let mut reports = mixed_reports();
+    for (index, report) in reports.iter_mut().enumerate() {
+        report.host_turn_ref = format!("private-turn-{index}");
+    }
     let session_ids = {
         let mut inner = state.inner.lock().unwrap();
         inner.create_session(
@@ -620,8 +629,8 @@ async fn host_surface_counts_all_resident_sessions_after_host_reload_without_tou
             None,
             None,
         );
-        inner.sessions[0].engram.unadmitted_reports = reports[..3].to_vec();
-        inner.sessions[1].engram.unadmitted_reports = reports[3..].to_vec();
+        inner.sessions[0].engram.unadmitted_reports = reports[..3].to_vec().into();
+        inner.sessions[1].engram.unadmitted_reports = reports[3..].to_vec().into();
         [
             inner.sessions[0].session.id.clone(),
             inner.sessions[1].session.id.clone(),

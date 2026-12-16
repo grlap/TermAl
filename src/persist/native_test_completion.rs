@@ -5,8 +5,9 @@ use super::{
     SQLITE_DIRECT_PROMPT_DELIVERY_IMPORT_PREDECESSOR, SQLITE_DIRECT_PROMPT_DELIVERY_PREDECESSOR,
     SQLITE_DIRECT_PROMPT_IMPORT_PREDECESSOR, SQLITE_DIRECT_PROMPT_PREDECESSOR, SQLITE_METADATA_KEY,
     SQLITE_NATIVE_TEST_COMPLETION_IMPORT_PREDECESSOR, SQLITE_NATIVE_TEST_COMPLETION_PREDECESSOR,
-    SQLITE_SCHEMA_VERSION, SQLITE_TEST_REQUEST_CUSTODY_IMPORT_PREDECESSOR,
-    SQLITE_TEST_REQUEST_CUSTODY_PREDECESSOR,
+    SQLITE_SCHEMA_VERSION, SQLITE_SESSION_OBSERVATIONS_IMPORT_PREDECESSOR,
+    SQLITE_SESSION_OBSERVATIONS_PREDECESSOR, SQLITE_SESSION_OBSERVATIONS_SCHEMA_SQL,
+    SQLITE_TEST_REQUEST_CUSTODY_IMPORT_PREDECESSOR, SQLITE_TEST_REQUEST_CUSTODY_PREDECESSOR,
 };
 use crate::engram::import::EngramImportReconciliationJournal;
 use crate::persist::PersistedState;
@@ -16,13 +17,14 @@ use crate::persist::{
 };
 use crate::persist::{
     PersistMetadataUnits, advance_sqlite_direct_prompt_reader_floor, advance_sqlite_reader_floor,
+    advance_sqlite_session_observations_reader_floor,
     advance_sqlite_test_request_custody_reader_floor, metadata_unit_generation,
     metadata_units_to_value, read_metadata_units, read_metadata_units_unchecked,
     reject_unsupported_state_schema, reject_unversioned_direct_prompt_policy,
-    reject_unversioned_test_request_custody, required_state_meta_value,
-    validate_current_sqlite_state_schema, validate_metadata_unit_inventory_for_floor,
-    validate_no_legacy_embedded_state, validate_sqlite_obligation_metadata,
-    validate_sqlite_state_schema_for_version,
+    reject_unversioned_session_observations, reject_unversioned_test_request_custody,
+    required_state_meta_value, validate_current_sqlite_state_schema,
+    validate_metadata_unit_inventory_for_floor, validate_no_legacy_embedded_state,
+    validate_sqlite_obligation_metadata, validate_sqlite_state_schema_for_version,
 };
 use anyhow::{Result, anyhow, bail};
 use rusqlite::OptionalExtension;
@@ -112,6 +114,7 @@ pub(super) fn reject_unversioned_native_test_custody(
     connection: &rusqlite::Connection,
     version: &str,
 ) -> Result<()> {
+    reject_unversioned_session_observations(connection, version)?;
     reject_unversioned_test_request_custody(connection, version)?;
     reject_unversioned_direct_prompt_policy(connection, version)?;
     if version == SQLITE_SCHEMA_VERSION || version == SQLITE_IMPORT_RECONCILIATION_SCHEMA_VERSION {
@@ -120,6 +123,8 @@ pub(super) fn reject_unversioned_native_test_custody(
     if matches!(
         version,
         SQLITE_DIRECT_PROMPT_PREDECESSOR
+            | SQLITE_SESSION_OBSERVATIONS_PREDECESSOR
+            | SQLITE_SESSION_OBSERVATIONS_IMPORT_PREDECESSOR
             | SQLITE_TEST_REQUEST_CUSTODY_PREDECESSOR
             | SQLITE_TEST_REQUEST_CUSTODY_IMPORT_PREDECESSOR
             | SQLITE_DIRECT_PROMPT_IMPORT_PREDECESSOR
@@ -210,6 +215,12 @@ pub(super) fn advance_sqlite_native_test_completion_reader_floor(
     let version = required_state_meta_value(connection, "schema_version")?;
     if matches!(
         version.as_str(),
+        SQLITE_SESSION_OBSERVATIONS_PREDECESSOR | SQLITE_SESSION_OBSERVATIONS_IMPORT_PREDECESSOR
+    ) {
+        return advance_sqlite_session_observations_reader_floor(connection);
+    }
+    if matches!(
+        version.as_str(),
         SQLITE_TEST_REQUEST_CUSTODY_PREDECESSOR | SQLITE_TEST_REQUEST_CUSTODY_IMPORT_PREDECESSOR
     ) {
         return advance_sqlite_test_request_custody_reader_floor(connection);
@@ -258,6 +269,7 @@ pub(super) fn advance_sqlite_native_test_completion_reader_floor(
     connection.execute(
         "INSERT INTO meta(key,value) VALUES('metadata_units_generation',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
         [generation.to_string()])?;
+    connection.execute_batch(SQLITE_SESSION_OBSERVATIONS_SCHEMA_SQL)?;
     let successor = if activated {
         SQLITE_IMPORT_RECONCILIATION_SCHEMA_VERSION
     } else {

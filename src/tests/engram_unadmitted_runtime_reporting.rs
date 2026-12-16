@@ -146,7 +146,20 @@ impl EngramControlTransport for ObservationProducer {
                 )
                 .unwrap();
             let saved: PersistedSessionRecord = serde_json::from_str(&raw).unwrap();
-            saved.engram_unadmitted_reports.iter().any(|report| {
+            let reports = if saved.engram_observation_storage_version.is_some() {
+                crate::persist::load_session_observations_for_session_in_tx(
+                    &db,
+                    &connection.session_id,
+                )
+                .unwrap()
+                .reports
+                .into_iter()
+                .map(|(_, report)| report)
+                .collect::<Vec<_>>()
+            } else {
+                saved.engram_unadmitted_reports
+            };
+            reports.iter().any(|report| {
                 report
                     .envelopes
                     .iter()
@@ -494,7 +507,7 @@ impl ReportingTurn {
             producer,
             sent: received,
             adoption_floor_ms,
-            setup_reports,
+            setup_reports: setup_reports.clone_values(),
         }
     }
 
@@ -1163,8 +1176,14 @@ fn a_collision_whose_settlement_is_not_stored_is_never_resent_live_and_replays_i
     let connection = rusqlite::Connection::open(&path).expect("the store opens");
     connection
         .execute_batch(&format!(
-            "CREATE TRIGGER fail_observation_collision BEFORE UPDATE ON sessions
-             WHEN NEW.id = '{session_id}'
+            "CREATE TRIGGER fail_observation_collision_insert BEFORE INSERT ON session_engram_observations
+             WHEN NEW.session_id = '{session_id}'
+               AND NEW.kind = 'report'
+               AND instr(NEW.value_json, '{ENGRAM_IDEMPOTENCY_CONFLICT_CODE}') > 0
+             BEGIN SELECT RAISE(ABORT, 'fixture collision settlement failure'); END;
+             CREATE TRIGGER fail_observation_collision_update BEFORE UPDATE ON session_engram_observations
+             WHEN NEW.session_id = '{session_id}'
+               AND NEW.kind = 'report'
                AND instr(NEW.value_json, '{ENGRAM_IDEMPOTENCY_CONFLICT_CODE}') > 0
              BEGIN SELECT RAISE(ABORT, 'fixture collision settlement failure'); END;"
         ))
@@ -1226,7 +1245,10 @@ fn a_collision_whose_settlement_is_not_stored_is_never_resent_live_and_replays_i
     state.trigger_shutdown_signal();
     state.shutdown_persist_blocking();
     connection
-        .execute_batch("DROP TRIGGER fail_observation_collision")
+        .execute_batch(
+            "DROP TRIGGER fail_observation_collision_insert;
+             DROP TRIGGER fail_observation_collision_update;",
+        )
         .expect("the trigger drops");
     drop(connection);
     let restarted = restart_reporting_state(&fixture.turn.root, &state, fixture.producer.clone());

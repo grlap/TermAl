@@ -48,6 +48,7 @@ use crate::engram::source::{
 };
 use crate::engram::turn_checks::EngramHost;
 use crate::engram::unadmitted::{
+    EngramRuntimeClosingJob, SessionObservationPersistState,
     engram_plan_terminal_closing_job_eviction, mark_closing_focus_row_refused,
 };
 use crate::federation::mailbox::new_federation_native_creation_id;
@@ -629,6 +630,7 @@ impl StateInner {
     pub(crate) fn record_removed_session(&mut self, session_id: String) {
         if !session_id.is_empty() {
             self.invalidate_workspace_watch_roots();
+            self.engram_observation_persist.remove(&session_id);
             let retired_bindings = self
                 .engram_work_source_roots
                 .iter()
@@ -1428,11 +1430,18 @@ pub(crate) fn retain_unpersisted_session_changes(
         }
         // A closing job in the refused row never reaches the store, so the
         // closing read that starts from the saved job cannot run: the next
-        // opening must not wait for it.
-        mark_closing_focus_row_refused(
-            &mut state.sessions[index].engram,
-            &captured.engram_unadmitted_closing_jobs,
-        );
+        // opening must not wait for it. Use only the closing jobs captured in
+        // this delta (never clone clean history or substitute live state).
+        let refused_jobs: Vec<&EngramRuntimeClosingJob> = if captured.observation_delta_mode {
+            captured
+                .observation_delta
+                .as_ref()
+                .map(|obs_delta| obs_delta.captured_closing_jobs())
+                .unwrap_or_default()
+        } else {
+            captured.engram_unadmitted_closing_jobs.iter().collect()
+        };
+        mark_closing_focus_row_refused(&mut state.sessions[index].engram, refused_jobs);
         if state.sessions[index].mutation_stamp <= delta.watermark {
             // No successor change is overwritten, and no rejected content is
             // installed. Only the existing dirty-row selection clock advances.
@@ -1441,6 +1450,127 @@ pub(crate) fn retain_unpersisted_session_changes(
         if captured.persist_prompt_history {
             let record = &mut state.sessions[index];
             record.prompt_history_mutation_stamp = record.mutation_stamp;
+        }
+    }
+}
+
+/// Advances out-of-record observation persistence baselines after a SQLite
+/// delta transaction has committed and passed post-commit verification.
+/// Matches by `persist_incarnation` pointer identity so a removed/recreated
+/// session never inherits an older incarnation's acknowledgement.
+pub(crate) fn acknowledge_persisted_observations(
+    inner: &StateMutex<StateInner>,
+    delta: &PersistDelta,
+    persisted_session_ids: &[String],
+) {
+    if delta.removed_session_ids.is_empty()
+        && !delta
+            .changed_sessions
+            .iter()
+            .any(|captured| captured.observation_delta.is_some())
+    {
+        return;
+    }
+    // Index this batch before taking the lock so even a bulk import needs
+    // only one pass over resident sessions to match their incarnations.
+    let committed = persisted_session_ids
+        .iter()
+        .map(String::as_str)
+        .collect::<HashSet<_>>();
+    let mut updates = delta
+        .changed_sessions
+        .iter()
+        .filter_map(|captured| {
+            let id = captured.session.id.as_str();
+            let update = captured.observation_delta.as_ref()?;
+            committed.contains(id).then_some((id, update))
+        })
+        .collect::<HashMap<_, _>>();
+    let mut state = inner.lock().expect("state mutex poisoned");
+    let StateInner {
+        sessions,
+        engram_observation_persist,
+        ..
+    } = &mut *state;
+    // SQLite deleted these rows even when the hidden session stays resident.
+    for removed_id in &delta.removed_session_ids {
+        engram_observation_persist.remove(removed_id);
+    }
+    for record in sessions.iter() {
+        if updates.is_empty() {
+            break;
+        }
+        let Some(obs_delta) = updates.remove(record.session.id.as_str()) else {
+            continue;
+        };
+        if !Arc::ptr_eq(&record.persist_incarnation, &obs_delta.incarnation) {
+            continue;
+        }
+        let entry = engram_observation_persist
+            .entry(record.session.id.clone())
+            .or_insert_with(|| {
+                SessionObservationPersistState::new_unpersisted(obs_delta.incarnation.clone())
+            });
+        if !Arc::ptr_eq(&entry.incarnation, &obs_delta.incarnation) {
+            *entry = SessionObservationPersistState::new_unpersisted(obs_delta.incarnation.clone());
+        }
+        entry.apply_committed(obs_delta);
+    }
+}
+
+/// Marks keys captured in a failed/unverified persist delta as uncertain so a
+/// commit-then-error tick (for example a post-commit integrity verification
+/// failure) cannot drop subsequent keyed deletes for rows written by that
+/// commit, while still re-upserting live rows if the transaction rolled back.
+pub(crate) fn mark_persisted_observations_uncertain(
+    inner: &StateMutex<StateInner>,
+    delta: &PersistDelta,
+) {
+    let mut state = inner.lock().expect("state mutex poisoned");
+    // A hide may have committed or rolled back. Forgetting the baseline
+    // outright would let an empty history skip deleting rows after rollback.
+    for removed_id in &delta.removed_session_ids {
+        if let Some(entry) = state.engram_observation_persist.get_mut(removed_id) {
+            entry.require_full_replace();
+        }
+    }
+    for captured in &delta.changed_sessions {
+        let Some(obs_delta) = captured.observation_delta.as_ref() else {
+            continue;
+        };
+        let Some(index) = state.find_session_index(&captured.session.id) else {
+            continue;
+        };
+        if !Arc::ptr_eq(
+            &state.sessions[index].persist_incarnation,
+            &obs_delta.incarnation,
+        ) {
+            continue;
+        }
+        if obs_delta.full_replace {
+            let entry = state
+                .engram_observation_persist
+                .entry(captured.session.id.clone())
+                .or_insert_with(|| {
+                    SessionObservationPersistState::new_legacy(obs_delta.incarnation.clone())
+                });
+            if !Arc::ptr_eq(&entry.incarnation, &obs_delta.incarnation) {
+                *entry = SessionObservationPersistState::new_legacy(obs_delta.incarnation.clone());
+            }
+            entry.mark_uncertain(obs_delta);
+        } else if !obs_delta.upserts.is_empty() || !obs_delta.deletes.is_empty() {
+            if let Some(entry) = state
+                .engram_observation_persist
+                .get_mut(&captured.session.id)
+                && Arc::ptr_eq(&entry.incarnation, &obs_delta.incarnation)
+            {
+                entry.mark_uncertain(obs_delta);
+            } else {
+                state.engram_observation_persist.insert(
+                    captured.session.id.clone(),
+                    SessionObservationPersistState::new_legacy(obs_delta.incarnation.clone()),
+                );
+            }
         }
     }
 }
@@ -1545,10 +1675,10 @@ pub(crate) fn collect_persist_delta_pass_from_shared_state(
                 if retention.has_evictions() {
                     retention.apply(&mut state.sessions[index].engram);
                 }
-                let closing_jobs = state.sessions[index].engram.unadmitted_closing_jobs.clone();
-                let mut persisted = PersistedSessionRecord::from_record_with_closing_jobs(
+                let existing_obs = state.engram_observation_persist.get(&candidate.session_id);
+                let mut persisted = PersistedSessionRecord::from_record_for_delta(
                     &state.sessions[index],
-                    closing_jobs,
+                    existing_obs,
                 );
                 persisted.persist_prompt_history = candidate.persist_prompt_history;
                 PersistCandidateMaterialization::Snapshot(persisted)

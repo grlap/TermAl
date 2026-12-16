@@ -156,7 +156,9 @@ pub(crate) const SQLITE_DIRECT_PROMPT_DELIVERY_PREDECESSOR: &str = "2-metadata-u
 pub(crate) const SQLITE_DIRECT_PROMPT_DELIVERY_IMPORT_PREDECESSOR: &str = "2-metadata-units-2-handoff-1-unadmitted-outbox-1-obligations-1-checkpoint-result-1-native-test-completion-1-direct-prompt-1-import-reconciliation-1";
 const SQLITE_TEST_REQUEST_CUSTODY_PREDECESSOR: &str = "2-metadata-units-2-handoff-1-unadmitted-outbox-1-obligations-1-checkpoint-result-1-native-test-completion-1-direct-prompt-1-direct-prompt-delivery-1";
 pub(crate) const SQLITE_TEST_REQUEST_CUSTODY_IMPORT_PREDECESSOR: &str = "2-metadata-units-2-handoff-1-unadmitted-outbox-1-obligations-1-checkpoint-result-1-native-test-completion-1-direct-prompt-1-direct-prompt-delivery-1-import-reconciliation-1";
-pub(crate) const SQLITE_SCHEMA_VERSION: &str = "2-metadata-units-2-handoff-1-unadmitted-outbox-1-obligations-1-checkpoint-result-1-native-test-completion-1-direct-prompt-1-direct-prompt-delivery-1-test-request-custody-1";
+pub(crate) const SQLITE_SESSION_OBSERVATIONS_PREDECESSOR: &str = "2-metadata-units-2-handoff-1-unadmitted-outbox-1-obligations-1-checkpoint-result-1-native-test-completion-1-direct-prompt-1-direct-prompt-delivery-1-test-request-custody-1";
+pub(crate) const SQLITE_SESSION_OBSERVATIONS_IMPORT_PREDECESSOR: &str = "2-metadata-units-2-handoff-1-unadmitted-outbox-1-obligations-1-checkpoint-result-1-native-test-completion-1-direct-prompt-1-direct-prompt-delivery-1-test-request-custody-1-import-reconciliation-1";
+pub(crate) const SQLITE_SCHEMA_VERSION: &str = "2-metadata-units-2-handoff-1-unadmitted-outbox-1-obligations-1-checkpoint-result-1-native-test-completion-1-direct-prompt-1-direct-prompt-delivery-1-test-request-custody-1-session-observations-1";
 pub(crate) const SQLITE_METADATA_KEY: &str = "metadataState";
 const SQLITE_PROMPT_HISTORY_STORAGE_KEY: &str = "prompt_history_storage_version";
 const SQLITE_PROMPT_HISTORY_STORAGE_VERSION: &str = "1";
@@ -1277,6 +1279,8 @@ mod native_test_completion;
 pub(crate) use native_test_completion::*;
 mod test_request_custody;
 pub(crate) use test_request_custody::*;
+mod session_observations;
+pub(crate) use session_observations::*;
 include!("direct_prompt.rs");
 
 mod sqlite_overview;
@@ -2692,6 +2696,17 @@ fn write_persist_delta_statements(
     if !delta.removed_session_ids.is_empty() || !serialized_sessions.is_empty() {
         let _group = persist_statement_group_scope(PersistStatementGroup::Sessions);
         for session_id in &delta.removed_session_ids {
+            tx.execute(
+                "DELETE FROM session_engram_observations WHERE session_id = ?1",
+                rusqlite::params![session_id],
+            )
+            .with_context(|| {
+                format!(
+                    "failed to remove Engram observations for session `{}` from `{}`",
+                    session_id,
+                    path.display()
+                )
+            })?;
             tx.execute(
                 "DELETE FROM sessions WHERE id = ?1",
                 rusqlite::params![session_id],

@@ -313,13 +313,31 @@ fn orphan_historical_checkpoint_survives_without_a_live_session() {
     assert_historical_operation(&loaded, &operation);
 }
 
-#[test]
-fn original_checkpoint_reader_floor_preserves_raw_unknown_units_rows_with_native_extension() {
-    let (_root, path, _inner, _session, original) = passive_state("checkpoint-unknown-floor");
-    let connection = rusqlite::Connection::open(&path).unwrap();
-    let units = read_metadata_units_unchecked(&connection).unwrap();
-    let rows = raw_session_rows(&connection);
-    let generation = metadata_unit_generation(&connection).unwrap();
+fn rewind_checkpoint_predecessor_fixture(connection: &rusqlite::Connection) {
+    connection
+        .execute_batch("DROP TABLE IF EXISTS session_engram_observations;")
+        .unwrap();
+    let mut statement = connection
+        .prepare("SELECT id, value_json FROM sessions")
+        .unwrap();
+    let existing: Vec<(String, String)> = statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    drop(statement);
+    for (id, encoded) in existing {
+        let mut value: Value = serde_json::from_str(&encoded).unwrap();
+        if let Some(fields) = value.as_object_mut() {
+            fields.remove("engramObservationStorageVersion");
+        }
+        connection
+            .execute(
+                "UPDATE sessions SET value_json=?1 WHERE id=?2",
+                rusqlite::params![serde_json::to_string(&value).unwrap(), id],
+            )
+            .unwrap();
+    }
     connection
         .execute(
             "DELETE FROM state_metadata_units WHERE field_name='remoteTestRunFacts'",
@@ -332,6 +350,16 @@ fn original_checkpoint_reader_floor_preserves_raw_unknown_units_rows_with_native
             [SQLITE_CHECKPOINT_RESULT_PREDECESSOR],
         )
         .unwrap();
+}
+
+#[test]
+fn original_checkpoint_reader_floor_preserves_raw_unknown_units_rows_with_native_extension() {
+    let (_root, path, _inner, _session, original) = passive_state("checkpoint-unknown-floor");
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    let units = read_metadata_units_unchecked(&connection).unwrap();
+    let generation = metadata_unit_generation(&connection).unwrap();
+    rewind_checkpoint_predecessor_fixture(&connection);
+    let rows = raw_session_rows(&connection);
     drop(connection);
     let loaded = load_state(&path).unwrap().unwrap();
     let connection = rusqlite::Connection::open(&path).unwrap();
@@ -377,18 +405,7 @@ fn original_checkpoint_refused_result_requires_successor_floor_and_keeps_older_u
         EngramSessionObligationPhase::Confirmed
     );
     let connection = rusqlite::Connection::open(&path).unwrap();
-    connection
-        .execute(
-            "DELETE FROM state_metadata_units WHERE field_name='remoteTestRunFacts'",
-            [],
-        )
-        .unwrap();
-    connection
-        .execute(
-            "UPDATE meta SET value=?1 WHERE key='schema_version'",
-            [SQLITE_CHECKPOINT_RESULT_PREDECESSOR],
-        )
-        .unwrap();
+    rewind_checkpoint_predecessor_fixture(&connection);
     let units = read_metadata_units_unchecked(&connection).unwrap();
     let rows = raw_session_rows(&connection);
     let generation = metadata_unit_generation(&connection).unwrap();

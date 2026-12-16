@@ -164,6 +164,7 @@ fn window(
         prompt_history_value_json: None,
         value_json: "{}".into(),
         checkpoint_mirror: None,
+        observation_write: crate::persist::SerializedObservationWrite::NoOp,
         messages: ids
             .iter()
             .enumerate()

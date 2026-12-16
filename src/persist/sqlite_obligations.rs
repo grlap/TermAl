@@ -8,7 +8,8 @@ use super::{
     SQLITE_METADATA_UNITS_VERSION, SQLITE_NATIVE_TEST_COMPLETION_IMPORT_PREDECESSOR,
     SQLITE_NATIVE_TEST_COMPLETION_PREDECESSOR, SQLITE_OBSERVATION_PREDECESSOR,
     SQLITE_OBSERVATION_SCHEMA_VERSION, SQLITE_PROMPT_HISTORY_STORAGE_KEY,
-    SQLITE_PROMPT_HISTORY_STORAGE_VERSION, SQLITE_TEST_REQUEST_CUSTODY_IMPORT_PREDECESSOR,
+    SQLITE_PROMPT_HISTORY_STORAGE_VERSION, SQLITE_SESSION_OBSERVATIONS_IMPORT_PREDECESSOR,
+    SQLITE_SESSION_OBSERVATIONS_PREDECESSOR, SQLITE_TEST_REQUEST_CUSTODY_IMPORT_PREDECESSOR,
     SQLITE_TEST_REQUEST_CUSTODY_PREDECESSOR,
 };
 use crate::engram::host_adapter::sha256_hex;
@@ -20,10 +21,10 @@ use crate::persist::PersistedState;
 use crate::persist::persist_observe_metadata_commit;
 use crate::persist::validate_optional_federation_host_identity;
 use crate::persist::{
-    CURRENT_SQLITE_STATE_TABLE_COLUMNS, METADATA_UNIT_PREDECESSOR_FIELDS, PersistMetadataUnitCache,
-    PersistMetadataUnitKey, PersistMetadataUnitValue, PersistMetadataUnits,
-    SQLITE_METADATA_UNITS_SCHEMA, SerializedPersistedSession,
-    advance_sqlite_native_test_completion_reader_floor, metadata_unit_generation,
+    METADATA_UNIT_PREDECESSOR_FIELDS, PersistMetadataUnitCache, PersistMetadataUnitKey,
+    PersistMetadataUnitValue, PersistMetadataUnits, SQLITE_METADATA_UNITS_SCHEMA,
+    SerializedPersistedSession, advance_sqlite_native_test_completion_reader_floor,
+    expected_sqlite_state_table_columns_for_version, metadata_unit_generation,
     metadata_units_to_value, metadata_value_to_units,
     prepare_sqlite_native_test_completion_reader_floor, project_metadata_units,
     read_metadata_units_unchecked, read_persisted_metadata_field, read_persisted_metadata_json,
@@ -585,6 +586,8 @@ pub(super) fn prepare_sqlite_obligation_reader_floor(
     if matches!(
         version.as_str(),
         SQLITE_NATIVE_TEST_COMPLETION_PREDECESSOR
+            | SQLITE_SESSION_OBSERVATIONS_PREDECESSOR
+            | SQLITE_SESSION_OBSERVATIONS_IMPORT_PREDECESSOR
             | SQLITE_TEST_REQUEST_CUSTODY_PREDECESSOR
             | SQLITE_TEST_REQUEST_CUSTODY_IMPORT_PREDECESSOR
             | SQLITE_NATIVE_TEST_COMPLETION_IMPORT_PREDECESSOR
@@ -620,7 +623,8 @@ pub(super) fn prepare_sqlite_obligation_reader_floor(
     let (actual_tables, mut version) = sqlite_state_schema_header(&transaction)?;
     if is_sqlite_obligation_predecessor(&version) {
         reject_unversioned_native_test_custody(&transaction, &version)?;
-        let known = CURRENT_SQLITE_STATE_TABLE_COLUMNS
+        let expected_tables = expected_sqlite_state_table_columns_for_version(&version);
+        let known = expected_tables
             .iter()
             .map(|(name, _)| (*name).to_owned())
             .collect::<BTreeSet<_>>();
@@ -636,7 +640,7 @@ pub(super) fn prepare_sqlite_obligation_reader_floor(
                 "reader-floor predecessor has unknown state tables",
             ));
         }
-        let tables: Vec<_> = CURRENT_SQLITE_STATE_TABLE_COLUMNS
+        let tables: Vec<_> = expected_tables
             .iter()
             .filter(|(name, _)| version != "2" || *name != "state_metadata_units")
             .copied()

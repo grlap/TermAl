@@ -2,15 +2,16 @@
 // Custody stays inside existing registrations and compacted survivors.
 
 use super::{
-    SQLITE_METADATA_KEY, SQLITE_SCHEMA_VERSION, SQLITE_TEST_REQUEST_CUSTODY_IMPORT_PREDECESSOR,
-    SQLITE_TEST_REQUEST_CUSTODY_PREDECESSOR,
+    SQLITE_METADATA_KEY, SQLITE_SCHEMA_VERSION, SQLITE_SESSION_OBSERVATIONS_IMPORT_PREDECESSOR,
+    SQLITE_SESSION_OBSERVATIONS_PREDECESSOR, SQLITE_SESSION_OBSERVATIONS_SCHEMA_SQL,
+    SQLITE_TEST_REQUEST_CUSTODY_IMPORT_PREDECESSOR, SQLITE_TEST_REQUEST_CUSTODY_PREDECESSOR,
 };
 use crate::persist::SQLITE_IMPORT_RECONCILIATION_SCHEMA_VERSION;
 use crate::persist::{
     advance_sqlite_reader_floor, metadata_unit_generation, read_metadata_units,
-    reject_unsupported_state_schema, required_state_meta_value,
-    validate_current_sqlite_state_schema, validate_no_legacy_embedded_state,
-    validate_sqlite_state_schema_for_version,
+    reject_unsupported_state_schema, reject_unversioned_session_observations,
+    required_state_meta_value, validate_current_sqlite_state_schema,
+    validate_no_legacy_embedded_state, validate_sqlite_state_schema_for_version,
 };
 use anyhow::{Result, anyhow, bail};
 use rusqlite::OptionalExtension;
@@ -63,7 +64,10 @@ pub(super) fn reject_unversioned_test_request_custody(
 ) -> Result<()> {
     if matches!(
         version,
-        SQLITE_SCHEMA_VERSION | SQLITE_IMPORT_RECONCILIATION_SCHEMA_VERSION
+        SQLITE_SCHEMA_VERSION
+            | SQLITE_IMPORT_RECONCILIATION_SCHEMA_VERSION
+            | SQLITE_SESSION_OBSERVATIONS_PREDECESSOR
+            | SQLITE_SESSION_OBSERVATIONS_IMPORT_PREDECESSOR
     ) {
         return Ok(());
     }
@@ -137,6 +141,7 @@ pub(super) fn advance_sqlite_test_request_custody_reader_floor(
         }
     };
     validate_sqlite_state_schema_for_version(connection, &version)?;
+    reject_unversioned_session_observations(connection, &version)?;
     reject_unversioned_test_request_custody(connection, &version)?;
     let previous = read_metadata_units(connection)?;
     validate_no_legacy_embedded_state(connection)?;
@@ -144,6 +149,7 @@ pub(super) fn advance_sqlite_test_request_custody_reader_floor(
         .checked_add(1)
         .ok_or_else(|| anyhow!("metadata generation exhausted"))?;
     test_request_custody_floor_fault("main_validated")?;
+    connection.execute_batch(SQLITE_SESSION_OBSERVATIONS_SCHEMA_SQL)?;
     connection.execute(
         "UPDATE meta SET value=?1 WHERE key='metadata_units_generation'",
         [generation.to_string()],

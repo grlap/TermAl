@@ -11,7 +11,19 @@ fn durable_has_job(fixture: &TwoClaims, turn: &str) -> bool {
             |row| row.get(0),
         )
         .unwrap();
-    let saved: PersistedSessionRecord = serde_json::from_str(&raw).unwrap();
+    let mut saved: PersistedSessionRecord = serde_json::from_str(&raw).unwrap();
+    if saved.engram_observation_storage_version.is_some() {
+        let loaded = crate::persist::load_session_observations_for_session_in_tx(
+            &db,
+            &fixture.turn.session_id,
+        )
+        .unwrap();
+        saved.engram_unadmitted_closing_jobs = loaded
+            .closing_jobs
+            .into_iter()
+            .map(|(_, job)| job)
+            .collect();
+    }
     saved
         .engram_unadmitted_closing_jobs
         .iter()

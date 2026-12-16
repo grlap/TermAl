@@ -47,9 +47,12 @@ use crate::engram::source::{
 use crate::engram::turn_checks::engram_batch_member_lost_line;
 use crate::engram::turn_checks::{EngramCarriedCheck, EngramCarriedLaunchMarker};
 use crate::engram::turn_checks::{EngramHazardIndexCache, EngramHost};
+#[cfg(test)]
+use crate::engram::unadmitted::record_test_observation_persist_stat;
 use crate::engram::unadmitted::{
-    EngramRuntimeCheckpointBasis, EngramRuntimeClosingJob, EngramRuntimeObservationReport,
-    EngramRuntimeObservedTurn, engram_retained_closing_jobs,
+    ENGRAM_OBSERVATION_STORAGE_VERSION, EngramObservationLog, EngramRuntimeCheckpointBasis,
+    EngramRuntimeClosingJob, EngramRuntimeObservationReport, EngramRuntimeObservedTurn,
+    PersistedObservationDelta, SessionObservationPersistState, engram_retained_closing_jobs,
 };
 use crate::engram::verification_record::{
     ENGRAM_VERIFICATION_RUN_DIRECTORY_MISSING, TestRunVerificationAck,
@@ -528,6 +531,7 @@ impl PersistedState {
         // Historical mirrors are validated before any row is converted. They
         // remain passive JSON and cannot reconstruct dispatch ownership.
         let mut consumed_carried_launch_indices = Vec::new();
+        let mut engram_observation_persist = HashMap::new();
         let sessions = self
             .sessions
             .into_iter()
@@ -551,7 +555,23 @@ impl PersistedState {
                     }
                 }
                 let consumed_carried_launches = !persisted.engram_carried_launches.is_empty();
+                let loaded_from_sqlite = persisted.loaded_from_sqlite;
+                let storage_version = persisted.engram_observation_storage_version;
                 let record = persisted.into_record()?;
+                if loaded_from_sqlite {
+                    let obs_state = if storage_version == Some(ENGRAM_OBSERVATION_STORAGE_VERSION) {
+                        SessionObservationPersistState::new_migrated(
+                            record.persist_incarnation.clone(),
+                            &record.engram.unadmitted_closing_jobs,
+                            &record.engram.unadmitted_reports,
+                        )
+                    } else {
+                        SessionObservationPersistState::new_legacy(
+                            record.persist_incarnation.clone(),
+                        )
+                    };
+                    engram_observation_persist.insert(record.session.id.clone(), obs_state);
+                }
                 if consumed_carried_launches && record.is_local_session() {
                     consumed_carried_launch_indices.push(index);
                 }
@@ -664,6 +684,7 @@ impl PersistedState {
             engram_source_sightings: self.engram_source_sightings.into(),
             engram_session_obligations: self.engram_session_obligations,
             engram_import_reconciliation: self.engram_import_reconciliation.into(),
+            engram_observation_persist,
             engram_root_read_cursor: BTreeMap::new(),
             engram_authority_read_cursor: BTreeMap::new(),
             engram_retained_run_reads: EngramRetainedRunReads::default(),
@@ -1095,10 +1116,20 @@ pub(crate) struct PersistedSessionRecord {
     pub(crate) engram_evaluation_checkpoint: Option<EngramEvaluationCheckpoint>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) engram_unadmitted_active_turn: Option<EngramRuntimeObservedTurn>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) engram_observation_storage_version: Option<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) engram_unadmitted_closing_jobs: Vec<EngramRuntimeClosingJob>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) engram_unadmitted_reports: Vec<EngramRuntimeObservationReport>,
+    #[serde(skip)]
+    pub(crate) loaded_observation_closing_seqs: Option<Vec<u64>>,
+    #[serde(skip)]
+    pub(crate) loaded_observation_report_seqs: Option<Vec<u64>>,
+    #[serde(skip)]
+    pub(crate) observation_delta: Option<PersistedObservationDelta>,
+    #[serde(skip)]
+    pub(crate) observation_delta_mode: bool,
     /// The queue head a user Stop held (`EngramSessionState::stopped_prompt_id`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     engram_stopped_prompt_id: Option<String>,
@@ -1186,6 +1217,34 @@ impl PersistedSessionRecord {
     }
 
     pub(crate) fn clone_without_messages(&self) -> Self {
+        self.clone_metadata_parts(true)
+    }
+
+    /// Clones session metadata for `sessions.value_json` serialization without
+    /// copying normalized Engram observation bodies or `observation_delta`.
+    pub(crate) fn clone_for_sqlite_metadata(&self) -> Self {
+        self.clone_metadata_parts(false)
+    }
+
+    fn clone_metadata_parts(&self, include_observations: bool) -> Self {
+        let (engram_unadmitted_closing_jobs, engram_unadmitted_reports) = if include_observations {
+            #[cfg(test)]
+            {
+                let copied = self.engram_unadmitted_closing_jobs.len()
+                    + self.engram_unadmitted_reports.len();
+                if copied > 0 {
+                    record_test_observation_persist_stat(|stats| {
+                        stats.history_body_clones += copied;
+                    });
+                }
+            }
+            (
+                self.engram_unadmitted_closing_jobs.clone(),
+                self.engram_unadmitted_reports.clone(),
+            )
+        } else {
+            (Vec::new(), Vec::new())
+        };
         Self {
             source_stamp: self.source_stamp.clone(),
             restart_recovery: self.restart_recovery.clone(),
@@ -1233,8 +1292,13 @@ impl PersistedSessionRecord {
                 .clone(),
             engram_evaluation_checkpoint: self.engram_evaluation_checkpoint.clone(),
             engram_unadmitted_active_turn: self.engram_unadmitted_active_turn.clone(),
-            engram_unadmitted_closing_jobs: self.engram_unadmitted_closing_jobs.clone(),
-            engram_unadmitted_reports: self.engram_unadmitted_reports.clone(),
+            engram_observation_storage_version: self.engram_observation_storage_version,
+            engram_unadmitted_closing_jobs,
+            engram_unadmitted_reports,
+            loaded_observation_closing_seqs: None,
+            loaded_observation_report_seqs: None,
+            observation_delta: None,
+            observation_delta_mode: false,
             engram_stopped_prompt_id: self.engram_stopped_prompt_id.clone(),
             message_start_index: self.message_start_index.clone(),
             persist_prompt_history: self.persist_prompt_history.clone(),
@@ -1247,11 +1311,43 @@ impl PersistedSessionRecord {
         Self::from_record_with_closing_jobs(record, engram_retained_closing_jobs(&record.engram))
     }
 
+    /// Builds a delta-persistence snapshot without cloning unchanged Engram
+    /// observation history bodies. Only dirty/new/migrated records are cloned
+    /// into `observation_delta`; both embedded vectors remain empty.
+    pub(crate) fn from_record_for_delta(
+        record: &SessionRecord,
+        existing_persist: Option<&SessionObservationPersistState>,
+    ) -> Self {
+        let observation_delta = SessionObservationPersistState::capture_delta(
+            existing_persist,
+            &record.persist_incarnation,
+            &record.engram.unadmitted_closing_jobs,
+            &record.engram.unadmitted_reports,
+        );
+        Self::from_record_parts(record, Vec::new(), Vec::new(), observation_delta, true)
+    }
+
     /// Builds the value from record using a pre-compacted closing-job vector so
     /// callers that already ran retention in the same snapshot do not rescan.
     pub(crate) fn from_record_with_closing_jobs(
         record: &SessionRecord,
         engram_unadmitted_closing_jobs: Vec<EngramRuntimeClosingJob>,
+    ) -> Self {
+        Self::from_record_parts(
+            record,
+            engram_unadmitted_closing_jobs,
+            record.engram.unadmitted_reports.clone_values(),
+            None,
+            false,
+        )
+    }
+
+    fn from_record_parts(
+        record: &SessionRecord,
+        engram_unadmitted_closing_jobs: Vec<EngramRuntimeClosingJob>,
+        engram_unadmitted_reports: Vec<EngramRuntimeObservationReport>,
+        observation_delta: Option<PersistedObservationDelta>,
+        observation_delta_mode: bool,
     ) -> Self {
         let mut session = record.session.clone();
         if record.is_local_session() {
@@ -1321,8 +1417,13 @@ impl PersistedSessionRecord {
                 .clone(),
             engram_evaluation_checkpoint: record.engram.evaluation_checkpoint.clone(),
             engram_unadmitted_active_turn: record.engram.unadmitted_active_turn.clone(),
+            engram_observation_storage_version: Some(ENGRAM_OBSERVATION_STORAGE_VERSION),
             engram_unadmitted_closing_jobs,
-            engram_unadmitted_reports: record.engram.unadmitted_reports.clone(),
+            engram_unadmitted_reports,
+            loaded_observation_closing_seqs: None,
+            loaded_observation_report_seqs: None,
+            observation_delta,
+            observation_delta_mode,
             engram_stopped_prompt_id: record.engram.stopped_prompt_id.clone(),
             engram_operator_paused: record.engram.operator_paused,
             engram_observation_delete_requested: record.engram.observation_delete_requested,
@@ -1564,8 +1665,22 @@ impl PersistedSessionRecord {
                     .engram_non_requeueable_named_root_receipts,
                 evaluation_checkpoint: self.engram_evaluation_checkpoint,
                 unadmitted_active_turn: self.engram_unadmitted_active_turn,
-                unadmitted_closing_jobs: self.engram_unadmitted_closing_jobs,
-                unadmitted_reports: self.engram_unadmitted_reports,
+                unadmitted_closing_jobs: match self.loaded_observation_closing_seqs {
+                    Some(seqs) => EngramObservationLog::from_loaded(
+                        seqs.into_iter()
+                            .zip(self.engram_unadmitted_closing_jobs)
+                            .collect(),
+                    )?,
+                    None => EngramObservationLog::from_legacy(self.engram_unadmitted_closing_jobs),
+                },
+                unadmitted_reports: match self.loaded_observation_report_seqs {
+                    Some(seqs) => EngramObservationLog::from_loaded(
+                        seqs.into_iter()
+                            .zip(self.engram_unadmitted_reports)
+                            .collect(),
+                    )?,
+                    None => EngramObservationLog::from_legacy(self.engram_unadmitted_reports),
+                },
                 stopped_prompt_id: self.engram_stopped_prompt_id.clone(),
                 operator_paused: self.engram_operator_paused,
                 observation_delete_requested: self.engram_observation_delete_requested,

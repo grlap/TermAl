@@ -89,10 +89,12 @@ use crate::state::StateLockObserver;
 use crate::state::{
     AppState, PersistRequest, RemoteDeltaReplayCache, StateBroadcastMailbox, StateBroadcastSenders,
     StateBroadcastWorker, StateInner, StateMutex, TERMINAL_LOCAL_COMMAND_CONCURRENCY_LIMIT,
-    TERMINAL_REMOTE_COMMAND_CONCURRENCY_LIMIT, bootstrap_default_local_state,
+    TERMINAL_REMOTE_COMMAND_CONCURRENCY_LIMIT, acknowledge_persisted_observations,
+    bootstrap_default_local_state,
     collect_persist_delta_from_shared_state_with_prompt_history_carry, fresh_agent_readiness_cache,
-    normalize_local_user_facing_path, record_persisted_gemini_conversations,
-    retain_unpersisted_session_changes, trim_cold_transcript_candidates_from_shared_state,
+    mark_persisted_observations_uncertain, normalize_local_user_facing_path,
+    record_persisted_gemini_conversations, retain_unpersisted_session_changes,
+    trim_cold_transcript_candidates_from_shared_state,
     trim_persisted_session_tails_from_shared_state,
 };
 use crate::telegram::TelegramRelayRuntime;
@@ -1058,10 +1060,21 @@ impl AppState {
                                         &delta.drained_delegation_tombstones,
                                     );
                                 }
+                                // A persist error can occur after SQLite COMMIT
+                                // (for example post-commit integrity verification).
+                                // Mark captured observation keys uncertain so
+                                // subsequent removals still emit keyed deletes
+                                // and rolled-back live rows still re-upsert.
+                                mark_persisted_observations_uncertain(&inner_for_persist, &delta);
                                 return Err(err);
                             }
                         };
                         record_persisted_gemini_conversations(
+                            &inner_for_persist,
+                            &delta,
+                            &persisted_session_ids,
+                        );
+                        acknowledge_persisted_observations(
                             &inner_for_persist,
                             &delta,
                             &persisted_session_ids,

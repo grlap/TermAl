@@ -760,6 +760,9 @@ fn metadata_units_seed_rollback_predecessor(connection: &rusqlite::Connection) {
     .unwrap();
     assert!(ledger.entries.is_empty() && ledger.checkpoint_operations.is_empty());
     connection.execute_batch("BEGIN IMMEDIATE;
+        DROP TABLE IF EXISTS session_engram_observations;
+        UPDATE sessions SET value_json = json_remove(value_json, '$.engramObservationStorageVersion')
+         WHERE json_valid(value_json);
         DELETE FROM state_metadata_units WHERE field_name IN ('engramSessionObligations','remoteTestRunFacts');
         UPDATE meta SET value='2-metadata-units-2' WHERE key='schema_version';
         COMMIT;").unwrap();

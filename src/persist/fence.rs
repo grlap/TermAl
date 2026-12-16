@@ -14,6 +14,7 @@ use crate::engram::named_root::{
     EngramNamedRootReleaseAudit, engram_named_root_release_in_metadata,
 };
 use crate::engram::source::{EngramSourceSightingOwner, source_observation_removal_content};
+use crate::engram::unadmitted::ENGRAM_OBSERVATION_STORAGE_VERSION;
 use crate::federation::entrypoints::FederationBindingsFence;
 use crate::federation::executor::FederationExecutorOperation;
 use crate::gemini::GeminiConversationState;
@@ -22,8 +23,8 @@ use crate::persist::federation_committed_image_matches;
 use crate::persist::{
     PersistCheckpointMirrorLedgerMismatch, PersistFenceMetadataKey, PersistMetadataUnitCache,
     PersistTranscriptBaseline, PersistTranscriptPredecessorChanged, SqlitePersistConnectionCache,
-    persist_delta_via_cache_timed, read_keyed_fence_metadata, read_metadata_for_fence,
-    read_persisted_metadata_object_entry,
+    load_session_observations_for_session_in_tx, persist_delta_via_cache_timed,
+    read_keyed_fence_metadata, read_metadata_for_fence, read_persisted_metadata_object_entry,
 };
 use crate::persist::{PersistedSessionRecord, PersistedState};
 use crate::persist::{persist_observe_phase, persist_observed_us};
@@ -57,6 +58,53 @@ fn deferred_snapshot_if_autocommit(
     } else {
         Ok(None)
     }
+}
+
+fn read_persisted_session_with_observations(
+    connection: &rusqlite::Connection,
+    session_id: &str,
+) -> Result<Option<PersistedSessionRecord>> {
+    let _snapshot = deferred_snapshot_if_autocommit(connection)?;
+    let stored: Option<String> = connection
+        .query_row(
+            "SELECT value_json FROM sessions WHERE id = ?1",
+            [session_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(stored) = stored else {
+        return Ok(None);
+    };
+    let mut actual: PersistedSessionRecord = serde_json::from_str(&stored)?;
+    match actual.engram_observation_storage_version {
+        None => {}
+        Some(ENGRAM_OBSERVATION_STORAGE_VERSION) => {
+            if !actual.engram_unadmitted_closing_jobs.is_empty()
+                || !actual.engram_unadmitted_reports.is_empty()
+            {
+                anyhow::bail!(
+                    "migrated session `{session_id}` still contains embedded observation history"
+                );
+            }
+            let loaded = load_session_observations_for_session_in_tx(connection, session_id)?;
+            actual.engram_unadmitted_closing_jobs = loaded
+                .closing_jobs
+                .into_iter()
+                .map(|(_, job)| job)
+                .collect();
+            actual.engram_unadmitted_reports = loaded
+                .reports
+                .into_iter()
+                .map(|(_, report)| report)
+                .collect();
+        }
+        Some(version) => {
+            anyhow::bail!(
+                "session `{session_id}` has unsupported `engramObservationStorageVersion` `{version}`"
+            );
+        }
+    }
+    Ok(Some(actual))
 }
 
 /// A captured session-row mutation sequence. Its identity survives clones,
@@ -379,17 +427,11 @@ impl PersistFenceTarget {
                 session_id,
                 content,
             } => {
-                let stored: Option<String> = connection
-                    .query_row(
-                        "SELECT value_json FROM sessions WHERE id = ?1",
-                        [session_id],
-                        |row| row.get(0),
-                    )
-                    .optional()?;
-                let Some(stored) = stored else {
+                let Some(actual) =
+                    read_persisted_session_with_observations(connection, session_id)?
+                else {
                     return Ok(false);
                 };
-                let actual: PersistedSessionRecord = serde_json::from_str(&stored)?;
                 Ok(actual.session.id == *session_id
                     && source_observation_removal_content(&actual) == *content)
             }
@@ -480,17 +522,11 @@ impl PersistFenceTarget {
                 session_id,
                 content,
             } => {
-                let stored: Option<String> = connection
-                    .query_row(
-                        "SELECT value_json FROM sessions WHERE id = ?1",
-                        [session_id],
-                        |row| row.get(0),
-                    )
-                    .optional()?;
-                let Some(stored) = stored else {
+                let Some(actual) =
+                    read_persisted_session_with_observations(connection, session_id)?
+                else {
                     return Ok(false);
                 };
-                let actual: PersistedSessionRecord = serde_json::from_str(&stored)?;
                 Ok(actual.session.id == *session_id
                     && engram_observation_persisted_content(&actual) == *content)
             }

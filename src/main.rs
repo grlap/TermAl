@@ -1119,6 +1119,9 @@ mod closing_job_counts_tests;
 #[cfg(test)]
 #[path = "tests/engram_closing_job_retention.rs"]
 mod closing_job_retention_tests;
+#[cfg(test)]
+#[path = "tests/engram_session_observation_persistence.rs"]
+mod session_observation_persistence_tests;
 
 mod prompt_queue;
 #[cfg(test)]

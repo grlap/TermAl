@@ -173,6 +173,10 @@ fn ordinary_same_session_write_compacts_oversized_terminal_history_and_bounds_ro
         let mut row_val: Value =
             serde_json::from_str(&read_raw_session_row(&state.persistence_path, &target_id))
                 .unwrap();
+        row_val
+            .as_object_mut()
+            .unwrap()
+            .remove("engramObservationStorageVersion");
         row_val["engramUnadmittedClosingJobs"] = Value::Array(legacy_jobs);
         let raw = serde_json::to_string(&row_val).unwrap();
         let db = rusqlite::Connection::open(&*state.persistence_path).unwrap();
@@ -228,7 +232,10 @@ fn ordinary_same_session_write_compacts_oversized_terminal_history_and_bounds_ro
     assert_eq!(delta.changed_sessions[0].session.id, target_id);
     assert_eq!(
         delta.changed_sessions[0]
-            .engram_unadmitted_closing_jobs
+            .observation_delta
+            .as_ref()
+            .expect("legacy session write migrates compacted history")
+            .captured_closing_jobs()
             .len(),
         ENGRAM_TERMINAL_CLOSING_JOB_RETENTION
     );
@@ -598,7 +605,11 @@ fn durability_readback_projects_observation_fields_without_reading_unrelated_mar
         .unwrap()
         .expect("session row exists");
     let row_bytes_small = take_runtime_observation_readback_bytes();
-    assert!(row_bytes_small > 0 && row_bytes_small < raw_row_small);
+    assert!(row_bytes_small > 0);
+    assert!(
+        raw_row_small < row_bytes_small,
+        "sessions.value_json ({raw_row_small} B) must not embed normalized observation history ({row_bytes_small} B)"
+    );
     assert_eq!(
         row["engramUnadmittedClosingJobs"].as_array().unwrap().len(),
         ENGRAM_TERMINAL_CLOSING_JOB_RETENTION + 1
@@ -633,7 +644,13 @@ fn durability_readback_projects_observation_fields_without_reading_unrelated_mar
     );
     let report_bytes_small = take_runtime_observation_readback_bytes();
     assert!(report_bytes_small > 0 && report_bytes_small < row_bytes_small);
-    assert_eq!(job_bytes_small + report_bytes_small, row_bytes_small);
+    assert!(
+        job_bytes_small + report_bytes_small < row_bytes_small,
+        "composite-PK point lookups ({} + {} B) must read only their target records, not all rows ({} B)",
+        job_bytes_small,
+        report_bytes_small,
+        row_bytes_small
+    );
 
     // 2. Append conversation markers (which remain inside sessions.value_json)
     // and prove readback bytes transferred/parsed into Rust stay constant.
@@ -761,11 +778,11 @@ fn durability_readback_projects_observation_fields_without_reading_unrelated_mar
         "pending immutable report and idempotency_key must remain intact across compaction and reload"
     );
 
-    // 4. Malformed JSON in sessions.value_json is still reported as an error.
+    // 4. Malformed JSON in `session_engram_observations.value_json` is reported as an error.
     let db = rusqlite::Connection::open(&*state.persistence_path).unwrap();
     db.execute(
-        "UPDATE sessions SET value_json = '{bad json' WHERE id = ?1",
-        rusqlite::params![&session_id],
+        "UPDATE session_engram_observations SET value_json = '{bad json' WHERE session_id = ?1 AND kind = 'closing_job' AND turn_ref = ?2",
+        rusqlite::params![&session_id, &pending_job.trace.host_turn_ref],
     )
     .unwrap();
     let invalid = runtime_observation_session_entry_is_durable(
@@ -849,10 +866,23 @@ fn install_runtime_closing_result_compacts_excess_terminal_jobs_and_keeps_pendin
     );
     assert_eq!(refs.len(), ENGRAM_TERMINAL_CLOSING_JOB_RETENTION + 1);
 
-    // Persisted JSON omits duplicate last_error on the newly settled terminal job.
-    let raw = read_raw_session_row(&state.persistence_path, &session_id);
-    let row: Value = serde_json::from_str(&raw).unwrap();
-    let saved_jobs = row["engramUnadmittedClosingJobs"].as_array().unwrap();
+    // Persisted JSON in `session_engram_observations` omits duplicate last_error on the newly settled terminal job.
+    let db = open_sqlite_state_read_connection(&state.persistence_path).unwrap();
+    let saved_jobs: Vec<Value> = {
+        let mut stmt = db
+            .prepare(
+                "SELECT value_json FROM session_engram_observations
+                 WHERE session_id = ?1 AND kind = 'closing_job' ORDER BY seq ASC",
+            )
+            .unwrap();
+        stmt.query_map(rusqlite::params![&session_id], |row| {
+            let encoded: String = row.get(0)?;
+            Ok(serde_json::from_str::<Value>(&encoded).unwrap())
+        })
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+    };
     assert_eq!(saved_jobs.len(), ENGRAM_TERMINAL_CLOSING_JOB_RETENTION + 1);
     let saved_settled = saved_jobs
         .iter()
@@ -1120,7 +1150,7 @@ fn ordinary_persist_delta_snapshot_scans_retained_reports_at_most_once_at_nine_j
         let mut inner = state.inner.lock().unwrap();
         let watermark = inner.last_mutation_stamp;
         let record = inner.session_mut(&session_id).unwrap();
-        record.engram.unadmitted_reports = make_reports();
+        record.engram.unadmitted_reports = make_reports().into();
         record.engram.runtime_closed_turn_ref = Some("protected-closed-turn".into());
         record.engram.unadmitted_closing_jobs.push(make_closing_job(
             "protected-closed-turn",
@@ -1146,7 +1176,10 @@ fn ordinary_persist_delta_snapshot_scans_retained_reports_at_most_once_at_nine_j
     assert_eq!(delta1.changed_sessions.len(), 1);
     assert_eq!(
         delta1.changed_sessions[0]
-            .engram_unadmitted_closing_jobs
+            .observation_delta
+            .as_ref()
+            .unwrap()
+            .captured_closing_jobs()
             .len(),
         ENGRAM_TERMINAL_CLOSING_JOB_RETENTION + 1
     );
@@ -1179,7 +1212,10 @@ fn ordinary_persist_delta_snapshot_scans_retained_reports_at_most_once_at_nine_j
     assert_eq!(delta2.changed_sessions.len(), 1);
     assert_eq!(
         delta2.changed_sessions[0]
-            .engram_unadmitted_closing_jobs
+            .observation_delta
+            .as_ref()
+            .unwrap()
+            .captured_closing_jobs()
             .len(),
         ENGRAM_TERMINAL_CLOSING_JOB_RETENTION + 1
     );
@@ -1207,7 +1243,10 @@ fn ordinary_persist_delta_snapshot_scans_retained_reports_at_most_once_at_nine_j
     );
     assert_eq!(
         delta3.changed_sessions[0]
-            .engram_unadmitted_closing_jobs
+            .observation_delta
+            .as_ref()
+            .unwrap()
+            .captured_closing_jobs()
             .len(),
         ENGRAM_TERMINAL_CLOSING_JOB_RETENTION
     );
@@ -1310,9 +1349,23 @@ async fn predecessor_report_diagnostic_endpoint_transfers_only_reports_when_clos
             .unwrap();
     }
     let raw_after = read_raw_session_row(&state.persistence_path, &session_id).len();
+    assert_eq!(
+        raw_after, raw_before,
+        "sibling closing jobs live in `session_engram_observations`, keeping sessions.value_json constant ({raw_before} -> {raw_after} B)"
+    );
+    let sibling_obs_bytes: i64 = {
+        let db = open_sqlite_state_read_connection(&state.persistence_path).unwrap();
+        db.query_row(
+            "SELECT COALESCE(SUM(length(value_json)), 0) FROM session_engram_observations
+             WHERE session_id = ?1 AND kind = 'closing_job'",
+            rusqlite::params![&session_id],
+            |row| row.get(0),
+        )
+        .unwrap()
+    };
     assert!(
-        raw_after > raw_before + 6_000,
-        "sibling closing jobs must grow sessions.value_json ({raw_before} -> {raw_after} B)"
+        sibling_obs_bytes > 6_000,
+        "sibling closing jobs must be persisted in `session_engram_observations` ({sibling_obs_bytes} B)"
     );
 
     let _ = take_runtime_observation_readback_bytes();

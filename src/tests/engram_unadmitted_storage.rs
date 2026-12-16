@@ -8,6 +8,9 @@ fn predecessor() -> rusqlite::Connection {
     let connection = rusqlite::Connection::open_in_memory().unwrap();
     seed_current_state_core_tables(&connection);
     seed_current_state_auxiliary_tables(&connection);
+    connection
+        .execute_batch("DROP TABLE IF EXISTS session_engram_observations;")
+        .unwrap();
     seed_current_state_metadata(&connection);
     assert_eq!(
         read_persisted_metadata_field(&connection, "remoteTestRunFacts").unwrap(),

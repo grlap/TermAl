@@ -583,14 +583,13 @@ fn note_engram_named_predecessor_without_report_locked(
     let diagnostic = format!(
         "Runtime-started turn {turn}: no predecessor report: {reason}. Its checks remain uncredited."
     );
-    if let Some(job) = record
+    record
         .engram
         .unadmitted_closing_jobs
-        .iter_mut()
-        .find(|job| job.trace.host_turn_ref == turn)
-    {
-        job.last_error = Some(diagnostic.clone());
-    }
+        .update_by_turn_ref(&turn, |job| {
+            job.last_error = Some(diagnostic.clone());
+            true
+        });
     let message = Message::Text {
         attachments: Vec::new(),
         id: inner.next_message_id(),
@@ -661,13 +660,16 @@ fn mark_engram_adopted_naming_predecessor_locked(inner: &mut StateInner, index: 
     if selection.applied_in_generation.is_some() {
         return;
     }
-    for job in &mut record.engram.unadmitted_closing_jobs {
-        let Some(member) = selection
-            .predecessors
+    let predecessors = selection.predecessors.clone();
+    let previous = selection.previous.clone();
+    let store = selection.store.clone();
+    let connection = selection.connection.clone();
+    record.engram.unadmitted_closing_jobs.mutate_each(|job| {
+        let Some(member) = predecessors
             .iter()
             .find(|member| member.turn_ref == job.trace.host_turn_ref)
         else {
-            continue;
+            return false;
         };
         if member.adoptable
             && !member.capture_durable
@@ -675,12 +677,9 @@ fn mark_engram_adopted_naming_predecessor_locked(inner: &mut StateInner, index: 
             && job.terminal_failure.is_none()
             && member.scope.as_ref() == Some(&job.scope)
             && job.trace.opening_scope.as_ref() == Some(&job.scope)
-            && job.scope.binding == selection.previous
-            && job.scope.store == selection.store
-            && job
-                .scope
-                .connection
-                .same_observation_authority(&selection.connection)
+            && job.scope.binding == previous
+            && job.scope.store == store
+            && job.scope.connection.same_observation_authority(&connection)
         {
             // This marks only live jobs present at the acknowledgement cut.
             // Restored jobs wait through their old owner without this marker.
@@ -690,6 +689,9 @@ fn mark_engram_adopted_naming_predecessor_locked(inner: &mut StateInner, index: 
                 "adopted_successor_reason".to_owned(),
                 Value::String(ENGRAM_ADOPTED_PREDECESSOR_REASON.to_owned()),
             );
+            true
+        } else {
+            false
         }
-    }
+    });
 }

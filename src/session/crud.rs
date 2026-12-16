@@ -247,12 +247,10 @@ fn reset_engram_session_associations_locked(
                 let diagnostic = format!(
                     "Runtime-started turn {turn}: no predecessor report: the Engram association was reset before predecessor capture. Its checks remain uncredited."
                 );
-                if let Some(job) = closing_jobs
-                    .iter_mut()
-                    .find(|job| &job.trace.host_turn_ref == turn)
-                {
+                closing_jobs.update_by_turn_ref(turn, |job| {
                     job.last_error = Some(diagnostic.clone());
-                }
+                    true
+                });
                 lines.push(diagnostic);
             }
         }
