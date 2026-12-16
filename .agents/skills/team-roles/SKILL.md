@@ -36,13 +36,17 @@ Load the reference file for your assigned role before acting:
 | **Runner** | `Runner` | [runner.md](references/runner.md) | Remote or target-host check execution via native sessions and authorized Git refs; returns original terminal results and artifact locators without authoring fixes. |
 | **Reviewer / Evaluator** | *(read-only delegation leaves)* | [reviewer-evaluator.md](references/reviewer-evaluator.md) | Two-vendor read-only code review on frozen input and policy-driven independent post-landing acceptance evaluation; never edits code, runs gates, or spawns nested reviewers. |
 | **Assistant / Advisor / Consultant** | `Assistant`, `Advisor`, `Consultant` | [assistant-advisor.md](references/assistant-advisor.md) | Provenance-guarded human relay, secondary advice and non-claiming consultation. |
-| **Architect** | `Architect` | [architect.md](references/architect.md) | Design specifications, cross-project contracts, performance trade-offs and verifiable handoffs. Advisory, with no coding or execution claims. |
+| **Architect** | `Architect` | [architect.md](references/architect.md) | Decides architecture within scope, including cross-project contracts and performance trade-offs. Records the rationale and verification criteria. Takes no execution claims and writes no code. |
 
 Inspect your own session metadata from the running TermAl host when needed:
 
 ```powershell
 (Invoke-RestMethod "$env:TERMAL_BASE_URL/api/sessions/$env:TERMAL_SESSION_ID").session | Select-Object id, name, role, projectId
 ```
+
+## Architectural decisions
+
+The Coordinator assigns work, schedules it and handles operational recovery. The Coordinator routes architectural choices to the responsible Architect without selecting a variant, including through acceptance criteria or review instructions. The Coordinator forwards the question, its impact and any available evidence immediately, then returns to scheduling and unblocking the team. The Architect investigates and compares options. The Architect decides within the agreed scope, records the rationale and verification criteria on the work item and sends the decision directly to the Coder and Coordinator. Only work that depends on that decision waits. The Coder owns routine implementation choices. Decisions reserved to the human owner stay with that owner. This adds no approval step.
 
 ## Shared rules across all roles
 

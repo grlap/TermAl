@@ -12,3 +12,5 @@ Read and follow the [canonical team-roles skill](../../../.agents/skills/team-ro
 - [Reviewer / Evaluator](../../../.agents/skills/team-roles/references/reviewer-evaluator.md)
 - [Assistant / Advisor / Consultant](../../../.agents/skills/team-roles/references/assistant-advisor.md)
 - [Architect](../../../.agents/skills/team-roles/references/architect.md)
+
+For the division of responsibility between the Coordinator, Architect and Coder, follow [Architectural decisions](../../../.agents/skills/team-roles/SKILL.md#architectural-decisions).

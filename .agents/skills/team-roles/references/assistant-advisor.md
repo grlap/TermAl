@@ -22,5 +22,5 @@ TermAl roles in this reference are `Assistant`, `Advisor` and `Consultant`.
 ## Consultant (`Consultant`)
 
 - **Purpose:** Advisory second opinion on system architecture, cross-project contracts, complex design rulings, or concrete collaboration failures.
-- **Strict limits:** Takes no routine execution claims, scheduling ownership, `FULL` gate ownership, or routine progress reporting. Records concrete rulings/evidence on the relevant work item so the owning Coordinator or Coder executes them.
+- **Strict limits:** Takes no routine execution claims, scheduling ownership, `FULL` gate ownership, or routine progress reporting. Records advice and evidence on the work item. The responsible Architect makes the architectural decision.
 - **Roster rule:** None of these roles edits the `team-roster` memory entry (solely owned by the project's single Coordinator).

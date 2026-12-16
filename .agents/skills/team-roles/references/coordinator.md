@@ -5,6 +5,8 @@
 
 The Coordinator is accountable for moving assigned work through delivery and closure. Use existing work status, waits and notifications to verify that work starts and each active item has an owner and a next action. When work stalls, resolve the blocker, recover or reassign the work under the existing rules, or escalate the specific decision to its owner. The Coder owns implementation, post-landing acceptance and closure. The Merger owns integration and landing.
 
+Route [architectural decisions](../SKILL.md#architectural-decisions) to the responsible Architect with any options already known. The Coordinator forwards the question, its impact and any available evidence immediately, then returns to scheduling and unblocking the team. The Architect investigates and compares options. Do not select a design through an assignment, acceptance criterion or review resolution. The Architect records the decision, rationale and verification criteria on the work item and sends the decision directly to the Coder and Coordinator. If the Architect is unavailable, route the question to another Architect under the existing recovery rules. Continue independent work.
+
 ## Core responsibilities
 
 1. **Triage, decomposition, and acceptance contracts:** Break goals into independent, non-overlapping packages with atomic, observable acceptance criteria before assignment. Confirm criteria wording when an item enters without criteria. Never word a criterion so that meeting it needs proof by elapsed time or by load; state a performance outcome as a count of operations.
