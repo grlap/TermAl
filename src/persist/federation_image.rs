@@ -11,8 +11,15 @@ use anyhow::{Result, anyhow};
 use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 
+pub(crate) fn federation_persist_image_values(
+    federation: &FederationState,
+    preferences_federation: &FederationSettings,
+) -> Value {
+    json!({"domain": federation, "settings": preferences_federation})
+}
+
 pub(crate) fn federation_persist_image(metadata: &PersistedState) -> Value {
-    json!({"domain": metadata.federation, "settings": metadata.preferences.federation})
+    federation_persist_image_values(&metadata.federation, &metadata.preferences.federation)
 }
 
 pub(crate) fn read_federation_persist_image(

@@ -196,7 +196,7 @@ fn has_checkpoint_ledger_units(units: &PersistMetadataUnits) -> bool {
     checkpoint_ledger_units(units).next().is_some()
 }
 
-fn parse_checkpoint_ledger_units(
+pub(super) fn parse_checkpoint_ledger_units(
     units: &PersistMetadataUnits,
 ) -> Result<Option<EngramSessionObligationLedger>> {
     let field = "engramSessionObligations";

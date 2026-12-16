@@ -121,6 +121,10 @@ fn clone_persist_metadata_field<T: Clone>(field: &'static str, value: &T) -> T {
     value.clone()
 }
 
+fn persisted_codex_is_empty(codex: &PersistTracked<CodexState>) -> bool {
+    codex.is_empty()
+}
+
 /// Tracks persisted state.
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -128,11 +132,11 @@ pub(crate) struct PersistedState {
     #[serde(skip)]
     pub(crate) metadata_capture: PersistMetadataCapture,
     #[serde(default)]
-    pub(crate) federation: FederationState,
-    #[serde(default, skip_serializing_if = "CodexState::is_empty")]
-    pub(crate) codex: CodexState,
+    pub(crate) federation: PersistTracked<FederationState>,
+    #[serde(default, skip_serializing_if = "persisted_codex_is_empty")]
+    pub(crate) codex: PersistTracked<CodexState>,
     #[serde(default)]
-    pub(crate) preferences: AppPreferences,
+    pub(crate) preferences: PersistTracked<AppPreferences>,
     #[serde(default)]
     pub(crate) revision: u64,
     pub(crate) next_session_number: usize,
@@ -142,7 +146,7 @@ pub(crate) struct PersistedState {
     pub(crate) engram_retired_work_authority_grants:
         PersistTracked<Vec<EngramRetiredWorkAuthorityGrant>>,
     // Mandatory at the joint reader floor; absent is not an empty ledger.
-    pub(crate) engram_session_obligations: EngramSessionObligationLedger,
+    pub(crate) engram_session_obligations: PersistTracked<EngramSessionObligationLedger>,
     // Present exactly at the import-reconciliation successor floor (the
     // per-floor inventory enforces it) and decoded strictly; absent means
     // NotActivated. Projected by project_metadata_units, never by serde.
@@ -236,8 +240,12 @@ impl PersistedState {
 
     pub(crate) fn metadata_collection_stamp(&self, field: &str) -> Option<PersistMetadataStamp> {
         Some(match field {
+            "federation" => self.federation.stamp(),
+            "codex" => self.codex.stamp(),
+            "preferences" => self.preferences.stamp(),
             "projects" => self.projects.stamp(),
             "engramRetiredWorkAuthorityGrants" => self.engram_retired_work_authority_grants.stamp(),
+            "engramSessionObligations" => self.engram_session_obligations.stamp(),
             "engramWorkSourceRoots" => self.engram_work_source_roots.stamp(),
             "engramNamedRootJournal" => self.engram_named_root_journal.stamp(),
             "engramWorkNamingHistory" => self.engram_work_naming_history.stamp(),
@@ -283,7 +291,7 @@ impl PersistedState {
     fn capture_metadata(inner: &StateInner, changed_only: bool) -> Self {
         // Snapshot the predecessor and the small stamp map together, then let
         // the writer publish while payload clones run under StateInner.
-        let (metadata_capture, watermarks) = {
+        let (metadata_capture, watermarks, adopted_obligation_units) = {
             let watermarks = inner
                 .metadata_watermarks
                 .lock()
@@ -291,21 +299,29 @@ impl PersistedState {
             (
                 PersistMetadataCapture::new(inner.metadata_predecessor.clone()),
                 if changed_only {
-                    watermarks.clone()
+                    watermarks.stamps.clone()
                 } else {
                     Default::default()
+                },
+                if changed_only {
+                    watermarks.obligation_units.clone()
+                } else {
+                    None
                 },
             )
         };
         let mut selected = PersistMetadataWatermarks::new();
         let mut omitted = BTreeSet::new();
         macro_rules! collection {
-            ($field:literal, $value:expr $(,)?) => {{
+            ($field:literal, $value:expr $(,)?) => {
+                collection!($field, $value, Default::default())
+            };
+            ($field:literal, $value:expr, $placeholder:expr $(,)?) => {{
                 let collection = $value;
                 let stamp = collection.stamp();
                 if changed_only && watermarks.get($field) == Some(&stamp) {
                     omitted.insert($field);
-                    Default::default()
+                    $placeholder
                 } else {
                     selected.insert($field, stamp);
                     clone_persist_metadata_field($field, &**collection).into()
@@ -314,9 +330,9 @@ impl PersistedState {
         }
         let mut metadata = Self {
             metadata_capture,
-            federation: clone_persist_metadata_field("federation", &inner.federation),
-            codex: clone_persist_metadata_field("codex", &inner.codex),
-            preferences: clone_persist_metadata_field("preferences", &inner.preferences),
+            federation: collection!("federation", &inner.federation),
+            codex: collection!("codex", &inner.codex),
+            preferences: collection!("preferences", &inner.preferences),
             revision: inner.revision,
             next_session_number: inner.next_session_number,
             next_message_number: inner.next_message_number,
@@ -345,10 +361,10 @@ impl PersistedState {
                 "engramSourceSightings",
                 &inner.engram_source_sightings,
             ),
-            // Safety custody stays eager in full and sparse captures.
-            engram_session_obligations: clone_persist_metadata_field(
+            engram_session_obligations: collection!(
                 "engramSessionObligations",
                 &inner.engram_session_obligations,
+                EngramSessionObligationLedger::empty().into(),
             ),
             // A reference count, never a journal copy, under the state lock;
             // an unchanged journal is omitted from a delta capture.
@@ -408,6 +424,10 @@ impl PersistedState {
                 )
             })
             .collect();
+        let adopted_obligation_units = omitted
+            .contains("engramSessionObligations")
+            .then_some(adopted_obligation_units)
+            .flatten();
         // Full source snapshots also publish their written stamps. Otherwise
         // restoring a wrapper after a synchronous write could match an older
         // watermark even though that write persisted different content.
@@ -416,6 +436,7 @@ impl PersistedState {
             selected,
             omitted,
             image_stamps,
+            adopted_obligation_units,
         });
         metadata
     }
@@ -441,9 +462,9 @@ impl PersistedState {
     pub(crate) fn metadata_only(&self) -> Self {
         Self {
             metadata_capture: self.metadata_capture.clone(),
-            federation: self.federation.clone(),
-            codex: self.codex.clone(),
-            preferences: self.preferences.clone(),
+            federation: self.federation.snapshot_clone(),
+            codex: self.codex.snapshot_clone(),
+            preferences: self.preferences.snapshot_clone(),
             revision: self.revision,
             next_session_number: self.next_session_number,
             next_message_number: self.next_message_number,
@@ -456,7 +477,7 @@ impl PersistedState {
             engram_work_naming_history: self.engram_work_naming_history.snapshot_clone(),
             engram_named_root_release_audit: self.engram_named_root_release_audit.snapshot_clone(),
             engram_source_sightings: self.engram_source_sightings.snapshot_clone(),
-            engram_session_obligations: self.engram_session_obligations.clone(),
+            engram_session_obligations: self.engram_session_obligations.snapshot_clone(),
             engram_import_reconciliation: self.engram_import_reconciliation.snapshot_clone(),
             engram_source_root_generation: self.engram_source_root_generation,
             pending_coordination_scope_deletions: self
@@ -574,7 +595,9 @@ impl PersistedState {
             .map(|registration| registration.run_id.clone())
             .collect();
         let mut preferences = self.preferences;
-        preferences.remotes = validate_persisted_remote_configs(preferences.remotes)?;
+        let validated_remotes =
+            validate_persisted_remote_configs(std::mem::take(&mut preferences.remotes))?;
+        preferences.remotes = validated_remotes;
         // A restored release record was committed, so it reserves no slot;
         // a legacy intent whose root is retained is dropped. An explicitly
         // enqueued canonical intent instead retains its exact audit/owner,
@@ -622,6 +645,9 @@ impl PersistedState {
             .collect();
         let delegation_catalog_children =
             FederationCatalogChildren::from_records(&self.delegations);
+        let sessions: crate::SessionSequence = sessions.into();
+        let session_id_index = SessionIdIndex::from_sessions(&sessions);
+        let hidden_retention_dirty = sessions.iter().any(|record| record.hidden);
         let mut inner = StateInner {
             metadata_predecessor: self.metadata_capture.known.clone(),
             metadata_watermarks: Arc::default(),
@@ -820,13 +846,17 @@ impl PersistedState {
             remote_test_run_facts: self.remote_test_run_facts.into(),
             delegation_waits: self.delegation_waits.into(),
             delegation_mutation_stamps: BTreeMap::new(),
+            delegation_stamps_by_stamp: BTreeSet::new(),
+            session_mutation_stamps: HashMap::new(),
+            session_stamps_by_stamp: BTreeSet::new(),
+            hidden_retention_dirty,
             delegation_catalog_children: Mutex::new(delegation_catalog_children),
             removed_delegation_ids: BTreeMap::new(),
             running_read_only_delegations: BTreeSet::new(),
             cold_transcripts: ColdTranscriptState::default(),
             workspace_layouts: self.workspace_layouts.into(),
-            sessions: sessions.into(),
-            session_id_index: Mutex::new(SessionIdIndex::default()),
+            sessions,
+            session_id_index: Mutex::new(session_id_index),
             published_session_waits: Mutex::new(PublishedSessionWaits::default()),
             unpersisted_verification_ack_overrides: Mutex::new(HashMap::new()),
             quarantined_persisted_session_ids: self.quarantined_persisted_session_ids,

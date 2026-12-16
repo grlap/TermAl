@@ -233,30 +233,41 @@ pub(crate) fn cold_trim_decision(
         return ColdTrimDecision::Retry;
     }
     let session_id = record.session.id.as_str();
+    let (as_parent, as_child) = inner.indexed_delegations_for_session(session_id);
     let mut child_links = 0;
     let mut settled = true;
     let mut card_pending = false;
-    for delegation in &inner.delegations {
+    for position in as_parent {
+        #[cfg(test)]
+        crate::state::record_persist_delta_plan_stat(|stats| {
+            stats.cold_trim_delegation_visits += 1;
+        });
+        let delegation = &inner.delegations[position];
+        if !delegation_is_terminal(delegation.status) {
+            return ColdTrimDecision::Never;
+        }
+        // Its card is rewritten in this window when a pending submission
+        // settles, which pins the window and wakes the recheck when the pin
+        // drops (acceptance/evaluation_api.rs), or when the recorded result
+        // is refreshed, which queues it (acceptance/evaluation_cards.rs).
+        card_pending |= acceptance_card_may_still_change(
+            delegation,
+            inner
+                .acceptance_evaluation_submissions_in_flight
+                .contains_key(&delegation.id),
+        );
+    }
+    for position in as_child {
+        #[cfg(test)]
+        crate::state::record_persist_delta_plan_stat(|stats| {
+            stats.cold_trim_delegation_visits += 1;
+        });
+        let delegation = &inner.delegations[position];
         if delegation.parent_session_id == session_id {
-            if !delegation_is_terminal(delegation.status) {
-                return ColdTrimDecision::Never;
-            }
-            // Its card is rewritten in this window when a pending submission
-            // settles, which pins the window and wakes the recheck when the pin
-            // drops (acceptance/evaluation_api.rs), or when the recorded result
-            // is refreshed, which queues it (acceptance/evaluation_cards.rs).
-            card_pending |= acceptance_card_may_still_change(
-                delegation,
-                inner
-                    .acceptance_evaluation_submissions_in_flight
-                    .contains_key(&delegation.id),
-            );
             continue;
         }
-        if delegation.child_session_id == session_id {
-            child_links += 1;
-            settled &= delegation_is_terminal(delegation.status);
-        }
+        child_links += 1;
+        settled &= delegation_is_terminal(delegation.status);
     }
     if child_links != 1 {
         return ColdTrimDecision::Never;
@@ -290,7 +301,7 @@ impl StateInner {
     /// Queues an existing session for the per-pass recheck, for a change that
     /// may release it without writing the session itself.
     pub(crate) fn enroll_cold_transcript_recheck(&mut self, session_id: &str) {
-        if self.find_session_index(session_id).is_some() {
+        if self.indexed_session(session_id).is_some() {
             self.cold_transcripts
                 .candidates
                 .insert(session_id.to_owned());
@@ -345,7 +356,7 @@ impl StateInner {
             .cloned()
             .collect::<Vec<_>>();
         for session_id in candidates {
-            let Some(index) = self.find_session_index(&session_id) else {
+            let Some(index) = self.indexed_session(&session_id) else {
                 self.cold_transcripts.candidates.remove(&session_id);
                 continue;
             };
@@ -380,7 +391,7 @@ impl StateInner {
         self.cold_transcripts
             .candidates
             .iter()
-            .filter_map(|session_id| self.find_session_index(session_id))
+            .filter_map(|session_id| self.indexed_session(session_id))
             .filter_map(|index| self.sessions[index].active_turn_file_change_grace_deadline)
             .filter(|deadline| now <= *deadline)
             .min()
@@ -412,7 +423,7 @@ impl Drop for ColdWindowPin<'_> {
             // The window the pinned operation installed changed no stamp, so
             // no persistence pass would write this session again: wake a pass
             // to recheck it under the usual rule.
-            if inner.find_session_index(&self.session_id).is_some() {
+            if inner.indexed_session(&self.session_id).is_some() {
                 inner
                     .cold_transcripts
                     .candidates
@@ -434,7 +445,7 @@ impl AppState {
         let cold = {
             let inner = self.inner.lock().expect("state mutex poisoned");
             inner
-                .find_visible_session_index(session_id)
+                .indexed_visible_session(session_id)
                 .map(|index| &inner.sessions[index])
                 .is_some_and(|record| {
                     record.is_local_session()
@@ -500,7 +511,7 @@ impl AppState {
         if let Some(window) = self.read_cold_session_window(session_id)? {
             let installed = {
                 let mut inner = self.inner.lock().expect("state mutex poisoned");
-                match inner.find_session_index(session_id) {
+                match inner.indexed_session(session_id) {
                     Some(index) => install_cold_session_window(&mut inner.sessions[index], window),
                     None => Ok(()),
                 }

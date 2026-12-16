@@ -1975,7 +1975,7 @@ impl AppState {
         }
 
         if changed {
-            inner.preferences = preferences;
+            *inner.preferences = preferences;
         }
         // Registry authority changes under the same state guard. Live connection
         // teardown follows after the guard is dropped.

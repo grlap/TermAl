@@ -58,9 +58,9 @@ fn seed_postcommit_trim_session(
         .session
         .id;
     let index = inner.find_session_index(&id).unwrap();
+    inner.set_session_mutation_stamp_at_index(index, mutation_stamp);
     let record = &mut inner.sessions[index];
     record.session.status = status;
-    record.mutation_stamp = mutation_stamp;
     record.session.messages = (0..SESSION_IN_MEMORY_MESSAGE_LIMIT + 2)
         .map(|index| Message::Text {
             attachments: Vec::new(),

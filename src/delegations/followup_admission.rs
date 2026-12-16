@@ -330,11 +330,13 @@ impl AppState {
             Err(error) => {
                 inner.delegation_waits = waits_before.into();
                 for (index, queue, peers, pending, stamp) in parents_before {
-                    let record = &mut inner.sessions[index];
-                    record.queued_prompts = queue;
-                    record.queued_peer_messages = peers;
-                    record.session.pending_prompts = pending;
-                    record.mutation_stamp = stamp;
+                    {
+                        let record = &mut inner.sessions[index];
+                        record.queued_prompts = queue;
+                        record.queued_peer_messages = peers;
+                        record.session.pending_prompts = pending;
+                    }
+                    inner.set_session_mutation_stamp_at_index(index, stamp);
                 }
                 Err(error)
             }

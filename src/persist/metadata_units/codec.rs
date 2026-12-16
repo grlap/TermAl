@@ -126,6 +126,12 @@ pub(crate) const METADATA_UNIT_FIELDS: &[&str] = &[
     "codex",
 ];
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_METADATA_SERIALIZED_FIELDS: std::cell::RefCell<Vec<&'static str>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
 pub(crate) fn project_metadata_units(metadata: &PersistedState) -> Result<PersistMetadataUnits> {
     // Project each field independently. There is no serialized global document
     // on the write path; collection members become independent durable rows.
@@ -133,6 +139,8 @@ pub(crate) fn project_metadata_units(metadata: &PersistedState) -> Result<Persis
     macro_rules! field {
         ($name:literal, $value:expr) => {{
             if !metadata.metadata_collection_is_omitted($name) {
+                #[cfg(test)]
+                TEST_METADATA_SERIALIZED_FIELDS.with(|fields| fields.borrow_mut().push($name));
                 let mut one = serde_json::Map::new();
                 one.insert($name.to_owned(), serde_json::to_value($value)?);
                 units.extend(metadata_value_to_units(Value::Object(one))?);

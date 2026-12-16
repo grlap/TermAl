@@ -108,9 +108,10 @@ pub(crate) use self::observation_protocol::{
 };
 pub(crate) use self::observation_removal::{
     SOURCE_OBSERVATION_ACTIVE_DELETE_RETAINED, SOURCE_OBSERVATION_DELETE_RETAINED,
-    retain_source_observation_removal_locked, runtime_observation_terminal_removal_notice,
-    source_observation_removal_blocker, source_observation_removal_content,
-    source_observation_removal_set, source_observation_terminal_removal_notice,
+    retain_source_observation_removal_locked, runtime_observation_has_removal_duty,
+    runtime_observation_terminal_removal_notice, source_observation_removal_blocker,
+    source_observation_removal_content, source_observation_removal_set,
+    source_observation_terminal_removal_notice,
 };
 pub(crate) use self::owner::{
     EngramSourceOwnerAuthority, EngramSourceOwnerPin, SourceOwnerMetadataWire,

@@ -81,11 +81,38 @@ impl SessionIdIndex {
             self.by_id.insert(session_id, index);
             self.stamp = Some(current);
         } else {
-            *self = Self::from_sessions(sessions);
+            self.rebuild(sessions);
+        }
+    }
+
+    pub(crate) fn observe_remove_at(
+        &mut self,
+        sessions: &SessionSequence,
+        removed_id: &str,
+        removed_index: usize,
+    ) {
+        let current = sessions.stamp();
+        if self
+            .stamp
+            .as_ref()
+            .is_some_and(|prior| current.is_next_structure_of(prior))
+            && removed_index <= sessions.len()
+        {
+            self.by_id.remove(removed_id);
+            for (index, record) in sessions.iter().enumerate().skip(removed_index) {
+                self.by_id.insert(record.session.id.clone(), index);
+            }
+            self.stamp = Some(current);
+        } else {
+            self.rebuild(sessions);
         }
     }
 
     pub(crate) fn rebuild(&mut self, sessions: &SessionSequence) {
+        #[cfg(test)]
+        crate::state::record_persist_delta_plan_stat(|stats| {
+            stats.session_index_rebuilds += 1;
+        });
         *self = Self::from_sessions(sessions);
     }
 
@@ -96,6 +123,10 @@ impl SessionIdIndex {
             .as_ref()
             .is_some_and(|prior| prior.same_structure(&current))
         {
+            #[cfg(test)]
+            crate::state::record_persist_delta_plan_stat(|stats| {
+                stats.session_index_rebuilds += 1;
+            });
             self.by_id.clear();
             self.by_id.reserve(sessions.len());
             for (index, record) in sessions.iter().enumerate() {
