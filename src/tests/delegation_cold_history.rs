@@ -448,6 +448,7 @@ fn an_open_test_run_card_keeps_a_finished_child_resident() {
             message_id: format!("{}-m129", kinds.completed),
             terminal: false,
             failure_detail_version: None,
+            started_at: None,
         };
         inner
             .test_run_cards
@@ -477,6 +478,7 @@ fn a_stored_card_of_a_live_run_keeps_its_owner_resident_at_boot_and_a_terminal_o
             message_id: format!("{}-m129", kinds.failed),
             terminal: false,
             failure_detail_version: None,
+            started_at: None,
         },
     );
     inner.test_run_cards.insert(
@@ -486,6 +488,7 @@ fn a_stored_card_of_a_live_run_keeps_its_owner_resident_at_boot_and_a_terminal_o
             message_id: format!("{}-m129", kinds.completed),
             terminal: true,
             failure_detail_version: None,
+            started_at: None,
         },
     );
     persist_state(&path, &inner).expect("the fixture persists");
@@ -533,7 +536,7 @@ fn a_pending_late_file_change_capture_keeps_a_finished_child_resident() {
         inner.sessions[failed].active_turn_file_change_grace_deadline =
             Some(std::time::Instant::now() + std::time::Duration::from_secs(3600));
         // An in-flight capture holds the tracking until it is applied.
-        tracking
+        tracking.acquire_capture()
     };
     persist_and_trim(&state);
     {
@@ -774,6 +777,7 @@ fn a_test_run_card_reference_keeps_its_owner_resident_until_the_index_drops_it()
             message_id: format!("{}-m129", kinds.completed),
             terminal: true,
             failure_detail_version: None,
+            started_at: None,
         },
     );
     let watermark = persist_and_trim(&state);
@@ -1310,6 +1314,7 @@ fn dropping_the_card_that_held_a_finished_child_wakes_its_recheck() {
         message_id: format!("{session_id}-m129"),
         terminal: true,
         failure_detail_version: None,
+        started_at: None,
     };
     let sync = |state: &AppState| {
         let mut inner = state.inner.lock().unwrap();

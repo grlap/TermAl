@@ -113,8 +113,9 @@ pub(crate) use self::codex_fork::{
 pub(crate) use self::inner::{RuntimeMatchOutcome, StateInner, bootstrap_default_local_state};
 pub(crate) use self::inner_methods::{
     collect_persist_delta_from_shared_state_with_prompt_history_carry,
-    is_delegated_child_bootstrap_title, record_persisted_gemini_conversations,
-    retain_unpersisted_session_changes, trim_cold_transcript_candidates_from_shared_state,
+    delegation_id_from_message_marker, is_delegated_child_bootstrap_title,
+    record_persisted_gemini_conversations, retain_unpersisted_session_changes,
+    trim_cold_transcript_candidates_from_shared_state,
     trim_persisted_session_tails_from_shared_state,
 };
 pub(crate) use self::lock_observer::{

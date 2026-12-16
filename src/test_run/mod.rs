@@ -90,10 +90,13 @@ mod typed_launch;
 mod waits;
 
 pub(crate) use self::artifacts::is_canonical_test_run_id;
+#[cfg(test)]
+pub(crate) use self::cards::TEST_RUN_CARD_HYDRATION_ERROR_RETRY_DELAY;
 pub(crate) use self::cards::{
-    TestRunCardFailureRead, TestRunCardRef, TestRunCardSnapshot, TestRunFirstSight,
-    TestRunPendingCardWork, test_run_card_failure, test_run_card_preview_text,
-    test_run_cards_pending_work, test_run_cold_card_run_ids, test_run_cold_card_run_ids_for,
+    TestRunCardFailureRead, TestRunCardHydrationResult, TestRunCardRef, TestRunCardSnapshot,
+    TestRunFirstSight, TestRunPendingCardWork, test_run_card_failure,
+    test_run_card_holds_resident_window, test_run_card_preview_text, test_run_cards_pending_work,
+    test_run_cold_card_run_ids, test_run_cold_card_run_ids_for,
 };
 pub(crate) use self::causal_completion::{CausalTestCompletionSelector, TestRunCausalKey};
 pub(crate) use self::causal_completion_batch::{

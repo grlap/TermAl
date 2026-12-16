@@ -23,7 +23,9 @@ use crate::federation::mailbox::FederationMailboxBinding;
 use crate::file_event_attribution::FileChangeTrackingLifetime;
 use crate::gemini::GeminiConversationState;
 use crate::mailboxes::MailboxContinuationCoverage;
-use crate::messages::{build_message_positions, sync_retained_transcript_metadata};
+use crate::messages::{
+    ResidentMessageBytes, build_message_positions, sync_retained_transcript_metadata,
+};
 use crate::persist::validate_remote_proxy_identity;
 use crate::project_environment::AppliedProjectEnvironment;
 use crate::prompt_queue::HumanPromptTurn;
@@ -204,6 +206,14 @@ pub(crate) struct SessionRecord {
     /// cursors keep using stable whole-transcript positions.
     pub(crate) message_start_index: usize,
     pub(crate) message_positions: HashMap<String, usize>,
+    /// Process-local incremental byte accounting for `session.messages`,
+    /// synchronized with `SharedSequence::stamp` / `dirty_indices_since`.
+    pub(crate) resident_message_bytes: ResidentMessageBytes,
+    /// True when this session intentionally carries no resident transcript
+    /// window under the finished-child full-cold rule (`start_persisted_session_cold`
+    /// or `ColdTrimDecision::Trim`), distinguishing it from a byte-evicted window
+    /// that dropped its newest oversized message.
+    pub(crate) transcript_fully_cold: bool,
     /// Present only for proxy sessions mirrored from a remote TermAl backend.
     pub(crate) remote_id: Option<String>,
     pub(crate) remote_session_id: Option<String>,
@@ -559,7 +569,10 @@ impl SessionRecord {
             .rposition(|message| message.id() == started_message_id)
             .filter(|_| queued.promoted_message_index.is_none())
         {
+            self.resident_message_bytes.sync(&self.session.messages);
             self.session.messages.remove(position);
+            self.resident_message_bytes
+                .record_remove(position, self.session.messages.stamp());
             self.message_positions = build_message_positions(&self.session.messages);
             // Mirror of insert_message_on_record: the retained-window
             // projections follow the transcript, and the composer history

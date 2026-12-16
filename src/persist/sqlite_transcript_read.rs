@@ -9,17 +9,21 @@ use crate::cold_transcript::{
     DelegationLinkCut, persisted_session_transcript_starts_cold, start_persisted_session_cold,
 };
 use crate::engram::session_obligations::EngramSessionObligationLedger;
-use crate::messages::normalize_prompt_history;
+use crate::messages::{
+    SESSION_IN_MEMORY_MESSAGE_MAX_BYTES, normalize_prompt_history, prefix_eviction_count_for_budget,
+};
 use crate::persist::validate_sqlite_checkpoint_mirror;
 use crate::persist::{BootStateLoadPhase, BootStateLoadTimings};
 use crate::persist::{
     PersistedSessionRecord, normalize_persisted_session_prompt_history,
     validate_persisted_session_fields, validate_remote_proxy_identity,
 };
-use crate::wire::Message;
+use crate::state::delegation_id_from_message_marker;
+use crate::test_run::{TestRunCardRef, TestRunCardSnapshot, TestRunState};
+use crate::wire::{Message, SessionStatus};
 use anyhow::{Context, Result, bail};
 use rusqlite::OptionalExtension;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path as FsPath;
 
 #[cfg(test)]
@@ -42,13 +46,34 @@ pub(crate) fn load_session_records_from_sqlite_with_skipped(
         None,
         None,
     )
+    .map(|loaded| (loaded.records, loaded.quarantined_ids, loaded.skipped))
 }
 
-/// What boot knows before delegation rows load: their links, and the sessions
-/// that own a stored test-run card.
+/// Durable card metadata preserved for a terminal test-run card that sits
+/// outside the loaded resident window after boot (either a finished cold child
+/// whose transcript starts unloaded, or a durable `Passed` card verified from
+/// its `Message::TestRun` row right before boot byte-eviction).
+pub(super) struct VerifiedColdTerminalCard {
+    pub(super) run_id: String,
+    pub(super) started_at: Option<String>,
+    pub(super) snapshot: Option<TestRunCardSnapshot>,
+}
+
+pub(super) struct BootLoadedSessions {
+    pub(super) records: Vec<PersistedSessionRecord>,
+    pub(super) quarantined_ids: BTreeSet<String>,
+    pub(super) skipped: usize,
+    pub(super) cold_terminal_cards: Vec<VerifiedColdTerminalCard>,
+}
+
+/// What boot knows before delegation rows load: their links, the sessions
+/// that own a live test-run card, and indexed cards keyed by session and
+/// message id so byte-eviction verifies durable card bodies before dropping.
 pub(super) struct ColdTranscriptBoot<'a> {
     pub(super) links: &'a DelegationLinkCut,
     pub(super) card_owner_sessions: &'a HashSet<String>,
+    pub(super) indexed_cards_by_session:
+        &'a HashMap<&'a str, HashMap<&'a str, (&'a str, &'a TestRunCardRef)>>,
 }
 
 // SQLite can see a mirror in a row serde rejects (including deep JSON),
@@ -82,7 +107,7 @@ pub(super) fn load_session_records_from_sqlite_with_skipped_and_timings(
     timings: &mut BootStateLoadTimings,
     cold: Option<&ColdTranscriptBoot<'_>>,
     ledger: Option<&EngramSessionObligationLedger>,
-) -> Result<(Vec<PersistedSessionRecord>, BTreeSet<String>, usize)> {
+) -> Result<BootLoadedSessions> {
     let mut statement = connection
         .prepare("SELECT id, value_json FROM sessions ORDER BY rowid")
         .with_context(|| format!("failed to prepare session load from `{}`", path.display()))?;
@@ -96,6 +121,7 @@ pub(super) fn load_session_records_from_sqlite_with_skipped_and_timings(
     })?;
     let mut records = Vec::new();
     let mut quarantined_ids = BTreeSet::new();
+    let mut cold_terminal_cards = Vec::new();
     let mut skipped = 0;
     let mut missing_history_count = 0;
     let mut missing_history_sample = Vec::new();
@@ -158,36 +184,72 @@ pub(super) fn load_session_records_from_sqlite_with_skipped_and_timings(
                     Ok(record)
                 })
         };
-        let loaded_record = (|| -> Result<(PersistedSessionRecord, bool)> {
-            let mut record = decoded?;
-            // A finished delegation child reads no transcript row here; its
-            // tail, history and result output are read from SQLite on demand,
-            // and that read refuses a missing position, a body that does not
-            // parse or a mismatched id, as a loaded tail's check does at boot.
-            if cold.is_some_and(|cold| {
-                persisted_session_transcript_starts_cold(
-                    &record,
-                    cold.links,
-                    cold.card_owner_sessions,
-                )
-            }) {
-                start_persisted_session_cold(&mut record);
-            } else {
+        let loaded_record =
+            (|| -> Result<(PersistedSessionRecord, bool, Vec<VerifiedColdTerminalCard>)> {
+                let mut record = decoded?;
+                let mut session_cold_terminal_cards = Vec::new();
+                // A finished delegation child reads no transcript row here; its
+                // tail, history and result output are read from SQLite on demand,
+                // and that read refuses a missing position, a body that does not
+                // parse or a mismatched id, as a loaded tail's check does at boot.
+                if cold.is_some_and(|cold| {
+                    persisted_session_transcript_starts_cold(
+                        &record,
+                        cold.links,
+                        cold.card_owner_sessions,
+                    )
+                }) {
+                    start_persisted_session_cold(&mut record);
+                    if let Some(session_cards) = cold
+                        .and_then(|cold| cold.indexed_cards_by_session.get(record.session.id.as_str()))
+                    {
+                        for &(run_id, card) in session_cards.values() {
+                            if card.terminal {
+                                session_cold_terminal_cards.push(VerifiedColdTerminalCard {
+                                    run_id: run_id.to_owned(),
+                                    started_at: card.started_at.clone(),
+                                    snapshot: None,
+                                });
+                            }
+                        }
+                    }
+                } else {
+                    // Keep the full 64-message boot tail when a session has an
+                    // open delegation link, or when the prepass did not run so
+                    // those links cannot be proven absent. Live or failed
+                    // test-run cards inside the byte-eviction prefix are held
+                    // individually by `load_persisted_session_tail_with_card_check`
+                    // after inspecting their durable bodies, so cards older than
+                    // the 64-message tail never disable boot byte trimming.
+                    let hold_boot_tail = cold.map_or(true, |cold| {
+                        cold.links.has_open_link(&record.session.id)
+                    });
+                    let indexed_session_cards = cold.and_then(|cold| {
+                        cold.indexed_cards_by_session
+                            .get(record.session.id.as_str())
+                    });
+                    let started = timings.start();
+                    let tail = load_persisted_session_tail_with_card_check(
+                        connection,
+                        path,
+                        &mut record,
+                        SESSION_IN_MEMORY_MESSAGE_MAX_BYTES,
+                        hold_boot_tail,
+                        indexed_session_cards,
+                    );
+                    timings.finish(BootStateLoadPhase::TranscriptTails, started);
+                    #[cfg(test)]
+                    BOOT_TAIL_LOADS.with(|loads| loads.borrow_mut().push(session_id.clone()));
+                    session_cold_terminal_cards = tail?;
+                }
                 let started = timings.start();
-                let tail = load_persisted_session_tail(connection, path, &mut record);
-                timings.finish(BootStateLoadPhase::TranscriptTails, started);
-                #[cfg(test)]
-                BOOT_TAIL_LOADS.with(|loads| loads.borrow_mut().push(session_id.clone()));
-                tail?;
-            }
-            let started = timings.start();
-            let history = load_persisted_prompt_history(connection, path, &mut record);
-            timings.finish(BootStateLoadPhase::PromptHistories, started);
-            let missing_history = history?;
-            Ok((record, missing_history))
-        })();
+                let history = load_persisted_prompt_history(connection, path, &mut record);
+                timings.finish(BootStateLoadPhase::PromptHistories, started);
+                let missing_history = history?;
+                Ok((record, missing_history, session_cold_terminal_cards))
+            })();
         match loaded_record {
-            Ok((record, missing_history)) => {
+            Ok((record, missing_history, session_cold_terminal_cards)) => {
                 if missing_history {
                     missing_history_count += 1;
                     if missing_history_sample.len() < 5 {
@@ -195,6 +257,7 @@ pub(super) fn load_session_records_from_sqlite_with_skipped_and_timings(
                     }
                 }
                 records.push(record);
+                cold_terminal_cards.extend(session_cold_terminal_cards);
             }
             Err(err) => {
                 skipped += 1;
@@ -218,7 +281,12 @@ pub(super) fn load_session_records_from_sqlite_with_skipped_and_timings(
             path.display()
         );
     }
-    Ok((records, quarantined_ids, skipped))
+    Ok(BootLoadedSessions {
+        records,
+        quarantined_ids,
+        skipped,
+        cold_terminal_cards,
+    })
 }
 
 fn load_persisted_prompt_history(
@@ -263,14 +331,51 @@ fn load_persisted_prompt_history(
     Ok(missing_history_with_messages)
 }
 
+#[cfg(test)]
 pub(crate) fn load_persisted_session_tail(
     connection: &rusqlite::Connection,
     path: &FsPath,
     record: &mut PersistedSessionRecord,
 ) -> Result<()> {
+    load_persisted_session_tail_with_byte_budget(
+        connection,
+        path,
+        record,
+        SESSION_IN_MEMORY_MESSAGE_MAX_BYTES,
+        false,
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn load_persisted_session_tail_with_byte_budget(
+    connection: &rusqlite::Connection,
+    path: &FsPath,
+    record: &mut PersistedSessionRecord,
+    max_bytes: usize,
+    hold_boot_tail: bool,
+) -> Result<()> {
+    load_persisted_session_tail_with_card_check(
+        connection,
+        path,
+        record,
+        max_bytes,
+        hold_boot_tail,
+        None,
+    )
+    .map(|_| ())
+}
+
+fn load_persisted_session_tail_with_card_check(
+    connection: &rusqlite::Connection,
+    path: &FsPath,
+    record: &mut PersistedSessionRecord,
+    max_bytes: usize,
+    hold_boot_tail: bool,
+    indexed_session_cards: Option<&HashMap<&str, (&str, &TestRunCardRef)>>,
+) -> Result<Vec<VerifiedColdTerminalCard>> {
     let total_message_count = usize::try_from(record.session.message_count)
         .context("persisted transcript count does not fit this platform")?;
-    let start_index = total_message_count.saturating_sub(SQLITE_SESSION_TAIL_MESSAGES);
+    let mut start_index = total_message_count.saturating_sub(SQLITE_SESSION_TAIL_MESSAGES);
     let mut statement = connection
         .prepare(
             "SELECT position, message_id, value_json
@@ -380,12 +485,81 @@ pub(crate) fn load_persisted_session_tail(
         record.message_start_index = total_message_count;
         record.session.messages = MessageSequence::default();
         record.session.messages_loaded = total_message_count == 0;
-        return Ok(());
+        return Ok(Vec::new());
+    }
+    let is_remote_proxy = validate_remote_proxy_identity(
+        record.remote_id.as_deref(),
+        record.remote_session_id.as_deref(),
+    )?
+    .is_some();
+    let mut verified_cold_terminal_cards = Vec::new();
+    let needs_full_boot_tail = hold_boot_tail
+        || is_remote_proxy
+        || matches!(
+            record.session.status,
+            SessionStatus::Active | SessionStatus::Approval | SessionStatus::Stopping
+        )
+        || record.engram_unadmitted_active_turn.is_some()
+        || record.queued_prompts.iter().any(|queued| {
+            queued.promoted_message_index.is_none() && !queued.promotion_disposition_known
+        });
+    if !needs_full_boot_tail {
+        let remove_count =
+            prefix_eviction_count_for_budget(&messages, SQLITE_SESSION_TAIL_MESSAGES, max_bytes);
+        if remove_count > 0 {
+            // Preserve an unrepaired delegation bootstrap marker at position 0
+            // (`start_index == 0`) through boot child-link repair so the
+            // missing-delegation write safeguard cannot be bypassed by
+            // byte-evicting the marker first.
+            let mut hold_for_durable_card = start_index == 0
+                && messages
+                    .first()
+                    .and_then(|message| {
+                        delegation_id_from_message_marker(message, &record.session.id)
+                    })
+                    .is_some_and(|delegation_id| {
+                        record.session.parent_delegation_id.as_deref()
+                            != Some(delegation_id.as_str())
+                    });
+            let mut newly_evicted_terminal_cards = Vec::new();
+            if !hold_for_durable_card
+                && let Some(session_cards) = indexed_session_cards
+            {
+                for message in &messages[..remove_count] {
+                    if let Some(&(run_id, card)) = session_cards.get(message.id()) {
+                        let Message::TestRun { run, .. } = message else {
+                            continue;
+                        };
+                        // Metadata `terminal=true` or `failure_detail_version`
+                        // alone cannot authorize evicting a durable Running
+                        // card (deferred transcript row) or a durable Failed
+                        // card (whose excerpt is always re-verified on the
+                        // first scan after restart). Only a durable `Passed`
+                        // body is proven terminal with no excerpt obligation.
+                        if run.state != TestRunState::Passed {
+                            hold_for_durable_card = true;
+                            newly_evicted_terminal_cards.clear();
+                            break;
+                        }
+                        newly_evicted_terminal_cards.push(VerifiedColdTerminalCard {
+                            run_id: run_id.to_owned(),
+                            started_at: run.started_at.clone().or_else(|| card.started_at.clone()),
+                            snapshot: Some(run.clone()),
+                        });
+                    }
+                }
+            }
+            if !hold_for_durable_card {
+                messages.drain(..remove_count);
+                start_index = start_index.saturating_add(remove_count);
+                verified_cold_terminal_cards.extend(newly_evicted_terminal_cards);
+            }
+        }
     }
     record.message_start_index = start_index;
     record.session.messages = messages.into();
     record.session.messages_loaded = start_index == 0;
-    Ok(())
+    Ok(verified_cold_terminal_cards)
 }
 
 #[cfg(test)]

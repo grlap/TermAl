@@ -913,6 +913,592 @@ fn durable_review_envelope_repairs_terminal_observation_before_state_recording()
 }
 
 #[test]
+fn durable_review_envelope_recovery_updates_byte_evicted_parent_card_and_retries_hydration_conflict()
+{
+    let (state, _root_sender_id, parent_session_id) = mailbox_test_state();
+    let (delegation_id, child_session_id) =
+        install_required_review_delegation(&state, &parent_session_id);
+    let original_card_id = {
+        let mut inner = state.inner.lock().expect("state mutex poisoned");
+        let index = inner
+            .find_delegation_index(&delegation_id)
+            .expect("delegation should exist");
+        let delegation = inner.delegations[index].clone();
+        let Some(ParentDelegationCardDelta::Created { message_id, .. }) =
+            add_parent_delegation_card_locked(&mut inner, &delegation)
+        else {
+            panic!("parent delegation card should be created");
+        };
+        state.commit_locked(&mut inner).unwrap();
+        message_id
+    };
+
+    // Persist a valid durable structured review envelope before simulated
+    // interruption, then let terminal observation fail closed (updating the
+    // parent card to Error).
+    let submission = state
+        .validate_delegation_review_submission(&child_session_id, structured_review_request())
+        .expect("review submission should validate");
+    let input = MailboxAppendInput {
+        sender_session_id: submission.child_session_id.clone(),
+        sender_name: submission.sender_name.clone(),
+        target_session_id: submission.parent_session_id.clone(),
+        target_name: submission.target_name.clone(),
+        body: serde_json::to_string(&submission.envelope).expect("review envelope should encode"),
+        idempotency_key: delegation_review_result_idempotency_key(
+            &submission.delegation_id,
+            submission.submission_attempt,
+        ),
+        topic: Some(DELEGATION_REVIEW_RESULT_TOPIC.to_owned()),
+        state_stamp: Some(format!(
+            "{}:{}",
+            submission.delegation_id, submission.submission_attempt
+        )),
+    };
+    let appended = state
+        .mailbox_store
+        .append_delegation_review_result(&input)
+        .expect("mailbox append should commit before simulated interruption");
+    drop(submission);
+    state
+        .mailbox_store
+        .record_initial_dispatch_outcome(&appended.receipt.message_id, "durableButNotWoken")
+        .expect("non-waking review envelope should finalize");
+    finish_delegation_child_with_assistant_text(
+        &state,
+        &child_session_id,
+        "Reviewer prose is not the authoritative result.",
+    );
+    {
+        let mut inner = state.inner.lock().expect("state mutex poisoned");
+        // Record a FileChanges observation on the reviewer child before the
+        // provisional Failed settlement so it is snapshotted into the Failed
+        // result, plus an indexed terminal test-run card so the child stays
+        // in Retry (byte-trimming rather than full-cold trimming).
+        let cidx = inner.find_session_index(&child_session_id).unwrap();
+        let child = inner.session_mut_by_index(cidx).unwrap();
+        push_message_on_record(
+            child,
+            Message::FileChanges {
+                id: "child-observed-file-change".to_owned(),
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                title: "Observed workspace changes".to_owned(),
+                files: vec![FileChangeSummaryEntry {
+                    path: "src/observed_before_trim.rs".to_owned(),
+                    kind: WorkspaceFileChangeKind::Modified,
+                }],
+            },
+        );
+        inner.test_run_cards.insert(
+            "test-review-child-terminal-card".to_owned(),
+            TestRunCardRef {
+                session_id: child_session_id.clone(),
+                message_id: "child-terminal-card-msg".to_owned(),
+                terminal: true,
+                failure_detail_version: None,
+                started_at: Some(stamp_now()),
+            },
+        );
+        let index = inner
+            .find_delegation_index(&delegation_id)
+            .expect("delegation should exist");
+        let delta = refresh_delegation_from_child_locked(&mut inner, index)
+            .expect("terminal observation should initially fail closed");
+        assert!(matches!(delta, DelegationLifecycleDelta::Failed { .. }));
+        assert_eq!(
+            inner.delegations[index]
+                .result
+                .as_ref()
+                .expect("provisional failed result")
+                .observed_workspace_changes,
+            vec!["src/observed_before_trim.rs".to_owned()]
+        );
+        // Append oversized output + small tail on both the idle parent and
+        // idle child so byte trimming evicts both the parent Error card and
+        // the child FileChanges row while keeping them within the newest 64
+        // messages.
+        let cidx = inner.find_session_index(&child_session_id).unwrap();
+        let child = inner.session_mut_by_index(cidx).unwrap();
+        push_message_on_record(
+            child,
+            Message::Command {
+                id: "review-child-oversized".to_owned(),
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                command: "cargo test".to_owned(),
+                command_language: Some("bash".to_owned()),
+                output: "C".repeat(SESSION_IN_MEMORY_MESSAGE_MAX_BYTES + 64),
+                output_language: Some("text".to_owned()),
+                status: CommandStatus::Success,
+            },
+        );
+        push_message_on_record(
+            child,
+            Message::Text {
+                attachments: Vec::new(),
+                id: "review-child-tail".to_owned(),
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: "child tail after failed review".to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        child.session.status = SessionStatus::Idle;
+        let pidx = inner.find_session_index(&parent_session_id).unwrap();
+        let parent = inner.session_mut_by_index(pidx).unwrap();
+        push_message_on_record(
+            parent,
+            Message::Command {
+                id: "review-recovery-oversized".to_owned(),
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                command: "cargo test".to_owned(),
+                command_language: Some("bash".to_owned()),
+                output: "R".repeat(SESSION_IN_MEMORY_MESSAGE_MAX_BYTES + 64),
+                output_language: Some("text".to_owned()),
+                status: CommandStatus::Success,
+            },
+        );
+        push_message_on_record(
+            parent,
+            Message::Text {
+                attachments: Vec::new(),
+                id: "review-recovery-tail".to_owned(),
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: "parent tail after failed review".to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        parent.session.status = SessionStatus::Idle;
+        inner.finish_body_sequence_commits();
+        persist_state(state.persistence_path.as_ref(), &inner).unwrap();
+        let watermark = inner.last_mutation_stamp;
+        inner.trim_persisted_session_tails(
+            watermark,
+            &[parent_session_id.clone(), child_session_id.clone()],
+        );
+        let pidx = inner.find_session_index(&parent_session_id).unwrap();
+        assert!(
+            inner.sessions[pidx].message_start_index > 0,
+            "byte trimming should evict the failed parent card"
+        );
+        assert!(
+            inner.sessions[pidx]
+                .session
+                .messages
+                .iter()
+                .all(|message| message.id() != original_card_id),
+            "parent card must be cold before durable envelope recovery"
+        );
+        let cidx = inner.find_session_index(&child_session_id).unwrap();
+        assert!(
+            inner.sessions[cidx].message_start_index > 0,
+            "byte trimming should evict the child FileChanges row"
+        );
+        assert!(
+            inner.sessions[cidx]
+                .session
+                .messages
+                .iter()
+                .all(|message| message.id() != "child-observed-file-change"),
+            "child FileChanges row must be cold before durable envelope recovery"
+        );
+    }
+
+    // A concurrent mutation on the parent while reading SQLite causes a
+    // hydration conflict: recovery must NOT swallow it as obsolete or record a
+    // probe miss, leaving the durable envelope retryable.
+    let hook_state = state.clone();
+    let hook_parent = parent_session_id.clone();
+    crate::cold_transcript::TEST_BEFORE_INSTALL_COLD_WINDOW.with(|slot| {
+        *slot.borrow_mut() = Some(Box::new(move || {
+            let mut inner = hook_state.inner.lock().expect("state mutex poisoned");
+            let pidx = inner.find_session_index(&hook_parent).unwrap();
+            let parent = inner.session_mut_by_index(pidx).unwrap();
+            push_message_on_record(
+                parent,
+                Message::Text {
+                    attachments: Vec::new(),
+                    id: "review-recovery-concurrent-edit".to_owned(),
+                    timestamp: stamp_now(),
+                    author: Author::Assistant,
+                    text: "concurrent edit during hydration".to_owned(),
+                    expanded_text: None,
+                    source: None,
+                },
+            );
+            inner.finish_body_sequence_commits();
+            persist_state(hook_state.persistence_path.as_ref(), &inner).unwrap();
+        }));
+    });
+    let Err(conflict) = state.get_delegation_result(&parent_session_id, &delegation_id) else {
+        panic!("hydration conflict must surface for retry instead of being swallowed");
+    };
+    assert_eq!(conflict.status, StatusCode::CONFLICT);
+    {
+        let inner = state.inner.lock().expect("state mutex poisoned");
+        let record = inner
+            .delegations
+            .iter()
+            .find(|record| record.id == delegation_id)
+            .expect("delegation should remain available");
+        assert_eq!(record.status, DelegationStatus::Failed);
+        assert_eq!(record.review_result_recovery_probe_attempt, None);
+    }
+
+    // Retrying recovery now hydrates the parent and child windows, promotes
+    // the delegation to Completed, preserves observedWorkspaceChanges, and
+    // updates the original parent card in place.
+    let result = state
+        .get_delegation_result(&parent_session_id, &delegation_id)
+        .expect("retry after hydration conflict should recover and promote the durable envelope")
+        .result;
+    assert_eq!(result.status, DelegationStatus::Completed);
+    assert_eq!(result.summary, "One medium issue found.");
+    assert_eq!(result.findings.len(), 1);
+    assert_eq!(
+        result.observed_workspace_changes,
+        vec!["src/observed_before_trim.rs".to_owned()],
+        "durable review recovery must preserve observedWorkspaceChanges even after child byte eviction"
+    );
+    {
+        let mut inner = state.inner.lock().expect("state mutex poisoned");
+        assert!(
+            inner.cold_transcripts.is_candidate(&parent_session_id),
+            "pin release after hydrating an oversized parent must re-enroll it for trimming"
+        );
+        assert!(
+            inner.cold_transcripts.is_candidate(&child_session_id),
+            "pin release after hydrating an oversized child must re-enroll it for trimming"
+        );
+        inner.finish_body_sequence_commits();
+        persist_state(state.persistence_path.as_ref(), &inner).unwrap();
+        let watermark = inner.last_mutation_stamp;
+        drop(inner.trim_cold_transcript_candidates(watermark));
+        let pidx = inner.find_session_index(&parent_session_id).unwrap();
+        assert!(
+            inner.sessions[pidx].resident_message_bytes.total_bytes()
+                <= SESSION_IN_MEMORY_MESSAGE_MAX_BYTES,
+            "oversized parent must trim back within budget after updated card persists"
+        );
+        let cidx = inner.find_session_index(&child_session_id).unwrap();
+        assert!(
+            inner.sessions[cidx].resident_message_bytes.total_bytes()
+                <= SESSION_IN_MEMORY_MESSAGE_MAX_BYTES,
+            "oversized child must trim back within budget after recovery persists"
+        );
+    }
+
+    let history = state
+        .get_session_history(&parent_session_id, None, None, None, Some(0), true, 64)
+        .expect("parent history paging should succeed");
+    let matching_cards: Vec<_> = history
+        .messages
+        .iter()
+        .filter_map(|message| match message {
+            Message::ParallelAgents { id, agents, .. } if id == &original_card_id => {
+                agents.iter().find(|agent| agent.id == delegation_id)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        matching_cards.len(),
+        1,
+        "durable history must keep the original parent card ID"
+    );
+    assert_eq!(
+        matching_cards[0].status,
+        ParallelAgentStatus::Completed,
+        "paged parent history must show Completed on the original card after durable review recovery"
+    );
+    assert_eq!(
+        matching_cards[0].detail.as_deref(),
+        Some("One medium issue found.")
+    );
+}
+
+#[test]
+fn durable_review_envelope_recovery_degrades_on_missing_persisted_position_gap() {
+    let (state, _root_sender_id, parent_session_id) = mailbox_test_state();
+    let (delegation_id, child_session_id) =
+        install_required_review_delegation(&state, &parent_session_id);
+    {
+        let mut inner = state.inner.lock().expect("state mutex poisoned");
+        let index = inner.find_delegation_index(&delegation_id).unwrap();
+        let delegation = inner.delegations[index].clone();
+        add_parent_delegation_card_locked(&mut inner, &delegation);
+        state.commit_locked(&mut inner).unwrap();
+    }
+    let submission = state
+        .validate_delegation_review_submission(&child_session_id, structured_review_request())
+        .expect("review submission should validate");
+    let input = MailboxAppendInput {
+        sender_session_id: submission.child_session_id.clone(),
+        sender_name: submission.sender_name.clone(),
+        target_session_id: submission.parent_session_id.clone(),
+        target_name: submission.target_name.clone(),
+        body: serde_json::to_string(&submission.envelope).unwrap(),
+        idempotency_key: delegation_review_result_idempotency_key(
+            &submission.delegation_id,
+            submission.submission_attempt,
+        ),
+        topic: Some(DELEGATION_REVIEW_RESULT_TOPIC.to_owned()),
+        state_stamp: Some(format!(
+            "{}:{}",
+            submission.delegation_id, submission.submission_attempt
+        )),
+    };
+    let appended = state
+        .mailbox_store
+        .append_delegation_review_result(&input)
+        .unwrap();
+    drop(submission);
+    state
+        .mailbox_store
+        .record_initial_dispatch_outcome(&appended.receipt.message_id, "durableButNotWoken")
+        .unwrap();
+    finish_delegation_child_with_assistant_text(&state, &child_session_id, "Review done.");
+    {
+        let mut inner = state.inner.lock().expect("state mutex poisoned");
+        let index = inner.find_delegation_index(&delegation_id).unwrap();
+        assert!(matches!(
+            refresh_delegation_from_child_locked(&mut inner, index),
+            Some(DelegationLifecycleDelta::Failed { .. })
+        ));
+        let pidx = inner.find_session_index(&parent_session_id).unwrap();
+        let parent = inner.session_mut_by_index(pidx).unwrap();
+        push_message_on_record(
+            parent,
+            Message::Command {
+                id: "gap-oversized".to_owned(),
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                command: "cargo test".to_owned(),
+                command_language: Some("bash".to_owned()),
+                output: "G".repeat(SESSION_IN_MEMORY_MESSAGE_MAX_BYTES + 64),
+                output_language: Some("text".to_owned()),
+                status: CommandStatus::Success,
+            },
+        );
+        push_message_on_record(
+            parent,
+            Message::Text {
+                attachments: Vec::new(),
+                id: "gap-tail".to_owned(),
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                text: "tail".to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        parent.session.status = SessionStatus::Idle;
+        inner.finish_body_sequence_commits();
+        persist_state(state.persistence_path.as_ref(), &inner).unwrap();
+        let watermark = inner.last_mutation_stamp;
+        inner.trim_persisted_session_tails(watermark, std::slice::from_ref(&parent_session_id));
+        let pidx = inner.find_session_index(&parent_session_id).unwrap();
+        assert!(inner.sessions[pidx].message_start_index > 0);
+    }
+
+    // Create a persistent missing-position gap in SQLite for the parent
+    // session (which causes the history reader to return HTTP 409).
+    {
+        let connection = rusqlite::Connection::open(state.persistence_path.as_path()).unwrap();
+        let deleted = connection
+            .execute(
+                "DELETE FROM messages WHERE session_id = ?1 AND position = 0",
+                rusqlite::params![&parent_session_id],
+            )
+            .unwrap();
+        assert_eq!(deleted, 1);
+    }
+
+    // Confirm the history read itself reports HTTP 409, yet durable review
+    // recovery degrades presentation hydration best-effort and delivers the
+    // authoritative Completed result instead of looping on 409.
+    let Err(history_err) = state.read_cold_session_window(&parent_session_id) else {
+        panic!("missing persisted position 0 must fail cold history read");
+    };
+    assert_eq!(history_err.status, StatusCode::CONFLICT);
+
+    let result = state
+        .get_delegation_result(&parent_session_id, &delegation_id)
+        .expect("missing parent history position must not block authoritative review recovery")
+        .result;
+    assert_eq!(result.status, DelegationStatus::Completed);
+    assert_eq!(result.summary, "One medium issue found.");
+    assert_eq!(result.findings.len(), 1);
+}
+
+#[test]
+fn durable_review_envelope_recovery_reconciles_omission_cap_without_double_counting_for_hydrated_and_cold_children()
+{
+    for fully_cold_child in [false, true] {
+        let (state, _root_sender_id, parent_session_id) = mailbox_test_state();
+        let (delegation_id, child_session_id) =
+            install_required_review_delegation(&state, &parent_session_id);
+        let submission = state
+            .validate_delegation_review_submission(&child_session_id, structured_review_request())
+            .expect("review submission should validate");
+        let input = MailboxAppendInput {
+            sender_session_id: submission.child_session_id.clone(),
+            sender_name: submission.sender_name.clone(),
+            target_session_id: submission.parent_session_id.clone(),
+            target_name: submission.target_name.clone(),
+            body: serde_json::to_string(&submission.envelope).unwrap(),
+            idempotency_key: delegation_review_result_idempotency_key(
+                &submission.delegation_id,
+                submission.submission_attempt,
+            ),
+            topic: Some(DELEGATION_REVIEW_RESULT_TOPIC.to_owned()),
+            state_stamp: Some(format!(
+                "{}:{}",
+                submission.delegation_id, submission.submission_attempt
+            )),
+        };
+        let appended = state
+            .mailbox_store
+            .append_delegation_review_result(&input)
+            .unwrap();
+        drop(submission);
+        state
+            .mailbox_store
+            .record_initial_dispatch_outcome(&appended.receipt.message_id, "durableButNotWoken")
+            .unwrap();
+        finish_delegation_child_with_assistant_text(&state, &child_session_id, "Review done.");
+
+        let total_paths = MAX_DELEGATION_OBSERVED_PATHS + 1;
+        let expected_omitted = 1usize;
+        {
+            let mut inner = state.inner.lock().expect("state mutex poisoned");
+            let cidx = inner.find_session_index(&child_session_id).unwrap();
+            let child = inner.session_mut_by_index(cidx).unwrap();
+            let files = (0..total_paths)
+                .map(|i| FileChangeSummaryEntry {
+                    path: format!("p/{i:03}"),
+                    kind: WorkspaceFileChangeKind::Modified,
+                })
+                .collect();
+            push_message_on_record(
+                child,
+                Message::FileChanges {
+                    id: "child-many-observed".to_owned(),
+                    timestamp: stamp_now(),
+                    author: Author::Assistant,
+                    title: "Observed workspace changes".to_owned(),
+                    files,
+                },
+            );
+            if !fully_cold_child {
+                inner.test_run_cards.insert(
+                    "test-review-cap-card".to_owned(),
+                    TestRunCardRef {
+                        session_id: child_session_id.clone(),
+                        message_id: "cap-card-msg".to_owned(),
+                        terminal: true,
+                        failure_detail_version: None,
+                        started_at: Some(stamp_now()),
+                    },
+                );
+            }
+            let index = inner.find_delegation_index(&delegation_id).unwrap();
+            assert!(matches!(
+                refresh_delegation_from_child_locked(&mut inner, index),
+                Some(DelegationLifecycleDelta::Failed { .. })
+            ));
+            let provisional = inner.delegations[index]
+                .result
+                .as_ref()
+                .expect("provisional failed result");
+            assert_eq!(
+                provisional.observed_workspace_changes.len(),
+                MAX_DELEGATION_OBSERVED_PATHS
+            );
+            assert_eq!(
+                provisional.observed_workspace_changes_omitted,
+                expected_omitted
+            );
+
+            let cidx = inner.find_session_index(&child_session_id).unwrap();
+            let child = inner.session_mut_by_index(cidx).unwrap();
+            if !fully_cold_child {
+                push_message_on_record(
+                    child,
+                    Message::Command {
+                        id: "cap-child-oversized".to_owned(),
+                        timestamp: stamp_now(),
+                        author: Author::Assistant,
+                        command: "cargo test".to_owned(),
+                        command_language: Some("bash".to_owned()),
+                        output: "M".repeat(SESSION_IN_MEMORY_MESSAGE_MAX_BYTES + 64),
+                        output_language: Some("text".to_owned()),
+                        status: CommandStatus::Success,
+                    },
+                );
+                push_message_on_record(
+                    child,
+                    Message::Text {
+                        attachments: Vec::new(),
+                        id: "cap-child-tail".to_owned(),
+                        timestamp: stamp_now(),
+                        author: Author::Assistant,
+                        text: "tail".to_owned(),
+                        expanded_text: None,
+                        source: None,
+                    },
+                );
+            }
+            child.session.status = SessionStatus::Idle;
+            inner.finish_body_sequence_commits();
+            persist_state(state.persistence_path.as_ref(), &inner).unwrap();
+            let watermark = inner.last_mutation_stamp;
+            inner.trim_persisted_session_tails(watermark, std::slice::from_ref(&child_session_id));
+            let cidx = inner.find_session_index(&child_session_id).unwrap();
+            assert!(inner.sessions[cidx].message_start_index > 0);
+            if fully_cold_child {
+                assert!(
+                    inner.sessions[cidx].session.messages.is_empty(),
+                    "finished child without card should trim fully cold"
+                );
+            }
+        }
+
+        crate::cold_transcript::TEST_COLD_WINDOW_READS.with(|c| c.set(0));
+        let result = state
+            .get_delegation_result(&parent_session_id, &delegation_id)
+            .expect("durable review recovery should succeed")
+            .result;
+        let cold_reads = crate::cold_transcript::TEST_COLD_WINDOW_READS.with(|c| c.get());
+        if fully_cold_child {
+            assert_eq!(
+                cold_reads, 0,
+                "fully cold child must rely on carried-forward observations without reading SQLite"
+            );
+        } else {
+            assert_eq!(
+                cold_reads, 1,
+                "byte-trimmed child should hydrate once before recovery"
+            );
+        }
+        assert_eq!(result.status, DelegationStatus::Completed);
+        assert_eq!(
+            result.observed_workspace_changes.len(),
+            MAX_DELEGATION_OBSERVED_PATHS
+        );
+        assert_eq!(
+            result.observed_workspace_changes_omitted, expected_omitted,
+            "omitted observation count must not double-count (fully_cold_child={fully_cold_child})"
+        );
+    }
+}
+
+#[test]
 fn invalid_durable_review_envelope_is_quarantined_without_bricking_lifecycle_apis() {
     let (state, _root_sender_id, parent_session_id) = mailbox_test_state();
     let (delegation_id, child_session_id) =

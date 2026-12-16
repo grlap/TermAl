@@ -330,6 +330,223 @@ fn replay_receipt_repairs_both_retained_host_unavailable_wordings() {
     }
 }
 
+#[test]
+fn parent_replay_hydrates_byte_trimmed_window_and_updates_parent_card() {
+    let (state, parent, delegation, _, _) = retained_fixture();
+    let oversized = "R".repeat(SESSION_IN_MEMORY_MESSAGE_MAX_BYTES + 64);
+    {
+        let mut inner = state.inner.lock().unwrap();
+        let parent_idx = inner.find_session_index(&parent).unwrap();
+        let record = inner.session_mut_by_index(parent_idx).unwrap();
+        push_message_on_record(
+            record,
+            Message::ParallelAgents {
+                id: "parent-eval-card".to_owned(),
+                timestamp: "2026-12-16T05:59:59Z".to_owned(),
+                author: Author::Assistant,
+                agents: vec![ParallelAgentProgress {
+                    id: delegation.clone(),
+                    title: "Acceptance evaluation: w-task".to_owned(),
+                    status: ParallelAgentStatus::Error,
+                    detail: Some("unavailable".to_owned()),
+                    source: ParallelAgentSource::Delegation,
+                }],
+            },
+        );
+        push_message_on_record(
+            record,
+            Message::Command {
+                id: "parent-oversized".to_owned(),
+                timestamp: "2026-12-16T06:00:00Z".to_owned(),
+                author: Author::Assistant,
+                command: "cargo test".to_owned(),
+                command_language: Some("bash".to_owned()),
+                output: oversized,
+                output_language: Some("text".to_owned()),
+                status: CommandStatus::Success,
+            },
+        );
+        push_message_on_record(
+            record,
+            Message::Text {
+                attachments: Vec::new(),
+                id: "parent-tail".to_owned(),
+                timestamp: "2026-12-16T06:00:01Z".to_owned(),
+                author: Author::Assistant,
+                text: "before replay".to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        record.session.status = SessionStatus::Idle;
+        inner.finish_body_sequence_commits();
+        persist_state(state.persistence_path.as_ref(), &inner).unwrap();
+        let watermark = inner.last_mutation_stamp;
+        inner.trim_persisted_session_tails(watermark, std::slice::from_ref(&parent));
+
+        let record = &inner.sessions[parent_idx];
+        assert!(
+            record.message_start_index > 0,
+            "byte budget should evict the prefix containing the ended evaluator card"
+        );
+        assert!(
+            !record.session.messages.iter().any(|message| matches!(
+                message,
+                Message::ParallelAgents { agents, .. }
+                    if agents.iter().any(|agent| agent.id == delegation)
+            )),
+            "ended evaluator card should be evicted from the resident window before replay"
+        );
+    }
+
+    let (_, runner) = scripted_runner(vec![Ok(cli_output(true, &evaluate_receipt(true), ""))]);
+    state
+        .replay_acceptance_evaluation_with_runner(
+            &parent,
+            ReplayAcceptanceEvaluationRequest {
+                delegation_id: delegation.clone(),
+            },
+            runner,
+        )
+        .unwrap();
+
+    let public = state.get_delegation_result(&parent, &delegation).unwrap();
+    assert_eq!(public.result.status, DelegationStatus::Completed);
+    let history = state
+        .get_session_history(&parent, None, None, None, Some(0), true, 64)
+        .unwrap();
+    let card_updated = history.messages.iter().any(|message| {
+        matches!(
+            message,
+            Message::ParallelAgents { agents, .. }
+                if agents.iter().any(|agent| {
+                    agent.id == delegation
+                        && agent.status == ParallelAgentStatus::Completed
+                        && agent
+                            .detail
+                            .as_deref()
+                            .is_some_and(|detail| detail.contains("1 of 2 criteria passed"))
+                })
+        )
+    });
+    assert!(
+        card_updated,
+        "replay must hydrate the parent window and update the durable ParallelAgents card to Completed"
+    );
+}
+
+#[test]
+fn parent_replay_still_records_when_parent_hydration_conflicts() {
+    let (state, parent, delegation, _, _) = retained_fixture();
+    let oversized = "C".repeat(SESSION_IN_MEMORY_MESSAGE_MAX_BYTES + 64);
+    {
+        let mut inner = state.inner.lock().unwrap();
+        let parent_idx = inner.find_session_index(&parent).unwrap();
+        let record = inner.session_mut_by_index(parent_idx).unwrap();
+        push_message_on_record(
+            record,
+            Message::ParallelAgents {
+                id: "parent-eval-card-conflict".to_owned(),
+                timestamp: "2026-12-16T05:59:59Z".to_owned(),
+                author: Author::Assistant,
+                agents: vec![ParallelAgentProgress {
+                    id: delegation.clone(),
+                    title: "Acceptance evaluation: w-task".to_owned(),
+                    status: ParallelAgentStatus::Error,
+                    detail: Some("unavailable".to_owned()),
+                    source: ParallelAgentSource::Delegation,
+                }],
+            },
+        );
+        push_message_on_record(
+            record,
+            Message::Command {
+                id: "parent-oversized-conflict".to_owned(),
+                timestamp: "2026-12-16T06:00:00Z".to_owned(),
+                author: Author::Assistant,
+                command: "cargo test".to_owned(),
+                command_language: Some("bash".to_owned()),
+                output: oversized,
+                output_language: Some("text".to_owned()),
+                status: CommandStatus::Success,
+            },
+        );
+        push_message_on_record(
+            record,
+            Message::Text {
+                attachments: Vec::new(),
+                id: "parent-tail-conflict".to_owned(),
+                timestamp: "2026-12-16T06:00:01Z".to_owned(),
+                author: Author::Assistant,
+                text: "before replay".to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        );
+        record.session.status = SessionStatus::Idle;
+        inner.finish_body_sequence_commits();
+        persist_state(state.persistence_path.as_ref(), &inner).unwrap();
+        let watermark = inner.last_mutation_stamp;
+        inner.trim_persisted_session_tails(watermark, std::slice::from_ref(&parent));
+        assert!(
+            inner.sessions[parent_idx].message_start_index > 0,
+            "byte budget should evict the prefix containing the ended evaluator card"
+        );
+    }
+
+    // Mutate the parent between SQLite capture and install so hydration hits
+    // HTTP 409: replay must degrade presentation hydration best-effort and
+    // still execute the saved Engram resend and record the receipt.
+    let hook_state = state.clone();
+    let hook_parent = parent.clone();
+    let hook_fired = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let hook_fired_clone = hook_fired.clone();
+    crate::cold_transcript::TEST_BEFORE_INSTALL_COLD_WINDOW.with(|slot| {
+        *slot.borrow_mut() = Some(Box::new(move || {
+            hook_fired_clone.store(true, std::sync::atomic::Ordering::SeqCst);
+            let mut inner = hook_state.inner.lock().unwrap();
+            let pidx = inner.find_session_index(&hook_parent).unwrap();
+            let record = inner.session_mut_by_index(pidx).unwrap();
+            push_message_on_record(
+                record,
+                Message::Text {
+                    attachments: Vec::new(),
+                    id: "parent-concurrent-mutation".to_owned(),
+                    timestamp: "2026-12-16T06:00:02Z".to_owned(),
+                    author: Author::Assistant,
+                    text: "concurrent parent message".to_owned(),
+                    expanded_text: None,
+                    source: None,
+                },
+            );
+            inner.finish_body_sequence_commits();
+            persist_state(hook_state.persistence_path.as_ref(), &inner).unwrap();
+        }));
+    });
+
+    let (calls, runner) = scripted_runner(vec![Ok(cli_output(true, &evaluate_receipt(true), ""))]);
+    let answer = state
+        .replay_acceptance_evaluation_with_runner(
+            &parent,
+            ReplayAcceptanceEvaluationRequest {
+                delegation_id: delegation.clone(),
+            },
+            runner,
+        )
+        .expect("parent hydration conflict must not block authoritative acceptance replay");
+    assert!(
+        hook_fired.load(std::sync::atomic::Ordering::SeqCst),
+        "pre-install hook must have triggered a real parent hydration conflict"
+    );
+    assert!(matches!(
+        answer,
+        AcceptanceEvaluationReplayResponse::Recorded { .. }
+    ));
+    assert_eq!(calls.lock().unwrap().len(), 1);
+    let public = state.get_delegation_result(&parent, &delegation).unwrap();
+    assert_eq!(public.result.status, DelegationStatus::Completed);
+}
+
 #[tokio::test]
 async fn replay_refuses_a_changed_payload_without_invoking_engram() {
     let (busy_state, busy_parent, busy_delegation, _, _) = retained_fixture();

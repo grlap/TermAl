@@ -137,7 +137,10 @@ impl AppState {
             return Err(ApiError::bad_request("invalid replay delegationId"));
         }
         // Acquire the same guard as child submission and requester follow-up.
-        // No tracker or filesystem IO occurs under this lock.
+        // No tracker or filesystem IO occurs under this lock. Declare the
+        // parent window pin before `_flight` so the hydrated window stays
+        // resident across `_flight`'s drop when it refreshes the parent card.
+        let _parent_window_pin;
         let (authority, mut target, written, digest, original, earlier, _flight) = {
             let mut inner = self.inner.lock().expect("state mutex poisoned");
             let parent_record = inner
@@ -250,6 +253,19 @@ impl AppState {
             (
                 authority, target, written, digest, original, earlier, flight,
             )
+        };
+        // Keep parent presentation-card hydration best-effort so a concurrent
+        // parent mutation (409) or history read failure never blocks a
+        // validated acceptance evaluation resend.
+        _parent_window_pin = match self.hydrate_cold_session_window(parent) {
+            Ok(pin) => Some(pin),
+            Err(err) => {
+                eprintln!(
+                    "acceptance replay> proceeding without parent transcript hydration for `{parent}`: {}",
+                    err.message
+                );
+                None
+            }
         };
         self.retire_legacy_acceptance_submission(&authority)
             .map_err(acceptance_replay_durability_error)?;

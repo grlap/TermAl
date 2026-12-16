@@ -260,6 +260,9 @@ fn test_run_compaction_eligible_with(
             .test_run_cards
             .get(&run.run_id)
             .is_some_and(|card| !card.terminal)
+        || index
+            .excerpt_hydration_retry_run_ids
+            .contains_key(&run.run_id)
         || index.registration_failures.contains(&run.run_id)
         || (inner.test_run_registrations.contains_key(&run.run_id)
             && !index.registered.contains(&run.run_id))

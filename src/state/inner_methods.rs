@@ -53,7 +53,7 @@ use crate::engram::unadmitted::{
 use crate::federation::mailbox::new_federation_native_creation_id;
 use crate::gemini::{GEMINI_PROVIDER_DEFAULT_EFFORT, GeminiReasoning};
 use crate::mailboxes::MailboxContinuationCoverage;
-use crate::messages::detach_retained_session_messages;
+use crate::messages::{ResidentMessageBytes, detach_retained_session_messages_with_budget};
 use crate::opencode::OPENCODE_CONFIG_AUTO;
 use crate::paths::{
     dedupe_project_name, default_project_name, normalize_optional_identifier,
@@ -242,6 +242,8 @@ impl StateInner {
             provider_handoff_observations: ProviderHandoffObservations::default(),
             message_start_index: 0,
             message_positions: HashMap::new(),
+            resident_message_bytes: ResidentMessageBytes::default(),
+            transcript_fully_cold: false,
             remote_id: None,
             remote_session_id: None,
             runtime: SessionRuntime::None,
@@ -578,6 +580,9 @@ impl StateInner {
         let index = self.find_session_index(session_id)?;
         let stamp = self.next_mutation_stamp();
         let record = self.sessions.get_mut(index)?;
+        record
+            .resident_message_bytes
+            .rebind_clone_lineage(&record.session.messages);
         record.mutation_stamp = stamp;
         Some(record)
     }
@@ -618,6 +623,9 @@ impl StateInner {
         }
         let stamp = self.next_mutation_stamp();
         let record = &mut self.sessions[index];
+        record
+            .resident_message_bytes
+            .rebind_clone_lineage(&record.session.messages);
         record.mutation_stamp = stamp;
         Some(record)
     }
@@ -1000,16 +1008,39 @@ impl StateInner {
         watermark: u64,
         persisted_session_ids: &[String],
     ) {
+        self.trim_persisted_session_tails_at(
+            watermark,
+            persisted_session_ids,
+            std::time::Instant::now(),
+        );
+    }
+
+    #[cfg(test)]
+    pub(crate) fn trim_persisted_session_tails_at(
+        &mut self,
+        watermark: u64,
+        persisted_session_ids: &[String],
+        now: std::time::Instant,
+    ) {
         for session_id in persisted_session_ids {
-            drop(self.trim_persisted_session_tail(watermark, session_id));
+            drop(self.trim_persisted_session_tail_at(watermark, session_id, now));
         }
-        drop(self.trim_cold_transcript_candidates(watermark));
+        drop(self.trim_cold_transcript_candidates_at(watermark, now));
     }
 
     fn trim_persisted_session_tail(
         &mut self,
         watermark: u64,
         session_id: &str,
+    ) -> Option<(MessageSequence, HashMap<String, usize>)> {
+        self.trim_persisted_session_tail_at(watermark, session_id, std::time::Instant::now())
+    }
+
+    fn trim_persisted_session_tail_at(
+        &mut self,
+        watermark: u64,
+        session_id: &str,
+        now: std::time::Instant,
     ) -> Option<(MessageSequence, HashMap<String, usize>)> {
         let index = self.find_session_index(session_id)?;
         let record = &self.sessions[index];
@@ -1022,9 +1053,14 @@ impl StateInner {
             return None;
         }
         // A finished delegation child keeps nothing resident once its
-        // transcript is durable; it is read from SQLite on demand.
-        let limit = self.cold_trim_limit(index);
-        detach_retained_session_messages(&mut self.sessions[index], limit)
+        // transcript is durable; other eligible durable sessions retain a
+        // complete suffix bounded by both message count and resident bytes.
+        let (max_messages, max_bytes) = self.retained_trim_budget_at(index, now);
+        detach_retained_session_messages_with_budget(
+            &mut self.sessions[index],
+            max_messages,
+            max_bytes,
+        )
     }
 
     /// Keyed O(1) lookup of any session (including hidden/internal records)
@@ -1585,7 +1621,7 @@ fn delegation_id_from_child_session_marker(record: &SessionRecord) -> Option<Str
         .and_then(|message| delegation_id_from_message_marker(message, &record.session.id))
 }
 
-fn delegation_id_from_message_marker(
+pub(crate) fn delegation_id_from_message_marker(
     message: &Message,
     expected_child_session_id: &str,
 ) -> Option<String> {

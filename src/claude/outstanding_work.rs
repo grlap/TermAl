@@ -840,9 +840,14 @@ impl AppState {
             origin: ClaudeWorkOrigin::Unattributed,
         });
         for (key, _) in &work.ended {
+            let mut removed_any = false;
             for id in Self::pending_launcher_outputs_locked(&inner, index, &provenance, key) {
-                inner.sessions[index].pending_launcher_outputs.remove(&id);
+                removed_any |= inner.sessions[index]
+                    .pending_launcher_outputs
+                    .remove(&id)
+                    .is_some();
             }
+            self.wake_cold_transcript_after_launcher_release_locked(&mut inner, index, removed_any);
             inner.sessions[index]
                 .claude_outstanding
                 .task_ended(token, key);

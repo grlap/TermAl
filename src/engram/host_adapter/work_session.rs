@@ -2924,6 +2924,48 @@ pub(crate) struct EngramControlCard {
     pub(crate) source_root: Option<EngramControlSourceRootCard>,
 }
 
+impl EngramControlCard {
+    pub(crate) fn resident_bytes(&self) -> usize {
+        let mut bytes = self
+            .assurance
+            .len()
+            .saturating_add(self.refusal_code.as_deref().map_or(0, str::len))
+            .saturating_add(self.defer_code.as_deref().map_or(0, str::len))
+            .saturating_add(self.grant_id.as_deref().map_or(0, str::len))
+            .saturating_add(
+                self.directives
+                    .len()
+                    .saturating_mul(std::mem::size_of::<EngramControlDirectiveCard>()),
+            );
+        for directive in &self.directives {
+            bytes = bytes
+                .saturating_add(directive.directive_id.len())
+                .saturating_add(directive.kind.len())
+                .saturating_add(directive.audience.len())
+                .saturating_add(directive.satisfaction.len());
+        }
+        if let Some(causal) = &self.causal_failure {
+            bytes = bytes
+                .saturating_add(causal.operation.len())
+                .saturating_add(causal.original_code.as_deref().map_or(0, str::len))
+                .saturating_add(causal.message.len())
+                .saturating_add(causal.boundary.len())
+                .saturating_add(causal.attempt_id.as_deref().map_or(0, str::len))
+                .saturating_add(causal.continuation_reason.len())
+                .saturating_add(causal.continuation_id.as_deref().map_or(0, str::len))
+                .saturating_add(causal.authority_fingerprint.as_deref().map_or(0, str::len))
+                .saturating_add(causal.control_process.identity.len())
+                .saturating_add(causal.control_process.exit_state.len());
+        }
+        if let Some(source_root) = &self.source_root {
+            bytes = bytes
+                .saturating_add(source_root.root.as_deref().map_or(0, str::len))
+                .saturating_add(source_root.work_ref.as_deref().map_or(0, str::len));
+        }
+        bytes
+    }
+}
+
 pub(crate) fn parse_engram_result<T: for<'de> Deserialize<'de>>(
     value: Value,
 ) -> std::result::Result<T, EngramTransportError> {

@@ -310,6 +310,7 @@ mod test_panic_journal;
 mod test_run_cards;
 mod test_run_waits;
 mod test_runs;
+mod transcript_byte_budget;
 mod turns;
 mod work_visualizer;
 mod workspace;

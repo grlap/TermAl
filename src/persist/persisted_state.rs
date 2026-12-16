@@ -61,7 +61,7 @@ use crate::federation::mailbox::{
 use crate::federation::registry::FederationState;
 use crate::gemini::GeminiConversationState;
 use crate::mailboxes::MailboxContinuationCoverage;
-use crate::messages::{build_message_positions, normalize_prompt_history};
+use crate::messages::{ResidentMessageBytes, build_message_positions, normalize_prompt_history};
 use crate::opencode::{
     normalize_opencode_effort, normalize_opencode_mode, normalize_opencode_model,
 };
@@ -1037,6 +1037,8 @@ pub(crate) struct PersistedSessionRecord {
     pub(crate) captured_gemini_generation: u64,
     #[serde(skip)]
     pub(crate) loaded_from_sqlite: bool,
+    #[serde(skip)]
+    pub(crate) transcript_fully_cold: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) codex_terminal_archive: Option<CodexTerminalArchive>,
     #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
@@ -1207,6 +1209,7 @@ impl PersistedSessionRecord {
             gemini_conversation: self.gemini_conversation.clone(),
             captured_gemini_generation: self.captured_gemini_generation,
             loaded_from_sqlite: self.loaded_from_sqlite,
+            transcript_fully_cold: self.transcript_fully_cold,
             codex_terminal_archive: self.codex_terminal_archive.clone(),
             queued_prompts: self.queued_prompts.clone(),
             cancelled_typed_mailbox_messages: self.cancelled_typed_mailbox_messages.clone(),
@@ -1287,6 +1290,7 @@ impl PersistedSessionRecord {
                 .cloned(),
             captured_gemini_generation: record.gemini_conversation_generation,
             loaded_from_sqlite: false,
+            transcript_fully_cold: false,
             codex_terminal_archive: record.codex_terminal_archive.clone(),
             queued_prompts: record.queued_prompts.clone(),
             cancelled_typed_mailbox_messages: record.cancelled_typed_mailbox_messages.clone(),
@@ -1536,6 +1540,8 @@ impl PersistedSessionRecord {
             provider_handoff_observations: ProviderHandoffObservations::default(),
             message_start_index: self.message_start_index,
             message_positions: build_message_positions(&session.messages),
+            resident_message_bytes: ResidentMessageBytes::from_messages(&session.messages),
+            transcript_fully_cold: self.transcript_fully_cold && session.messages.is_empty(),
             remote_id: self.remote_id,
             remote_session_id: self.remote_session_id,
             runtime: SessionRuntime::None,
