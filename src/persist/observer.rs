@@ -28,12 +28,41 @@ const PERSIST_OBSERVER_SLOWEST_LIMIT: usize = 8;
 /// A measured zero is distinct from an unobservable or unattempted phase.
 #[derive(Clone, Default, Serialize)]
 #[serde(tag = "status", rename_all = "camelCase")]
-enum PersistObservedMetric {
+pub(super) enum PersistObservedMetric {
     #[default]
     Unavailable,
     Measured {
         value: u64,
     },
+}
+
+#[derive(Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PersistObservedStatementGroup {
+    pub(crate) elapsed_us: u64,
+    pub(crate) statements: u64,
+    pub(crate) fullscan_steps: u64,
+}
+
+#[derive(Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PersistObservedSqliteCounters {
+    pub(super) cache_hits: PersistObservedMetric,
+    pub(super) cache_misses: PersistObservedMetric,
+    pub(super) cache_writes: PersistObservedMetric,
+    pub(super) fullscan_steps: PersistObservedMetric,
+}
+
+#[derive(Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PersistObservedStatements {
+    pub(crate) measured: bool,
+    pub(crate) metadata_units: PersistObservedStatementGroup,
+    pub(crate) sessions: PersistObservedStatementGroup,
+    pub(crate) transcript_rows: PersistObservedStatementGroup,
+    pub(crate) delegations: PersistObservedStatementGroup,
+    pub(crate) other: PersistObservedStatementGroup,
+    pub(crate) sqlite: PersistObservedSqliteCounters,
 }
 
 #[derive(Clone, Default, Serialize)]
@@ -318,12 +347,9 @@ pub(crate) struct PersistObservedPhases {
     pub(crate) collect_lock_count: usize,
     pub(crate) serialize_us: u64,
     pub(crate) open_us: u64,
-    #[cfg(test)]
-    pub(crate) test_open_connection_us: Option<u64>,
-    #[cfg(test)]
-    pub(crate) test_open_path_checks_us: Option<u64>,
-    #[cfg(test)]
-    pub(crate) test_open_reused_connection: Option<bool>,
+    pub(crate) open_connection_us: Option<u64>,
+    pub(crate) open_path_checks_us: Option<u64>,
+    pub(crate) open_reused_connection: Option<bool>,
     pub(crate) ticket_wait_us: u64,
     pub(crate) statements_us: u64,
     pub(crate) commit_us: u64,
@@ -340,10 +366,12 @@ pub(crate) fn persist_observed_us(duration: Duration) -> u64 {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PersistObservedTick {
     pub(crate) tick: u64,
+    pub(crate) started_at: String,
     pub(crate) success: bool,
     pub(crate) loop_wall_us: u64,
     pub(crate) counts: PersistObservedCounts,
     pub(crate) phases: PersistObservedPhases,
+    pub(crate) statements: PersistObservedStatements,
     pub(crate) commit: PersistObservedCommit,
     attempts: PersistObservedAttempts,
 }
@@ -512,6 +540,15 @@ impl PersistObserver {
     }
 
     pub(crate) fn begin_at(self: &Arc<Self>, now: std::time::Instant) -> PersistObservationScope {
+        self.begin_at_wall(now, chrono::Utc::now())
+    }
+
+    pub(crate) fn begin_at_wall(
+        self: &Arc<Self>,
+        now: std::time::Instant,
+        started_at: chrono::DateTime<chrono::Utc>,
+    ) -> PersistObservationScope {
+        let started_at = started_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         self.with_state(|state| {
             state.next_tick = state.next_tick.saturating_add(1);
             state.active = Some(PersistObservedActive {
@@ -520,6 +557,7 @@ impl PersistObserver {
                 phase: "drain",
                 tick: PersistObservedTick {
                     tick: state.next_tick,
+                    started_at,
                     ..Default::default()
                 },
             });

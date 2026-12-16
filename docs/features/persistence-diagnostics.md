@@ -20,10 +20,11 @@ Microsecond durations saturate at u64::MAX. Failed or abandoned ticks are also
 retained. An abandoned scope has incomplete phase timings, not a successful
 write. Empty history means no observed tick, not proven writer health.
 
-Each tick contains `loopWallUs`, a success bit, counts and phases. The current
-sample's success bit is unset/false until completion; read `current` as an
-in-flight observation. Loop wall time starts after the first receive and ends
-after writer bookkeeping; it excludes idle receive/retry-backoff time. It
+Each tick contains `startedAt` (UTC RFC3339 millisecond wall-clock timestamp),
+`loopWallUs`, a success bit, counts, phases, statements and commit observations.
+The current sample's success bit is unset/false until completion; read `current`
+as an in-flight observation. Loop wall time starts after the first receive and
+ends after writer bookkeeping; it excludes idle receive/retry-backoff time. It
 includes draining, collection, writing, acknowledgement and tail trimming.
 Do not add inclusive collection time to its wait/hold submeasurements again.
 
@@ -32,8 +33,27 @@ statements, commit, post-commit checks and acknowledgement. Drain and
 bookkeeping times are reported separately. `collectWaitUs`, `collectHoldUs`
 and `collectLockCount` measure the existing collection lock acquisitions;
 the observer never holds its own mutex while waiting for StateInner.
+Within `phases`, `openConnectionUs`, `openPathChecksUs` and
+`openReusedConnection` split `openUs` into connection acquisition (or reuse)
+and the pre-transaction path-redirection check.
 Current phases distinguish a blocked writer from an idle one. A completed
 tick preserves the existing measurements even when the write fails.
+
+Each sample's `statements` object sets `measured` to true only when SQLite
+statement tracing ran for that tick (leaving it false when a tick failed before
+opening a transaction or tracing could not be attached). Its five groups —
+`metadataUnits`, `sessions`, `transcriptRows`, `delegations` and `other`
+(transaction preamble, federation generation, and write-cut validation) — each
+report `elapsedUs`, `statements` and `fullscanSteps`. Group `elapsedUs` is net
+time in its scope: nested groups are subtracted (`transcriptRows` from
+`sessions`, and the domain groups from `other`), and each scope includes Rust
+overhead alongside SQL execution. `statements.sqlite` reports per-tick writer
+connection counters (`cacheHits`, `cacheMisses`, `cacheWrites` and
+`fullscanSteps`, each `measured` or `unavailable`), reset before the
+transaction and sampled after COMMIT (or rollback). Because `COMMIT` and the
+pre-commit version PRAGMAs execute outside the five statement groups, their
+activity contributes to `statements.sqlite` rather than any group's statement
+count.
 
 Each sample's `commit` object separates `sqliteCallUs` (executing the SQLite
 COMMIT statement, including any implicit autocheckpoint) from

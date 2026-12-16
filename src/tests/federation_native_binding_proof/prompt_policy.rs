@@ -641,12 +641,12 @@ async fn federation_prompt_policy_consent_setup_reuses_seeded_writer_and_enforce
         .first()
         .expect("consent setup should record its satellite writer tick");
     assert_eq!(
-        first_tick.phases.test_open_reused_connection,
+        first_tick.phases.open_reused_connection,
         Some(true),
         "consent setup writer must reuse its pre-seeded SQLite connection on tick 1"
     );
-    assert!(first_tick.phases.test_open_connection_us.is_some());
-    assert!(first_tick.phases.test_open_path_checks_us.is_some());
+    assert!(first_tick.phases.open_connection_us.is_some());
+    assert!(first_tick.phases.open_path_checks_us.is_some());
 
     // Verify the five-second federation durability budget is still enforced on
     // consent writes when the writer does not acknowledge the content fence.

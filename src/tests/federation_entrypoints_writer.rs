@@ -195,9 +195,9 @@ pub(super) fn start_writer(app: &mut AppState) -> Arc<WriterControl> {
                     tick.phases.collect_hold_us,
                     tick.loop_wall_us,
                     timings.summary(),
-                    tick.phases.test_open_reused_connection,
-                    tick.phases.test_open_connection_us,
-                    tick.phases.test_open_path_checks_us,
+                    tick.phases.open_reused_connection,
+                    tick.phases.open_connection_us,
+                    tick.phases.open_path_checks_us,
                     result.is_ok(),
                     fences.pending.len(),
                 );

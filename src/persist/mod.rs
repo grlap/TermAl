@@ -34,8 +34,12 @@ mod fence;
 mod import_reconciliation;
 mod observer;
 mod persisted_state;
+mod statement_observation;
 mod tick_timings;
 mod wal_observation;
+pub(crate) use statement_observation::{
+    PersistStatementGroup, observe_sqlite_tick_on_connection, persist_statement_group_scope,
+};
 #[cfg(test)]
 pub(crate) use wal_observation::install as install_test_wal_observation;
 
@@ -83,14 +87,13 @@ pub(crate) use import_reconciliation::{
 #[cfg(test)]
 pub(crate) use observer::PersistCollectionUpdateCounts;
 #[cfg(test)]
-pub(crate) use observer::{
-    PERSIST_OBSERVATION, PersistObservedCounts, PersistObservedTick, persist_observe,
-};
+pub(crate) use observer::{PERSIST_OBSERVATION, PersistObservedCounts, PersistObservedTick};
 pub(crate) use observer::{
     PersistCollectionUpdateCounters, PersistMetadataUnitObservation, PersistObserver,
     get_persistence_diagnostics, persist_collect_locked, persist_commit_transaction_observed,
-    persist_observe_delta, persist_observe_metadata_commit, persist_observe_payload,
-    persist_observe_phase, persist_observe_session_rejections, persist_observed_us,
+    persist_observe, persist_observe_delta, persist_observe_metadata_commit,
+    persist_observe_payload, persist_observe_phase, persist_observe_session_rejections,
+    persist_observed_us,
 };
 pub(crate) use persisted_state::{
     PersistedSessionRecord, PersistedState, normalize_persisted_session_prompt_history,
@@ -2379,16 +2382,13 @@ fn persist_delta_via_cache_inner(
     // hardening, under the same writer lock) and the redirection check.
     persist_observe_phase("open");
     let open_started = std::time::Instant::now();
-    #[cfg(test)]
     let reused_connection = cache.path.as_deref() == Some(path) && cache.connection.is_some();
     let connected = cache.connection_for(path);
-    #[cfg(test)]
     let connection_elapsed = open_started.elapsed();
-    #[cfg(test)]
     persist_observe(|observer| {
         observer.update(|tick| {
-            tick.phases.test_open_connection_us = Some(persist_observed_us(connection_elapsed));
-            tick.phases.test_open_reused_connection = Some(reused_connection);
+            tick.phases.open_connection_us = Some(persist_observed_us(connection_elapsed));
+            tick.phases.open_reused_connection = Some(reused_connection);
         })
     });
     let opened = connected.and_then(|connection| {
@@ -2397,15 +2397,12 @@ fn persist_delta_via_cache_inner(
         // the hot path intentionally repeats only symlink/reparse checks
         // before each transaction so path swaps are caught without chmoding
         // the state directory every tick.
-        #[cfg(test)]
         let checks_started = std::time::Instant::now();
         let checked = reject_existing_sqlite_state_path_redirection(path);
-        #[cfg(test)]
         let checks_elapsed = checks_started.elapsed();
-        #[cfg(test)]
         persist_observe(|observer| {
             observer.update(|tick| {
-                tick.phases.test_open_path_checks_us = Some(persist_observed_us(checks_elapsed));
+                tick.phases.open_path_checks_us = Some(persist_observed_us(checks_elapsed));
             })
         });
         checked.map(|()| connection)
@@ -2420,135 +2417,164 @@ fn persist_delta_via_cache_inner(
     let ticket_started = std::time::Instant::now();
     let write_guard = lock_sqlite_state_writer(&write_lock);
     timings.ticket_wait = ticket_started.elapsed();
-    persist_observe_phase("statements");
-    let statements_started = std::time::Instant::now();
-    let transaction = connection.transaction();
-    observer::persist_observe_attempt(
-        observer::PersistOperation::Begin,
-        match &transaction {
-            Ok(_) => observer::PersistAttempt::Succeeded,
-            Err(error) => observer::PersistAttempt::failed_sqlite(Some(error)),
-        },
-    );
-    let written = transaction
-        .with_context(|| {
-            format!(
-                "failed to start SQLite transaction for `{}`",
-                path.display()
-            )
-        })
-        .and_then(|tx| {
-            // Another connection may commit after preparation. Never apply a
-            // sparse list against that different predecessor; invalidate and
-            // let the normal retry submit complete captured coverage.
-            let tx_metadata_generation = metadata_unit_generation(&tx)?;
-            let tx_data_version =
-                tx.query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0))?;
-            if used_baseline && Some(tx_data_version) != predecessor_version {
-                return Err(PersistTranscriptPredecessorChanged.into());
-            }
-            let tx_schema_version =
-                tx.query_row("PRAGMA schema_version", [], |row| row.get::<_, i64>(0))?;
-            let tx_total_changes = tx.total_changes();
-            let metadata_version = PersistFenceMetadataVersion {
-                data_version: tx_data_version,
-                schema_version: tx_schema_version,
-                total_changes: tx_total_changes,
-            };
-            let reload_metadata = previous_metadata_units.as_ref().is_none_or(|cached| {
-                cached.generation != tx_metadata_generation
-                    || cached.fence_metadata_version.as_ref() != Some(&metadata_version)
-            });
-            let previous_metadata_units = previous_metadata_units.map(|cached| {
-                if reload_metadata {
-                    PersistMetadataWriteCache::Revalidate(cached)
-                } else {
-                    PersistMetadataWriteCache::Current(cached)
-                }
-            });
-            let federation_cache_hit = !delta.metadata.metadata_collection_is_omitted("federation")
-                && !delta.metadata.metadata_collection_is_omitted("preferences")
-                && previous_federation.as_ref().is_some_and(|cached| {
-                    cached.data_version == tx_data_version
-                        && cached.schema_version == tx_schema_version
-                        && cached.total_changes == tx_total_changes
-                        && cached.metadata_generation == tx_metadata_generation
-                        && cached.federation == delta.metadata.federation
-                        && cached.preferences_federation == delta.metadata.preferences.federation
-                });
-            if federation_cache_hit {
-                #[cfg(test)]
-                record_test_metadata_write_stat(|stats| stats.federation_cache_hits += 1);
-            } else {
-                #[cfg(test)]
-                record_test_metadata_write_stat(|stats| stats.federation_full_checks += 1);
-                write_federation_host_generation(&tx, &delta.metadata)?;
-            }
-            let mut committed_metadata = write_metadata_units(
-                &tx,
-                metadata_units,
-                previous_metadata_units,
-                &serialized_sessions,
-                Some(&delta.metadata.metadata_capture),
-                !delta.changed_sessions.is_empty()
-                    || !delta.removed_session_ids.is_empty()
-                    || delta
-                        .changed_delegations
-                        .as_ref()
-                        .is_some_and(|rows| !rows.is_empty())
-                    || !delta.removed_delegation_ids.is_empty(),
-            )?;
-            if reload_metadata {
-                committed_metadata.initialize_fence_index(&tx)?;
-            }
-            persisted_session_ids = write_persist_delta_statements(
-                &tx,
-                path,
-                delta,
-                &serialized_sessions,
-                serialized_delegations,
-                &mut rejected_sessions,
-            )?;
-            let committed_id_refs;
-            let checkpoint_writes = if rejected_sessions.is_empty() {
-                sqlite_obligations::CheckpointWriteCutWrites::AllCommitted { any_visible_mirror }
-            } else {
-                #[cfg(test)]
-                sqlite_obligations::record_test_checkpoint_write_cut_stat(|stats| {
-                    stats.committed_id_collections += 1;
-                });
-                committed_id_refs = persisted_session_ids
-                    .iter()
-                    .map(String::as_str)
-                    .collect::<Vec<_>>();
-                sqlite_obligations::CheckpointWriteCutWrites::CommittedIds(&committed_id_refs)
-            };
-            sqlite_obligations::validate_sqlite_checkpoint_write_cut_with_writes(
-                &tx,
-                &mut committed_metadata,
-                &serialized_sessions,
-                checkpoint_writes,
-            )
-            .context("refusing incoherent checkpoint persistence cut")?;
-            Ok((tx, committed_metadata, federation_cache_hit))
-        });
-    timings.statements = statements_started.elapsed();
-    let (tx, mut committed_metadata, federation_cache_hit) = written?;
-    persist_observe_phase("commit");
-    let commit_started = std::time::Instant::now();
-    // Anchor the body snapshot while this transaction still owns SQLite's
-    // write lock. Sampling after COMMIT could adopt an intervening external
-    // writer's version alongside our older immutable bodies. Our own commit
-    // does not change PRAGMA data_version on this connection.
-    let committed_transcript_version =
-        tx.query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0))?;
-    let committed_schema_version =
-        tx.query_row("PRAGMA schema_version", [], |row| row.get::<_, i64>(0))?;
-    let committed_total_changes = tx.total_changes();
-    let committed = persist_commit_transaction_observed(tx)
-        .with_context(|| format!("failed to commit persisted state to `{}`", path.display()));
-    timings.commit = commit_started.elapsed();
-    committed?;
+    let (
+        mut committed_metadata,
+        federation_cache_hit,
+        committed_transcript_version,
+        committed_schema_version,
+        committed_total_changes,
+    ) = observe_sqlite_tick_on_connection(connection, |mut connection| {
+        persist_observe_phase("statements");
+        let statements_started = std::time::Instant::now();
+        let written = {
+            let _statements_scope = persist_statement_group_scope(PersistStatementGroup::Other);
+            let transaction = connection.transaction();
+            observer::persist_observe_attempt(
+                observer::PersistOperation::Begin,
+                match &transaction {
+                    Ok(_) => observer::PersistAttempt::Succeeded,
+                    Err(error) => observer::PersistAttempt::failed_sqlite(Some(error)),
+                },
+            );
+            transaction
+                .with_context(|| {
+                    format!(
+                        "failed to start SQLite transaction for `{}`",
+                        path.display()
+                    )
+                })
+                .and_then(|tx| {
+                    // Another connection may commit after preparation. Never apply a
+                    // sparse list against that different predecessor; invalidate and
+                    // let the normal retry submit complete captured coverage.
+                    let tx_metadata_generation = metadata_unit_generation(&tx)?;
+                    let tx_data_version =
+                        tx.query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0))?;
+                    if used_baseline && Some(tx_data_version) != predecessor_version {
+                        return Err(PersistTranscriptPredecessorChanged.into());
+                    }
+                    let tx_schema_version =
+                        tx.query_row("PRAGMA schema_version", [], |row| row.get::<_, i64>(0))?;
+                    let tx_total_changes = tx.total_changes();
+                    let metadata_version = PersistFenceMetadataVersion {
+                        data_version: tx_data_version,
+                        schema_version: tx_schema_version,
+                        total_changes: tx_total_changes,
+                    };
+                    let reload_metadata = previous_metadata_units.as_ref().is_none_or(|cached| {
+                        cached.generation != tx_metadata_generation
+                            || cached.fence_metadata_version.as_ref() != Some(&metadata_version)
+                    });
+                    let previous_metadata_units = previous_metadata_units.map(|cached| {
+                        if reload_metadata {
+                            PersistMetadataWriteCache::Revalidate(cached)
+                        } else {
+                            PersistMetadataWriteCache::Current(cached)
+                        }
+                    });
+                    let federation_cache_hit =
+                        !delta.metadata.metadata_collection_is_omitted("federation")
+                            && !delta.metadata.metadata_collection_is_omitted("preferences")
+                            && previous_federation.as_ref().is_some_and(|cached| {
+                                cached.data_version == tx_data_version
+                                    && cached.schema_version == tx_schema_version
+                                    && cached.total_changes == tx_total_changes
+                                    && cached.metadata_generation == tx_metadata_generation
+                                    && cached.federation == delta.metadata.federation
+                                    && cached.preferences_federation
+                                        == delta.metadata.preferences.federation
+                            });
+                    if federation_cache_hit {
+                        #[cfg(test)]
+                        record_test_metadata_write_stat(|stats| stats.federation_cache_hits += 1);
+                    } else {
+                        #[cfg(test)]
+                        record_test_metadata_write_stat(|stats| stats.federation_full_checks += 1);
+                        write_federation_host_generation(&tx, &delta.metadata)?;
+                    }
+                    let mut committed_metadata = {
+                        let _group =
+                            persist_statement_group_scope(PersistStatementGroup::MetadataUnits);
+                        let mut committed_metadata = write_metadata_units(
+                            &tx,
+                            metadata_units,
+                            previous_metadata_units,
+                            &serialized_sessions,
+                            Some(&delta.metadata.metadata_capture),
+                            !delta.changed_sessions.is_empty()
+                                || !delta.removed_session_ids.is_empty()
+                                || delta
+                                    .changed_delegations
+                                    .as_ref()
+                                    .is_some_and(|rows| !rows.is_empty())
+                                || !delta.removed_delegation_ids.is_empty(),
+                        )?;
+                        if reload_metadata {
+                            committed_metadata.initialize_fence_index(&tx)?;
+                        }
+                        committed_metadata
+                    };
+                    persisted_session_ids = write_persist_delta_statements(
+                        &tx,
+                        path,
+                        delta,
+                        &serialized_sessions,
+                        serialized_delegations,
+                        &mut rejected_sessions,
+                    )?;
+                    let committed_id_refs;
+                    let checkpoint_writes = if rejected_sessions.is_empty() {
+                        sqlite_obligations::CheckpointWriteCutWrites::AllCommitted {
+                            any_visible_mirror,
+                        }
+                    } else {
+                        #[cfg(test)]
+                        sqlite_obligations::record_test_checkpoint_write_cut_stat(|stats| {
+                            stats.committed_id_collections += 1;
+                        });
+                        committed_id_refs = persisted_session_ids
+                            .iter()
+                            .map(String::as_str)
+                            .collect::<Vec<_>>();
+                        sqlite_obligations::CheckpointWriteCutWrites::CommittedIds(
+                            &committed_id_refs,
+                        )
+                    };
+                    sqlite_obligations::validate_sqlite_checkpoint_write_cut_with_writes(
+                        &tx,
+                        &mut committed_metadata,
+                        &serialized_sessions,
+                        checkpoint_writes,
+                    )
+                    .context("refusing incoherent checkpoint persistence cut")?;
+                    Ok((tx, committed_metadata, federation_cache_hit))
+                })
+        };
+        timings.statements = statements_started.elapsed();
+        let (tx, committed_metadata, federation_cache_hit) = written?;
+        persist_observe_phase("commit");
+        let commit_started = std::time::Instant::now();
+        // Anchor the body snapshot while this transaction still owns SQLite's
+        // write lock. Sampling after COMMIT could adopt an intervening external
+        // writer's version alongside our older immutable bodies. Our own commit
+        // does not change PRAGMA data_version on this connection.
+        let committed_transcript_version =
+            tx.query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0))?;
+        let committed_schema_version =
+            tx.query_row("PRAGMA schema_version", [], |row| row.get::<_, i64>(0))?;
+        let committed_total_changes = tx.total_changes();
+        let committed = persist_commit_transaction_observed(tx)
+            .with_context(|| format!("failed to commit persisted state to `{}`", path.display()));
+        timings.commit = commit_started.elapsed();
+        committed?;
+        Ok::<_, anyhow::Error>((
+            committed_metadata,
+            federation_cache_hit,
+            committed_transcript_version,
+            committed_schema_version,
+            committed_total_changes,
+        ))
+    })?;
     #[cfg(test)]
     if let Some(hook) = PERSIST_MESSAGE_COMMIT_HOOK.with(|slot| slot.take()) {
         hook();
@@ -2663,60 +2689,66 @@ fn write_persist_delta_statements(
     rejected_sessions: &mut Vec<PersistSessionRejection>,
 ) -> Result<Vec<String>> {
     let mut persisted_session_ids = Vec::new();
-    for session_id in &delta.removed_session_ids {
-        tx.execute(
-            "DELETE FROM sessions WHERE id = ?1",
-            rusqlite::params![session_id],
-        )
-        .with_context(|| {
-            format!(
-                "failed to remove session `{}` from `{}`",
-                session_id,
-                path.display()
+    if !delta.removed_session_ids.is_empty() || !serialized_sessions.is_empty() {
+        let _group = persist_statement_group_scope(PersistStatementGroup::Sessions);
+        for session_id in &delta.removed_session_ids {
+            tx.execute(
+                "DELETE FROM sessions WHERE id = ?1",
+                rusqlite::params![session_id],
             )
-        })?;
-    }
-    for session in serialized_sessions {
-        let rejected =
-            write_serialized_persisted_session_isolated(tx, session).with_context(|| {
+            .with_context(|| {
                 format!(
-                    "failed to write persisted session `{}` to `{}`",
-                    session.session_id,
+                    "failed to remove session `{}` from `{}`",
+                    session_id,
                     path.display()
                 )
             })?;
-        if let Some(rejected) = rejected {
-            rejected_sessions.push(rejected);
-        } else {
-            persisted_session_ids.push(session.session_id.clone());
+        }
+        for session in serialized_sessions {
+            let rejected =
+                write_serialized_persisted_session_isolated(tx, session).with_context(|| {
+                    format!(
+                        "failed to write persisted session `{}` to `{}`",
+                        session.session_id,
+                        path.display()
+                    )
+                })?;
+            if let Some(rejected) = rejected {
+                rejected_sessions.push(rejected);
+            } else {
+                persisted_session_ids.push(session.session_id.clone());
+            }
         }
     }
-    for delegation_id in &delta.removed_delegation_ids {
-        tx.execute(
-            "DELETE FROM delegations WHERE id = ?1",
-            rusqlite::params![delegation_id],
-        )
-        .with_context(|| {
-            format!(
-                "failed to remove delegation `{}` from `{}`",
-                delegation_id,
-                path.display()
+    if !delta.removed_delegation_ids.is_empty() || !serialized_delegations.is_empty() {
+        let _group = persist_statement_group_scope(PersistStatementGroup::Delegations);
+        for delegation_id in &delta.removed_delegation_ids {
+            tx.execute(
+                "DELETE FROM delegations WHERE id = ?1",
+                rusqlite::params![delegation_id],
             )
-        })?;
-    }
-    for (delegation_id, delegation_json) in serialized_delegations {
-        tx.execute(
-            "INSERT INTO delegations(id, value_json) VALUES(?1, ?2)
-             ON CONFLICT(id) DO UPDATE SET value_json = excluded.value_json",
-            rusqlite::params![delegation_id, delegation_json],
-        )
-        .with_context(|| {
-            format!(
-                "failed to write persisted delegation `{}` to `{}`",
-                delegation_id,
-                path.display()
+            .with_context(|| {
+                format!(
+                    "failed to remove delegation `{}` from `{}`",
+                    delegation_id,
+                    path.display()
+                )
+            })?;
+        }
+        for (delegation_id, delegation_json) in serialized_delegations {
+            tx.execute(
+                "INSERT INTO delegations(id, value_json) VALUES(?1, ?2)
+                 ON CONFLICT(id) DO UPDATE SET value_json = excluded.value_json",
+                rusqlite::params![delegation_id, delegation_json],
             )
-        })?;
+            .with_context(|| {
+                format!(
+                    "failed to write persisted delegation `{}` to `{}`",
+                    delegation_id,
+                    path.display()
+                )
+            })?;
+        }
     }
     Ok(persisted_session_ids)
 }

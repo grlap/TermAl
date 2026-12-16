@@ -4,7 +4,7 @@
 // boundaries, writer admission, global metadata/delegations or the differential
 // message-row writer in persist/sqlite_messages.rs.
 
-use super::PersistTranscriptBaseline;
+use super::{PersistStatementGroup, PersistTranscriptBaseline, persist_statement_group_scope};
 use crate::MessageSequence;
 use crate::persist::{PersistTranscriptIdentityConflict, write_serialized_persisted_messages};
 use crate::persist::{PersistedSessionRecord, validate_remote_proxy_identity};
@@ -336,7 +336,10 @@ pub(crate) fn write_serialized_persisted_session(
             )
         })?;
     }
-    write_serialized_persisted_messages(tx, session)?;
+    {
+        let _group = persist_statement_group_scope(PersistStatementGroup::TranscriptRows);
+        write_serialized_persisted_messages(tx, session)?;
+    }
     Ok(())
 }
 

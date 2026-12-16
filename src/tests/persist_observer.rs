@@ -815,3 +815,411 @@ async fn diagnostics_http_reports_per_collection_update_counters() {
         })
     );
 }
+
+#[test]
+fn slowest_and_recent_ticks_retain_wall_clock_started_at() {
+    let observer = Arc::new(PersistObserver::default());
+    let base = std::time::Instant::now();
+    let wall_base = chrono::DateTime::parse_from_rfc3339("2026-12-15T20:00:00.125Z")
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+    for number in 0..24_u64 {
+        let started = base + Duration::from_secs(number * 60);
+        let wall_started = wall_base + chrono::Duration::seconds((number * 60) as i64);
+        let mut scope = observer.begin_at_wall(started, wall_started);
+        if number == 0 {
+            let active = serde_json::to_value(observer.snapshot_at(started)).unwrap();
+            assert_eq!(
+                active["current"]["sample"]["startedAt"],
+                "2026-12-15T20:00:00.125Z"
+            );
+        }
+        let elapsed = if number < 4 {
+            30_000_000 - number * 100_000
+        } else {
+            50
+        };
+        observer.finish_at(
+            true,
+            &PersistTickTimings::default(),
+            started + Duration::from_micros(elapsed),
+        );
+        scope.finished = true;
+    }
+    let snapshot =
+        serde_json::to_value(observer.snapshot_at(base + Duration::from_secs(1500))).unwrap();
+    let slowest = snapshot["slowest"].as_array().unwrap();
+    assert_eq!(slowest[0]["tick"], 1);
+    assert_eq!(slowest[0]["startedAt"], "2026-12-15T20:00:00.125Z");
+    assert_eq!(slowest[1]["tick"], 2);
+    assert_eq!(slowest[1]["startedAt"], "2026-12-15T20:01:00.125Z");
+    let recent = snapshot["recent"].as_array().unwrap();
+    assert_eq!(recent[0]["tick"], 9);
+    assert_eq!(recent[0]["startedAt"], "2026-12-15T20:08:00.125Z");
+    assert_eq!(recent.last().unwrap()["tick"], 24);
+    assert_eq!(
+        recent.last().unwrap()["startedAt"],
+        "2026-12-15T20:23:00.125Z"
+    );
+}
+
+#[test]
+fn open_phase_split_reports_reopen_reuse_and_open_failure() {
+    let state = test_app_state();
+    let mut cache = SqlitePersistConnectionCache::new();
+
+    let run_tick = |cache: &mut SqlitePersistConnectionCache, path: &std::path::Path| {
+        let observer = Arc::new(PersistObserver::default());
+        let scope = observer.begin_at(std::time::Instant::now());
+        let delta = collect_persist_delta_from_shared_state(&state.inner, 0);
+        let mut timings = PersistTickTimings::default();
+        let result = persist_delta_via_cache_timed(cache, path, &delta, &mut timings);
+        scope.finish(result.is_ok(), &timings);
+        let snapshot =
+            serde_json::to_value(observer.snapshot_at(std::time::Instant::now())).unwrap();
+        (result, snapshot["recent"][0].clone())
+    };
+
+    let (first_res, first_tick) = run_tick(&mut cache, state.persistence_path.as_path());
+    first_res.unwrap();
+    assert_eq!(first_tick["phases"]["openReusedConnection"], false);
+    assert!(first_tick["phases"]["openConnectionUs"].is_u64());
+    assert!(first_tick["phases"]["openPathChecksUs"].is_u64());
+    assert_eq!(first_tick["statements"]["measured"], true);
+
+    let (second_res, second_tick) = run_tick(&mut cache, state.persistence_path.as_path());
+    second_res.unwrap();
+    assert_eq!(second_tick["phases"]["openReusedConnection"], true);
+    assert!(second_tick["phases"]["openConnectionUs"].is_u64());
+    assert!(second_tick["phases"]["openPathChecksUs"].is_u64());
+
+    cache.invalidate();
+    let (reopened_res, reopened_tick) = run_tick(&mut cache, state.persistence_path.as_path());
+    reopened_res.unwrap();
+    assert_eq!(reopened_tick["phases"]["openReusedConnection"], false);
+    assert!(reopened_tick["phases"]["openConnectionUs"].is_u64());
+    assert!(reopened_tick["phases"]["openPathChecksUs"].is_u64());
+
+    let root = TestTempRoot::create("persist-observer-open-split-failure");
+    let blocker = root.path().join("not-a-directory");
+    fs::write(&blocker, "block").unwrap();
+    let mut failed_cache = SqlitePersistConnectionCache::new();
+    let (failed_res, failed_tick) = run_tick(&mut failed_cache, &blocker.join("state.sqlite"));
+    assert!(failed_res.is_err());
+    assert_eq!(failed_tick["phases"]["openReusedConnection"], false);
+    assert!(failed_tick["phases"]["openConnectionUs"].is_u64());
+    assert!(failed_tick["phases"]["openPathChecksUs"].is_null());
+    assert_eq!(failed_tick["statements"]["measured"], false);
+    for field in ["cacheHits", "cacheMisses", "cacheWrites", "fullscanSteps"] {
+        assert_eq!(
+            failed_tick["statements"]["sqlite"][field],
+            json!({"status": "unavailable"})
+        );
+    }
+}
+
+#[test]
+fn statements_split_by_group_and_sqlite_counters_reflect_actual_writer_work() {
+    let state = test_app_state();
+    let session_id = test_session_id(&state, Agent::Codex);
+    let delegation_id = "delegation-observer-s2".to_owned();
+    let now_stamp = "2026-12-15T20:30:00.000Z".to_owned();
+    {
+        let mut inner = state.inner.lock().unwrap();
+        let index = inner.find_session_index(&session_id).unwrap();
+        let record = &mut inner.sessions[index];
+        push_message_on_record(
+            record,
+            Message::Text {
+                id: "msg-observer-s2-1".into(),
+                timestamp: "now".into(),
+                author: Author::Assistant,
+                text: "SECRET-S2-TRANSCRIPT".into(),
+                expanded_text: None,
+                source: None,
+                attachments: vec![],
+            },
+        );
+        inner.test_run_cards_epoch = Some("epoch-observer-s2-1".into());
+        let delegation_index = inner.delegations.len();
+        inner.delegations.push(DelegationRecord {
+            original_project_id: None,
+            project_basis_recorded: false,
+            id: delegation_id.clone(),
+            parent_session_id: session_id.clone(),
+            child_session_id: "child-observer-s2".into(),
+            mode: DelegationMode::Reviewer,
+            status: DelegationStatus::Running,
+            title: "Reviewer".into(),
+            prompt: "SECRET-S2-DELEGATION-PROMPT".into(),
+            cwd: state.default_workdir.clone(),
+            agent: Agent::Codex,
+            model: None,
+            write_policy: DelegationWritePolicy::ReadOnly,
+            created_at: now_stamp.clone(),
+            started_at: Some(now_stamp.clone()),
+            completed_at: None,
+            result: None,
+            submitted_review_result: None,
+            post_submission_transport_error: None,
+            base_revision: None,
+            review_result_recovery_probe_attempt: None,
+            review_result_recovery_error: None,
+            review_result_schema_version: None,
+            queued_followup_prompt_id: None,
+            review_result_submission_attempt: 0,
+            acceptance_evaluation: None,
+            attempt: DelegationAttemptState::default(),
+        });
+        inner.mark_delegation_mutated(delegation_index);
+        inner.revision = inner.revision.saturating_add(1);
+    }
+
+    let mut cache = SqlitePersistConnectionCache::new();
+    let run_delta = |cache: &mut SqlitePersistConnectionCache, watermark: u64| {
+        let observer = Arc::new(PersistObserver::default());
+        let scope = observer.begin_at(std::time::Instant::now());
+        let delta = collect_persist_delta_from_shared_state(&state.inner, watermark);
+        let next_watermark = delta.watermark;
+        let mut timings = PersistTickTimings::default();
+        persist_delta_via_cache_timed(
+            cache,
+            state.persistence_path.as_path(),
+            &delta,
+            &mut timings,
+        )
+        .unwrap();
+        scope.finish(true, &timings);
+        let snapshot =
+            serde_json::to_value(observer.snapshot_at(std::time::Instant::now())).unwrap();
+        (next_watermark, snapshot)
+    };
+
+    // Tick 1: metadata units + session + transcript row + delegation.
+    let (watermark, snap1) = run_delta(&mut cache, 0);
+    let tick1 = &snap1["recent"][0];
+    let stmts1 = &tick1["statements"];
+    assert_eq!(stmts1["measured"], true);
+    assert!(
+        stmts1["metadataUnits"]["statements"].as_u64().unwrap() > 0,
+        "metadata units group must record its SQL statements: {stmts1}"
+    );
+    assert!(
+        stmts1["sessions"]["statements"].as_u64().unwrap() >= 3,
+        "session group must record SAVEPOINT, INSERT INTO sessions, and RELEASE: {stmts1}"
+    );
+    assert!(
+        stmts1["transcriptRows"]["statements"].as_u64().unwrap() >= 2,
+        "transcript rows group must record message remove/upsert statements: {stmts1}"
+    );
+    assert_eq!(
+        stmts1["delegations"]["statements"].as_u64().unwrap(),
+        1,
+        "one delegation upsert must be attributed to delegations: {stmts1}"
+    );
+    assert!(
+        stmts1["other"]["statements"].as_u64().unwrap() > 0,
+        "transaction preamble/validation statements belong to other: {stmts1}"
+    );
+    let sqlite1 = &stmts1["sqlite"];
+    for field in ["cacheHits", "cacheMisses", "cacheWrites", "fullscanSteps"] {
+        assert_eq!(sqlite1[field]["status"], "measured", "{field}: {sqlite1}");
+    }
+    let hits1 = sqlite1["cacheHits"]["value"].as_u64().unwrap();
+    let misses1 = sqlite1["cacheMisses"]["value"].as_u64().unwrap();
+    let writes1 = sqlite1["cacheWrites"]["value"].as_u64().unwrap();
+    assert!(hits1 + misses1 > 0, "SQLite page cache must be accessed");
+    assert!(
+        writes1 > 0,
+        "committed delta must record SQLite cache writes"
+    );
+    let encoded = serde_json::to_string(&snap1).unwrap();
+    assert!(!encoded.contains("SECRET-S2-TRANSCRIPT"));
+    assert!(!encoded.contains("SECRET-S2-DELEGATION-PROMPT"));
+
+    // Tick 2: metadata-only change leaves sessions, transcript rows, and delegations at 0.
+    {
+        let mut inner = state.inner.lock().unwrap();
+        inner.test_run_cards_epoch = Some("epoch-observer-s2-2".into());
+        inner.revision = inner.revision.saturating_add(1);
+    }
+    let (watermark, snap2) = run_delta(&mut cache, watermark);
+    let stmts2 = &snap2["recent"][0]["statements"];
+    assert!(stmts2["metadataUnits"]["statements"].as_u64().unwrap() > 0);
+    assert_eq!(stmts2["sessions"]["statements"], 0);
+    assert_eq!(stmts2["transcriptRows"]["statements"], 0);
+    assert_eq!(stmts2["delegations"]["statements"], 0);
+    assert_eq!(stmts2["sqlite"]["cacheHits"]["status"], "measured");
+    assert_eq!(stmts2["sqlite"]["cacheWrites"]["status"], "measured");
+
+    // Tick 3: removing one session and one delegation attributes 1 statement to each group.
+    {
+        let mut inner = state.inner.lock().unwrap();
+        inner
+            .sessions
+            .retain(|record| record.session.id != session_id);
+        inner.removed_session_ids.push(session_id.clone());
+        let delegation_index = inner
+            .delegations
+            .iter()
+            .position(|record| record.id == delegation_id)
+            .unwrap();
+        inner.remove_delegation_at(delegation_index);
+        inner.revision = inner.revision.saturating_add(1);
+    }
+    let (_, snap3) = run_delta(&mut cache, watermark);
+    let stmts3 = &snap3["recent"][0]["statements"];
+    assert_eq!(stmts3["sessions"]["statements"], 1);
+    assert_eq!(stmts3["transcriptRows"]["statements"], 0);
+    assert_eq!(stmts3["delegations"]["statements"], 1);
+}
+
+#[test]
+fn sqlite_fullscan_steps_distinguishes_scan_from_indexed_lookup_and_resets_between_ticks() {
+    let mut connection = rusqlite::Connection::open_in_memory().unwrap();
+    connection
+        .execute_batch(
+            "CREATE TABLE items(id INTEGER PRIMARY KEY, label TEXT NOT NULL);
+             INSERT INTO items VALUES (1, 'a'), (2, 'b'), (3, 'c'), (4, 'd'), (5, 'e');",
+        )
+        .unwrap();
+    let scan_sql = "SELECT count(*) FROM items WHERE label = ?1";
+
+    // Tick 1: measure the exact single-execution full-scan step count for the cached SQL.
+    let observer1 = Arc::new(PersistObserver::default());
+    let scope1 = observer1.begin_at(std::time::Instant::now());
+    crate::persist::observe_sqlite_tick_on_connection(&mut connection, |conn| {
+        let _group = crate::persist::persist_statement_group_scope(
+            crate::persist::PersistStatementGroup::TranscriptRows,
+        );
+        let mut scan = conn.prepare_cached(scan_sql).unwrap();
+        let count: i64 = scan.query_row(["e"], |row| row.get(0)).unwrap();
+        assert_eq!(count, 1);
+    });
+    scope1.finish(true, &PersistTickTimings::default());
+    let tick1 = serde_json::to_value(observer1.snapshot_at(std::time::Instant::now())).unwrap();
+    let stmts1 = &tick1["recent"][0]["statements"];
+    let single_scan_steps = stmts1["transcriptRows"]["fullscanSteps"].as_u64().unwrap();
+    assert_eq!(stmts1["measured"], true);
+    assert_eq!(stmts1["transcriptRows"]["statements"], 1);
+    assert!(
+        single_scan_steps >= 4,
+        "5-row unindexed scan must report positive fullscan_steps, got {single_scan_steps}"
+    );
+    assert_eq!(
+        stmts1["sqlite"]["fullscanSteps"],
+        json!({"status": "measured", "value": single_scan_steps})
+    );
+
+    // Execute the exact same cached statement outside any observed tick to prime
+    // its unreset SQLITE_STMTSTATUS_FULLSCAN_STEP counter.
+    {
+        let mut pre_scan = connection.prepare_cached(scan_sql).unwrap();
+        let count: i64 = pre_scan.query_row(["e"], |row| row.get(0)).unwrap();
+        assert_eq!(count, 1);
+    }
+
+    // Tick 2: nested TranscriptRows group inside Sessions runs the same primed
+    // cached SQL once. Its counter must equal the exact single-execution count
+    // (not 2 * single_scan_steps), proving pre-tick cached counters were reset.
+    let observer2 = Arc::new(PersistObserver::default());
+    let scope2 = observer2.begin_at(std::time::Instant::now());
+    crate::persist::observe_sqlite_tick_on_connection(&mut connection, |conn| {
+        let _outer = crate::persist::persist_statement_group_scope(
+            crate::persist::PersistStatementGroup::Sessions,
+        );
+        let _inner = crate::persist::persist_statement_group_scope(
+            crate::persist::PersistStatementGroup::TranscriptRows,
+        );
+        let mut scan = conn.prepare_cached(scan_sql).unwrap();
+        let count: i64 = scan.query_row(["e"], |row| row.get(0)).unwrap();
+        assert_eq!(count, 1);
+    });
+    scope2.finish(true, &PersistTickTimings::default());
+    let tick2 = serde_json::to_value(observer2.snapshot_at(std::time::Instant::now())).unwrap();
+    let stmts2 = &tick2["recent"][0]["statements"];
+    assert_eq!(stmts2["measured"], true);
+    assert_eq!(stmts2["sessions"]["statements"], 0);
+    assert_eq!(stmts2["sessions"]["fullscanSteps"], 0);
+    assert_eq!(stmts2["transcriptRows"]["statements"], 1);
+    assert_eq!(stmts2["transcriptRows"]["fullscanSteps"], single_scan_steps);
+    assert_eq!(
+        stmts2["sqlite"]["fullscanSteps"],
+        json!({"status": "measured", "value": single_scan_steps})
+    );
+
+    // Tick 3: indexed PK lookup only -> 0 full-scan steps.
+    let observer3 = Arc::new(PersistObserver::default());
+    let scope3 = observer3.begin_at(std::time::Instant::now());
+    crate::persist::observe_sqlite_tick_on_connection(&mut connection, |conn| {
+        let _group = crate::persist::persist_statement_group_scope(
+            crate::persist::PersistStatementGroup::Delegations,
+        );
+        let label: String = conn
+            .query_row("SELECT label FROM items WHERE id = ?1", [1], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(label, "a");
+    });
+    scope3.finish(true, &PersistTickTimings::default());
+    let tick3 = serde_json::to_value(observer3.snapshot_at(std::time::Instant::now())).unwrap();
+    let stmts3 = &tick3["recent"][0]["statements"];
+    assert_eq!(stmts3["measured"], true);
+    assert_eq!(stmts3["delegations"]["statements"], 1);
+    assert_eq!(stmts3["delegations"]["fullscanSteps"], 0);
+    assert_eq!(
+        stmts3["sqlite"]["fullscanSteps"],
+        json!({"status": "measured", "value": 0})
+    );
+}
+
+#[tokio::test]
+async fn diagnostics_http_projects_s2_tick_attribution_fields() {
+    let state = test_app_state();
+    let app = app_router(state.clone());
+    let wall_start = chrono::DateTime::parse_from_rfc3339("2026-12-15T21:00:00.250Z")
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+    let mut cache = SqlitePersistConnectionCache::new();
+    let delta = collect_persist_delta_from_shared_state(&state.inner, 0);
+    let mut timings = PersistTickTimings::default();
+    let scope = state
+        .persist_observer
+        .begin_at_wall(std::time::Instant::now(), wall_start);
+    persist_delta_via_cache_timed(
+        &mut cache,
+        state.persistence_path.as_path(),
+        &delta,
+        &mut timings,
+    )
+    .unwrap();
+    scope.finish(true, &timings);
+
+    let (status, body): (StatusCode, Value) = request_json(
+        &app,
+        Request::builder()
+            .uri("/api/diagnostics/persistence")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    for window in ["recent", "slowest"] {
+        let tick = &body["writer"][window][0];
+        assert_eq!(tick["startedAt"], "2026-12-15T21:00:00.250Z");
+        assert_eq!(tick["phases"]["openReusedConnection"], false);
+        assert!(tick["phases"]["openConnectionUs"].is_u64());
+        assert!(tick["phases"]["openPathChecksUs"].is_u64());
+        assert_eq!(tick["statements"]["measured"], true);
+        assert!(
+            tick["statements"]["metadataUnits"]["statements"]
+                .as_u64()
+                .unwrap()
+                > 0
+        );
+        for field in ["cacheHits", "cacheMisses", "cacheWrites", "fullscanSteps"] {
+            assert_eq!(tick["statements"]["sqlite"][field]["status"], "measured");
+        }
+    }
+}

@@ -172,11 +172,11 @@ fn fixture_writer_seeds_validated_sqlite_connection_before_first_fence_tick() {
             .first()
             .expect("first fixture writer tick should be recorded");
         assert_eq!(
-            first_tick.phases.test_open_reused_connection,
+            first_tick.phases.open_reused_connection,
             Some(true),
             "fixture writer must pre-seed its validated SQLite connection before the first fence tick"
         );
-        assert!(first_tick.phases.test_open_connection_us.is_some());
-        assert!(first_tick.phases.test_open_path_checks_us.is_some());
+        assert!(first_tick.phases.open_connection_us.is_some());
+        assert!(first_tick.phases.open_path_checks_us.is_some());
     });
 }
