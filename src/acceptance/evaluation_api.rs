@@ -412,7 +412,7 @@ pub(crate) fn acceptance_evaluation_submit_tool_definition() -> Value {
                                 "type": "string",
                                 "minLength": 1,
                                 "maxLength": MAX_ACCEPTANCE_EVALUATION_RATIONALE_CHARS,
-                                "description": "One line: what you checked and what you found."
+                                "description": "One line: what you checked and what you found (stays within the 2000-character limit including the host attempt prefix)."
                             },
                             "evidence": {
                                 "type": "array",
@@ -2622,6 +2622,16 @@ impl AppState {
         request
             .validate_bindings(&authority.target.bindings)
             .map_err(ApiError::bad_request)?;
+        // An open write replays its stored command; check the prefixed
+        // rationale bound only when admitting a fresh submission.
+        if matches!(
+            authority.target.submission,
+            AcceptanceEvaluationSubmission::None
+        ) {
+            request
+                .validate_recorded_rationales(&authority.target, child)
+                .map_err(ApiError::bad_request)?;
+        }
         let record = inner
             .find_session_index(child)
             .map(|i| &inner.sessions[i])

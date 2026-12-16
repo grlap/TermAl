@@ -2597,6 +2597,39 @@ impl SubmitAcceptanceEvaluationRequest {
         Ok(())
     }
 
+    /// Every rationale must still fit within the tracker's character bound
+    /// after the host prepends its attempt attribution prefix.
+    pub(crate) fn validate_recorded_rationales(
+        &self,
+        target: &DelegationAcceptanceEvaluation,
+        session_id: &str,
+    ) -> std::result::Result<(), String> {
+        let prefix = acceptance_attempt_rationale_prefix(target, session_id);
+        let prefix_chars = prefix.as_deref().map_or(0, |p| p.chars().count());
+        for entry in &self.verdicts {
+            let recorded = acceptance_recorded_rationale(prefix.as_deref(), &entry.rationale);
+            if recorded.chars().count() > MAX_ACCEPTANCE_EVALUATION_RATIONALE_CHARS {
+                let position = entry.criterion;
+                if prefix_chars > 0 {
+                    let max_chars =
+                        MAX_ACCEPTANCE_EVALUATION_RATIONALE_CHARS.saturating_sub(prefix_chars);
+                    if max_chars == 0 {
+                        return Err(format!(
+                            "criterion {position}: rationale plus host attempt prefix ({prefix_chars} characters) exceeds {MAX_ACCEPTANCE_EVALUATION_RATIONALE_CHARS} characters"
+                        ));
+                    }
+                    return Err(format!(
+                        "criterion {position}: rationale plus host attempt prefix ({prefix_chars} characters) exceeds {MAX_ACCEPTANCE_EVALUATION_RATIONALE_CHARS} characters; shorten it to at most {max_chars} characters"
+                    ));
+                }
+                return Err(format!(
+                    "criterion {position}: rationale exceeds {MAX_ACCEPTANCE_EVALUATION_RATIONALE_CHARS} characters"
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Exactly one verdict for each of the task's criteria, by position.
     pub(crate) fn validate_coverage(
         &self,
@@ -2641,8 +2674,33 @@ pub(crate) fn acceptance_evaluator_model_flag(agent: Agent, model: &str) -> Opti
     Some(format!("{provider}/{model}"))
 }
 
+pub(crate) fn acceptance_attempt_rationale_prefix(
+    target: &DelegationAcceptanceEvaluation,
+    session_id: &str,
+) -> Option<String> {
+    target
+        .attempt_history
+        .as_ref()
+        .filter(|h| h.schema_version == 1)
+        .map(|history| {
+            format!(
+                "Attempt {}; evaluator session {}. ",
+                history.ordinal, session_id
+            )
+        })
+}
+
+fn acceptance_recorded_rationale(prefix: Option<&str>, rationale: &str) -> String {
+    let trimmed = rationale.trim();
+    match prefix {
+        Some(prefix) => format!("{prefix}{trimmed}"),
+        None => trimmed.to_owned(),
+    }
+}
+
 /// `work … evaluate …` exactly as the evaluator's own session would run it.
-/// The request must already have passed both validations.
+/// The request must already have passed shape, coverage, binding, and
+/// recorded-rationale validations.
 pub(crate) fn acceptance_evaluation_cli_args(
     connection: &EngramConnectionConfig,
     target: &DelegationAcceptanceEvaluation,
@@ -2691,16 +2749,9 @@ pub(crate) fn acceptance_evaluation_cli_args(
         ]);
     }
     let mut recorded_request = request.clone();
-    if let Some(history) = target
-        .attempt_history
-        .as_ref()
-        .filter(|h| h.schema_version == 1)
-    {
+    if let Some(prefix) = acceptance_attempt_rationale_prefix(target, &connection.session_id) {
         for verdict in &mut recorded_request.verdicts {
-            verdict.rationale = format!(
-                "Attempt {}; evaluator session {}. {}",
-                history.ordinal, connection.session_id, verdict.rationale
-            );
+            verdict.rationale = acceptance_recorded_rationale(Some(&prefix), &verdict.rationale);
         }
     }
     args.extend(acceptance_evaluation_verdict_args(&recorded_request));

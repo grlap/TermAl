@@ -1673,3 +1673,189 @@ fn acceptance_refresh_resubmit_after_unknown_preserves_exact_open_write() {
     assert_eq!(calls[1], calls[2]);
     assert!(outcome_of(&state, &delegation).is_some());
 }
+
+#[test]
+fn acceptance_submit_validates_rationale_length_including_host_attempt_prefix() {
+    let (state, parent, id, child) = evaluator_fixture();
+    enable_attempt_history(&state, &id, &parent, &child);
+    let prefix = format!("Attempt 1; evaluator session {child}. ");
+    let prefix_chars = prefix.chars().count();
+    let max_user_chars = MAX_ACCEPTANCE_EVALUATION_RATIONALE_CHARS - prefix_chars;
+
+    // One character past the prefixed bound is refused before launching Engram
+    // and leaves the attempt clean for immediate resubmission.
+    let mut too_long = keyed_submission(&id, 1);
+    too_long.verdicts[0].rationale = "r".repeat(max_user_chars + 1);
+    too_long.validate_shape().unwrap();
+    let error = state
+        .submit_acceptance_evaluation_with_runner(&child, too_long, runner_must_not_run)
+        .unwrap_err();
+    assert_eq!(error.status, StatusCode::BAD_REQUEST);
+    assert!(
+        error.message.contains("criterion 1")
+            && error
+                .message
+                .contains(&format!("{prefix_chars} characters"))
+            && error
+                .message
+                .contains(&format!("at most {max_user_chars} characters")),
+        "unexpected error: {}",
+        error.message
+    );
+    assert_eq!(
+        submission_of(&state, &id),
+        AcceptanceEvaluationSubmission::None
+    );
+    assert!(outcome_of(&state, &id).is_none());
+
+    // Exact boundary with surrounding whitespace trims cleanly before prefixing
+    // and produces a recorded rationale of exactly MAX_ACCEPTANCE_EVALUATION_RATIONALE_CHARS.
+    let mut exact = keyed_submission(&id, 1);
+    exact.verdicts[0].rationale = format!("  {}  ", "r".repeat(max_user_chars));
+    let (calls, run) = scripted_runner(vec![Ok(cli_output(true, &evaluate_receipt(true), ""))]);
+    state
+        .submit_acceptance_evaluation_with_runner(&child, exact, &run)
+        .unwrap();
+    let calls = calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    let expected_rationale = format!("1={prefix}{}", "r".repeat(max_user_chars));
+    assert_eq!(
+        expected_rationale.chars().count(),
+        "1=".len() + MAX_ACCEPTANCE_EVALUATION_RATIONALE_CHARS
+    );
+    assert!(
+        calls[0]
+            .windows(2)
+            .any(|pair| pair == ["--rationale", expected_rationale.as_str()]),
+        "missing expected trimmed prefixed rationale in {:?}",
+        calls[0]
+    );
+}
+
+#[test]
+fn acceptance_submit_counts_multibyte_chars_and_multidigit_attempt_prefix() {
+    let (state, parent, id, child) = evaluator_fixture();
+    enable_attempt_history(&state, &id, &parent, &child);
+    {
+        let mut inner = state.inner.lock().unwrap();
+        let target = inner
+            .delegations
+            .iter_mut()
+            .find(|d| d.id == id)
+            .and_then(|d| d.acceptance_evaluation.as_mut())
+            .unwrap();
+        target.attempt_key = acceptance_evaluation_ordinal_key(&id, 10);
+        target.attempt_history.as_mut().unwrap().ordinal = 10;
+    }
+    let prefix = format!("Attempt 10; evaluator session {child}. ");
+    let max_user_chars = MAX_ACCEPTANCE_EVALUATION_RATIONALE_CHARS - prefix.chars().count();
+
+    // Multi-byte Unicode scalars count by chars, and ordinal 10's extra digit
+    // shrinks the allowed user rationale by 1 character compared to ordinal 1.
+    let mut overflow = keyed_submission(&id, 10);
+    overflow.verdicts[1].rationale = "é".repeat(max_user_chars + 1);
+    let error = state
+        .submit_acceptance_evaluation_with_runner(&child, overflow, runner_must_not_run)
+        .unwrap_err();
+    assert_eq!(error.status, StatusCode::BAD_REQUEST);
+    assert!(error.message.contains("criterion 2"), "{}", error.message);
+
+    // Extreme session_id prefix saturates cleanly without suggesting "at most 0 characters".
+    let extreme = current_target(&state, &id);
+    let extreme_err = keyed_submission(&id, 10)
+        .validate_recorded_rationales(
+            &extreme,
+            &"s".repeat(MAX_ACCEPTANCE_EVALUATION_RATIONALE_CHARS),
+        )
+        .unwrap_err();
+    assert!(
+        extreme_err.contains("exceeds 2000 characters") && !extreme_err.contains("at most 0"),
+        "unexpected saturation message: {extreme_err}"
+    );
+
+    let mut exact = keyed_submission(&id, 10);
+    exact.verdicts[1].rationale = "é".repeat(max_user_chars);
+    let (calls, run) = scripted_runner(vec![Ok(cli_output(true, &evaluate_receipt(true), ""))]);
+    state
+        .submit_acceptance_evaluation_with_runner(&child, exact, &run)
+        .unwrap();
+    let expected_rationale = format!("2={prefix}{}", "é".repeat(max_user_chars));
+    let calls = calls.lock().unwrap();
+    assert!(
+        calls[0]
+            .windows(2)
+            .any(|pair| pair == ["--rationale", expected_rationale.as_str()]),
+        "missing expected unicode prefixed rationale in {:?}",
+        calls[0]
+    );
+}
+
+#[test]
+fn acceptance_submit_legacy_without_prefix_and_open_write_replay_remain_accepted() {
+    // Without attempt_history, the full 2000-character rationale remains valid.
+    let (state, _, _id, child) = evaluator_fixture();
+    let mut full_limit = two_verdicts();
+    full_limit.verdicts[0].rationale = "r".repeat(MAX_ACCEPTANCE_EVALUATION_RATIONALE_CHARS);
+    let (calls, run) = scripted_runner(vec![Ok(cli_output(true, &evaluate_receipt(true), ""))]);
+    state
+        .submit_acceptance_evaluation_with_runner(&child, full_limit, &run)
+        .unwrap();
+    let expected = format!(
+        "1={}",
+        "r".repeat(MAX_ACCEPTANCE_EVALUATION_RATIONALE_CHARS)
+    );
+    assert!(
+        calls.lock().unwrap()[0]
+            .windows(2)
+            .any(|pair| pair == ["--rationale", expected.as_str()])
+    );
+
+    // An existing Unconfirmed open write created before the prefix bound check
+    // still replays its stored original command instead of being wedged.
+    let (replay_state, replay_parent, replay_id, replay_child) = evaluator_fixture();
+    enable_attempt_history(&replay_state, &replay_id, &replay_parent, &replay_child);
+    let mut legacy_open_request = keyed_submission(&replay_id, 1);
+    legacy_open_request.verdicts[0].rationale =
+        "r".repeat(MAX_ACCEPTANCE_EVALUATION_RATIONALE_CHARS);
+    let stored_verdicts_digest = acceptance_evaluation_payload_digest(
+        &acceptance_evaluation_verdict_args(&legacy_open_request),
+    );
+    let stored_args = vec![
+        "work".to_owned(),
+        "--actor-id".to_owned(),
+        "dev/claude".to_owned(),
+        "--session-id".to_owned(),
+        replay_child.clone(),
+        "evaluate".to_owned(),
+        "w-task".to_owned(),
+    ];
+    let original = AcceptanceEvaluationOpenWrite {
+        source_payload: None,
+        verdicts_digest: stored_verdicts_digest,
+        args: stored_args.clone(),
+    };
+    let payload_digest = original.digest().unwrap();
+    {
+        let mut inner = replay_state.inner.lock().unwrap();
+        let target = inner
+            .delegations
+            .iter_mut()
+            .find(|d| d.id == replay_id)
+            .and_then(|d| d.acceptance_evaluation.as_mut())
+            .unwrap();
+        target.submission = AcceptanceEvaluationSubmission::Unconfirmed {
+            payload_digest,
+            at: stamp_now(),
+            original,
+            reason: "previous send timed out".to_owned(),
+        };
+    }
+    let (replay_calls, replay_run) =
+        scripted_runner(vec![Ok(cli_output(true, &evaluate_receipt(true), ""))]);
+    replay_state
+        .submit_acceptance_evaluation_with_runner(&replay_child, legacy_open_request, &replay_run)
+        .unwrap();
+    let replay_calls = replay_calls.lock().unwrap();
+    assert_eq!(replay_calls.len(), 1);
+    assert_eq!(replay_calls[0], stored_args);
+}

@@ -19,9 +19,21 @@ fn context_refusal() -> EngramCliOutput {
     )
 }
 
-fn context_judgment(id: &str, ordinal: u8) -> SubmitAcceptanceEvaluationRequest {
+fn context_rationale(child: &str, ordinal: u8) -> String {
+    let prefix_chars = format!("Attempt {ordinal}; evaluator session {child}. ")
+        .chars()
+        .count();
+    "Ż".repeat(MAX_ACCEPTANCE_EVALUATION_RATIONALE_CHARS - prefix_chars)
+}
+
+fn context_judgment(id: &str, child: &str, ordinal: u8) -> SubmitAcceptanceEvaluationRequest {
     let mut request = keyed_submission(id, ordinal);
-    request.verdicts[0] = verdict(1, "insufficient-evidence", &"Ż".repeat(2_000), &[CONTEXT]);
+    request.verdicts[0] = verdict(
+        1,
+        "insufficient-evidence",
+        &context_rationale(child, ordinal),
+        &[CONTEXT],
+    );
     request.verdicts[1] = verdict(
         2,
         "fail",
@@ -84,7 +96,7 @@ fn refused_context_judgment_is_visible_after_reload_and_an_explicit_later_attemp
 
     let (calls, run) = scripted_runner(vec![Ok(context_refusal())]);
     let refused = state
-        .submit_acceptance_evaluation_with_runner(&child, context_judgment(&id, 1), run)
+        .submit_acceptance_evaluation_with_runner(&child, context_judgment(&id, &child, 1), run)
         .unwrap_err();
     assert_eq!(refused.status, StatusCode::CONFLICT);
     assert!(!refused.message.contains("submit once more"));
@@ -115,7 +127,7 @@ fn refused_context_judgment_is_visible_after_reload_and_an_explicit_later_attemp
     assert_eq!(
         entry["verdicts"],
         json!([
-            {"criterion":1,"verdict":"insufficient_evidence","basis":"judgment","rationale":"Ż".repeat(2_000),"evidence":[CONTEXT]},
+            {"criterion":1,"verdict":"insufficient_evidence","basis":"judgment","rationale":context_rationale(&child, 1),"evidence":[CONTEXT]},
             {"criterion":2,"verdict":"fail","basis":"judgment","rationale":"The remaining behavior was not established.","evidence":["bbbbbbbb2222"]}
         ])
     );
@@ -123,7 +135,7 @@ fn refused_context_judgment_is_visible_after_reload_and_an_explicit_later_attemp
     state
         .submit_acceptance_evaluation_with_runner(
             &child,
-            context_judgment(&id, 1),
+            context_judgment(&id, &child, 1),
             runner_must_not_run,
         )
         .unwrap_err();
@@ -206,7 +218,7 @@ fn citation_retry_keeps_the_first_refused_judgment_separate_from_the_recorded_re
         "details":{"cause":{"criterion":1,"citable_records":{"records":["cccccccc3333"],"more":false}}}, "next":[], "reminders":[]}});
     let (_, run) = scripted_runner(vec![Ok(cli_output(false, "", &alternatives.to_string()))]);
     let offer = state
-        .submit_acceptance_evaluation_with_runner(&child, context_judgment(&id, 1), run)
+        .submit_acceptance_evaluation_with_runner(&child, context_judgment(&id, &child, 1), run)
         .unwrap_err();
     assert!(
         offer
@@ -236,13 +248,13 @@ fn citation_retry_keeps_the_first_refused_judgment_separate_from_the_recorded_re
     let invalid = state
         .submit_acceptance_evaluation_with_runner(
             &child,
-            context_judgment(&id, 1),
+            context_judgment(&id, &child, 1),
             runner_must_not_run,
         )
         .unwrap_err();
     assert_eq!(invalid.status, StatusCode::BAD_REQUEST);
     assert!(invalid.message.contains("only the records Engram named"));
-    let mut repair = context_judgment(&id, 1);
+    let mut repair = context_judgment(&id, &child, 1);
     repair.verdicts[0].evidence = vec!["cccccccc3333".to_owned()];
     repair.verdicts[0].verdict = "pass".to_owned();
     let (_, run) = scripted_runner(vec![Ok(cli_output(true, &evaluate_receipt(false), ""))]);
@@ -276,7 +288,7 @@ fn unknown_send_followed_by_refusal_creates_no_confirmed_refused_submission() {
     enable_attempt_history(&state, &id, &parent, &child);
     let (calls, run) = scripted_runner(vec![response_lost(), Ok(context_refusal())]);
     let unknown = state
-        .submit_acceptance_evaluation_with_runner(&child, context_judgment(&id, 1), run)
+        .submit_acceptance_evaluation_with_runner(&child, context_judgment(&id, &child, 1), run)
         .unwrap_err();
     assert!(unknown.message.contains("unknown outcome"));
     let calls = calls.lock().unwrap();
@@ -299,7 +311,7 @@ fn old_refusal_is_explicitly_unavailable_without_reading_or_backfilling_private_
     enable_attempt_history(&state, &id, &parent, &child);
     let (_, run) = scripted_runner(vec![Ok(context_refusal())]);
     state
-        .submit_acceptance_evaluation_with_runner(&child, context_judgment(&id, 1), run)
+        .submit_acceptance_evaluation_with_runner(&child, context_judgment(&id, &child, 1), run)
         .unwrap_err();
     {
         let mut inner = state.inner.lock().unwrap();
@@ -355,9 +367,9 @@ fn a_second_refusal_keeps_both_submitted_judgments_and_rejects_a_third_send() {
         Ok(context_refusal()),
     ]);
     state
-        .submit_acceptance_evaluation_with_runner(&child, context_judgment(&id, 1), &run)
+        .submit_acceptance_evaluation_with_runner(&child, context_judgment(&id, &child, 1), &run)
         .unwrap_err();
-    let mut repair = context_judgment(&id, 1);
+    let mut repair = context_judgment(&id, &child, 1);
     repair.verdicts[0].evidence = vec!["cccccccc3333".to_owned()];
     repair.verdicts[0].rationale = "I inspected the named alternative.".to_owned();
     state
@@ -394,7 +406,7 @@ fn persisted_refused_payloads_have_a_complete_bounded_read_contract() {
     enable_attempt_history(&state, &id, &parent, &child);
     let (_, run) = scripted_runner(vec![Ok(context_refusal())]);
     state
-        .submit_acceptance_evaluation_with_runner(&child, context_judgment(&id, 1), run)
+        .submit_acceptance_evaluation_with_runner(&child, context_judgment(&id, &child, 1), run)
         .unwrap_err();
     let target = current_target(&state, &id);
     let mut encoded = serde_json::to_value(&target).unwrap();
