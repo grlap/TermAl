@@ -102,7 +102,7 @@ impl AppState {
             }
         };
 
-        match self.commit_locked(&mut inner) {
+        let snapshot = match self.commit_locked(&mut inner) {
             Ok(revision) => {
                 self.publish_test_run_waits_consumed(
                     &inner,
@@ -116,17 +116,19 @@ impl AppState {
                     revision,
                     &stopped_delegation_waits.consumed_waits,
                 );
-                Ok(Some(self.snapshot_from_inner(&inner)))
+                self.immutable_state_snapshot_locked(&inner)
             }
             Err(error) => {
                 inner.sessions[index] = original_record;
                 inner.delegation_waits = delegation_waits_before_stop.into();
                 inner.test_run_waits = test_run_waits_before_stop.into();
-                Err(ApiError::internal(format!(
+                return Err(ApiError::internal(format!(
                     "failed to persist the stopped waits: {error:#}"
-                )))
+                )));
             }
-        }
+        };
+        drop(inner);
+        Ok(Some(snapshot.materialize()))
     }
 }
 

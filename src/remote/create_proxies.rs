@@ -145,9 +145,12 @@ impl AppState {
                             "failed to retry remote project persistence: {err:#}"
                         ))
                     })?;
-                (project_id, self.snapshot_from_inner(&inner))
+                (project_id, self.immutable_state_snapshot_locked(&inner))
             };
-            return Ok(CreateProjectResponse { project_id, state });
+            return Ok(CreateProjectResponse {
+                project_id,
+                state: state.materialize(),
+            });
         }
 
         let (remote_response, response_lease): (CreateProjectResponse, RemoteRequestLease) = self
@@ -165,60 +168,65 @@ impl AppState {
             )
             .map_err(remote_create_authority_error)?;
 
-        let mut inner = self.inner.lock().expect("state mutex poisoned");
-        self.ensure_remote_create_request_current_locked(&inner, &response_lease)?;
-        match resolve_remote_authority_locked(&inner, &remote) {
-            RemoteAuthorityResolution::Current => {}
-            RemoteAuthorityResolution::RemoteMissing => {
-                return Err(ApiError::bad_request(format!(
-                    "unknown remote `{}`",
-                    remote.id
-                )));
+        let (project_id, snapshot) = {
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
+            self.ensure_remote_create_request_current_locked(&inner, &response_lease)?;
+            match resolve_remote_authority_locked(&inner, &remote) {
+                RemoteAuthorityResolution::Current => {}
+                RemoteAuthorityResolution::RemoteMissing => {
+                    return Err(ApiError::bad_request(format!(
+                        "unknown remote `{}`",
+                        remote.id
+                    )));
+                }
+                RemoteAuthorityResolution::RemoteChanged => {
+                    return Err(ApiError::conflict(REMOTE_CONNECTION_CHANGED_DURING_CREATE));
+                }
             }
-            RemoteAuthorityResolution::RemoteChanged => {
-                return Err(ApiError::conflict(REMOTE_CONNECTION_CHANGED_DURING_CREATE));
+            let existing_len = inner.projects.len();
+            let project = inner.create_project(request.name, root_path, remote.id.clone());
+            let index = inner
+                .projects
+                .iter()
+                .position(|candidate| candidate.id == project.id)
+                .ok_or_else(|| ApiError::not_found(format!("unknown project `{}`", project.id)))?;
+            let mut changed = inner.projects.len() != existing_len;
+            if inner.projects[index]
+                .remote_project_id
+                .as_deref()
+                .is_some_and(|existing| existing != remote_response.project_id)
+            {
+                // A concurrent request already won authority for this local
+                // project. Keep its binding; never overwrite it with a later POST
+                // response from a duplicate remote create.
+                return Err(ApiError::conflict(
+                    REMOTE_PROJECT_BINDING_CHANGED_DURING_CREATE,
+                ));
             }
-        }
-        let existing_len = inner.projects.len();
-        let project = inner.create_project(request.name, root_path, remote.id.clone());
-        let index = inner
-            .projects
-            .iter()
-            .position(|candidate| candidate.id == project.id)
-            .ok_or_else(|| ApiError::not_found(format!("unknown project `{}`", project.id)))?;
-        let mut changed = inner.projects.len() != existing_len;
-        if inner.projects[index]
-            .remote_project_id
-            .as_deref()
-            .is_some_and(|existing| existing != remote_response.project_id)
-        {
-            // A concurrent request already won authority for this local
-            // project. Keep its binding; never overwrite it with a later POST
-            // response from a duplicate remote create.
-            return Err(ApiError::conflict(
-                REMOTE_PROJECT_BINDING_CHANGED_DURING_CREATE,
-            ));
-        }
-        if inner.projects[index].remote_project_id.as_deref()
-            != Some(remote_response.project_id.as_str())
-        {
-            inner.projects[index].remote_project_id = Some(remote_response.project_id.clone());
-            changed = true;
-        }
-        if changed {
-            self.commit_remote_localization_locked(&mut inner)
-                .map_err(|err| ApiError::internal(format!("failed to persist project: {err:#}")))?;
-        } else {
-            self.retry_remote_delta_persist_if_dirty_locked(&mut inner)
-                .map_err(|err| {
-                    ApiError::internal(format!(
-                        "failed to retry remote project persistence: {err:#}"
-                    ))
-                })?;
-        }
+            if inner.projects[index].remote_project_id.as_deref()
+                != Some(remote_response.project_id.as_str())
+            {
+                inner.projects[index].remote_project_id = Some(remote_response.project_id.clone());
+                changed = true;
+            }
+            if changed {
+                self.commit_remote_localization_locked(&mut inner)
+                    .map_err(|err| {
+                        ApiError::internal(format!("failed to persist project: {err:#}"))
+                    })?;
+            } else {
+                self.retry_remote_delta_persist_if_dirty_locked(&mut inner)
+                    .map_err(|err| {
+                        ApiError::internal(format!(
+                            "failed to retry remote project persistence: {err:#}"
+                        ))
+                    })?;
+            }
+            (project.id, self.immutable_state_snapshot_locked(&inner))
+        };
         Ok(CreateProjectResponse {
-            project_id: project.id,
-            state: self.snapshot_from_inner(&inner),
+            project_id,
+            state: snapshot.materialize(),
         })
     }
 
@@ -506,11 +514,14 @@ impl AppState {
                         ))
                     })?;
             }
-            (self.snapshot_from_inner(&inner), local_orchestrator)
+            (
+                self.immutable_state_snapshot_locked(&inner),
+                local_orchestrator,
+            )
         };
         Ok(CreateOrchestratorInstanceResponse {
             orchestrator: local_orchestrator,
-            state,
+            state: state.materialize(),
         })
     }
 }

@@ -1058,7 +1058,9 @@ impl AppState {
                     "failed to persist stopped capacity recovery: {error:#}"
                 ))
             })?;
-            return Ok((self.snapshot_from_inner(&inner), None));
+            let snapshot = self.immutable_state_snapshot_locked(&inner);
+            drop(inner);
+            return Ok((snapshot.materialize(), None));
         }
 
         if inner.sessions[index].session.status == SessionStatus::Stopping {
@@ -1070,7 +1072,9 @@ impl AppState {
                     ApiError::internal(format!("failed to persist operator pause: {error:#}"))
                 })?;
             }
-            return Ok((self.snapshot_from_inner(&inner), None));
+            let snapshot = self.immutable_state_snapshot_locked(&inner);
+            drop(inner);
+            return Ok((snapshot.materialize(), None));
         }
         if inner.sessions[index].runtime_stop_in_progress {
             return Err(ApiError::conflict("session is already stopping"));
@@ -1139,9 +1143,10 @@ impl AppState {
                 "failed to persist stopping session state: {error:#}"
             )));
         }
-        let response = self.snapshot_from_inner(&inner);
+        let snapshot = self.immutable_state_snapshot_locked(&inner);
+        drop(inner);
         Ok((
-            response,
+            snapshot.materialize(),
             Some(RequestedStopClaim {
                 runtime_token,
                 owner_generation,
@@ -1539,7 +1544,9 @@ impl AppState {
                 ),
             };
             if !owns_stop {
-                return Ok(self.snapshot_from_inner(&inner));
+                let snapshot = self.immutable_state_snapshot_locked(&inner);
+                drop(inner);
+                return Ok(snapshot.materialize());
             }
             if delivery_owner
                 .as_ref()

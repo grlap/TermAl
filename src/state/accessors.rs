@@ -1362,24 +1362,14 @@ impl AppState {
             .expect("failed to spawn file watcher thread");
     }
 
-    /// Builds a snapshot using the latest cached agent readiness **without refreshing**.
+    /// Builds a snapshot directly under `inner` using the latest cached agent
+    /// readiness **without refreshing**.
     ///
-    /// This is the hot-path builder used inside `commit_locked` / `publish_state_locked`
-    /// where the `inner` mutex is held and filesystem I/O is not safe.  Callers that
-    /// need guaranteed-fresh readiness (e.g. after an explicit cache invalidation) should
-    /// drop the `inner` lock and use [`snapshot()`](Self::snapshot) instead.
-    ///
-    /// **Design tradeoff:** after the cache TTL expires, mutation paths through
-    /// `commit_locked` will publish SSE events with stale readiness until a
-    /// [`snapshot()`](Self::snapshot) call (e.g. `GET /api/state`, SSE reconnect)
-    /// refreshes the cache.  This staleness can span multiple revisions — it is
-    /// not bounded to a single mutation cycle.  This is acceptable because agent
-    /// readiness changes only when CLI tools are installed or removed (extremely
-    /// rare during an active session), and any `snapshot()` call refreshes the
-    /// cache as a side effect even when the frontend drops the response, so the
-    /// following mutation carries the fresh value.  Paths where freshness matters
-    /// (`create_session`, `update_app_settings`) pre-refresh the cache before
-    /// entering the critical section.
+    /// Synchronous action responses must instead capture an immutable cut via
+    /// [`immutable_state_snapshot_locked`](Self::immutable_state_snapshot_locked),
+    /// release `inner`, and call `materialize()` off-lock. This under-lock
+    /// builder remains only for the subscriber-guarded stopped-mailbox SSE
+    /// fallback in `sse_broadcast.rs` and direct test controls.
     pub(crate) fn snapshot_from_inner(&self, inner: &StateInner) -> StateResponse {
         self.snapshot_from_inner_with_agent_readiness(inner, self.cached_agent_readiness())
     }

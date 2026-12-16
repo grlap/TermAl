@@ -15,6 +15,9 @@ mod queue_projection_cache;
 #[path = "delegation_projection_cache.rs"]
 mod delegation_projection_cache;
 
+#[path = "action_response_off_lock_snapshot.rs"]
+mod action_response_off_lock_snapshot;
+
 struct ProjectionObserver;
 
 impl ProjectionObserver {

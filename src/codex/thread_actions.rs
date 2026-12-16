@@ -332,7 +332,9 @@ impl AppState {
                 if let Some(release) = &inner.sessions[index].codex_delegation_release {
                     release.confirm_completed_outcome(CodexReleaseOutcome::Archived);
                 }
-                return Ok(self.snapshot_from_inner(&inner));
+                let snapshot = self.immutable_state_snapshot_locked(&inner);
+                drop(inner);
+                return Ok(snapshot.materialize());
             }
         }
         if context.thread_state == Some(CodexThreadState::Archived) {
@@ -459,7 +461,7 @@ impl AppState {
                     "failed to persist archived Codex thread note: {err:#}"
                 ))
             })?;
-            Ok(self.snapshot_from_inner(&inner))
+            Ok(self.immutable_state_snapshot_locked(&inner))
         })();
         barrier.finish(match &outcome {
             Ok(_) => CodexReleaseOutcome::Archived,
@@ -468,7 +470,7 @@ impl AppState {
             Err(error) if !archive_attempted => CodexReleaseOutcome::NotSent(error.message.clone()),
             Err(error) => CodexReleaseOutcome::Ambiguous(error.message.clone()),
         });
-        outcome
+        outcome.map(|snapshot| snapshot.materialize())
     }
 
     /// Positive identity in archived inventory is evidence; absence, a page
@@ -636,7 +638,9 @@ impl AppState {
                 "failed to persist restored Codex thread note: {err:#}"
             ))
         })?;
-        Ok(self.snapshot_from_inner(&inner))
+        let snapshot = self.immutable_state_snapshot_locked(&inner);
+        drop(inner);
+        Ok(snapshot.materialize())
     }
 
     /// Asks codex to summarize older turns to free context window.
@@ -695,7 +699,9 @@ impl AppState {
         self.commit_locked(&mut inner).map_err(|err| {
             ApiError::internal(format!("failed to persist Codex compaction note: {err:#}"))
         })?;
-        Ok(self.snapshot_from_inner(&inner))
+        let snapshot = self.immutable_state_snapshot_locked(&inner);
+        drop(inner);
+        Ok(snapshot.materialize())
     }
 
     /// Rewinds the codex thread by `num_turns` turns (conversation undo).
@@ -784,6 +790,8 @@ impl AppState {
         self.commit_locked(&mut inner).map_err(|err| {
             ApiError::internal(format!("failed to persist Codex rollback state: {err:#}"))
         })?;
-        Ok(self.snapshot_from_inner(&inner))
+        let snapshot = self.immutable_state_snapshot_locked(&inner);
+        drop(inner);
+        Ok(snapshot.materialize())
     }
 }

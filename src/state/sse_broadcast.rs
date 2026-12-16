@@ -1194,6 +1194,8 @@ impl AppState {
     /// Captures an immutable metadata cut using the already-published session
     /// wait-view table without recomputing against uncommitted producer state
     /// or advancing `session_waits_seq`. Used by read-only SSE cut requests.
+    /// When the broadcaster mailbox is absent or stopped, skips snapshot
+    /// projection completely if no SSE state subscriber is attached.
     pub(crate) fn publish_state_cut_locked(&self, inner: &StateInner) {
         if let Some(mailbox) = &self.state_broadcast_mailbox {
             if !mailbox.is_stopped() {
@@ -1203,13 +1205,18 @@ impl AppState {
                 return;
             }
         }
+        if !self.state_broadcast_senders.has_state_subscribers(false) {
+            return;
+        }
         let snapshot = self.snapshot_from_inner(inner);
         self.publish_snapshot_locked(inner, snapshot);
     }
 
     /// Captures an immutable metadata cut for local UI subscribers only (no
     /// `nativeOnly=1` peer snapshot emission unless coalesced with an already
-    /// pending native-relevant snapshot).
+    /// pending native-relevant snapshot). When the broadcaster mailbox is
+    /// absent or stopped, skips snapshot projection completely if no UI SSE
+    /// state subscriber is attached.
     pub(crate) fn publish_local_ui_state_locked(&self, inner: &StateInner) {
         if let Some(mailbox) = &self.state_broadcast_mailbox {
             if !mailbox.is_stopped() {
@@ -1218,6 +1225,9 @@ impl AppState {
                 ));
                 return;
             }
+        }
+        if !self.state_broadcast_senders.has_state_subscribers(true) {
+            return;
         }
         let snapshot = self.snapshot_from_inner(inner);
         self.publish_local_ui_snapshot_locked(inner, snapshot);

@@ -970,7 +970,9 @@ impl AppState {
         self.commit_locked(&mut inner).map_err(|err| {
             ApiError::internal(format!("failed to persist session state: {err:#}"))
         })?;
-        let snapshot = self.snapshot_from_inner(&inner);
+        let snapshot = opencode_config_update
+            .is_none()
+            .then(|| self.immutable_state_snapshot_locked(&inner));
         drop(inner);
 
         if recover_mcp_approvals
@@ -993,7 +995,9 @@ impl AppState {
         }
 
         let Some((handle, selections)) = opencode_config_update else {
-            return Ok(snapshot);
+            return Ok(snapshot
+                .expect("immutable cut captured when no OpenCode config update is pending")
+                .materialize());
         };
         const REQUEST_TIMEOUT_SECONDS: u64 = 55;
         const RESPONSE_HANDOFF_SLACK_SECONDS: u64 = 1;

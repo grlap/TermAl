@@ -458,6 +458,17 @@ impl StateBroadcastSenders {
             > 0
     }
 
+    /// Whether any SSE state subscriber can observe a synchronously forwarded
+    /// snapshot (`stream_events`, or `native_stream_events` when
+    /// `native_only_demand()` is active and the cut is not local-UI-only;
+    /// test builds also count `state_events` receivers).
+    pub(crate) fn has_state_subscribers(&self, local_ui_only: bool) -> bool {
+        let has_ui = self.stream_events.receiver_count() > 0;
+        #[cfg(test)]
+        let has_ui = has_ui || self.state_events.receiver_count() > 0;
+        has_ui || (!local_ui_only && self.native_only_demand())
+    }
+
     /// Sends one serialized delta, in the same order as [`Self::send_state`].
     #[cfg(test)]
     pub(crate) fn send_delta(&self, payload: String) {

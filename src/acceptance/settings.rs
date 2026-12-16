@@ -438,33 +438,38 @@ impl AppState {
         mut defaults: AcceptanceEvaluatorDefaults,
     ) -> Result<StateResponse, ApiError> {
         defaults.normalize()?;
-        let mut inner = self.inner.lock().expect("state mutex poisoned");
-        if inner.engram_project_resets.contains(project_id) {
-            return Err(ApiError::conflict("Engram project reset is in progress"));
-        }
-        let index = inner
-            .projects
-            .iter()
-            .position(|p| p.id == project_id)
-            .ok_or_else(|| ApiError::not_found("project not found"))?;
-        if inner.projects[index].remote_id != LOCAL_REMOTE_ID {
-            return Err(ApiError::bad_request(
-                "Evaluator defaults are local project settings",
-            ));
-        }
-        let previous = inner.projects[index].engram.clone();
-        inner.projects[index]
-            .engram
-            .as_mut()
-            .ok_or_else(|| ApiError::conflict("Configure Engram before saving evaluator defaults"))?
-            .acceptance_evaluation = Some(defaults);
-        if let Err(error) = self.commit_locked(&mut inner) {
-            inner.projects[index].engram = previous;
-            return Err(ApiError::internal(format!(
-                "Could not save evaluator defaults: {error:#}"
-            )));
-        }
-        Ok(self.snapshot_from_inner(&inner))
+        let snapshot = {
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
+            if inner.engram_project_resets.contains(project_id) {
+                return Err(ApiError::conflict("Engram project reset is in progress"));
+            }
+            let index = inner
+                .projects
+                .iter()
+                .position(|p| p.id == project_id)
+                .ok_or_else(|| ApiError::not_found("project not found"))?;
+            if inner.projects[index].remote_id != LOCAL_REMOTE_ID {
+                return Err(ApiError::bad_request(
+                    "Evaluator defaults are local project settings",
+                ));
+            }
+            let previous = inner.projects[index].engram.clone();
+            inner.projects[index]
+                .engram
+                .as_mut()
+                .ok_or_else(|| {
+                    ApiError::conflict("Configure Engram before saving evaluator defaults")
+                })?
+                .acceptance_evaluation = Some(defaults);
+            if let Err(error) = self.commit_locked(&mut inner) {
+                inner.projects[index].engram = previous;
+                return Err(ApiError::internal(format!(
+                    "Could not save evaluator defaults: {error:#}"
+                )));
+            }
+            self.immutable_state_snapshot_locked(&inner)
+        };
+        Ok(snapshot.materialize())
     }
 
     fn update_acceptance_policy(

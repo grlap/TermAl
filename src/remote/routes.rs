@@ -1599,37 +1599,40 @@ impl AppState {
                 &[],
                 None,
             )?;
-        let mut inner = self.inner.lock().expect("state mutex poisoned");
-        self.ensure_remote_request_current_locked(&inner, &response_lease)?;
-        self.retry_remote_delta_persist_if_dirty_locked(&mut inner)
-            .map_err(|err| {
-                ApiError::internal(format!(
-                    "failed to retry dirty remote orchestrator state persistence: {err:#}"
-                ))
-            })?;
-        if apply_remote_state_if_newer_locked(
-            &mut inner,
-            &target.remote.id,
-            &remote_state,
-            None,
-            RemoteSnapshotApplyMode::GateBySnapshotRevision,
-        )
-        .is_applied()
-        {
-            note_remote_applied_state_snapshot_revision(
+        let snapshot = {
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
+            self.ensure_remote_request_current_locked(&inner, &response_lease)?;
+            self.retry_remote_delta_persist_if_dirty_locked(&mut inner)
+                .map_err(|err| {
+                    ApiError::internal(format!(
+                        "failed to retry dirty remote orchestrator state persistence: {err:#}"
+                    ))
+                })?;
+            if apply_remote_state_if_newer_locked(
                 &mut inner,
                 &target.remote.id,
                 &remote_state,
-            );
-            self.commit_remote_localization_locked(&mut inner)
-                .map_err(|err| {
-                    ApiError::internal(format!(
-                        "failed to persist remote orchestrator `{}` state: {err:#}",
-                        target.local_instance_id
-                    ))
-                })?;
-        }
-        Ok(self.snapshot_from_inner(&inner))
+                None,
+                RemoteSnapshotApplyMode::GateBySnapshotRevision,
+            )
+            .is_applied()
+            {
+                note_remote_applied_state_snapshot_revision(
+                    &mut inner,
+                    &target.remote.id,
+                    &remote_state,
+                );
+                self.commit_remote_localization_locked(&mut inner)
+                    .map_err(|err| {
+                        ApiError::internal(format!(
+                            "failed to persist remote orchestrator `{}` state: {err:#}",
+                            target.local_instance_id
+                        ))
+                    })?;
+            }
+            self.immutable_state_snapshot_locked(&inner)
+        };
+        Ok(snapshot.materialize())
     }
 
     // -- inbound remote event application --

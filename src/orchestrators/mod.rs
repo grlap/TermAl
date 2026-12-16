@@ -1161,11 +1161,11 @@ impl AppState {
             self.commit_locked(&mut inner).map_err(|err| {
                 ApiError::internal(format!("failed to persist orchestrator instance: {err:#}"))
             })?;
-            (self.snapshot_from_inner(&inner), orchestrator)
+            (self.immutable_state_snapshot_locked(&inner), orchestrator)
         };
         Ok(CreateOrchestratorInstanceResponse {
             orchestrator,
-            state,
+            state: state.materialize(),
         })
     }
 }

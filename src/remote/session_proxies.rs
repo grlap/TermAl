@@ -372,12 +372,16 @@ impl AppState {
                     );
                 }
             }
-            (self.snapshot_from_inner(&inner), revision, wait_refresh)
+            (
+                self.immutable_state_snapshot_locked(&inner),
+                revision,
+                wait_refresh,
+            )
         };
         if let Some(revision) = revision {
             self.dispatch_delegation_wait_resumes(revision, wait_refresh.dispatch_parents);
         }
-        Ok(snapshot)
+        Ok(snapshot.materialize())
     }
 
     pub(crate) fn proxy_remote_update_approval(

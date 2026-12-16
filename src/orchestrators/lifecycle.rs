@@ -65,35 +65,36 @@ impl AppState {
         if let Some(target) = self.remote_orchestrator_target(instance_id)? {
             return self.proxy_remote_pause_orchestrator_instance(target);
         }
-        let mut inner = self.inner.lock().expect("state mutex poisoned");
-        let (state, orchestrators) = {
-            let instance = inner
-                .orchestrator_instances
-                .iter_mut()
-                .find(|instance| instance.id == instance_id)
-                .ok_or_else(|| ApiError::not_found("orchestrator instance not found"))?;
-            match instance.status {
-                OrchestratorInstanceStatus::Running => {
-                    instance.status = OrchestratorInstanceStatus::Paused;
+        let snapshot = {
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
+            let (revision, orchestrators) = {
+                let instance = inner
+                    .orchestrator_instances
+                    .iter_mut()
+                    .find(|instance| instance.id == instance_id)
+                    .ok_or_else(|| ApiError::not_found("orchestrator instance not found"))?;
+                match instance.status {
+                    OrchestratorInstanceStatus::Running => {
+                        instance.status = OrchestratorInstanceStatus::Paused;
+                    }
+                    OrchestratorInstanceStatus::Paused => {
+                        return Err(ApiError::conflict("orchestrator is already paused"));
+                    }
+                    OrchestratorInstanceStatus::Stopped => {
+                        return Err(ApiError::conflict("stopped orchestrators cannot be paused"));
+                    }
                 }
-                OrchestratorInstanceStatus::Paused => {
-                    return Err(ApiError::conflict("orchestrator is already paused"));
-                }
-                OrchestratorInstanceStatus::Stopped => {
-                    return Err(ApiError::conflict("stopped orchestrators cannot be paused"));
-                }
-            }
-            self.commit_persisted_delta_locked(&mut inner)
-                .map_err(|err| {
-                    ApiError::internal(format!("failed to persist orchestrator state: {err:#}"))
-                })?;
-            (
-                self.snapshot_from_inner(&inner),
-                inner.orchestrator_instances.clone(),
-            )
+                let revision = self
+                    .commit_persisted_delta_locked(&mut inner)
+                    .map_err(|err| {
+                        ApiError::internal(format!("failed to persist orchestrator state: {err:#}"))
+                    })?;
+                (revision, inner.orchestrator_instances.clone())
+            };
+            self.publish_orchestrators_updated(&inner, revision, orchestrators);
+            self.immutable_state_snapshot_locked(&inner)
         };
-        self.publish_orchestrators_updated(&inner, state.revision, orchestrators);
-        Ok(state)
+        Ok(snapshot.materialize())
     }
 
     /// Resumes orchestrator instance.
@@ -105,7 +106,7 @@ impl AppState {
             return self.proxy_remote_resume_orchestrator_instance(target);
         }
         let mut inner = self.inner.lock().expect("state mutex poisoned");
-        let (state, orchestrators) = {
+        let (revision, orchestrators) = {
             let instance = inner
                 .orchestrator_instances
                 .iter_mut()
@@ -124,16 +125,14 @@ impl AppState {
                     ));
                 }
             }
-            self.commit_persisted_delta_locked(&mut inner)
+            let revision = self
+                .commit_persisted_delta_locked(&mut inner)
                 .map_err(|err| {
                     ApiError::internal(format!("failed to persist orchestrator state: {err:#}"))
                 })?;
-            (
-                self.snapshot_from_inner(&inner),
-                inner.orchestrator_instances.clone(),
-            )
+            (revision, inner.orchestrator_instances.clone())
         };
-        self.publish_orchestrators_updated(&inner, state.revision, orchestrators);
+        self.publish_orchestrators_updated(&inner, revision, orchestrators);
         // Transition dispatch reacquires StateInner and can deliver runtime I/O.
         drop(inner);
         self.resume_pending_orchestrator_transitions()
@@ -142,8 +141,11 @@ impl AppState {
                     "failed to resume orchestrator transitions: {err:#}"
                 ))
             })?;
-        let inner = self.inner.lock().expect("state mutex poisoned");
-        Ok(self.snapshot_from_inner(&inner))
+        let snapshot = {
+            let inner = self.inner.lock().expect("state mutex poisoned");
+            self.immutable_state_snapshot_locked(&inner)
+        };
+        Ok(snapshot.materialize())
     }
 
     /// Begins orchestrator stop.
@@ -456,7 +458,7 @@ impl AppState {
             }
 
             let mut inner = self.inner.lock().expect("state mutex poisoned");
-            let (state, orchestrators) = {
+            let (revision, orchestrators) = {
                 let instance_index = inner
                     .orchestrator_instances
                     .iter()
@@ -488,17 +490,15 @@ impl AppState {
                             .expect("session index should be valid"),
                     );
                 }
-                self.commit_persisted_delta_locked(&mut inner)
+                let revision = self
+                    .commit_persisted_delta_locked(&mut inner)
                     .map_err(|err| {
                         ApiError::internal(format!("failed to persist orchestrator state: {err:#}"))
                     })?;
-                (
-                    self.snapshot_from_inner(&inner),
-                    inner.orchestrator_instances.clone(),
-                )
+                (revision, inner.orchestrator_instances.clone())
             };
-            self.publish_orchestrators_updated(&inner, state.revision, orchestrators);
-            Ok(state)
+            self.publish_orchestrators_updated(&inner, revision, orchestrators);
+            Ok(self.immutable_state_snapshot_locked(&inner))
         })();
         if stop_result.is_err() && resume_after_abort {
             if let Err(err) =
@@ -519,7 +519,7 @@ impl AppState {
                 );
             }
         }
-        stop_result
+        stop_result.map(|snapshot| snapshot.materialize())
     }
 
     /// Whether the transition prompt `prompt_id` has left the destination's

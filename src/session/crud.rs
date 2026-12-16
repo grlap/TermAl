@@ -1426,8 +1426,11 @@ impl AppState {
                 pending.join(", "),
             )));
         }
-        let inner = self.inner.lock().expect("state mutex poisoned");
-        Ok(self.snapshot_from_inner(&inner))
+        let snapshot = {
+            let inner = self.inner.lock().expect("state mutex poisoned");
+            self.immutable_state_snapshot_locked(&inner)
+        };
+        Ok(snapshot.materialize())
     }
 
     pub(crate) fn create_session(
@@ -2014,7 +2017,9 @@ impl AppState {
             self.publish_state_locked(&inner);
         }
 
-        let snapshot = self.snapshot_from_inner(&inner);
+        let snapshot = commit_result
+            .is_ok()
+            .then(|| self.immutable_state_snapshot_locked(&inner));
         drop(inner);
         if let Some(publication) = remote_config_publication {
             let bridges_to_restart = self.remote_registry.finish_config_publication(publication);
@@ -2035,7 +2040,9 @@ impl AppState {
             }
         }
         commit_result?;
-        Ok(snapshot)
+        Ok(snapshot
+            .expect("immutable cut captured on successful app settings commit")
+            .materialize())
     }
 
     /// Updates machine-scoped Engram process settings. Enabled projects must
@@ -2050,31 +2057,35 @@ impl AppState {
             binary_path: request.binary_path,
             home: request.home,
         })?;
-        let mut inner = self.inner.lock().expect("state mutex poisoned");
-        if inner.preferences.engram == normalized {
-            return Ok(self.snapshot_from_inner(&inner));
-        }
-        let host_identity_or_paths_changed = inner.preferences.engram.developer_name
-            != normalized.developer_name
-            || inner.preferences.engram.binary_path != normalized.binary_path
-            || inner.preferences.engram.home != normalized.home;
-        if host_identity_or_paths_changed
-            && inner.projects.iter().any(|project| {
-                project
-                    .engram
-                    .as_ref()
-                    .is_some_and(EngramProjectSettings::is_base_enabled)
-            })
-        {
-            return Err(ApiError::bad_request(
-                "disable every enabled Engram project before changing the host developer name, binary path, or home",
-            ));
-        }
-        inner.preferences.engram = normalized;
-        self.commit_locked(&mut inner).map_err(|err| {
-            ApiError::internal(format!("failed to persist Engram host settings: {err:#}"))
-        })?;
-        Ok(self.snapshot_from_inner(&inner))
+        let snapshot = {
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
+            if inner.preferences.engram == normalized {
+                self.immutable_state_snapshot_locked(&inner)
+            } else {
+                let host_identity_or_paths_changed = inner.preferences.engram.developer_name
+                    != normalized.developer_name
+                    || inner.preferences.engram.binary_path != normalized.binary_path
+                    || inner.preferences.engram.home != normalized.home;
+                if host_identity_or_paths_changed
+                    && inner.projects.iter().any(|project| {
+                        project
+                            .engram
+                            .as_ref()
+                            .is_some_and(EngramProjectSettings::is_base_enabled)
+                    })
+                {
+                    return Err(ApiError::bad_request(
+                        "disable every enabled Engram project before changing the host developer name, binary path, or home",
+                    ));
+                }
+                inner.preferences.engram = normalized;
+                self.commit_locked(&mut inner).map_err(|err| {
+                    ApiError::internal(format!("failed to persist Engram host settings: {err:#}"))
+                })?;
+                self.immutable_state_snapshot_locked(&inner)
+            }
+        };
+        Ok(snapshot.materialize())
     }
 
     /// Creates a new Project entry (a named bundle of workdir + remote
@@ -2091,44 +2102,48 @@ impl AppState {
         &self,
         request: CreateProjectRequest,
     ) -> Result<CreateProjectResponse, ApiError> {
-        let mut inner = self.inner.lock().expect("state mutex poisoned");
-        let remote_id = if request.remote_id.trim().is_empty() {
-            default_local_remote_id()
-        } else {
-            request.remote_id.trim().to_owned()
+        let (project_id, snapshot) = {
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
+            let remote_id = if request.remote_id.trim().is_empty() {
+                default_local_remote_id()
+            } else {
+                request.remote_id.trim().to_owned()
+            };
+            let remote = inner
+                .find_remote(&remote_id)
+                .cloned()
+                .ok_or_else(|| ApiError::bad_request(format!("unknown remote `{remote_id}`")))?;
+            let trimmed_root_path = request.root_path.trim();
+            if trimmed_root_path.is_empty() {
+                return Err(ApiError::bad_request("project root path cannot be empty"));
+            }
+            let root_path = if matches!(remote.transport, RemoteTransport::Local) {
+                resolve_project_root_path(trimmed_root_path)?
+            } else {
+                trimmed_root_path.to_owned()
+            };
+            if !remote.enabled {
+                return Err(ApiError::bad_request(format!(
+                    "remote `{}` is disabled",
+                    remote.name
+                )));
+            }
+            if remote_id != LOCAL_REMOTE_ID {
+                drop(inner);
+                return self.create_remote_project_proxy(request, remote, root_path);
+            }
+            let existing_len = inner.projects.len();
+            let project = inner.create_project(request.name, root_path, remote_id);
+            if inner.projects.len() != existing_len {
+                self.commit_locked(&mut inner).map_err(|err| {
+                    ApiError::internal(format!("failed to persist project: {err:#}"))
+                })?;
+            }
+            (project.id, self.immutable_state_snapshot_locked(&inner))
         };
-        let remote = inner
-            .find_remote(&remote_id)
-            .cloned()
-            .ok_or_else(|| ApiError::bad_request(format!("unknown remote `{remote_id}`")))?;
-        let trimmed_root_path = request.root_path.trim();
-        if trimmed_root_path.is_empty() {
-            return Err(ApiError::bad_request("project root path cannot be empty"));
-        }
-        let root_path = if matches!(remote.transport, RemoteTransport::Local) {
-            resolve_project_root_path(trimmed_root_path)?
-        } else {
-            trimmed_root_path.to_owned()
-        };
-        if !remote.enabled {
-            return Err(ApiError::bad_request(format!(
-                "remote `{}` is disabled",
-                remote.name
-            )));
-        }
-        if remote_id != LOCAL_REMOTE_ID {
-            drop(inner);
-            return self.create_remote_project_proxy(request, remote, root_path);
-        }
-        let existing_len = inner.projects.len();
-        let project = inner.create_project(request.name, root_path, remote_id);
-        if inner.projects.len() != existing_len {
-            self.commit_locked(&mut inner)
-                .map_err(|err| ApiError::internal(format!("failed to persist project: {err:#}")))?;
-        }
         Ok(CreateProjectResponse {
-            project_id: project.id,
-            state: self.snapshot_from_inner(&inner),
+            project_id,
+            state: snapshot.materialize(),
         })
     }
 

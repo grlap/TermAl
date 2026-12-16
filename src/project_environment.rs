@@ -198,23 +198,26 @@ impl AppState {
         environment: ProjectEnvironment,
     ) -> Result<StateResponse, ApiError> {
         environment.validate()?;
-        let mut inner = self.inner.lock().expect("state mutex poisoned");
-        let index = inner
-            .projects
-            .iter()
-            .position(|project| project.id == project_id)
-            .ok_or_else(|| ApiError::not_found("project not found"))?;
-        if inner.projects[index].remote_id != LOCAL_REMOTE_ID {
-            return Err(ApiError::bad_request(
-                "configure environment on the executing host's local project",
-            ));
-        }
-        let previous = std::mem::replace(&mut inner.projects[index].environment, environment);
-        if self.commit_locked(&mut inner).is_err() {
-            inner.projects[index].environment = previous;
-            return Err(ApiError::internal("failed to persist project environment"));
-        }
-        Ok(self.snapshot_from_inner(&inner))
+        let snapshot = {
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
+            let index = inner
+                .projects
+                .iter()
+                .position(|project| project.id == project_id)
+                .ok_or_else(|| ApiError::not_found("project not found"))?;
+            if inner.projects[index].remote_id != LOCAL_REMOTE_ID {
+                return Err(ApiError::bad_request(
+                    "configure environment on the executing host's local project",
+                ));
+            }
+            let previous = std::mem::replace(&mut inner.projects[index].environment, environment);
+            if self.commit_locked(&mut inner).is_err() {
+                inner.projects[index].environment = previous;
+                return Err(ApiError::internal("failed to persist project environment"));
+            }
+            self.immutable_state_snapshot_locked(&inner)
+        };
+        Ok(snapshot.materialize())
     }
 
     // Off-lock declaration read before a prompt reaches the provider. This
