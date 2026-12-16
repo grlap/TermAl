@@ -993,6 +993,48 @@ stores one `all` wait covering those delegation ids. Partial spawn batches still
 schedule the wait for successful children; failed spawn items are returned in
 the batch result so the parent can decide whether to retry.
 
+### Unified session wait read model
+
+Delegation waits and test-run waits keep their own durable stores and
+producers, and feed one host-owned in-memory projection (`src/session_waits.rs`)
+published in `StateResponse.sessionWaits` alongside a monotonic process-local
+`sessionWaitsSeq`, pushed per changed session via
+`DeltaEvent::SessionWaitsUpdated`, and attached as `waits` on each
+`termal_list_sessions` row (both native and federated). See
+[Waiting indicator](./test-runs.md#waiting-indicator) for test-run wait UI
+rendering and evidence semantics.
+
+- **Wire shape and ordering:** `StateResponse` always serializes
+  `sessionWaits` (even when `{}`) and `sessionWaitsSeq` so clients and MCP
+  bridges distinguish a known-empty wait list (`waits: []`) from an older or
+  unobserved host that did not publish `sessionWaits` (`waits: "unavailable"`).
+  A host lists waits only for its own sessions; a row that belongs to another
+  host is always `"unavailable"`, including when that host publishes
+  `sessionWaits`, because waits of other hosts are not mirrored.
+  Clients order snapshots and `sessionWaitsUpdated` deltas by `sessionWaitsSeq`
+  within a `serverInstanceId` (rather than global `revision`), because
+  verification-record acknowledgements can advance `sessionWaitsSeq` at an
+  unchanged global revision without an older snapshot undoing a newer
+  acknowledgement.
+- **Explicit truth rules:**
+  - `all`-mode waits separate `satisfiedCount` (terminal members) from
+    `attentionCount` (live held members) so a held child is never counted as
+    completed.
+  - Missing delegation or run records report `condition: "unknown"` with
+    `reason: "recordMissing"` instead of guessing.
+  - Queued follow-up or resume delivery reports
+    `delivery: "resumeQueuedStartUnknown"` rather than claiming the resumed
+    turn started.
+  - Verification-record follow-up keeps verdict, evidence, and credit distinct,
+    and remote runs omit local evidence.
+- **Read-only and O(wait) projection:** Reading published wait data via
+  `/api/state` or `termal_list_sessions` reads the already-published table with
+  no side effects, no disk reads for wait state, and no linear scans of session,
+  delegation, or test-run history; session hold and owner lookups use keyed
+  indexes.
+  Federated `termal_list_sessions` matches each peer row strictly by origin
+  host plus native session id without extra federation traffic.
+
 ### 5. Cancel
 
 Cancel stops the child session and marks the delegation canceled. The parent

@@ -238,6 +238,10 @@ impl AppState {
             // (test_run/compaction.rs): select again now that it is final.
             inner.test_runs.compaction_examined_revision = None;
         }
+        let prior_ack = inner
+            .test_run_registrations
+            .get(&registration.run_id)
+            .and_then(|row| row.verification_record.clone());
         inner
             .test_run_registrations
             .update(&registration.run_id, |row| {
@@ -246,11 +250,25 @@ impl AppState {
         if let Some(mut notice) = notice {
             AppState::present_settled_receipt_locked(inner, &mut notice);
         }
-        if let Err(error) = self.persist_internal_locked(inner) {
-            eprintln!(
-                "engram> run={} verification record outcome not persisted: {error:#}",
-                registration.run_id
-            );
+        match self.persist_internal_locked(inner) {
+            Ok(()) => {
+                self.clear_unpersisted_verification_ack_overrides_and_publish_locked(
+                    inner,
+                    &registration.run_id,
+                );
+            }
+            Err(error) => {
+                inner
+                    .unpersisted_verification_ack_overrides
+                    .lock()
+                    .expect("unpersisted verification ack overrides mutex poisoned")
+                    .entry(registration.run_id.clone())
+                    .or_insert(prior_ack);
+                eprintln!(
+                    "engram> run={} verification record outcome not persisted: {error:#}",
+                    registration.run_id
+                );
+            }
         }
         true
     }

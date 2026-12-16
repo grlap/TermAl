@@ -14,6 +14,7 @@ import {
 } from "react";
 import { isDialogBackdropDismissMouseDown } from "./dialog-backdrop-dismiss";
 import { TestRunsProvider } from "./test-runs-context";
+import { SessionWaitsContext } from "./session-waits-context";
 import { runningRunsByOwner } from "./test-runs";
 import { openTestRunsInWorkspaceState } from "./workspace";
 import { DialogCloseIcon } from "./message-card-icons";
@@ -912,6 +913,7 @@ export default function App() {
     testRunActivities,
     testRunViewRevision,
     testRunWaits,
+    sessionWaits,
     testRunWaitFailures,
     dismissTestRunWaitFailure,
     adoptCreatedSessionResponse,
@@ -2156,6 +2158,7 @@ export default function App() {
   }
 
   return (
+    <SessionWaitsContext.Provider value={sessionWaits}>
     <TestRunsProvider runs={testRuns} overview={testRunOverview} activity={testRunActivities} viewRevision={testRunViewRevision}
       waits={testRunWaits} failures={testRunWaitFailures}
       dismissFailure={dismissTestRunWaitFailure} snapshotReady={hasAdoptedStateSnapshot} open={(sessionId = null, target, allProjects = false) => {
@@ -2462,5 +2465,6 @@ export default function App() {
       />
     </div>
     </TestRunsProvider>
+    </SessionWaitsContext.Provider>
   );
 }

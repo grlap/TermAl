@@ -58,10 +58,8 @@ import {
 import { SessionQueueStatus } from "./panels/SessionQueueStatus";
 import { SessionActivityStrip } from "./panels/session-activity-cards";
 import { TestRunSessionMarker } from "./test-runs-context";
-import {
-  TestRunWaitFailureNotice,
-  useHasPendingTestRunWait,
-} from "./test-run-waits-context";
+import { TestRunWaitFailureNotice } from "./test-run-waits-context";
+import { useSessionWaits } from "./session-waits-context";
 import { TestRunsPanel } from "./panels/TestRunsPanel";
 import { TranscriptActivitySlot } from "./transcript-activity-slot";
 import { useSessionRecordSnapshot } from "./session-store";
@@ -131,7 +129,6 @@ import {
   spawnDelegationCommand,
   type CreateComposerDelegationOptions,
 } from "./delegation-commands";
-import { delegationWaitIndicatorPrompt } from "./SessionPaneView.waiting-indicator";
 import { resolveSessionPaneScrollStateKey } from "./SessionPaneView.scroll-key";
 import { useSessionPaneScrollState } from "./SessionPaneView.scroll";
 import { useSessionPaneSourceFileState } from "./SessionPaneView.source-file";
@@ -510,33 +507,24 @@ export function SessionPaneView({
     activeSession?.status === "active" ||
     activeSession?.status === "approval" ||
     activeSession?.status === "stopping";
-  const activeDelegationWaits = useMemo(
-    () =>
-      activeSession
-        ? delegationWaits.filter(
-            (wait) => wait.parentSessionId === activeSession.id,
-          )
-        : [],
-    [activeSession, delegationWaits],
-  );
-  const showDelegationWaitIndicator =
+  const activeSessionWaits = useSessionWaits(activeSession?.id);
+  const showSessionWaitIndicator =
     isSessionTabActive &&
     pane.viewMode === "session" &&
     Boolean(activeSession) &&
     !isSessionBusy &&
     !isSending &&
-    activeDelegationWaits.length > 0;
-  const hasPendingTestRunWait = useHasPendingTestRunWait(activeSession?.id);
+    activeSessionWaits.length > 0;
   // Keep the operator's Stop control while an idle session awaits recovery.
   const canStopWaitingSession =
     activeSession?.status === "idle" &&
-    (activeDelegationWaits.length > 0 || hasPendingTestRunWait || activeSession.providerCapacityWaiting);
+    (activeSessionWaits.length > 0 || activeSession.providerCapacityWaiting);
   // Busy state is independent of which transcript messages are resident.
   const showWaitingIndicator =
     isSessionTabActive &&
     pane.viewMode === "session" &&
     Boolean(activeSession) &&
-    (isSessionBusy || isSending || showDelegationWaitIndicator || Boolean(activeSession?.providerCapacityWaiting));
+    (isSessionBusy || isSending || showSessionWaitIndicator || Boolean(activeSession?.providerCapacityWaiting));
   // Delegated children are transcript/control surfaces owned by the parent
   // delegation flow: keep transcript tools reachable, but do not allow prompts
   // or new delegations to be injected from the child pane.
@@ -1971,12 +1959,7 @@ export function SessionPaneView({
             session={activeSession}
             isSending={isSending}
             isStopping={isStopping}
-            delegationWaitIds={showDelegationWaitIndicator ? activeDelegationWaits.map(wait => wait.id) : undefined}
-            delegationWaitPrompt={
-              showDelegationWaitIndicator
-                ? delegationWaitIndicatorPrompt(activeDelegationWaits)
-                : null
-            }
+            sessionWaits={showSessionWaitIndicator ? activeSessionWaits : undefined}
           />
         ) : null}
       </section>
@@ -1985,11 +1968,7 @@ export function SessionPaneView({
           session={activeSession}
           isSending={isSending}
           isStopping={isStopping}
-          delegationWaitPrompt={
-            showDelegationWaitIndicator
-              ? delegationWaitIndicatorPrompt(activeDelegationWaits)
-              : null
-          }
+          sessionWaits={showSessionWaitIndicator ? activeSessionWaits : undefined}
         />
       ) : null}
       {isDelegatedChildSession && queueStatus}

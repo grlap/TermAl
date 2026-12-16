@@ -94,6 +94,9 @@ type UseAppLiveStateTransportParams = {
   adoptState: (state: StateResponse, options?: AdoptStateOptions) => boolean;
   adoptStateDiff: (diff: StateDiffEvent) => boolean;
   applyDelegationWaitDeltaLocally: (delta: DeltaEvent) => void;
+  applySessionWaitsDeltaLocally?: (
+    delta: import("./session-waits").SessionWaitsUpdatedDelta,
+  ) => void;
   applyTestRunDeltaLocally?: (delta: DeltaEvent) => void;
   cancelStaleSendResponseRecoveryPollForSessions: (
     sessionIds: Iterable<string>,
@@ -196,6 +199,7 @@ export function useAppLiveStateTransport(
     hasPartialTailAppendProof,
     adoptState,
     applyDelegationWaitDeltaLocally,
+    applySessionWaitsDeltaLocally,
     applyTestRunDeltaLocally,
     cancelStaleSendResponseRecoveryPollForSessions,
     clearRecoveredBackendRequestError,
@@ -1340,6 +1344,7 @@ export function useAppLiveStateTransport(
       adoptState,
       adoptStateDiff: params.adoptStateDiff,
       applyDelegationWaitDeltaLocally,
+      applySessionWaitsDeltaLocally,
       applyTestRunDeltaLocally,
       beginBadLiveEventRecovery,
       cancelStaleSendResponseRecoveryPollForSessions,

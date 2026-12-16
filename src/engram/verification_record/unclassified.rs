@@ -159,6 +159,10 @@ impl AppState {
                 .test_run_record_final_at_scan
                 .entry(registration.run_id.clone())
                 .or_insert(generation);
+            self.clear_unpersisted_verification_ack_overrides_and_publish_locked(
+                &mut inner,
+                &registration.run_id,
+            );
         }
         true
     }

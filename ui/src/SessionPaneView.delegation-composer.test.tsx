@@ -19,6 +19,8 @@ import {
 } from "./app-test-harness";
 import { SessionPaneView } from "./SessionPaneView";
 import { TestRunsProvider } from "./test-runs-context";
+import { SessionWaitsContext } from "./session-waits-context";
+import type { SessionWaitView } from "./session-waits";
 import type { TestRunWaitRecord } from "./test-run-waits";
 import { makeTestRun } from "./test-runs-fixtures";
 import type { TestRunSummary } from "./test-runs";
@@ -327,10 +329,58 @@ function renderSessionPaneView({
   };
 
   const openTestRuns = vi.fn();
+  const sessionWaitsMap: Record<string, SessionWaitView[]> = {};
+  for (const wait of delegationWaits) {
+    (sessionWaitsMap[wait.parentSessionId] ??= []).push({
+      waitId: wait.id,
+      kind: "delegations",
+      sessionId: wait.parentSessionId,
+      mode: wait.mode,
+      title: wait.title ?? null,
+      createdAt: wait.createdAt,
+      registration: "pending",
+      members: wait.delegationIds.map((id) => ({
+        id,
+        origin: { kind: "local" as const },
+        condition: "outstanding" as const,
+        reason: "running",
+      })),
+      satisfiedCount: 0,
+      attentionCount: 0,
+      totalCount: wait.delegationIds.length,
+      delivery: "awaitingCondition",
+    });
+  }
+  for (const wait of testRunWaits) {
+    (sessionWaitsMap[wait.sessionId] ??= []).push({
+      waitId: wait.id,
+      kind: "testRuns",
+      sessionId: wait.sessionId,
+      mode: wait.mode,
+      title: wait.title ?? null,
+      createdAt: wait.createdAt,
+      registration: "pending",
+      members: wait.runIds.map((id) => ({
+        id,
+        origin: { kind: "local" as const },
+        condition: "outstanding" as const,
+        reason: "running",
+        verdict: "none" as const,
+        evidence: "pending" as const,
+        awaitingRecord: false,
+      })),
+      satisfiedCount: 0,
+      attentionCount: 0,
+      totalCount: wait.runIds.length,
+      delivery: "awaitingCondition",
+    });
+  }
   const view = (runs: TestRunSummary[]) => (
-    <TestRunsProvider snapshotReady runs={runs} waits={testRunWaits} open={openTestRuns}>
-      <SessionPaneView {...props} />
-    </TestRunsProvider>
+    <SessionWaitsContext.Provider value={sessionWaitsMap}>
+      <TestRunsProvider snapshotReady runs={runs} waits={testRunWaits} open={openTestRuns}>
+        <SessionPaneView {...props} />
+      </TestRunsProvider>
+    </SessionWaitsContext.Provider>
   );
   const rendered = render(view(testRuns));
 

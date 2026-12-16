@@ -76,6 +76,9 @@ type AppLiveStateTransportEventHandlersContext = {
   adoptState: (state: StateResponse, options?: AdoptStateOptions) => boolean;
   adoptStateDiff: (diff: StateDiffEvent) => boolean;
   applyDelegationWaitDeltaLocally: (delta: DeltaEvent) => void;
+  applySessionWaitsDeltaLocally?: (
+    delta: import("./session-waits").SessionWaitsUpdatedDelta,
+  ) => void;
   applyTestRunDeltaLocally?: (delta: DeltaEvent) => void;
   beginBadLiveEventRecovery: () => void;
   cancelStaleSendResponseRecoveryPollForSessions: (
@@ -193,6 +196,7 @@ export function createAppLiveStateTransportEventHandlers(
     adoptState,
     markTranscriptsDirty,
     applyDelegationWaitDeltaLocally,
+    applySessionWaitsDeltaLocally,
     applyTestRunDeltaLocally,
     beginBadLiveEventRecovery,
     cancelStaleSendResponseRecoveryPollForSessions,
@@ -577,6 +581,26 @@ export function createAppLiveStateTransportEventHandlers(
           clearRecoveredBackendRequestError();
           return;
         }
+      }
+      // Derived session wait replacements are ordered by `seq` within one
+      // `serverInstanceId`, not global `revision` (acknowledgements can update
+      // waits at an unchanged revision). Ignore retired instances and apply
+      // without triggering a resync or advancing global revision.
+      if (delta.type === "sessionWaitsUpdated") {
+        const identity = classifyDeltaServerIdentity(
+          delta.serverInstanceId,
+          lastSeenServerInstanceIdRef.current,
+          seenServerInstanceIdsRef.current,
+        );
+        if (identity !== "retired") {
+          applySessionWaitsDeltaLocally?.(delta);
+          if (identity === "current" && !transportState.pendingBadLiveEventRecovery) {
+            void confirmReconnectRecoveryFromDeltaEvent();
+          }
+          setBackendConnectionIssueDetail(null);
+          clearRecoveredBackendRequestError();
+        }
+        return;
       }
       // Dispatch outcomes have their own ordered revision on current servers.
       // Consume a contiguous current-server revision so the next delta does

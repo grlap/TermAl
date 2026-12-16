@@ -3,6 +3,8 @@ import type { ComponentProps, ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SessionPaneView } from "./SessionPaneView";
+import { SessionWaitsContext } from "./session-waits-context";
+import type { SessionWaitView } from "./session-waits";
 import {
   resetSessionStoreForTesting,
   upsertSessionStoreSession,
@@ -269,21 +271,50 @@ describe("SessionPaneView session-store synchronization", () => {
     vi.useFakeTimers();
     const session = makeSession({ status: "idle" });
     const props = makeSessionPaneViewProps(session);
-    const view = render(<SessionPaneView {...props} isSending />);
+    const view = render(
+      <SessionWaitsContext.Provider value={{}}>
+        <SessionPaneView {...props} isSending />
+      </SessionWaitsContext.Provider>,
+    );
     const slot = view.container.querySelector(".transcript-activity-slot")!;
     expect(slot).toBeEmptyDOMElement();
     act(() => vi.advanceTimersByTime(5000));
     expect(slot).toHaveTextContent("Agent is working");
-    view.rerender(<SessionPaneView {...props} isStopping />);
+    view.rerender(
+      <SessionWaitsContext.Provider value={{}}>
+        <SessionPaneView {...props} isStopping />
+      </SessionWaitsContext.Provider>,
+    );
     act(() => vi.advanceTimersByTime(5000));
     expect(slot).toHaveTextContent("Agent is stopping");
-    view.rerender(<SessionPaneView {...props} delegationWaits={[{
-      id: "wait-1", parentSessionId: session.id, delegationIds: ["child-1"],
-      mode: "all", createdAt: "2026-09-11T23:00:00Z", title: "Review",
-    }]} />);
+    const waitView: SessionWaitView = {
+      waitId: "wait-1",
+      kind: "delegations",
+      sessionId: session.id,
+      mode: "all",
+      createdAt: "2026-09-11T23:00:00Z",
+      title: "Review",
+      registration: "pending",
+      members: [
+        { id: "child-1", origin: { kind: "local" }, condition: "outstanding", reason: "running" },
+      ],
+      satisfiedCount: 0,
+      attentionCount: 0,
+      totalCount: 1,
+      delivery: "awaitingCondition",
+    };
+    view.rerender(
+      <SessionWaitsContext.Provider value={{ [session.id]: [waitView] }}>
+        <SessionPaneView {...props} />
+      </SessionWaitsContext.Provider>,
+    );
     expect(slot).toHaveTextContent(/^Waiting$/);
     expect(view.getByRole("status")).toHaveTextContent("is waiting for delegated sessions");
-    view.rerender(<SessionPaneView {...props} />);
+    view.rerender(
+      <SessionWaitsContext.Provider value={{}}>
+        <SessionPaneView {...props} />
+      </SessionWaitsContext.Provider>,
+    );
     expect(view.container.querySelector(".transcript-activity-slot")).toBe(slot);
     act(() => vi.advanceTimersByTime(4000));
     expect(slot).toBeEmptyDOMElement();

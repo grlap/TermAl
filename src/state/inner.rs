@@ -39,7 +39,7 @@ use crate::engram::source::EngramSourceCapture;
 use crate::engram::source::{EngramSourceOwnerAuthority, EngramSourceOwnerPin};
 use crate::engram::source::{EngramSourceSightingOwner, EngramWorkSourceRoot};
 use crate::engram::turn_checks::EngramHazardIndexCache;
-use crate::engram::verification_record::EngramVerificationRecordLook;
+use crate::engram::verification_record::{EngramVerificationRecordLook, TestRunVerificationAck};
 use crate::federation::diagnostics::{
     FederationAttestationObservation, FederationDurabilityDiagnostics,
 };
@@ -47,6 +47,7 @@ use crate::federation::mailbox::FederationCatalogChildren;
 use crate::federation::registry::FederationState;
 use crate::orchestrators::OrchestratorInstance;
 use crate::persist::{PersistMetadataWatermarks, PersistTracked};
+use crate::session_waits::{PublishedSessionWaits, SessionIdIndex};
 #[cfg(test)]
 use crate::state::app_state::AppState;
 use crate::state::broadcast_worker::StateProjectionCache;
@@ -247,6 +248,15 @@ pub(crate) struct StateInner {
     pub(crate) remote_confirmed_native_session_ids: HashMap<String, HashSet<String>>,
     /// Session records carry the serializable session plus runtime-only state.
     pub(crate) sessions: SessionSequence,
+    /// Runtime-only keyed `session_id -> index` lookup aligned with `sessions`.
+    pub(crate) session_id_index: Mutex<SessionIdIndex>,
+    /// Single in-memory published wait-view table and its monotonic view sequence.
+    pub(crate) published_session_waits: Mutex<PublishedSessionWaits>,
+    /// Runtime-only prior persisted `verification_record` values for runs whose
+    /// in-memory acknowledgement write failed to persist, keeping unpersisted
+    /// ACK mutations out of session-wait projections until persistence succeeds.
+    pub(crate) unpersisted_verification_ack_overrides:
+        Mutex<HashMap<String, Option<TestRunVerificationAck>>>,
     /// Durable session rows isolated during startup validation.
     ///
     /// These records are deliberately absent from `sessions` so corrupted
@@ -567,6 +577,9 @@ impl StateInner {
             remote_ignored_non_native_session_ids: HashMap::new(),
             remote_confirmed_native_session_ids: HashMap::new(),
             sessions: SessionSequence::default(),
+            session_id_index: Mutex::new(SessionIdIndex::default()),
+            published_session_waits: Mutex::new(PublishedSessionWaits::default()),
+            unpersisted_verification_ack_overrides: Mutex::new(HashMap::new()),
             quarantined_persisted_session_ids: BTreeSet::new(),
             orchestrator_instances: PersistTracked::default(),
             delegations: PersistTracked::default(),

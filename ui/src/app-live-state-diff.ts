@@ -28,6 +28,7 @@ import type { ReconnectRecoveryStateSnapshot } from "./app-live-state-reconnect-
 import type { RequestStateResyncOptions } from "./app-live-state-resync-options";
 import type { SessionReadRef } from "./transcript-repair-authority";
 import type { TestRunSummary } from "./test-runs";
+import type { SessionWaitsMap } from "./session-waits";
 import type { TestRunWaitRecord } from "./test-run-waits";
 import type { Session, StateSessionSummary } from "./types";
 
@@ -38,6 +39,8 @@ export type StateDiffHeader = Pick<
 > & {
   delegationWaits: DelegationWaitRecord[];
   testRunWaits: TestRunWaitRecord[];
+  sessionWaitsSeq?: number;
+  sessionWaits?: SessionWaitsMap;
   pendingEngramMcpRevocationSessionIds: string[];
 };
 

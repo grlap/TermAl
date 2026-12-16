@@ -907,7 +907,8 @@ impl AppState {
             | DeltaEvent::TestRunsInvalidated { .. }
             | DeltaEvent::TestRunWaitCreated { .. }
             | DeltaEvent::TestRunWaitConsumed { .. }
-            | DeltaEvent::TestRunWaitResumeDispatchFailed { .. } => return None,
+            | DeltaEvent::TestRunWaitResumeDispatchFailed { .. }
+            | DeltaEvent::SessionWaitsUpdated { .. } => return None,
         };
         Some(RemoteDeltaReplayKey {
             remote_id: remote_id.to_owned(),

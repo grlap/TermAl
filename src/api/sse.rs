@@ -97,6 +97,8 @@ pub(crate) fn empty_state_events_response(server_instance_id: String) -> StateRe
         delegation_waits: Vec::new(),
         test_run_overview: TestRunOverviewSnapshot::default(),
         test_run_waits: Vec::new(),
+        session_waits_seq: 0,
+        session_waits: BTreeMap::new(),
         pending_engram_mcp_revocation_session_ids: Vec::new(),
     }
 }
@@ -416,7 +418,7 @@ pub(crate) async fn request_full_state(
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
         }
-        state.publish_state_locked(&inner);
+        state.publish_state_cut_locked(&inner);
         Ok(())
     })
     .await?;

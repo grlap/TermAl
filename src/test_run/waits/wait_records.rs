@@ -61,6 +61,32 @@ fn test_run_wait_record_final(ack: Option<&TestRunVerificationAck>) -> bool {
     )
 }
 
+/// The registration of the run a wait's label admitted (live or retained with
+/// compacted history) whose request and locator are those the label was
+/// admitted with, whether or not Engram verification recording applies to it.
+/// A registration under a reused run id, for another request, is never matched.
+pub(crate) fn test_run_wait_label_registration_any_locked<'a>(
+    inner: &'a StateInner,
+    label: &TestRunWaitRunLabel,
+) -> Option<&'a TestRunRegistration> {
+    let matches_label = |row: &&TestRunRegistration| {
+        label.request_identity.as_ref() == Some(&row.request_identity)
+            && label.locator_identity.is_some()
+            && label.locator_identity == row.locator_identity
+    };
+    inner
+        .test_run_registrations
+        .get(&label.run_id)
+        .filter(matches_label)
+        .or_else(|| {
+            inner
+                .test_run_compacted
+                .get(&label.run_id)
+                .and_then(|row| row.registration.as_ref())
+                .filter(matches_label)
+        })
+}
+
 /// The bound registration of the run a wait's label admitted: the one under
 /// its run id whose request and locator are those the label was admitted
 /// with. A registration under a reused run id, for another request, is not
@@ -114,6 +140,35 @@ pub(super) fn test_run_wait_record_verdict_locked(
     summary: Option<&TestRunSummary>,
 ) -> Option<TestRunWaitVerdict> {
     let registration = test_run_wait_label_registration_locked(inner, label)?;
+    test_run_wait_verdict_from_verification_ack(registration.verification_record.as_ref(), summary)
+}
+
+/// Like [`test_run_wait_record_verdict_locked`], but respects any recorded
+/// unpersisted verification-ACK override so wait-view projections use the same
+/// effective acknowledgement for both evidence and record-derived verdict.
+pub(crate) fn test_run_wait_record_verdict_effective_locked(
+    inner: &StateInner,
+    label: &TestRunWaitRunLabel,
+    summary: Option<&TestRunSummary>,
+) -> Option<TestRunWaitVerdict> {
+    let registration = test_run_wait_label_registration_locked(inner, label)?;
+    let override_ack = inner
+        .unpersisted_verification_ack_overrides
+        .lock()
+        .expect("unpersisted verification ack overrides mutex poisoned")
+        .get(&label.run_id)
+        .cloned();
+    let effective_ack = match override_ack.as_ref() {
+        Some(prior) => prior.as_ref(),
+        None => registration.verification_record.as_ref(),
+    };
+    test_run_wait_verdict_from_verification_ack(effective_ack, summary)
+}
+
+fn test_run_wait_verdict_from_verification_ack(
+    ack: Option<&TestRunVerificationAck>,
+    summary: Option<&TestRunSummary>,
+) -> Option<TestRunWaitVerdict> {
     let unknown = || {
         TestRunWaitVerdict::Unknown(match summary {
             None => TestRunCardUnknownReason::NotIndexed,
@@ -122,7 +177,7 @@ pub(super) fn test_run_wait_record_verdict_locked(
                 .map_or(TestRunCardUnknownReason::ResultsUnreadable, Into::into),
         })
     };
-    match registration.verification_record.as_ref()? {
+    match ack? {
         // An unassociated receipt is Engram's answer to the run's terminal
         // results, so its outcome is the run's, though it carries no credit.
         TestRunVerificationAck::Settled { receipt, .. }

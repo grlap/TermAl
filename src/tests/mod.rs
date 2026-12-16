@@ -291,6 +291,7 @@ mod session_stamp_delta;
 mod session_stop;
 mod session_stop_idle_wait;
 mod session_stop_runtime;
+mod session_waits;
 mod shared_codex;
 mod shared_codex_events;
 mod shared_codex_thread_setup;
@@ -1616,6 +1617,8 @@ fn sample_remote_orchestrator_state(
             delegation_waits: Vec::new(),
             test_run_overview: TestRunOverviewSnapshot::default(),
             test_run_waits: Vec::new(),
+            session_waits_seq: 0,
+            session_waits: BTreeMap::new(),
             pending_engram_mcp_revocation_session_ids: Vec::new(),
         },
     }

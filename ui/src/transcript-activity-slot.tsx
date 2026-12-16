@@ -1,18 +1,16 @@
 // Owns the permanently reserved trailing activity line and its status label.
 // New feature mounted by SessionPaneView, not a split of an existing module.
 // Does not own cards, stream tracking, announcements, or scroll writes.
-import { useContext, useMemo } from "react";
+import { useMemo } from "react";
 import { resolveSessionActivity, type SessionActivityOptions } from "./panels/AgentSessionPanel.waiting-indicator";
 import { runnableQueuedPrompts } from "./queued-prompt-runnable";
 import { isSessionAtLiveTail } from "./session-live-tail";
-import { TestRunWaitsContext } from "./test-run-waits-context";
+import { useSessionWaits } from "./session-waits-context";
 import type { Session } from "./types";
 import { useTemporaryConversationNotices } from "./use-temporary-conversation-notices";
 import "./transcript-activity-slot.css";
 
-type ActivityInputs = Omit<SessionActivityOptions, "session"> & {
-  delegationWaitIds?: readonly string[];
-};
+type ActivityInputs = Omit<SessionActivityOptions, "session">;
 type ActivitySlotProps = { session: Session | null } & ActivityInputs;
 const WAITING_LABEL = "Waiting";
 
@@ -44,32 +42,28 @@ export function TranscriptActivitySlot(props: ActivitySlotProps) {
 }
 
 function TimedTranscriptActivitySlot({ session, ...inputs }: ActivitySlotProps) {
-  // Wait identity is separate from the elapsed time and progress details
-  // refreshed by the composer-adjacent strip.
-  const { waits } = useContext(TestRunWaitsContext);
-  const sessionId = session?.id;
-  const runWaitIds = useMemo(
-    () => waits.filter(wait => wait.sessionId === sessionId).map(wait => wait.id),
-    [sessionId, waits],
-  );
+  const contextWaits = useSessionWaits(session?.id);
+  const effectiveWaits =
+    inputs.sessionWaits ??
+    (session?.status === "idle" ? contextWaits : undefined);
   const atLiveTail = session !== null && isSessionAtLiveTail(session);
   const current = transcriptActivity(session, {
     ...inputs,
-    testRunWaitPrompt: session?.status === "idle" && runWaitIds.length > 0 ? "Waiting for test runs" : null,
+    sessionWaits: effectiveWaits,
   });
   const currentKey = current?.key;
   const currentLabel = current?.label;
-  const { delegationWaitIds } = inputs;
   const active = useMemo(() => {
     const notices = new Map<string, string>();
     if (!currentKey || !currentLabel) return notices;
     if (currentKey === "waiting") {
-      for (const id of delegationWaitIds ?? []) notices.set(`delegation:${id}`, currentLabel);
-      for (const id of runWaitIds) notices.set(`run:${id}`, currentLabel);
+      for (const wait of effectiveWaits ?? []) {
+        notices.set(`${wait.kind}:${wait.waitId}`, currentLabel);
+      }
     }
     if (notices.size === 0) notices.set(currentKey, currentLabel);
     return notices;
-  }, [currentKey, currentLabel, delegationWaitIds, runWaitIds]);
+  }, [currentKey, currentLabel, effectiveWaits]);
   const { displayed } = useTemporaryConversationNotices(active, {
     canDisplay: atLiveTail,
     limit: 1,

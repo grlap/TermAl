@@ -1,51 +1,63 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  delegationWaitIndicatorPrompt,
-  hasAgentOutputAfterLatestUserPrompt,
-} from "./SessionPaneView.waiting-indicator";
-import type { DelegationWaitRecord } from "./api";
+import { hasAgentOutputAfterLatestUserPrompt } from "./SessionPaneView.waiting-indicator";
+import { formatSessionWaitsPrompt, type SessionWaitView } from "./session-waits";
 import type { Message } from "./types";
 
-function makeWait(
+function makeDelegationWait(
   id: string,
-  overrides: Partial<DelegationWaitRecord> = {},
-): DelegationWaitRecord {
+  overrides: Partial<SessionWaitView> = {},
+): SessionWaitView {
   return {
-    id,
-    parentSessionId: "parent-session",
-    delegationIds: [`delegation-${id}`],
+    waitId: id,
+    kind: "delegations",
+    sessionId: "parent-session",
     mode: "all",
     createdAt: "2026-05-09T00:00:00Z",
+    registration: "pending",
+    members: [
+      { id: `delegation-${id}`, origin: { kind: "local" }, condition: "outstanding", reason: "running" },
+    ],
+    satisfiedCount: 0,
+    attentionCount: 0,
+    totalCount: 1,
+    delivery: "awaitingCondition",
     ...overrides,
   };
 }
 
-describe("delegationWaitIndicatorPrompt", () => {
-  it("includes the first title when multiple waits are pending", () => {
+describe("formatSessionWaitsPrompt for delegation waits", () => {
+  it("renders all pending delegation waits with titles, modes, and member order", () => {
     expect(
-      delegationWaitIndicatorPrompt([
-        makeWait("one", {
-          delegationIds: ["delegation-1", "delegation-2"],
+      formatSessionWaitsPrompt([
+        makeDelegationWait("one", {
+          members: [
+            { id: "delegation-1", origin: { kind: "local" }, condition: "satisfied", reason: "completed" },
+            { id: "delegation-2", origin: { kind: "local" }, condition: "outstanding", reason: "running" },
+          ],
+          satisfiedCount: 1,
+          totalCount: 2,
           title: "review fan-in",
         }),
-        makeWait("two", {
+        makeDelegationWait("two", {
           mode: "any",
           title: "backend release gate",
         }),
       ]),
     ).toBe(
-      "Waiting on 2 delegation waits covering 3 delegated sessions: review fan-in (+1 more)",
+      "Waiting for all of 2 delegated sessions (1/2 done): delegation-1 (completed), delegation-2 (running) — review fan-in; Waiting for any of 1 delegated session (0/1 done): delegation-two (running) — backend release gate",
     );
   });
 
-  it("keeps the generic multi-wait label when no wait has a title", () => {
+  it("omits empty or whitespace-only titles", () => {
     expect(
-      delegationWaitIndicatorPrompt([
-        makeWait("one", { title: "  " }),
-        makeWait("two", { title: null }),
+      formatSessionWaitsPrompt([
+        makeDelegationWait("one", { title: "  " }),
+        makeDelegationWait("two", { title: null }),
       ]),
-    ).toBe("Waiting on 2 delegation waits covering 2 delegated sessions");
+    ).toBe(
+      "Waiting for all of 1 delegated session (0/1 done): delegation-one (running); Waiting for all of 1 delegated session (0/1 done): delegation-two (running)",
+    );
   });
 });
 

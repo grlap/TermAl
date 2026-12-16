@@ -2,6 +2,7 @@
 // not own the types its variants carry. New file, split from wire.rs.
 
 use crate::orchestrators::OrchestratorInstance;
+use crate::session_waits::SessionWaitView;
 use crate::test_run::TestRunSummary;
 use crate::test_run::{
     TestRunActivitiesSnapshot, TestRunCardSnapshot, TestRunOverviewSnapshot,
@@ -371,6 +372,16 @@ pub(crate) enum DeltaEvent {
         #[serde(default)]
         server_instance_id: String,
     },
+    /// Derived full replacement of one session's pending wait views. Ordered
+    /// by `seq` within `server_instance_id` rather than global `revision`.
+    SessionWaitsUpdated {
+        revision: u64,
+        #[serde(default)]
+        server_instance_id: String,
+        seq: u64,
+        session_id: String,
+        waits: Vec<SessionWaitView>,
+    },
 }
 
 impl DeltaEvent {
@@ -419,7 +430,8 @@ impl DeltaEvent {
             | Self::TestRunsInvalidated { revision, .. }
             | Self::TestRunWaitCreated { revision, .. }
             | Self::TestRunWaitConsumed { revision, .. }
-            | Self::TestRunWaitResumeDispatchFailed { revision, .. } => *revision,
+            | Self::TestRunWaitResumeDispatchFailed { revision, .. }
+            | Self::SessionWaitsUpdated { revision, .. } => *revision,
         }
     }
 }

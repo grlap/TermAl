@@ -595,6 +595,7 @@ impl AppState {
                     }
                 }
             } else {
+                self.publish_session_waits_for_delegation_locked(&inner, delegation_id);
                 inner.revision
             };
             self.enqueue_delegation_refresh_locked(

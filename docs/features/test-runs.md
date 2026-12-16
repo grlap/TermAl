@@ -1858,24 +1858,50 @@ them:
 
 ### Waiting indicator
 
-The indicator sits in the session pane's waiting indicator, next to delegation
-waits, and on the board. It is not a transcript message, but the transcript's
-reserved activity line shows "Agent is working" for it, as it does for a
-delegation wait. For example: "Waiting for all test runs: RUN (full, running,
-stage rust-tests, 3m12s) — TITLE". A wait in `any` mode says "any test run",
-and a run that has left the index shows "not indexed" and no elapsed time.
+Delegation waits and test-run waits share one host-projected read model
+(`SessionWaitView`) served in `StateResponse.sessionWaits` (with a monotonic
+process-local `sessionWaitsSeq`), pushed incrementally via
+`DeltaEvent::SessionWaitsUpdated`, and surfaced on each `termal_list_sessions`
+row as `waits` (or `"unavailable"` when an older or unobserved host did not
+report `sessionWaits`). A host lists waits only for its own sessions; a row
+that belongs to another host is always `"unavailable"`, including when that
+host publishes `sessionWaits`, because waits of other hosts are not mirrored.
+See [Unified session wait read model](./agent-delegation-sessions.md#unified-session-wait-read-model)
+for the shared wire contract, truth rules, and `sessionWaitsSeq` ordering.
 
-- It shows only while a wait is registered and the session is idle. It is
-  never inferred from a running card, and it hides while the session is
-  actively responding.
-- The live-region announcement leaves out the elapsed time, so screen readers
-  are not re-told every second. The visible text and its tooltip keep it
-  current.
-- A mounted idle wait reads its exact run IDs on demand and refreshes them on
-  invalidation. It uses the recorded wait labels while status is loading or
-  unavailable; omission from global state is never called "not indexed".
-  Hidden waits fetch nothing. A waiter that does not own the run, and therefore
-  has no card, is still labelled. Reading status never settles or resumes a wait.
+- One pure UI renderer (`ui/src/session-waits.ts` + `ui/src/session-waits-context.tsx`)
+  renders every pending delegation and test-run wait for an idle session in the
+  session pane, board card, activity strip, and reserved transcript activity
+  line (`"Waiting"`). It hides while the session is actively responding and is
+  never inferred from a running card or notification target.
+- The UI performs zero client-side wait derivation, zero per-wait HTTP run
+  reads, and zero elapsed-time polling timers: all per-member conditions,
+  reasons (`running`, `passed`, `failed`, `interrupted`, `unknown`,
+  `unconfirmed`, `completionPending`, `observationUnavailable`,
+  `producerUnsupported`, `noPid`, `heartbeatStale`, `processGone`,
+  `resultsUnreadable`, `remoteConflict`, `recordMissing`),
+  verdicts (`pass` / `fail` / `unknown` / `none`), local verification evidence
+  states (`pending` / `received` / `settled` / `unassociated` / `rejected` /
+  `refusedByHost` / `unknown` / `notApplicable`), and `awaitingRecord` flags
+  are projected by the host.
+- Verdict, evidence, and verification credit remain separate facts: a passing
+  test run awaiting its Engram verification acknowledgement keeps
+  `registration: "resumedAwaitingEvidence"` and
+  `delivery: "resumeQueuedStartUnknown"` (explicitly stating that whether the
+  resumed turn actually started is unknown) while any member still has
+  `awaitingRecord` set — an acknowledgement writer may publish terminal
+  `evidence` first while `awaitingRecord` remains `true` until the subsequent
+  wait follow-up refresh queues its follow-up report and clears that member's
+  mark (keeping the wait listed if another member still awaits follow-up).
+  Remote test runs report
+  `origin: { kind: "remote", ... }` and omit local evidence rather than
+  fabricating it. Reading `/api/state` or `termal_list_sessions` never consumes
+  a wait, queues a prompt, or reads run files on disk. Observation transitions
+  still pending a persistence fence or failed, and verification
+  acknowledgements that failed a synchronous write, keep their last published
+  or prior persisted state until persistence is confirmed; only a wait
+  registered while an observation write is already unconfirmed (with no prior
+  published view) shows the current state.
 
 ## Slice 3: decisions and contract
 

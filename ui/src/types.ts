@@ -1444,6 +1444,7 @@ export type DeltaEvent =
   | ParallelAgentsUpdateEvent
   | TestRunCardUpdatedEvent
   | import("./test-run-waits").TestRunWaitDelta
+  | import("./session-waits").SessionWaitsUpdatedDelta
   | ConversationMarkerCreatedEvent
   | ConversationMarkerUpdatedEvent
   | ConversationMarkerDeletedEvent

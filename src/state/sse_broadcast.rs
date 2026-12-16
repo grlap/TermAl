@@ -76,6 +76,7 @@ use crate::output::encoding::{encode_sse_json, observe_output_limit};
 use crate::persist::{
     PersistSessionRejection, persist_created_session, persist_locked_state_to_sqlite_report,
 };
+use crate::session_waits::SessionWaitDeltaTrigger;
 use crate::state::{
     AppState, NativeSseStreamEvent, PersistRequest, SessionRecord, SseStreamEvent,
     StateBroadcastWork, StateInner, forward_state_broadcast_work,
@@ -212,7 +213,8 @@ fn delta_is_remote_proxy_local_ui_only(inner: &StateInner, event: &DeltaEvent) -
         | DeltaEvent::TestRunsInvalidated { .. }
         | DeltaEvent::TestRunWaitCreated { .. }
         | DeltaEvent::TestRunWaitConsumed { .. }
-        | DeltaEvent::TestRunWaitResumeDispatchFailed { .. } => false,
+        | DeltaEvent::TestRunWaitResumeDispatchFailed { .. }
+        | DeltaEvent::SessionWaitsUpdated { .. } => false,
     }
 }
 
@@ -250,8 +252,12 @@ impl AppState {
         inner: &mut StateInner,
         session_id: &str,
     ) -> Result<u64> {
-        let (revision, outcome) = self.commit_persisted_delta_locked_with_outcome(inner)?;
-        outcome.require_session_saved(session_id)?;
+        let (revision, outcome, recovered_ack_runs) =
+            self.commit_persisted_delta_locked_raw(inner)?;
+        if let Err(error) = outcome.require_session_saved(session_id) {
+            self.publish_session_waits_for_runs_locked(inner, &recovered_ack_runs);
+            return Err(error);
+        }
         self.publish_state_locked(inner);
         Ok(revision)
     }
@@ -261,7 +267,9 @@ impl AppState {
         inner: &mut StateInner,
         session_id: &str,
     ) -> Result<u64> {
-        let (revision, outcome) = self.bump_revision_and_persist_locked_with_outcome(inner)?;
+        let (revision, outcome, recovered_ack_runs) =
+            self.bump_revision_and_persist_locked_raw(inner)?;
+        self.publish_session_waits_for_runs_locked(inner, &recovered_ack_runs);
         outcome.require_session_saved(session_id)?;
         Ok(revision)
     }
@@ -285,15 +293,16 @@ impl AppState {
         &self,
         inner: &mut StateInner,
     ) -> Result<(u64, PersistDispatchOutcome)> {
-        let committed = self.commit_persisted_delta_locked_with_outcome(inner)?;
+        let (revision, outcome, _) = self.commit_persisted_delta_locked_raw(inner)?;
         self.publish_state_locked(inner);
-        Ok(committed)
+        Ok((revision, outcome))
     }
 
     /// Preserves the full commit's persistence disposition and housekeeping
     /// without building a global snapshot. Publication stays with the caller
     /// under this same lock. A failed persistence attempt still consumes its
     /// revision, which a narrow caller can use to expose that factual failure.
+    #[cfg(test)]
     pub(crate) fn commit_persisted_delta_locked_with_dispatch(
         &self,
         inner: &mut StateInner,
@@ -302,14 +311,38 @@ impl AppState {
         Ok((revision, outcome.dispatch))
     }
 
+    /// Variant of [`Self::commit_persisted_delta_locked_with_dispatch`] that
+    /// returns any verification-ACK override run ids cleared by this commit so
+    /// a caller finishing in-memory state updates under the same lock can
+    /// publish wait updates once against the final coherent state.
+    pub(crate) fn commit_persisted_delta_locked_with_dispatch_and_recovered_acks(
+        &self,
+        inner: &mut StateInner,
+    ) -> Result<(u64, PersistDispatch, BTreeSet<String>)> {
+        let (revision, outcome, recovered_ack_runs) =
+            self.commit_persisted_delta_locked_raw(inner)?;
+        Ok((revision, outcome.dispatch, recovered_ack_runs))
+    }
+
     pub(crate) fn commit_persisted_delta_locked_with_outcome(
         &self,
         inner: &mut StateInner,
     ) -> Result<(u64, PersistDispatchOutcome)> {
-        inner.retain_hidden_source_observation_sessions();
-        let (revision, outcome) = self.bump_revision_and_persist_locked_with_outcome(inner)?;
-        self.finish_persist_dispatch_locked(inner, &outcome);
+        let (revision, outcome, recovered_ack_runs) =
+            self.commit_persisted_delta_locked_raw(inner)?;
+        self.publish_session_waits_for_runs_locked(inner, &recovered_ack_runs);
         Ok((revision, outcome))
+    }
+
+    pub(crate) fn commit_persisted_delta_locked_raw(
+        &self,
+        inner: &mut StateInner,
+    ) -> Result<(u64, PersistDispatchOutcome, BTreeSet<String>)> {
+        inner.retain_hidden_source_observation_sessions();
+        let (revision, outcome, recovered_ack_runs) =
+            self.bump_revision_and_persist_locked_raw(inner)?;
+        self.finish_persist_dispatch_locked(inner, &outcome);
+        Ok((revision, outcome, recovered_ack_runs))
     }
 
     /// A child refresh finishes only its affected body certificates. It shares
@@ -328,8 +361,10 @@ impl AppState {
                 }
             }
         }
-        let (revision, outcome) = self.persist_committed_revision_locked(inner)?;
+        let (revision, outcome, recovered_ack_runs) =
+            self.persist_committed_revision_locked_raw(inner)?;
         self.finish_persist_dispatch_locked(inner, &outcome);
+        self.publish_session_waits_for_runs_locked(inner, &recovered_ack_runs);
         Ok(revision)
     }
 
@@ -430,6 +465,9 @@ impl AppState {
                 rejected_sessions: Vec::new(),
             }
         };
+        let recovered_ack_runs =
+            Self::take_unpersisted_verification_ack_override_run_ids_locked(inner);
+        self.publish_session_waits_for_runs_locked(inner, &recovered_ack_runs);
         outcome.require_session_saved(&record.session.id)?;
         Ok((inner.revision, outcome))
     }
@@ -478,35 +516,71 @@ impl AppState {
             .map(|outcome| outcome.dispatch)
     }
 
-    pub(crate) fn persist_synchronous_locked(
+    pub(crate) fn persist_internal_locked_with_dispatch_and_recovered_acks(
         &self,
         inner: &StateInner,
-    ) -> Result<PersistDispatchOutcome> {
+    ) -> Result<(PersistDispatch, BTreeSet<String>)> {
+        let (outcome, recovered_ack_runs) = self.persist_internal_locked_with_outcome_raw(inner)?;
+        Ok((outcome.dispatch, recovered_ack_runs))
+    }
+
+    fn persist_synchronous_locked_raw(
+        &self,
+        inner: &StateInner,
+    ) -> Result<(PersistDispatchOutcome, BTreeSet<String>)> {
         let (_, rejected_sessions) =
             persist_locked_state_to_sqlite_report(&self.persistence_path, inner)?;
         self.persist_observer
             .record_session_rejections(&rejected_sessions);
-        Ok(PersistDispatchOutcome {
-            dispatch: PersistDispatch::Synchronous,
-            rejected_sessions,
-        })
+        let recovered_ack_runs =
+            Self::take_unpersisted_verification_ack_override_run_ids_locked(inner);
+        Ok((
+            PersistDispatchOutcome {
+                dispatch: PersistDispatch::Synchronous,
+                rejected_sessions,
+            },
+            recovered_ack_runs,
+        ))
+    }
+
+    pub(crate) fn persist_synchronous_locked(
+        &self,
+        inner: &StateInner,
+    ) -> Result<PersistDispatchOutcome> {
+        let (outcome, recovered_ack_runs) = self.persist_synchronous_locked_raw(inner)?;
+        self.publish_session_waits_for_runs_locked(inner, &recovered_ack_runs);
+        Ok(outcome)
+    }
+
+    fn persist_internal_locked_with_outcome_raw(
+        &self,
+        inner: &StateInner,
+    ) -> Result<(PersistDispatchOutcome, BTreeSet<String>)> {
+        if self.persist_tx.send(PersistRequest::Delta).is_err() {
+            // Channel disconnected — synchronous fallback for tests
+            // and any shutdown path where the persist thread has
+            // already exited. Build the full persist payload here
+            // because we have no background worker to do it.
+            return self.persist_synchronous_locked_raw(inner);
+        }
+        let recovered_ack_runs =
+            Self::take_unpersisted_verification_ack_override_run_ids_locked(inner);
+        Ok((
+            PersistDispatchOutcome {
+                dispatch: PersistDispatch::BackgroundQueued,
+                rejected_sessions: Vec::new(),
+            },
+            recovered_ack_runs,
+        ))
     }
 
     pub(crate) fn persist_internal_locked_with_outcome(
         &self,
         inner: &StateInner,
     ) -> Result<PersistDispatchOutcome> {
-        if self.persist_tx.send(PersistRequest::Delta).is_err() {
-            // Channel disconnected — synchronous fallback for tests
-            // and any shutdown path where the persist thread has
-            // already exited. Build the full persist payload here
-            // because we have no background worker to do it.
-            return self.persist_synchronous_locked(inner);
-        }
-        Ok(PersistDispatchOutcome {
-            dispatch: PersistDispatch::BackgroundQueued,
-            rejected_sessions: Vec::new(),
-        })
+        let (outcome, recovered_ack_runs) = self.persist_internal_locked_with_outcome_raw(inner)?;
+        self.publish_session_waits_for_runs_locked(inner, &recovered_ack_runs);
+        Ok(outcome)
     }
 
     /// Drains any pending persist work and joins the background persist
@@ -663,6 +737,15 @@ impl AppState {
     /// the per-session mutation helpers in `session/messages.rs` and
     /// `turn_lifecycle.rs` where full snapshots would be overkill.
     pub(crate) fn commit_delta_locked(&self, inner: &mut StateInner) -> Result<u64> {
+        let (revision, recovered_ack_runs) = self.commit_delta_locked_raw(inner)?;
+        self.publish_session_waits_for_runs_locked(inner, &recovered_ack_runs);
+        Ok(revision)
+    }
+
+    pub(crate) fn commit_delta_locked_raw(
+        &self,
+        inner: &mut StateInner,
+    ) -> Result<(u64, BTreeSet<String>)> {
         inner.finish_body_sequence_commits();
         inner.revision = inner
             .revision
@@ -691,16 +774,18 @@ impl AppState {
         // `&mut StateInner`. That is acceptable post-shutdown because no
         // concurrent producers should still be running by the time the
         // worker has joined.
+        let mut recovered_ack_runs = BTreeSet::new();
         if !self
             .persist_worker_alive
             .load(std::sync::atomic::Ordering::Acquire)
         {
-            let outcome = self.persist_synchronous_locked(inner)?;
+            let (outcome, recovered) = self.persist_synchronous_locked_raw(inner)?;
+            recovered_ack_runs = recovered;
             if outcome.rejected_remote_session(inner).is_some() {
                 inner.remote_delta_persist_dirty = true;
             }
         }
-        Ok(inner.revision)
+        Ok((inner.revision, recovered_ack_runs))
     }
 
     // Some live-update paths still need durable persistence, but should not force a full-state
@@ -729,26 +814,36 @@ impl AppState {
         Ok((revision, outcome.dispatch))
     }
 
+    pub(crate) fn bump_revision_and_persist_locked_raw(
+        &self,
+        inner: &mut StateInner,
+    ) -> Result<(u64, PersistDispatchOutcome, BTreeSet<String>)> {
+        inner.finish_body_sequence_commits();
+        self.persist_committed_revision_locked_raw(inner)
+    }
+
     pub(crate) fn bump_revision_and_persist_locked_with_outcome(
         &self,
         inner: &mut StateInner,
     ) -> Result<(u64, PersistDispatchOutcome)> {
-        inner.finish_body_sequence_commits();
-        self.persist_committed_revision_locked(inner)
+        let (revision, outcome, recovered_ack_runs) =
+            self.bump_revision_and_persist_locked_raw(inner)?;
+        self.publish_session_waits_for_runs_locked(inner, &recovered_ack_runs);
+        Ok((revision, outcome))
     }
 
     /// Callers finish the body certificates belonging to their mutation first.
     /// Allocation and dispatch stay inside the same StateInner transaction.
-    fn persist_committed_revision_locked(
+    fn persist_committed_revision_locked_raw(
         &self,
         inner: &mut StateInner,
-    ) -> Result<(u64, PersistDispatchOutcome)> {
+    ) -> Result<(u64, PersistDispatchOutcome, BTreeSet<String>)> {
         inner.revision = inner
             .revision
             .checked_add(1)
             .context("state revision space exhausted")?;
-        let outcome = self.persist_internal_locked_with_outcome(inner)?;
-        Ok((inner.revision, outcome))
+        let (outcome, recovered_ack_runs) = self.persist_internal_locked_with_outcome_raw(inner)?;
+        Ok((inner.revision, outcome, recovered_ack_runs))
     }
 
     /// Returns a receiver on the test-only `state_events` broadcast channel
@@ -838,14 +933,25 @@ impl AppState {
     /// fallback exists for test states without a worker.
     pub(crate) fn publish_delta_locked(&self, inner: &StateInner, event: DeltaEvent) {
         let local_ui_only = delta_is_remote_proxy_local_ui_only(inner, &event);
-        self.publish_delta_with_scope_locked(inner, event, local_ui_only);
+        self.publish_delta_with_scope_locked(inner, event, local_ui_only, true);
+    }
+
+    /// Publishes a test-run tracking delta while deferring derived session-wait
+    /// projection to the caller's batch pass under the same lock.
+    pub(crate) fn publish_test_run_delta_deferring_waits_locked(
+        &self,
+        inner: &StateInner,
+        event: DeltaEvent,
+    ) {
+        let local_ui_only = delta_is_remote_proxy_local_ui_only(inner, &event);
+        self.publish_delta_with_scope_locked(inner, event, local_ui_only, false);
     }
 
     /// Publishes a delta exclusively to local UI subscribers (never forwarded
     /// to `nativeOnly=1` peers). Used when applying inbound remote-mirror
     /// `OrchestratorsUpdated` deltas so peer updates never echo back.
     pub(crate) fn publish_local_ui_delta_locked(&self, inner: &StateInner, event: DeltaEvent) {
-        self.publish_delta_with_scope_locked(inner, event, true);
+        self.publish_delta_with_scope_locked(inner, event, true, true);
     }
 
     fn publish_delta_with_scope_locked(
@@ -853,6 +959,7 @@ impl AppState {
         inner: &StateInner,
         mut event: DeltaEvent,
         local_ui_only: bool,
+        publish_test_run_waits: bool,
     ) {
         debug_assert_eq!(inner.revision, event.revision());
         #[cfg(test)]
@@ -875,9 +982,32 @@ impl AppState {
                 return;
             }
             let source = self.test_run_history_projection_locked(inner);
-            self.publish_test_run_invalidation_locked(inner, source, Some(event));
+            self.publish_test_run_invalidation_locked(
+                inner,
+                source,
+                Some(event),
+                publish_test_run_waits,
+            );
             return;
         }
+        let wait_trigger = if matches!(event, DeltaEvent::TestRunsInvalidated { .. }) {
+            None
+        } else {
+            SessionWaitDeltaTrigger::from_event(&event)
+        };
+        self.emit_delta_event_locked(inner, event, local_ui_only);
+        if let Some(trigger) = wait_trigger {
+            self.publish_session_waits_for_trigger_locked(inner, trigger);
+        }
+    }
+
+    pub(crate) fn emit_delta_event_locked(
+        &self,
+        inner: &StateInner,
+        event: DeltaEvent,
+        local_ui_only: bool,
+    ) {
+        debug_assert_eq!(inner.revision, event.revision());
         if let Some(mailbox) = &self.state_broadcast_mailbox {
             // Stopped can change only under this same StateInner mutex.
             if !mailbox.is_stopped() {
@@ -902,7 +1032,13 @@ impl AppState {
         inner: &StateInner,
         source: Arc<TestRunHistoryProjection>,
         original: Option<DeltaEvent>,
+        publish_waits: bool,
     ) {
+        let target_run_id = match &original {
+            Some(DeltaEvent::TestRunChanged { run, .. }) => Some(run.run_id.clone()),
+            Some(DeltaEvent::TestRunRemoved { run_id, .. }) => Some(run_id.clone()),
+            _ => None,
+        };
         inner
             .test_runs
             .transport_version
@@ -923,6 +1059,20 @@ impl AppState {
                 internal: original.map(Box::new),
             },
         );
+        if !publish_waits {
+            return;
+        }
+        if let Some(run_id) = target_run_id {
+            // Unconfirmed (pending background fence or failed) observation
+            // writes still emit TestRunChanged / TestRunsInvalidated for live
+            // tracking visibility, while derived wait facts wait for the
+            // accepted observation transition.
+            if !crate::session_waits::observation_write_unconfirmed(inner, &run_id) {
+                self.publish_session_waits_for_run_locked(inner, &run_id);
+            }
+        } else {
+            self.publish_session_waits_for_test_run_wait_owners_locked(inner);
+        }
     }
 
     /// Publishes a `SessionCreated` delta for the remote-proxy
@@ -1033,9 +1183,18 @@ impl AppState {
         self.record_file_change_captures(changes);
     }
 
-    /// Captures an immutable metadata cut at this commit's actual revision.
+    /// Captures an immutable metadata cut at this commit's actual revision
+    /// after updating the published wait-view table for active owners.
     /// Unchanged session projections are shared; DTO cloning is worker-owned.
     pub(crate) fn publish_state_locked(&self, inner: &StateInner) {
+        self.publish_session_waits_for_active_owners_locked(inner);
+        self.publish_state_cut_locked(inner);
+    }
+
+    /// Captures an immutable metadata cut using the already-published session
+    /// wait-view table without recomputing against uncommitted producer state
+    /// or advancing `session_waits_seq`. Used by read-only SSE cut requests.
+    pub(crate) fn publish_state_cut_locked(&self, inner: &StateInner) {
         if let Some(mailbox) = &self.state_broadcast_mailbox {
             if !mailbox.is_stopped() {
                 mailbox.publish_snapshot_work(StateBroadcastWork::ImmutableSnapshot(

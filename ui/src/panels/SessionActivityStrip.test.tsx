@@ -52,7 +52,30 @@ describe("SessionActivityStrip", () => {
     const session: SessionActivitySource = { agent: "Codex", status: "idle" };
     const { rerender } = render(<SessionActivityStrip session={session} isSending />);
     expect(screen.getByRole("status")).toHaveTextContent("Codex is sending a prompt");
-    rerender(<SessionActivityStrip session={session} delegationWaitPrompt="Waiting for two reviewers" />);
+    rerender(
+      <SessionActivityStrip
+        session={session}
+        sessionWaits={[
+          {
+            waitId: "wait-1",
+            kind: "delegations",
+            sessionId: "session-1",
+            mode: "all",
+            title: "Waiting for two reviewers",
+            createdAt: "2026-05-09T00:00:00Z",
+            registration: "pending",
+            members: [
+              { id: "delegation-1", origin: { kind: "local" }, condition: "outstanding", reason: "running" },
+              { id: "delegation-2", origin: { kind: "local" }, condition: "outstanding", reason: "running" },
+            ],
+            satisfiedCount: 0,
+            attentionCount: 0,
+            totalCount: 2,
+            delivery: "awaitingCondition",
+          },
+        ]}
+      />,
+    );
     expect(screen.getByRole("status")).toHaveTextContent("Waiting for two reviewers");
     expect(screen.getByRole("status").parentElement).toHaveAttribute("data-animated", "false");
   });

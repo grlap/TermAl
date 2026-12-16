@@ -94,7 +94,8 @@ pub(crate) fn delta_event_revision(event: &DeltaEvent) -> u64 {
         | DeltaEvent::TestRunCardUpdated { revision, .. }
         | DeltaEvent::TestRunWaitCreated { revision, .. }
         | DeltaEvent::TestRunWaitConsumed { revision, .. }
-        | DeltaEvent::TestRunWaitResumeDispatchFailed { revision, .. } => *revision,
+        | DeltaEvent::TestRunWaitResumeDispatchFailed { revision, .. }
+        | DeltaEvent::SessionWaitsUpdated { revision, .. } => *revision,
     }
 }
 

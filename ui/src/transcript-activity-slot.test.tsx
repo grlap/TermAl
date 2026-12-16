@@ -4,10 +4,44 @@ import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { TranscriptActivitySlot, transcriptActivityLabel } from "./transcript-activity-slot";
 import { isSessionAtLiveTail } from "./session-live-tail";
-import { TestRunsProvider } from "./test-runs-context";
-import { makeTestRunWait } from "./test-runs-fixtures";
-import type { TestRunWaitRecord } from "./test-run-waits";
+import { SessionWaitsContext } from "./session-waits-context";
+import type { SessionWaitView } from "./session-waits";
 import type { CommandMessage, Message, Session } from "./types";
+
+function makeDelegationWaitView(id: string, title = "Review pending"): SessionWaitView {
+  return {
+    waitId: id,
+    kind: "delegations",
+    sessionId: "session",
+    mode: "all",
+    title,
+    createdAt: "2026-05-09T00:00:00Z",
+    registration: "pending",
+    members: [{ id: `delegation-${id}`, origin: { kind: "local" }, condition: "outstanding", reason: "running" }],
+    satisfiedCount: 0,
+    attentionCount: 0,
+    totalCount: 1,
+    delivery: "awaitingCondition",
+  };
+}
+
+function makeTestRunWaitView(overrides: Partial<SessionWaitView> = {}): SessionWaitView {
+  return {
+    waitId: "wait-one",
+    kind: "testRuns",
+    sessionId: "session-owner",
+    mode: "all",
+    title: "Wait for Engram verification settlement",
+    createdAt: "2026-09-25T12:00:00Z",
+    registration: "pending",
+    members: [{ id: "test-one", origin: { kind: "local" }, condition: "outstanding", reason: "running", verdict: "none", evidence: "pending", awaitingRecord: false }],
+    satisfiedCount: 0,
+    attentionCount: 0,
+    totalCount: 1,
+    delivery: "awaitingCondition",
+    ...overrides,
+  };
+}
 
 const prompt: Message = { id: "prompt", author: "you", type: "text", timestamp: "10:00", text: "Work" };
 const command: CommandMessage = { id: "command", author: "assistant", type: "command", timestamp: "10:01",
@@ -37,7 +71,7 @@ it("suppresses brief send and stop states but shows a delegation wait immediatel
   view.rerender(<TranscriptActivitySlot session={idle} isStopping />);
   advanceActivity(3000);
   expect(slot).toBeEmptyDOMElement();
-  view.rerender(<TranscriptActivitySlot session={idle} delegationWaitPrompt="Review pending" />);
+  view.rerender(<TranscriptActivitySlot session={idle} sessionWaits={[makeDelegationWaitView("first")]} />);
   expect(slot).toHaveTextContent(/^Waiting$/);
   expect(slot?.querySelector(".message-activity-status")).toHaveAttribute("data-activity", "waiting");
   view.rerender(<TranscriptActivitySlot session={idle} />);
@@ -51,7 +85,7 @@ it("suppresses brief send and stop states but shows a delegation wait immediatel
 it("switches immediately between work and waiting without reviving a superseded label", () => {
   vi.useFakeTimers();
   const idle = session([], { status: "idle" });
-  const waits = { delegationWaitPrompt: "Review pending", delegationWaitIds: ["first"] };
+  const waits = { sessionWaits: [makeDelegationWaitView("first")] };
   const view = render(<TranscriptActivitySlot session={session([prompt])} />);
   const slot = view.container.firstElementChild!;
   const squares = slot.querySelector(".message-activity-squares");
@@ -67,22 +101,28 @@ it("switches immediately between work and waiting without reviving a superseded 
 
 it("shows a registered wait immediately and holds it from first display across progress updates", () => {
   vi.useFakeTimers();
-  const wait = makeTestRunWait({ title: "Wait for Engram verification settlement" });
-  const view = (waits: TestRunWaitRecord[], status: Session["status"] = "idle") => (
-    <TestRunsProvider snapshotReady runs={[]} waits={waits} open={vi.fn()}>
-      <TranscriptActivitySlot session={session([], { id: wait.sessionId, status })} />
-    </TestRunsProvider>
-  );
+  const wait = makeTestRunWaitView();
+  const view = (waits: SessionWaitView[], status: Session["status"] = "idle") => {
+    const map: Record<string, SessionWaitView[]> = {};
+    for (const item of waits) {
+      (map[item.sessionId] ??= []).push(item);
+    }
+    return (
+      <SessionWaitsContext.Provider value={map}>
+        <TranscriptActivitySlot session={session([], { id: wait.sessionId, status })} />
+      </SessionWaitsContext.Provider>
+    );
+  };
   const rendered = render(view([wait]));
   const slot = rendered.container.firstElementChild;
   expect(slot).toHaveTextContent(/^Waiting$/);
   advanceActivity(3000);
   rendered.rerender(view([
     { ...wait, title: "Engram receipt received, settling" },
-    makeTestRunWait({ id: "unrelated-wait", sessionId: wait.sessionId }),
+    makeTestRunWaitView({ waitId: "unrelated-wait", sessionId: wait.sessionId }),
   ]));
   expect(slot).toHaveTextContent(/^Waiting$/);
-  rendered.rerender(view([makeTestRunWait({ sessionId: "other" })]));
+  rendered.rerender(view([makeTestRunWaitView({ sessionId: "other" })]));
   advanceActivity(999);
   expect(slot).toHaveTextContent(/^Waiting$/);
   advanceActivity(1);
@@ -98,7 +138,7 @@ it("shows a registered wait immediately and holds it from first display across p
 it("shows waiting on return to the live tail without leaking the hold to another session", () => {
   vi.useFakeTimers();
   const idle = session([], { status: "idle" });
-  const wait = { delegationWaitPrompt: "Review pending", delegationWaitIds: ["first"] };
+  const wait = { sessionWaits: [makeDelegationWaitView("first")] };
   const view = render(<TranscriptActivitySlot session={{ ...idle, hasNewerHistory: true }} {...wait} />);
   expect(view.container.firstElementChild).toBeEmptyDOMElement();
   view.rerender(<TranscriptActivitySlot session={idle} {...wait} />);
@@ -171,12 +211,12 @@ it("gives current work priority over a recently displayed stopping indicator", (
 
 it("does not restart the visible wait when overlapping records change order", () => {
   vi.useFakeTimers();
-  const first = makeTestRunWait({ id: "first" });
-  const second = makeTestRunWait({ id: "second", sessionId: first.sessionId });
-  const view = (waits: TestRunWaitRecord[]) => (
-    <TestRunsProvider snapshotReady runs={[]} waits={waits} open={vi.fn()}>
+  const first = makeTestRunWaitView({ waitId: "first" });
+  const second = makeTestRunWaitView({ waitId: "second", sessionId: first.sessionId });
+  const view = (waits: SessionWaitView[]) => (
+    <SessionWaitsContext.Provider value={waits.length ? { [first.sessionId]: waits } : {}}>
       <TranscriptActivitySlot session={session([], { id: first.sessionId, status: "idle" })} />
-    </TestRunsProvider>
+    </SessionWaitsContext.Provider>
   );
   const rendered = render(view([first]));
   expect(rendered.container).toHaveTextContent(/^Waiting$/);

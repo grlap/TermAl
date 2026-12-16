@@ -543,7 +543,11 @@ impl AppState {
         if federation_persist_image(&PersistedState::metadata_from_inner(&inner)) != *image {
             return Err(ApiError::conflict(FEDERATION_STALE_AUTHORITY));
         }
+        let restored = !inner.federation_durable;
         inner.set_federation_durable(true, "durability_finished");
+        if restored {
+            self.publish_session_waits_for_remote_test_run_owners_locked(&inner);
+        }
         self.federation_executor_wake_signal.kick();
         Ok(())
     }

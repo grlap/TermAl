@@ -203,13 +203,13 @@ pub(crate) fn remote_test_run_wait_label(
     })
 }
 
-fn remote_test_run_wait_current(
+pub(crate) fn remote_test_run_wait_current(
     inner: &StateInner,
     wait: &TestRunWaitRecord,
     label: &RemoteTestRunWaitLabel,
 ) -> bool {
     inner
-        .find_visible_session_index(&wait.session_id)
+        .indexed_visible_session(&wait.session_id)
         .is_some_and(|index| {
             let record = &inner.sessions[index];
             record.federation_native_creation_id == label.creation_id
@@ -543,6 +543,10 @@ impl AppState {
             remote.confirmed = true;
             self.commit_locked(inner)
                 .map_err(|_| ApiError::internal("remote wait persistence failed"))?;
+            self.publish_session_waits_for_sessions_locked(
+                inner,
+                std::iter::once(expected_wait.session_id.clone()),
+            );
             Ok(())
         })?;
         self.refresh_test_run_waits();

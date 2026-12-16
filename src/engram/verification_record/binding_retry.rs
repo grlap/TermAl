@@ -116,12 +116,33 @@ impl AppState {
             {
                 return Err(failed);
             }
+            let prior_ack = inner
+                .test_run_registrations
+                .get(&registration.run_id)
+                .and_then(|row| row.verification_record.clone());
             inner
                 .test_run_registrations
                 .update(&registration.run_id, |row| {
                     row.verification_record = replay.verification_record.clone();
                 });
-            self.persist_internal_locked(&inner).is_ok()
+            match self.persist_internal_locked(&inner) {
+                Ok(()) => {
+                    self.clear_unpersisted_verification_ack_overrides_and_publish_locked(
+                        &mut inner,
+                        &registration.run_id,
+                    );
+                    true
+                }
+                Err(_) => {
+                    inner
+                        .unpersisted_verification_ack_overrides
+                        .lock()
+                        .expect("unpersisted verification ack overrides mutex poisoned")
+                        .entry(registration.run_id.clone())
+                        .or_insert(prior_ack);
+                    false
+                }
+            }
         };
         if !written
             || !self.confirm_verification_replay_snapshot(
@@ -163,7 +184,7 @@ impl AppState {
             && clock.now() < deadline
     }
 
-    fn restore_verification_binding_wait(
+    pub(crate) fn restore_verification_binding_wait(
         &self,
         registration: &TestRunRegistration,
         replay: &TestRunRegistration,
@@ -181,6 +202,10 @@ impl AppState {
             {
                 return;
             }
+            let prior_ack = inner
+                .test_run_registrations
+                .get(&registration.run_id)
+                .and_then(|row| row.verification_record.clone());
             let restored = inner
                 .test_run_registrations
                 .update(&registration.run_id, |row| {
@@ -188,7 +213,21 @@ impl AppState {
                     row.clone()
                 })
                 .expect("the registration was checked under the same lock");
-            (restored, self.persist_internal_locked(&inner))
+            let write = self.persist_internal_locked(&inner);
+            if write.is_ok() {
+                self.clear_unpersisted_verification_ack_overrides_and_publish_locked(
+                    &mut inner,
+                    &registration.run_id,
+                );
+            } else {
+                inner
+                    .unpersisted_verification_ack_overrides
+                    .lock()
+                    .expect("unpersisted verification ack overrides mutex poisoned")
+                    .entry(registration.run_id.clone())
+                    .or_insert(prior_ack);
+            }
+            (restored, write)
         };
         // Rollback has a deadline of its own, even after the send budget
         // expires. The next pass follows the wait only after confirmation.
@@ -211,16 +250,34 @@ impl AppState {
                 .get(&registration.run_id)
                 .is_some_and(|row| row.matches_registration_snapshot(&restored))
             {
+                let prior_ack = inner
+                    .test_run_registrations
+                    .get(&registration.run_id)
+                    .and_then(|row| row.verification_record.clone());
                 inner
                     .test_run_registrations
                     .update(&registration.run_id, |row| {
                         row.verification_record = replay.verification_record.clone();
                     });
-                if let Err(error) = self.persist_internal_locked(&inner) {
-                    eprintln!(
-                        "engram> run={} verification replay state not persisted: {error:#}",
-                        registration.run_id
-                    );
+                match self.persist_internal_locked(&inner) {
+                    Ok(()) => {
+                        self.clear_unpersisted_verification_ack_overrides_and_publish_locked(
+                            &mut inner,
+                            &registration.run_id,
+                        );
+                    }
+                    Err(error) => {
+                        inner
+                            .unpersisted_verification_ack_overrides
+                            .lock()
+                            .expect("unpersisted verification ack overrides mutex poisoned")
+                            .entry(registration.run_id.clone())
+                            .or_insert(prior_ack);
+                        eprintln!(
+                            "engram> run={} verification replay state not persisted: {error:#}",
+                            registration.run_id
+                        );
+                    }
                 }
             }
         }
