@@ -1,0 +1,30 @@
+{
+  "id": "01a27ffe-1334-7541-b9b1-005df451c8fb",
+  "external_ref": null,
+  "title": "Verify effective engram-use discovery and active TermAl guidance in native sessions on DL560, WinB and S3",
+  "outcome": "Complete operational adoption separately from the published documentation. Use the existing authorized native route and a normal session opening in the current TermAl project checkout on each applicable host. Verify actual client discovery and active project memory independently. No dependency on the MCP role pilot or W2.",
+  "acceptance": [
+    "Confirm host-native session, client, TermAl project and active Engram binding github.com/grlap/TermAl before attributing results. On S3 specifically reconcile Code::Setup session-6564 with its host-local project and active store. A path or federated project alias alone is insufficient. Use only the documented route. Record verified non-use separately from a wrong session, unconfirmed binding or missing access.",
+    "For each applicable host in a normal current project session, record the actual discovered skill entry point and successful read of engram-use and its manual, correlated with the already verified canonical revision 3879349fa287b56cc64f7c90317e15502ece5320. Reuse Git evidence. Explicit file reads alone, stale sessions and isolated test checkouts do not prove discovery. Report gaps per session and client, never generalize a miss to the host.",
+    "Verify active engram-sync separately on each applicable native TermAl store after independently authorized receipt. Compare effective metadata-only handling, retry and single-conflict-by-ID rules with Central, not local revision numbers. Record local revision or absence. Report only status, counts, IDs, exact gap code, owner and release condition. PASS requires both verified discovery and effective memory. Keep unresolved hosts pending or blocked under their specific holds."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 1,
+  "labels": [
+    "coordination",
+    "cross-project",
+    "host-adoption"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

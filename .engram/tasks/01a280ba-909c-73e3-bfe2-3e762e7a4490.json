@@ -1,0 +1,28 @@
+{
+  "id": "01a280ba-909c-73e3-bfe2-3e762e7a4490",
+  "external_ref": null,
+  "title": "Recover a WinB FULL END that did not reach Central after federation reconnect",
+  "outcome": "Identify the END delivery boundary and recover the original report without duplicate FULL execution.",
+  "acceptance": [
+    "Record the exact original run and the observable send, durable append, recipient handoff and acknowledgement state or their typed unavailability, and account for the connection transition with available evidence.",
+    "Use the supported recovery route to deliver or recover the original END when possible. If the route refuses, expose the actionable reason without claiming delivery or rerunning the gate."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "federation",
+    "mailbox"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

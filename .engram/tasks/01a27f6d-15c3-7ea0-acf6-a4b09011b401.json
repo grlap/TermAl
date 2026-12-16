@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Published canonical Engram-use Markdown and aligned TermAl authority and Central task-data safeguards at exact origin/master. Central effective skill and engram-sync rev4 verified. Independent evaluation passed all three rev2 criteria. Remaining remote readback and data holds are operational, with no sync or hold release in this package.",
+    "completed_at": "2026-12-16T17:33:36.982706700Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }

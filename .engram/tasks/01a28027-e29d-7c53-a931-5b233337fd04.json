@@ -1,0 +1,28 @@
+{
+  "id": "01a28027-e29d-7c53-a931-5b233337fd04",
+  "external_ref": "termal:winb:native-session-196:directory-runtime-gap",
+  "title": "Distinguish retained directory principals from runnable native sessions in live owner discovery",
+  "outcome": "Make live owner discovery distinguish a retained directory identity with a missing native root from a runnable native session, while preserving mailbox history.",
+  "acceptance": [
+    "With an existing Windows B directory principal whose exact native session lookup reports 404, live owner discovery exposes the unavailable runtime explicitly and does not advertise it as an eligible live session. Historical mailbox identity remains addressable as designed.",
+    "After registering a replacement in the same remote project, discovery exposes the replacement with the verified native session ID, project and role, without inheriting authority from the old display name."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "coordination",
+    "federation"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
