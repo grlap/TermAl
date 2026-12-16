@@ -5,12 +5,28 @@ The assigned integration owner performs these steps in the shared
 Workers report sync due to that owner. Observe the current store, branch and
 host holds before starting.
 
-On an enrolled store, preview each import with
-`engram task-sync import .engram --include-memories --dry-run --json`
-at the exact data commit to be imported. Review planned effects before
-applying, including cancellations and permanent retirements due to omitted
-task files. Stop on unexplained effects or a held, partial or refused result.
-If the tip changes, preview the new tip before applying.
+Apply the [Engram sync instructions](../../engram-use/SKILL.md) throughout,
+including retries. Report status, counts and IDs only, without payloads. Keep
+payloads out of agent context except when resolving an actual conflict. Open
+only the conflicting ticket by ID, one at a time. Preserve all structural
+checks and holds.
+
+On an enrolled store, use the [exact-candidate removal check](../../engram-use/references/task-sync-manual.md#preview-and-import-an-exact-candidate)
+before applying an import, including the confirm-import in step 5. Compare
+the last successfully imported commit with the exact candidate using deleted
+task paths and their IDs only. Stop if the baseline is unknown or any removal
+ID lacks operator authorization. Importing a candidate with a missing task
+file can cancel the task and permanently retire its ID. Follow the
+project’s existing safeguards for deletion of memory files.
+
+Keep the same local writer through the check, preview and apply. Verify the
+exact clean data HEAD and that no merge is open before preview and apply.
+Preview the exact candidate with
+`engram task-sync import .engram --include-memories --dry-run --json`.
+Check the reported effects using metadata only. Stop on unexplained effects
+or a held, partial or refused result. If the tip changes, repeat the removal
+check and preview for the new tip. Update the basis for the next check only
+after a successful import.
 
 1. Confirm the dedicated worktree is clean. Fetch the current `engram-data`
    branch and advance the worktree with a fast-forward. A divergence or
@@ -24,10 +40,10 @@ If the tip changes, preview the new tip before applying.
 3. Use the ordinary `engram task-sync export .engram --include-memories --json`
    command to preserve the comparison basis. Skip the commit if there are
    no changes. A rebuild is a separately governed recovery operation.
-4. Stage only `.engram` and review its actual changes for disclosure.
-   Account for every change. Stop on deleted task or memory files unless
-   the project's exact recorded protocol disposition covers those files.
-   Commit the checked export on `engram-data`.
+4. Stage only `.engram`. Account locally for every staged path and change
+   type using metadata only. Send only status, counts and IDs to the agent.
+   Stop on deleted task or memory files unless the project's exact recorded
+   protocol disposition covers those files. Commit the export on `engram-data`.
 5. While that commit is still HEAD, confirm it with the ordinary
    `engram task-sync import .engram --include-memories --json`. Require a
    successful confirm-import of that exact commit before pushing it by
