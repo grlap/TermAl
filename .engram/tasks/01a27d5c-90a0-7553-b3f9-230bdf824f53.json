@@ -1,0 +1,28 @@
+{
+  "id": "01a27d5c-90a0-7553-b3f9-230bdf824f53",
+  "external_ref": null,
+  "title": "Preserve Central candidate branches on GitHub and publish the Engram handoff to DL560",
+  "outcome": "Central recovery • github.com/grlap/TermAl • unfinished snapshots. Each row gives the task, GitHub branch, commit and base. Preserve existing review and test scope.\nw-f5f89e7eed42 recovery/central-9134280667bb 9134280667bba93b7726b680c34185839694189f ea808b79b919cf84a19a7f244c5caa6967c361c6\nw-f1e4d0a813d7 recovery/central-cc24f77caa2f cc24f77caa2f968c7d08e8080e727f17d718f3b9 ea808b79b919cf84a19a7f244c5caa6967c361c6\nw-705c221ecac9 recovery/central-099dbe4feb82 099dbe4feb82df48cf3ea16cc03f7c560dee4ebc ea808b79b919cf84a19a7f244c5caa6967c361c6\nw-6d168cb23bac recovery/central-a8a6ae6fe000 a8a6ae6fe0006532d29163f6b46fc00735b74ee4 881647da56de47878b92557fee186a83ceda22d9\nw-3b4973144611 recovery/central-f6836ff282af f6836ff282af256373eaf4bf083f327aa647917b 4f9998289728d035a2134fa672c3344da31f8a29\nw-df779d425a4d recovery/central-02ee9018f0cf 02ee9018f0cf55d4d18a1463f00fc8749648ea1e ea808b79b919cf84a19a7f244c5caa6967c361c6\nw-3832374b492a recovery/central-05d6637f7d8a 05d6637f7d8aef37a731aed3b098561d5a0647fe ea808b79b919cf84a19a7f244c5caa6967c361c6\nw-36779928d1f8 recovery/central-a223c7680035 a223c7680035a9ad498f86719cdb15d363bd0528 881647da56de47878b92557fee186a83ceda22d9\nw-02ed3e0c427b recovery/central-a26c16e0d8ee a26c16e0d8eee215b2b740c1a800fad725dd01be 4f9998289728d035a2134fa672c3344da31f8a29\nw-fe9a29f19d1b recovery/central-3fd86d04b437 3fd86d04b4377a63ed673b33d983ec7c3fb7e1c1 ea808b79b919cf84a19a7f244c5caa6967c361c6\nw-7507730d9f7c recovery/central-8fba027a545e 8fba027a545e6da2d5aad901d8377b3aa64e7d3b 881647da56de47878b92557fee186a83ceda22d9\nw-7357d01d95bb recovery/central-018d08b3bf43 018d08b3bf430a5d1f4e312be7b4935d8befabed ea808b79b919cf84a19a7f244c5caa6967c361c6\nw-977d33f358ea recovery/central-45980273824e 45980273824e13f04bef0944fa55d4bb99d84ee3 18693a9a7bd662c3a7e575be44e45d124860f5a6\nw-e3780a2b1c68 recovery/central-e0899e4c891c e0899e4c891c36b91b50eceb38dea12473843b9e 881647da56de47878b92557fee186a83ceda22d9\nw-d42690aa56bd recovery/central-b8e739d3a444 b8e739d3a4446a484cf00631e2baeb1f9c8cc186 4f9998289728d035a2134fa672c3344da31f8a29\nw-07a13b5317cb recovery/central-a9d27eb87699 a9d27eb876994886cf806cd0efca3df4b643a5c3 2f7b3ad14b44491c229b6edd4b232903657534ac\nw-73c5a565c756 recovery/central-4b7d405f1e3b 4b7d405f1e3b49d21a498b183e11790b6e36dce3 3084a3a3d6257b48b03528b1f661225beed68390\nw-4b54b5f69878 recovery/central-8c4b8d8ea21b 8c4b8d8ea21bb7303da40b65264a7822f1480aca dd72aef5088d2626133857feef55162e883bed27\nw-af7097c177b0 recovery/central-1fb8409abe17 1fb8409abe177234b2604f2f4b0b411491ed8953 f28dedd47d832387b1cdea5f26a8d6691282814f\nw-7184af21ec8d recovery/central-8bd63e84a09c 8bd63e84a09c2b4c58f32746b94aaa3876be35c5 8bae97bc50632f83408d50ccd22117ccd6ebe49b\nw-c519b027d3b1 recovery/central-9da481e4d5fc 9da481e4d5fc09473d4b5f0a064dd6304013578a 881647da56de47878b92557fee186a83ceda22d9\nw-b2cb18cad263 recovery/central-57cae5fd8216 57cae5fd821607e00c6784cf24c7ec5fd51ff591 8bae97bc50632f83408d50ccd22117ccd6ebe49b",
+  "acceptance": [
+    "Existing authorized candidate commits are available as GitHub branches, with any explicit publication holds recorded separately.",
+    "Engram carries the branch mapping in the Central planning export and the active DL560 store receives that export."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 1,
+  "labels": [
+    "central-recovery",
+    "task-sync"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

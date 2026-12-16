@@ -1,0 +1,31 @@
+{
+  "id": "01a27d57-0d92-7f40-a90e-d773d1a74d26",
+  "external_ref": null,
+  "title": "P0 CRITICAL: Resident session transcripts/messages consume ~650 MB RAM (no byte budget on session.messages; cold_transcript ignores idle non-delegation sessions)",
+  "outcome": "Resident session transcript memory is bounded by both a per-session byte budget and cold-transcript eviction for quiescent non-delegation sessions, eliminating ~650 MB of resident message/output/attachment bloat while keeping SQLite history seamlessly readable on demand.",
+  "acceptance": [
+    "Resident in-memory transcript retention enforces an explicit byte budget in addition to SESSION_IN_MEMORY_MESSAGE_LIMIT (src/messages.rs) so oversized messages (large command outputs, diffs, or base64 attachments) are evicted/offloaded to SQLite rather than held indefinitely in RAM while keeping full message history readable via transcript paging APIs.",
+    "Cold transcript eviction (src/cold_transcript.rs) extends beyond finished delegation children to quiescent idle/historical non-delegation sessions (and remote proxies) that have no active runtime turn, pending delivery/recovery, or active subscriber watch, reloading their bounded tail window on demand from SQLite when accessed.",
+    "Deterministic unit tests verify (1) resident transcript bytes per session stay within the configured byte budget when oversized command outputs or base64 attachments are appended, (2) quiescent idle non-delegation sessions evict their resident messages and message_positions and reload cleanly on demand, and (3) active or watched sessions retain their normal live window without behavior regressions."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "Critical",
+    "greg-reported",
+    "memory",
+    "performance"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

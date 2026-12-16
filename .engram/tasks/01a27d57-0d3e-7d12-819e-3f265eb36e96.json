@@ -1,0 +1,31 @@
+{
+  "id": "01a27d57-0d3e-7d12-819e-3f265eb36e96",
+  "external_ref": null,
+  "title": "P0 CRITICAL: PersistMetadataUnitCache retains 27,320 raw JSON rows (64 MB+) permanently in RAM and testRun*/engram* history grows unboundedly (~450-500 MB RAM)",
+  "outcome": "PersistMetadataUnitCache drops permanent raw JSON string retention for unchanged historical metadata units, and settled historical testRun*/engram* metadata collections are cold-tiered out of resident StateInner RAM with on-demand SQLite lookup.",
+  "acceptance": [
+    "PersistMetadataUnitCache (src/persist/metadata_units/mod.rs) no longer retains full raw value_json strings for all unchanged historical state_metadata_units rows permanently in RAM; unchanged rows retain at most compact per-unit tracking metadata (kind, byte length, and compact in-memory fingerprint or stamp) while preserving exact diff detection, field_totals reporting, and fence verification semantics (reading exact row JSON from SQLite only on rare fallback/fence verification paths).",
+    "Historical settled entries in testRunRegistrations, testRunObservations, testRunCompacted, engramWorkNamingHistory, and engramSourceSightings are bounded/cold-tiered out of resident StateInner memory and derived candidate indexes (src/test_run/history_store.rs) while remaining durable in SQLite and transparently queryable on demand by key/work/run without altering verification, compaction, or naming-history semantics.",
+    "Deterministic unit tests verify (1) PersistMetadataUnitCache resident JSON bytes stay bounded to dirty/active writes rather than total historical state_metadata_units bytes, (2) resident StateInner counts for the historical test-run and Engram metadata collections stay bounded as settled history grows in SQLite, and (3) on-demand SQLite lookup and persistence round-trips preserve exact behavior."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "Critical",
+    "greg-reported",
+    "memory",
+    "performance"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,31 @@
+{
+  "id": "01a27d57-0dcb-7bf2-b30d-81100a12fe92",
+  "external_ref": null,
+  "title": "P0 CRITICAL: Unbounded SQLite growth — termal.sqlite reached 15.15 GB and coordination.sqlite reached 2.00 GB with no retention or incremental space reclamation",
+  "outcome": "Exact per-table disk bloat in termal.sqlite (15.15 GB) and coordination.sqlite (2.00 GB) is diagnosed, and safe retention/compaction plus bounded incremental space reclamation prevents unbounded multi-GB SQLite growth without sacrificing active state or verification provenance.",
+  "acceptance": [
+    "A recorded read-only diagnostic breakdown documents exact row counts, payload bytes, and freelist/page counts per table in ~/.termal/termal.sqlite (currently 15.15 GB) and ~/.termal/coordination.sqlite (currently 2.00 GB), identifying the dominant growth tables and whether bloat is live rows vs uncollected freelist pages.",
+    "An explicit, non-destructive retention/compaction and incremental space-reclamation policy (e.g., bounded archival/pruning of expired historical data where authorized plus PRAGMA auto_vacuum=INCREMENTAL / bounded incremental_vacuum maintenance that never stalls live request paths or breaks active references/verification provenance) is implemented and documented for both termal.sqlite and coordination.sqlite.",
+    "Deterministic unit tests verify that retention/pruning preserves active sessions, referenced delegation/verification/mailbox provenance, and store integrity checks, and that incremental vacuum reclaims freed pages on a test SQLite store while keeping PRAGMA integrity_check clean."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "Critical",
+    "greg-reported",
+    "performance",
+    "storage"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

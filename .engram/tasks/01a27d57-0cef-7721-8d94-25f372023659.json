@@ -1,0 +1,31 @@
+{
+  "id": "01a27d57-0cef-7721-8d94-25f372023659",
+  "external_ref": null,
+  "title": "P0 CRITICAL: Unbounded resident StateInner::delegations (21,900+ records, 104 MB Vec, 3,168 B inline struct, ~350-400 MB RAM)",
+  "outcome": "Resident delegation memory (StateInner::delegations and DelegationSummaryCache) is bounded by active/retained delegations rather than lifetime SQLite history, and DelegationRecord inline size is reduced by boxing heavy optional payloads.",
+  "acceptance": [
+    "Heavy optional payloads on DelegationRecord (result, submitted_review_result, acceptance_evaluation) are heap-boxed so sizeof(DelegationRecord) shrinks substantially below the current 3,168 bytes inline without changing wire or SQLite JSON serialization.",
+    "Quiescent terminal historical delegations (completed, failed, or canceled delegations not referenced by active waits, active recovery/submission, or live/retained views) are evicted from resident StateInner::delegations and DelegationSummaryCache while remaining durable in SQLite and loadable on demand by delegation ID or parent session ID across existing API, recovery, and replay paths.",
+    "Deterministic unit tests verify that resident StateInner::delegations and DelegationSummaryCache counts stay bounded by active/retained delegations rather than total historical delegations in SQLite, while on-demand reads and wire/SQLite JSON round-trips preserve exact delegation data."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "Critical",
+    "greg-reported",
+    "memory",
+    "performance"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
