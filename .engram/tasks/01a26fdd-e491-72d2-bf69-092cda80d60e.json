@@ -13,6 +13,7 @@
   "kind": "task",
   "priority": 0,
   "labels": [
+    "Critical",
     "coordination",
     "greg-directed",
     "perf",

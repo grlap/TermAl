@@ -12,10 +12,12 @@
   "kind": "bug",
   "priority": 0,
   "labels": [
+    "Critical",
     "central",
     "coordination",
     "greg-reported",
-    "mailbox"
+    "mailbox",
+    "performance"
   ],
   "assigned_to": null,
   "deferred_until": null,

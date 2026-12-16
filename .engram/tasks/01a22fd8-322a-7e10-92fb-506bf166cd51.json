@@ -14,6 +14,7 @@
   "kind": "task",
   "priority": 0,
   "labels": [
+    "Critical",
     "greg-directed",
     "launcher",
     "performance",

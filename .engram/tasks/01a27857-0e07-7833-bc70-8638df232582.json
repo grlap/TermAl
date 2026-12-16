@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Waiting W1 landed on origin/master (ab0f914f66e010f154bd82274ce7036446257aae), passed WinB FULL 6/6 and gen-6061 verification, and passed independent acceptance evaluation 3/3 (b0e586b7e0754bdc9a648d0be743d539).",
+    "completed_at": "2026-12-16T03:32:32.042956Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

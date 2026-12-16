@@ -1,0 +1,35 @@
+{
+  "id": "01a27cd7-fa81-7b72-b306-7184af21ec8d",
+  "external_ref": null,
+  "title": "Reduce persistence writer stalls during bulk session removal and cascading history deletion",
+  "outcome": "Keep removal of a session subtree from holding up unrelated durable writes. Attribute the expensive work in the statement phase and address the demonstrated cause while preserving deletion semantics and recovery.",
+  "acceptance": [
+    "Separate removal and cascade work from other session writes and metadata on the same tick. Use the existing writer observations, the SQL path and relevant keys or query plans to explain which work grows with deleted rows or unrelated history and what remains unproven.",
+    "Correct the identified cost or isolate it from unrelated writer work. Demonstrate the change with operation counts, query plans or equivalent deterministic evidence. A higher timeout alone does not resolve the issue.",
+    "Cover deletion with dependent messages, summaries and prompt history, an unrelated retained session and retry or rollback. Verify durable state on reopen, no orphaned or resurrected data and no acknowledgement before durability."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "Critical",
+    "cross-project",
+    "gate-load",
+    "greg-directed",
+    "host-persistence",
+    "performance",
+    "session-removal",
+    "sqlite"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a15102-d358-7642-acdd-1fcaa9b93d12",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

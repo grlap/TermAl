@@ -11,7 +11,10 @@
   "evaluation_mode": null,
   "kind": "task",
   "priority": 0,
-  "labels": [],
+  "labels": [
+    "Critical",
+    "performance"
+  ],
   "assigned_to": null,
   "deferred_until": null,
   "lifecycle": "open",

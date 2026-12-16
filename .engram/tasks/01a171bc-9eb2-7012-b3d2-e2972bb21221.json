@@ -13,6 +13,7 @@
   "kind": "bug",
   "priority": 0,
   "labels": [
+    "Critical",
     "greg-reported",
     "performance",
     "state-lock"

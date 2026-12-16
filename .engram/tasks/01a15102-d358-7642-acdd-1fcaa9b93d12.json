@@ -13,9 +13,11 @@
   "kind": "bug",
   "priority": 0,
   "labels": [
+    "Critical",
     "cross-project",
     "gate-load",
-    "host-persistence"
+    "host-persistence",
+    "performance"
   ],
   "assigned_to": "Termal::Codex-WorkspaceLookupsFresh",
   "deferred_until": null,

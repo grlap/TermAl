@@ -14,6 +14,7 @@
   "kind": "research",
   "priority": 0,
   "labels": [
+    "Critical",
     "greg-directed",
     "performance",
     "test-durations",

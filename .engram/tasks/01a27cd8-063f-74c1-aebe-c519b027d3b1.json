@@ -1,0 +1,35 @@
+{
+  "id": "01a27cd8-063f-74c1-aebe-c519b027d3b1",
+  "external_ref": null,
+  "title": "Diagnose and fix persistence statement stalls on small writes with no session removals",
+  "outcome": "Identify and remove or contain the cause of severe statement-phase delays when only a few messages change, even without bulk deletions. Preserve accurate durable outcomes for callers.",
+  "acceptance": [
+    "Use the existing S2 work, original samples and code paths to isolate the affected statement group or waiting mechanism. Distinguish SQL work from contention or I/O and from open, commit and checkpoint costs. Record evidence and any attribution limits.",
+    "Correct or safely contain the demonstrated cause for small updates. Show why the change reduces avoidable work or prevents unrelated writes from being stalled, using operation counts, query plans or controlled failure evidence. Do not rely on raising deadlines.",
+    "Deterministic tests cover a small update with unrelated history and failure or retry of the affected path. Verify the resulting messages and session state on reopen, preserved retry identity and no success acknowledgement before durability."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "Critical",
+    "cross-project",
+    "gate-load",
+    "greg-directed",
+    "host-persistence",
+    "performance",
+    "small-writes",
+    "sqlite"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a15102-d358-7642-acdd-1fcaa9b93d12",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

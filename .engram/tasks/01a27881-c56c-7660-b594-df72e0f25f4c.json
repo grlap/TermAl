@@ -12,6 +12,7 @@
   "kind": "task",
   "priority": 0,
   "labels": [
+    "Critical",
     "diagnostics",
     "io-hotspots",
     "performance"

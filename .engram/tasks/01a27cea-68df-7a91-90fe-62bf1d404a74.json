@@ -1,0 +1,35 @@
+{
+  "id": "01a27cea-68df-7a91-90fe-62bf1d404a74",
+  "external_ref": null,
+  "title": "Diagnose and safely reduce SQLite COMMIT stalls on small state writes without a checkpoint",
+  "outcome": "Prevent avoidable SQLite COMMIT stalls or contain their impact on unrelated durable writes while preserving transaction and acknowledgement semantics.",
+  "acceptance": [
+    "Use the retained sample and existing writer diagnostics to isolate avoidable work or a blocking dependency in COMMIT with no checkpoint. Distinguish measured phases from unknown I/O or contention and identify the effect on pending writes.",
+    "Remove the demonstrated avoidable work or safely contain its impact on unrelated requests. Show the change with operation counts or controlled blocking and release. Preserve atomic persistence and retry identity without extending deadlines or acknowledging success before durable completion.",
+    "Deterministic checks of the affected small-update path cover COMMIT success and a controlled blocked or failed COMMIT followed by recovery. Verify accurate caller outcomes and exact stored session and message contents on reopen, with no duplicates or partial state."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "Critical",
+    "cross-project",
+    "gate-load",
+    "greg-directed",
+    "host-persistence",
+    "performance",
+    "small-writes",
+    "sqlite"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a15102-d358-7642-acdd-1fcaa9b93d12",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

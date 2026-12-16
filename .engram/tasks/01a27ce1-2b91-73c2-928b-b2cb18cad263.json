@@ -1,0 +1,29 @@
+{
+  "id": "01a27ce1-2b91-73c2-928b-b2cb18cad263",
+  "external_ref": null,
+  "title": "Avoid starting a multi-threaded Tokio runtime in non-server modes (delegation-mcp, CLI, REPL)",
+  "outcome": "Avoid constructing a multi-threaded Tokio runtime in non-server TermAl CLI/bridge modes (delegation-mcp, coordination CLI, repl, help, and parse errors) so each stdio MCP bridge and one-shot CLI invocation runs without 24 idle tokio-rt-worker threads and associated per-thread allocator overhead.",
+  "acceptance": [
+    "Non-server TermAl process modes (delegation-mcp, coordination CLI subcommands, repl, help, and CLI argument parse failures) run synchronously without starting a Tokio runtime or spawning Tokio worker threads, while server mode initializes a multi-threaded Tokio runtime with all drivers enabled and preserves existing process startup setup and CLI exit codes.",
+    "Automated tests verify that non-server modes dispatch without an active Tokio runtime (including delegation-mcp bridge and coordination CLI paths) and that server mode runs inside a multi-threaded Tokio runtime, with the affected test suite passing on the clean committed change."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "delegation-mcp",
+    "greg-reported",
+    "performance"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

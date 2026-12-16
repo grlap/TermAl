@@ -1,0 +1,28 @@
+{
+  "id": "01a27cea-9c2d-7f01-9663-843f399d6865",
+  "external_ref": null,
+  "title": "Cover post_replay_read DefinitivelyClosed branch in retained-Bound replay tests",
+  "outcome": "Cover the post_replay_read DefinitivelyClosed canonical-retirement branch in retained-Bound replay tests, including run-state closure (completed/cancelled).",
+  "acceptance": [
+    "A deterministic regression test exercises the DefinitivelyClosed branch on the post_replay_read path (pre-replay read `none`, covering proof `bound` active, post-replay `bound` with run `completed`/`cancelled` or claim `released`) in src/tests/engram_named_root_retained_bound_recovery.rs.",
+    "The test asserts canonical journal retirement/compaction, no selection installation or staging, no continuation queued, and unchanged active-turn binding on the other item."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "host-recording",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
