@@ -1859,3 +1859,502 @@ fn acceptance_submit_legacy_without_prefix_and_open_write_replay_remain_accepted
     assert_eq!(replay_calls.len(), 1);
     assert_eq!(replay_calls[0], stored_args);
 }
+
+fn sample_delegation_hold() -> DelegationHold {
+    DelegationHold {
+        reason: DelegationHoldReason::AdmissionDeferred,
+        held_since: "2026-12-16T00:00:00Z".to_owned(),
+        last_activity_at: "2026-12-16T00:00:00Z".to_owned(),
+        generation: 1,
+        retry_eligible: true,
+        next_retry_at: None,
+        actions: vec![DelegationHoldAction::Resume, DelegationHoldAction::Cancel],
+        detail: "deferred admission".to_owned(),
+        prompt_id: "prompt-1".to_owned(),
+        attempts: 0,
+    }
+}
+
+#[test]
+fn acceptance_refresh_held_evaluator_refuses_before_reads_or_minting() {
+    for stored_held_status in [true, false] {
+        let (state, _, parent, _, id) = finished_evaluator_fixture("acceptance-held-reuse-runtime");
+        let child = state
+            .get_delegation(&parent, &id)
+            .unwrap()
+            .delegation
+            .child_session_id;
+        enable_attempt_history(&state, &id, &parent, &child);
+        {
+            let mut inner = state.inner.lock().unwrap();
+            let index = inner.find_delegation_index(&id).unwrap();
+            if stored_held_status {
+                inner.delegations[index].status = DelegationStatus::Held;
+            } else {
+                inner.delegations[index].status = DelegationStatus::Running;
+                inner.delegations[index].attempt.hold = Some(sample_delegation_hold());
+            }
+            inner.mark_delegation_mutated(index);
+            state.commit_locked(&mut inner).unwrap();
+        }
+        let mut request = evaluation_request(None);
+        request.reuse_delegation_id = Some(id.clone());
+        let error = state
+            .request_acceptance_evaluation_with_runner(&parent, request, |_, _, _| {
+                panic!("held evaluator must refuse reuse before tracker reads")
+            })
+            .err()
+            .unwrap();
+        assert_eq!(error.status, StatusCode::CONFLICT);
+        assert!(error.message.contains("held"), "{}", error.message);
+        let history = current_target(&state, &id).attempt_history.unwrap();
+        assert_eq!(history.ordinal, 1);
+        assert!(history.previous.is_empty());
+        assert!(history.prepared_brief.is_none());
+
+        // A fresh request without reuseDelegationId is also blocked while held.
+        let fresh_error = state
+            .request_acceptance_evaluation_with_runner(
+                &parent,
+                evaluation_request(None),
+                fresh_reader(Arc::default(), 43),
+            )
+            .err()
+            .unwrap();
+        assert_eq!(fresh_error.status, StatusCode::CONFLICT);
+        assert!(
+            fresh_error.message.contains("is held")
+                && fresh_error
+                    .message
+                    .contains(&format!("Have session `{parent}` resolve or cancel")),
+            "{}",
+            fresh_error.message
+        );
+    }
+
+    // Automatic refresh after a resubmit refusal must not mint when the
+    // evaluator becomes Held before reservation.
+    for stored_held_status in [true, false] {
+        let (state, parent, id, child) = evaluator_fixture();
+        enable_attempt_history(&state, &id, &parent, &child);
+        let state_for_run = state.clone();
+        let id_for_run = id.clone();
+        let error = state
+            .submit_acceptance_evaluation_with_io(
+                &child,
+                keyed_submission(&id, 1),
+                move |_, _, _| {
+                    let mut inner = state_for_run.inner.lock().unwrap();
+                    let index = inner.find_delegation_index(&id_for_run).unwrap();
+                    if stored_held_status {
+                        inner.delegations[index].status = DelegationStatus::Held;
+                    } else {
+                        inner.delegations[index].status = DelegationStatus::Running;
+                        inner.delegations[index].attempt.hold = Some(sample_delegation_hold());
+                    }
+                    inner.mark_delegation_mutated(index);
+                    state_for_run.commit_locked(&mut inner).unwrap();
+                    Ok(resubmit_refusal())
+                },
+                |_, _, _| panic!("automatic refresh on a held evaluator must refuse before reads"),
+            )
+            .unwrap_err();
+        assert_eq!(error.status, StatusCode::CONFLICT);
+        assert!(error.message.contains("held"), "{}", error.message);
+        let history = current_target(&state, &id).attempt_history.unwrap();
+        assert_eq!(history.ordinal, 1);
+        assert!(history.previous.is_empty());
+        assert!(history.prepared_brief.is_none());
+    }
+}
+
+#[test]
+fn acceptance_refresh_canceled_evaluator_rejects_reuse_without_minting() {
+    let (state, _, parent, _, id) = finished_evaluator_fixture("acceptance-canceled-reuse-runtime");
+    let child = {
+        let mut inner = state.inner.lock().unwrap();
+        let index = inner.find_delegation_index(&id).unwrap();
+        let child = inner.delegations[index].child_session_id.clone();
+        // Match the evaluator to the installed Codex mock runtime so fresh
+        // replacement admission succeeds rather than failing on spawn.
+        inner.delegations[index].agent = Agent::Codex;
+        inner.delegations[index].status = DelegationStatus::Canceled;
+        inner.mark_delegation_mutated(index);
+        inner.session_mut(&child).unwrap().session.agent = Agent::Codex;
+        state.commit_locked(&mut inner).unwrap();
+        child
+    };
+    enable_attempt_history(&state, &id, &parent, &child);
+
+    // Explicit reuse on a settled Canceled evaluator rejects reuse without
+    // minting a new attempt key and selects a fresh evaluator with a reason.
+    let mut request = evaluation_request(Some(Agent::Codex));
+    request.reuse_delegation_id = Some(id.clone());
+    let response = state
+        .request_acceptance_evaluation_with_runner(
+            &parent,
+            request,
+            fresh_reader(Arc::default(), 43),
+        )
+        .unwrap();
+    let AcceptanceEvaluationRequestResponse::Spawned {
+        delegation,
+        reused,
+        notice,
+        ..
+    } = response
+    else {
+        panic!("independent evaluator required");
+    };
+    assert!(!reused);
+    assert_ne!(delegation.delegation.id, id);
+    assert_ne!(delegation.delegation.status, DelegationStatus::Failed);
+    assert_eq!(delegation.delegation.agent, Agent::Codex);
+    let fresh_target = current_target(&state, &delegation.delegation.id);
+    assert_eq!(
+        fresh_target.attempt_key,
+        acceptance_evaluation_ordinal_key(&delegation.delegation.id, 1)
+    );
+    assert_eq!(fresh_target.attempt_history.unwrap().ordinal, 1);
+    {
+        let inner = state.inner.lock().unwrap();
+        let fresh_child = inner
+            .find_session_index(&delegation.delegation.child_session_id)
+            .map(|index| &inner.sessions[index])
+            .unwrap();
+        assert!(
+            !fresh_child.queued_prompts.is_empty() || !fresh_child.session.messages.is_empty(),
+            "fresh replacement evaluator must admit its initial turn"
+        );
+    }
+    let notice = notice.unwrap();
+    assert!(notice.contains("canceled"), "{notice}");
+    let history = current_target(&state, &id).attempt_history.unwrap();
+    assert_eq!(history.ordinal, 1);
+    assert!(history.previous.is_empty());
+    assert!(history.prepared_brief.is_none());
+
+    // A Canceled evaluator with a retained prepared_brief refuses before reads
+    // and leaves the brief unoffered.
+    let (state, _, parent, _, id) = finished_evaluator_fixture("acceptance-canceled-brief-runtime");
+    let child = state
+        .get_delegation(&parent, &id)
+        .unwrap()
+        .delegation
+        .child_session_id;
+    enable_attempt_history(&state, &id, &parent, &child);
+    update_evaluation_target(&state, &id, |target| {
+        let key = target.attempt_key.clone();
+        let prompt = "retained host brief".to_owned();
+        target.attempt_history.as_mut().unwrap().prepared_brief =
+            Some(AcceptanceEvaluationPreparedBrief {
+                attempt_key: key,
+                digest: acceptance_evaluation_payload_digest(&[prompt.clone()]),
+                prompt,
+                offered: false,
+            });
+    });
+    set_delegation_status(&state, &id, DelegationStatus::Canceled);
+    let mut request = evaluation_request(None);
+    request.reuse_delegation_id = Some(id.clone());
+    let error = state
+        .request_acceptance_evaluation_with_runner(&parent, request, |_, _, _| {
+            panic!("canceled evaluator with retained brief must refuse before reads")
+        })
+        .err()
+        .unwrap();
+    assert_eq!(error.status, StatusCode::CONFLICT);
+    assert!(error.message.contains("canceled"), "{}", error.message);
+    assert!(
+        !current_target(&state, &id)
+            .attempt_history
+            .unwrap()
+            .prepared_brief
+            .unwrap()
+            .offered
+    );
+
+    // Automatic refresh after a resubmit refusal refuses before reads and
+    // minting when the evaluator is Canceled.
+    let (state, parent, id, child) = evaluator_fixture();
+    enable_attempt_history(&state, &id, &parent, &child);
+    let state_for_run = state.clone();
+    let id_for_run = id.clone();
+    let error = state
+        .submit_acceptance_evaluation_with_io(
+            &child,
+            keyed_submission(&id, 1),
+            move |_, _, _| {
+                set_delegation_status(&state_for_run, &id_for_run, DelegationStatus::Canceled);
+                Ok(resubmit_refusal())
+            },
+            |_, _, _| panic!("automatic refresh on a canceled evaluator must refuse before reads"),
+        )
+        .unwrap_err();
+    assert_eq!(error.status, StatusCode::CONFLICT);
+    assert!(error.message.contains("canceled"), "{}", error.message);
+    let history = current_target(&state, &id).attempt_history.unwrap();
+    assert_eq!(history.ordinal, 1);
+    assert!(history.previous.is_empty());
+    assert!(history.prepared_brief.is_none());
+
+    // Direct eligibility check rejects both Canceled and Held.
+    let (state, _, parent, root4, id) =
+        finished_evaluator_fixture("acceptance-status-reason-runtime");
+    let child = state
+        .get_delegation(&parent, &id)
+        .unwrap()
+        .delegation
+        .child_session_id;
+    enable_attempt_history(&state, &id, &parent, &child);
+    let mut request = evaluation_request(None);
+    request.reuse_delegation_id = Some(id.clone());
+    let mut reservation = state
+        .reserve_acceptance_evaluation_reuse(&parent, &request, false)
+        .unwrap()
+        .unwrap();
+    let old = reservation.previous.acceptance_evaluation.as_ref().unwrap();
+    let seed = AcceptanceEvaluationTargetSeed {
+        evidence_recovery: None,
+        source_id: None,
+        work_ref: old.work_ref.clone(),
+        mode: old.mode,
+        acceptance_basis: old.acceptance_basis,
+        evidence_basis: old.evidence_basis + 1,
+        criteria_count: old.criteria_count,
+        bindings: old.bindings.clone(),
+        supersedes: old.supersedes.clone(),
+        store: old.store.clone().unwrap(),
+        source_fingerprint: Some("content-v1:new-revision".to_owned()),
+        source_root: old.source_root.clone(),
+        source_claim: old.source_claim.clone(),
+        work_id: None,
+        naming_history: old.naming_history.clone(),
+        reuse_identity: Some(old.attempt_history.as_ref().unwrap().identity.clone()),
+        selected_evidence: old.selected_evidence.clone(),
+    };
+    let cwd = root4.to_string_lossy();
+    reservation.previous.status = DelegationStatus::Canceled;
+    assert!(
+        state
+            .acceptance_evaluation_reuse_reason(&reservation, &seed, &cwd, true)
+            .unwrap()
+            .contains("canceled")
+    );
+    reservation.previous.status = DelegationStatus::Held;
+    assert!(
+        state
+            .acceptance_evaluation_reuse_reason(&reservation, &seed, &cwd, true)
+            .unwrap()
+            .contains("held")
+    );
+}
+
+#[test]
+fn acceptance_refresh_child_old_key_recovery_refuses_canceled_and_held() {
+    for (label, status, attach_hold, expected_phrase) in [
+        (
+            "canceled",
+            DelegationStatus::Canceled,
+            false,
+            "was canceled and its retained brief",
+        ),
+        (
+            "stored-held",
+            DelegationStatus::Held,
+            false,
+            "is held and its retained brief",
+        ),
+        (
+            "running-held",
+            DelegationStatus::Running,
+            true,
+            "is held and its retained brief",
+        ),
+    ] {
+        let (state, parent, id, child) = evaluator_fixture();
+        enable_attempt_history(&state, &id, &parent, &child);
+        let retained_prompt = format!("SECRET_RETAINED_BRIEF_{label}");
+        let old_key = acceptance_evaluation_ordinal_key(&id, 1);
+        let new_key = acceptance_evaluation_ordinal_key(&id, 2);
+        update_evaluation_target(&state, &id, |target| {
+            let mut history = target.attempt_history.take().unwrap();
+            history.previous.push(AcceptanceEvaluationPreviousAttempt {
+                ordinal: 1,
+                key: old_key.clone(),
+                acceptance_basis: target.acceptance_basis,
+                evidence_basis: target.evidence_basis,
+                source_fingerprint: target.source_fingerprint.clone(),
+                source_id: target.source_id.clone(),
+                submission: AcceptanceEvaluationSubmission::None,
+                refusal: Some(AcceptanceEvaluationDefinitiveRefusal {
+                    code: "acceptance_evaluation_resubmit".to_owned(),
+                    message: "evidence moved".to_owned(),
+                    original: AcceptanceEvaluationOpenWrite::default(),
+                }),
+            });
+            history.ordinal = 2;
+            history.prepared_brief = Some(AcceptanceEvaluationPreparedBrief {
+                attempt_key: new_key.clone(),
+                digest: acceptance_evaluation_payload_digest(&[retained_prompt.clone()]),
+                prompt: retained_prompt.clone(),
+                offered: false,
+            });
+            target.attempt_key = new_key.clone();
+            target.attempt_history = Some(history);
+        });
+        {
+            let mut inner = state.inner.lock().unwrap();
+            let index = inner.find_delegation_index(&id).unwrap();
+            inner.delegations[index].status = status;
+            inner.delegations[index].attempt.hold = attach_hold.then(sample_delegation_hold);
+            inner.mark_delegation_mutated(index);
+            state.commit_locked(&mut inner).unwrap();
+        }
+        let error = state
+            .submit_acceptance_evaluation_with_io(
+                &child,
+                keyed_submission(&id, 1),
+                runner_must_not_run,
+                |_, _, _| panic!("ineligible child old-key recovery must not read tracker"),
+            )
+            .unwrap_err();
+        assert_eq!(error.status, StatusCode::CONFLICT, "{label}");
+        assert!(
+            error.message.contains(expected_phrase),
+            "{label}: {}",
+            error.message
+        );
+        assert!(
+            !error.message.contains("withheld"),
+            "{label}: expected early recovery refusal, not offer guard: {}",
+            error.message
+        );
+        assert!(
+            !error.message.contains(&retained_prompt),
+            "{label}: brief leaked in refusal: {}",
+            error.message
+        );
+        assert!(
+            !current_target(&state, &id)
+                .attempt_history
+                .unwrap()
+                .prepared_brief
+                .unwrap()
+                .offered,
+            "{label}: retained brief must stay unoffered"
+        );
+    }
+}
+
+#[test]
+fn acceptance_refresh_offer_brief_refuses_canceled_and_held_before_marking_offered() {
+    for (label, status, attach_hold) in [
+        ("canceled", DelegationStatus::Canceled, false),
+        ("stored-held", DelegationStatus::Held, false),
+        ("running-held", DelegationStatus::Running, true),
+    ] {
+        let (state, _, parent, _, id) =
+            finished_evaluator_fixture("acceptance-offer-guard-runtime");
+        let child = state
+            .get_delegation(&parent, &id)
+            .unwrap()
+            .delegation
+            .child_session_id;
+        enable_attempt_history(&state, &id, &parent, &child);
+        let prompt = format!("Host brief for {label}");
+        update_evaluation_target(&state, &id, |target| {
+            target.attempt_history.as_mut().unwrap().prepared_brief =
+                Some(AcceptanceEvaluationPreparedBrief {
+                    attempt_key: target.attempt_key.clone(),
+                    digest: acceptance_evaluation_payload_digest(&[prompt.clone()]),
+                    prompt: prompt.clone(),
+                    offered: false,
+                });
+        });
+        let mut request = evaluation_request(None);
+        request.reuse_delegation_id = Some(id.clone());
+        let reservation = state
+            .reserve_acceptance_evaluation_reuse(&parent, &request, false)
+            .unwrap()
+            .unwrap();
+        // Simulate a cancel or hold landing after reservation/install and
+        // before offer_acceptance_evaluation_brief reacquires the state lock.
+        {
+            let mut inner = state.inner.lock().unwrap();
+            let index = inner.find_delegation_index(&id).unwrap();
+            inner.delegations[index].status = status;
+            inner.delegations[index].attempt.hold = attach_hold.then(sample_delegation_hold);
+            inner.mark_delegation_mutated(index);
+            state.commit_locked(&mut inner).unwrap();
+        }
+        let error = state
+            .offer_acceptance_evaluation_brief(&reservation, &prompt)
+            .err()
+            .unwrap();
+        assert_eq!(error.status, StatusCode::CONFLICT, "{label}");
+        assert!(
+            !current_target(&state, &id)
+                .attempt_history
+                .unwrap()
+                .prepared_brief
+                .unwrap()
+                .offered,
+            "{label}: offer guard must refuse before marking offered=true"
+        );
+        let inner = state.inner.lock().unwrap();
+        let child_record = &inner.sessions[inner.find_session_index(&child).unwrap()];
+        assert!(
+            child_record.queued_prompts.is_empty(),
+            "{label}: no follow-up may be queued"
+        );
+    }
+}
+
+#[test]
+fn acceptance_refresh_automatic_offer_revalidates_status_after_durability_wait() {
+    for (label, status, attach_hold) in [
+        ("canceled", DelegationStatus::Canceled, false),
+        ("running-held", DelegationStatus::Running, true),
+    ] {
+        let (state, parent, id, child) = evaluator_fixture();
+        enable_attempt_history(&state, &id, &parent, &child);
+        let (_, run) = scripted_runner(vec![Ok(resubmit_refusal())]);
+        let state_for_hook = state.clone();
+        let id_for_hook = id.clone();
+        TEST_ACCEPTANCE_AFTER_OFFER_DURABLE_ACK.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move || {
+                let mut inner = state_for_hook.inner.lock().unwrap();
+                let index = inner.find_delegation_index(&id_for_hook).unwrap();
+                inner.delegations[index].status = status;
+                inner.delegations[index].attempt.hold = attach_hold.then(sample_delegation_hold);
+                inner.mark_delegation_mutated(index);
+            }));
+        });
+        let error = state
+            .submit_acceptance_evaluation_with_io(
+                &child,
+                keyed_submission(&id, 1),
+                run,
+                fresh_reader(Arc::default(), 43),
+            )
+            .unwrap_err();
+        assert_eq!(error.status, StatusCode::CONFLICT, "{label}");
+        assert!(
+            error.message.contains("no longer in a reusable status"),
+            "{label}: {}",
+            error.message
+        );
+        assert!(
+            !error.message.contains("Current evidence cut: 43"),
+            "{label}: brief must not be returned after cancel/hold: {}",
+            error.message
+        );
+        TEST_ACCEPTANCE_AFTER_OFFER_DURABLE_ACK.with(|slot| {
+            assert!(
+                slot.borrow().is_none(),
+                "{label}: post-durability hook must have run"
+            );
+        });
+    }
+}

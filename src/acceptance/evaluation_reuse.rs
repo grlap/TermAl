@@ -23,10 +23,24 @@ use crate::state::AppState;
 use crate::state::sse_broadcast::PersistDispatch;
 use crate::wire::{
     AcceptanceEvaluationMode, AcceptanceEvaluationSubmission, ApiError, DelegationMode,
-    DelegationRecord, DelegationStatus, DelegationWritePolicy,
+    DelegationRecord, DelegationStatus, DelegationWritePolicy, public_delegation_status,
 };
 use anyhow::Result;
 use std::sync::{Arc, Mutex};
+pub(crate) fn acceptance_evaluator_status_reusable(
+    status: DelegationStatus,
+    automatic: bool,
+) -> bool {
+    if matches!(status, DelegationStatus::Canceled | DelegationStatus::Held) {
+        return false;
+    }
+    automatic
+        || matches!(
+            status,
+            DelegationStatus::Completed | DelegationStatus::Failed
+        )
+}
+
 pub(crate) struct AcceptanceEvaluationReuseReservation {
     pub(crate) previous: DelegationRecord,
     pub(crate) _guard: AcceptanceEvaluationSubmissionInFlight,
@@ -62,6 +76,7 @@ impl AppState {
             ));
         }
         let target = target.unwrap();
+        let status = public_delegation_status(&previous);
         if inner
             .acceptance_evaluation_submissions_in_flight
             .contains_key(id)
@@ -71,14 +86,34 @@ impl AppState {
                 AcceptanceEvaluationSubmission::Pending { .. }
                     | AcceptanceEvaluationSubmission::Unconfirmed { .. }
             )
-            || (matches!(
-                previous.status,
-                DelegationStatus::Queued | DelegationStatus::Running
-            ) && !automatic)
+            || (matches!(status, DelegationStatus::Queued | DelegationStatus::Running)
+                && !automatic)
         {
             return Err(ApiError::conflict(
                 "the preceding evaluation or brief delivery is unsettled or still active; settle its exact stored submission before requesting another judgment",
             ));
+        }
+        if status == DelegationStatus::Held {
+            return Err(ApiError::conflict(
+                "the preceding evaluator is held and cannot be reused; resolve or cancel the hold first",
+            ));
+        }
+        if status == DelegationStatus::Canceled {
+            if automatic {
+                return Err(ApiError::conflict(
+                    "the preceding evaluator was canceled and cannot be reused; automatic reuse is unavailable",
+                ));
+            }
+            if target
+                .attempt_history
+                .as_ref()
+                .and_then(|h| h.prepared_brief.as_ref())
+                .is_some()
+            {
+                return Err(ApiError::conflict(
+                    "the preceding evaluator was canceled and its retained brief cannot be offered; omit reuseDelegationId to request a fresh evaluator",
+                ));
+            }
         }
         if automatic
             && !target
@@ -110,6 +145,17 @@ impl AppState {
         policy_known: bool,
     ) -> Option<String> {
         let previous = &reservation.previous;
+        match public_delegation_status(previous) {
+            DelegationStatus::Canceled => {
+                return Some(
+                    "the preceding evaluator was canceled and cannot be reused".to_owned(),
+                );
+            }
+            DelegationStatus::Held => {
+                return Some("the preceding evaluator is held and cannot be reused".to_owned());
+            }
+            _ => {}
+        }
         let old = previous.acceptance_evaluation.as_ref()?;
         let Some(history) = old
             .attempt_history
@@ -190,6 +236,14 @@ impl AppState {
         retired_snapshot: Option<&AcceptanceRetiredCheckSnapshot>,
     ) -> Result<String, ApiError> {
         let previous = &reservation.previous;
+        if !acceptance_evaluator_status_reusable(
+            public_delegation_status(previous),
+            reservation.automatic,
+        ) {
+            return Err(ApiError::conflict(
+                "the preceding evaluator is not in a reusable status",
+            ));
+        }
         let old = previous.acceptance_evaluation.as_deref().unwrap();
         // Re-prove the settled prior record before replacing it, including a
         // retry after an acknowledgement was lost in the previous call.

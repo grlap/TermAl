@@ -107,7 +107,7 @@ use crate::wire::{
     AcceptanceEvaluationMode, AcceptanceEvaluationOpenWrite, AcceptanceEvaluationSubmission, Agent,
     ApiError, ApiErrorKind, CreateDelegationRequest, DelegationAcceptanceEvaluation,
     DelegationMode, DelegationRecord, DelegationResponse, DelegationStatus, DelegationWritePolicy,
-    DurabilityPendingOperation, Project,
+    DurabilityPendingOperation, Project, public_delegation_status,
 };
 use crate::work_visualizer::{
     WorkReadTarget, validate_work_read_target, validated_work_lookup_path, work_host_reader,
@@ -130,6 +130,8 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
     pub(crate) static TEST_ACCEPTANCE_BEFORE_ATTEMPT_INSTALL: std::cell::RefCell<Option<Box<dyn FnOnce(bool)>>> =
         const { std::cell::RefCell::new(None) };
+    pub(crate) static TEST_ACCEPTANCE_AFTER_OFFER_DURABLE_ACK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]
@@ -138,6 +140,16 @@ pub(crate) fn acceptance_test_before_attempt_install(reused: bool) {
         let step = slot.borrow_mut().take();
         if let Some(step) = step {
             step(reused);
+        }
+    });
+}
+
+#[cfg(test)]
+pub(crate) fn acceptance_test_after_offer_durable_ack() {
+    TEST_ACCEPTANCE_AFTER_OFFER_DURABLE_ACK.with(|slot| {
+        let step = slot.borrow_mut().take();
+        if let Some(step) = step {
+            step();
         }
     });
 }
@@ -823,9 +835,9 @@ pub(crate) fn acceptance_evaluation_target_admission_locked(
 }
 
 /// Each evaluator has its own attempt key, so the tracker cannot tell a second
-/// one judging the same task from a new intent: the host allows one queued or
-/// running evaluator per store and work ref. Every way to make an evaluator
-/// active takes this check under the lock that makes it so.
+/// one judging the same task from a new intent: the host allows one queued,
+/// running or held evaluator per store and work ref. Every way to make an
+/// evaluator active takes this check under the lock that makes it so.
 pub(crate) fn refuse_second_active_acceptance_evaluator_locked(
     inner: &StateInner,
     store: &EngramAuthorityStoreKey,
@@ -837,7 +849,7 @@ pub(crate) fn refuse_second_active_acceptance_evaluator_locked(
             && Some(delegation.id.as_str()) != except_delegation_id
             && matches!(
                 delegation.status,
-                DelegationStatus::Queued | DelegationStatus::Running
+                DelegationStatus::Queued | DelegationStatus::Running | DelegationStatus::Held
             )
             && delegation
                 .acceptance_evaluation
@@ -851,6 +863,15 @@ pub(crate) fn refuse_second_active_acceptance_evaluator_locked(
     let Some(active) = active else {
         return Ok(());
     };
+    if public_delegation_status(active) == DelegationStatus::Held {
+        return Err(ApiError::conflict(format!(
+            "an acceptance evaluation of `{}` is held: delegation `{}`, requested by session `{}`. Have session `{}` resolve or cancel that hold first (termal_resume_session / termal_cancel_session); do not start another",
+            acceptance_brief_text(work_ref, MAX_ACCEPTANCE_BRIEF_LABEL_CHARS),
+            active.id,
+            active.parent_session_id,
+            active.parent_session_id
+        )));
+    }
     Err(ApiError::conflict(format!(
         "an acceptance evaluation of `{}` is already running: delegation `{}`, requested by session `{}`. Wait for that delegation or ask that session; do not start another",
         acceptance_brief_text(work_ref, MAX_ACCEPTANCE_BRIEF_LABEL_CHARS),
@@ -1287,9 +1308,10 @@ impl AppState {
                 };
                 self.confirm_acceptance_evaluation_submission_durable(&authority, &reservation.previous)
                     .map_err(|e| ApiError::internal(format!("retained host brief remains withheld until its exact target is durable: {e}")))?;
-                self.offer_acceptance_evaluation_brief(reservation, &brief.prompt)?;
+                let delegation =
+                    self.offer_acceptance_evaluation_brief(reservation, &brief.prompt)?;
                 return Ok(AcceptanceEvaluationRequestResponse::Spawned {
-                    delegation: self.delegation_response_from_state(&reservation.previous.id)?,
+                    delegation,
                     mode: authority.target.mode,
                     work_ref: authority.target.work_ref,
                     notice: Some(format!(
@@ -2342,9 +2364,8 @@ impl AppState {
                             prompt,
                             retired_snapshot,
                         )?;
-                        self.offer_acceptance_evaluation_brief(reservation, &brief)?;
                         let delegation =
-                            self.delegation_response_from_state(&reservation.previous.id)?;
+                            self.offer_acceptance_evaluation_brief(reservation, &brief)?;
                         let notice = acceptance_evaluation_notices([
                             Some(format!(
                                 "The existing evaluator received a fresh host-authored attempt.\n{brief}"
