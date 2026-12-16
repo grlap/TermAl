@@ -113,7 +113,9 @@ use crate::delegations::{
 use crate::engram::session_obligations::EngramSessionObligationLedger;
 use crate::federation::image_identity::FederationImageFileIdentity;
 use crate::federation::registry::{FederationSettings, FederationState};
+use crate::messages::SESSION_IN_MEMORY_MESSAGE_MAX_BYTES;
 use crate::state::{AppState, PersistDelta, SessionRecord, StateInner, StateMutexGuard};
+use crate::test_run::TestRunCardRef;
 #[cfg(all(not(windows), test))]
 use crate::test_support::temp_paths::{remove_test_directory, test_temp_dir};
 use crate::wire::{DelegationRecord, Message};
@@ -1388,13 +1390,17 @@ pub(crate) fn load_state_from_sqlite_with_timings(
     });
     timings.finish(BootStateLoadPhase::SchemaMetadata, schema_started);
     let persisted = persisted?;
-    let (mut session_records, mut quarantined_session_ids, mut skipped_session_records) =
-        match current_sessions {
-            Some(loaded) => loaded,
-            // Fresh stores have no image. Upgrades already checked mirrors
-            // on the images inside the migration transactions.
-            None => load_boot_sessions(&connection, path, timings, persisted.as_ref(), None)?,
-        };
+    let BootLoadedSessions {
+        records: mut session_records,
+        quarantined_ids: mut quarantined_session_ids,
+        skipped: mut skipped_session_records,
+        cold_terminal_cards,
+    } = match current_sessions {
+        Some(loaded) => loaded,
+        // Fresh stores have no image. Upgrades already checked mirrors
+        // on the images inside the migration transactions.
+        None => load_boot_sessions(&connection, path, timings, persisted.as_ref(), None)?,
+    };
     let (delegation_records, quarantined_delegation_ids) = if defer_delegations {
         (Vec::new(), BTreeSet::new())
     } else {
@@ -1441,23 +1447,40 @@ pub(crate) fn load_state_from_sqlite_with_timings(
         })
         .map(|record| record.session.id.clone())
         .collect::<Vec<_>>();
-    // A cold child's transcript is not scanned to re-derive its cards, so a
-    // card stored as terminal keeps that flag; it then leaves the index like
-    // any terminal card, and holds no run back.
-    let cold_children = session_records
+    // Backfill the compact `started_at` hint on legacy resident cards loaded
+    // before that field existed so late-sight deduplication keeps working if
+    // the card later leaves the resident byte window.
+    let session_records_by_id = session_records
         .iter()
-        .filter(|record| {
-            record.session.parent_delegation_id.is_some() && record.session.messages.is_empty()
-        })
-        .map(|record| record.session.id.as_str())
+        .map(|record| (record.session.id.as_str(), record))
+        .collect::<HashMap<_, _>>();
+    for card in persisted.test_run_cards.values_mut() {
+        if card.started_at.is_none()
+            && let Some(record) = session_records_by_id.get(card.session_id.as_str())
+            && let Some(Message::TestRun { run, .. }) = record
+                .session
+                .messages
+                .iter()
+                .find(|message| message.id() == card.message_id)
+        {
+            card.started_at = run.started_at.clone();
+        }
+    }
+    let surviving_session_ids = session_records_by_id
+        .keys()
+        .copied()
         .collect::<HashSet<_>>();
-    let cold_terminal_cards = persisted
-        .test_run_cards
-        .iter()
-        .filter(|(_, card)| card.terminal && cold_children.contains(card.session_id.as_str()))
-        .map(|(run_id, _)| run_id.clone())
+    let cold_terminal_cards = cold_terminal_cards
+        .into_iter()
+        .filter(|verified| {
+            persisted
+                .test_run_cards
+                .get(&verified.run_id)
+                .is_some_and(|card| surviving_session_ids.contains(card.session_id.as_str()))
+        })
         .collect::<Vec<_>>();
-    drop(cold_children);
+    drop(surviving_session_ids);
+    drop(session_records_by_id);
     // The normalized `sessions` table is authoritative even when every row was
     // skipped. Falling back to the metadata blob here could resurrect stale or
     // structurally invalid sessions after the row-level isolation above.
@@ -1476,10 +1499,32 @@ pub(crate) fn load_state_from_sqlite_with_timings(
     let mut inner = persisted
         .into_inner_with_boot_timings(timings)
         .with_context(|| format!("failed to validate state from `{}`", path.display()))?;
+    let oversized_held_sessions = inner
+        .sessions
+        .iter()
+        .filter(|record| {
+            record.is_local_session()
+                && record.session.parent_delegation_id.is_none()
+                && record.resident_message_bytes.total_bytes() > SESSION_IN_MEMORY_MESSAGE_MAX_BYTES
+        })
+        .map(|record| record.session.id.clone())
+        .collect::<Vec<_>>();
     inner.cold_transcripts.enroll_candidates(resident_children);
-    for run_id in cold_terminal_cards {
-        if let Some(card) = inner.test_run_cards.get_mut(&run_id) {
+    inner
+        .cold_transcripts
+        .enroll_candidates(oversized_held_sessions);
+    for verified in cold_terminal_cards {
+        if let Some(card) = inner.test_run_cards.get_mut(&verified.run_id) {
             card.terminal = true;
+            if card.started_at.is_none() {
+                card.started_at = verified.started_at;
+            }
+            if let Some(snapshot) = verified.snapshot {
+                inner
+                    .test_runs
+                    .boot_evicted_passed_cards
+                    .insert(verified.run_id, snapshot);
+            }
         }
     }
     let started = timings.start();
@@ -1495,7 +1540,7 @@ fn load_boot_sessions(
     timings: &mut BootStateLoadTimings,
     persisted: Option<&PersistedState>,
     ledger: Option<&EngramSessionObligationLedger>,
-) -> Result<(Vec<PersistedSessionRecord>, BTreeSet<String>, usize)> {
+) -> Result<BootLoadedSessions> {
     // Delegation rows load after serving, so the links that let a finished
     // child start cold come from a prepass that decodes no records. Without
     // it every transcript loads as before.
@@ -1512,9 +1557,20 @@ fn load_boot_sessions(
     let card_owner_sessions = persisted
         .map(|persisted| sessions_with_live_test_run_cards(persisted.test_run_cards.values()))
         .unwrap_or_default();
+    let mut indexed_cards_by_session: HashMap<&str, HashMap<&str, (&str, &TestRunCardRef)>> =
+        HashMap::new();
+    if let Some(persisted) = persisted {
+        for (run_id, card) in &persisted.test_run_cards {
+            indexed_cards_by_session
+                .entry(card.session_id.as_str())
+                .or_default()
+                .insert(card.message_id.as_str(), (run_id.as_str(), card));
+        }
+    }
     let cold = cold_links.as_ref().map(|links| ColdTranscriptBoot {
         links,
         card_owner_sessions: &card_owner_sessions,
+        indexed_cards_by_session: &indexed_cards_by_session,
     });
     let started = timings.start();
     let loaded_sessions = load_session_records_from_sqlite_with_skipped_and_timings(

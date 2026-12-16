@@ -6,6 +6,7 @@ boot reconciliation. Generic mailbox transport remains in mailboxes/;
 delegation lifecycle terminalization remains in lifecycle.rs.
 */
 
+use crate::cold_transcript::{ColdWindowHydrationError, ColdWindowPin};
 use crate::delegations::attempt_state::{
     clear_delegation_attempt_presentation, delegation_attempt_live_before_provider_handoff,
 };
@@ -24,6 +25,7 @@ use crate::mailboxes::{
     MAX_MAILBOX_BODY_BYTES, MailboxAppendInput, MailboxAppendReceipt, MailboxAppendResult,
     MailboxDispatchOutcomeRecord, MailboxIdempotencyRecord, mailbox_api_error,
 };
+use crate::messages::{SESSION_IN_MEMORY_MESSAGE_LIMIT, session_message_count};
 use crate::state::{AppState, StateInner, StateMutex};
 use crate::turns::stamp_now;
 use crate::wire::{
@@ -32,7 +34,6 @@ use crate::wire::{
     SessionStatus, SubmitDelegationReviewResultRequest,
 };
 use anyhow::Result;
-use axum::http::StatusCode;
 use std::sync::Arc;
 
 pub(crate) const DELEGATION_REVIEW_RESULT_TOPIC: &str = "delegation-review-result/v1";
@@ -55,6 +56,23 @@ struct InFlightDelegationReviewSubmissionGuard {
     inner: Arc<StateMutex<StateInner>>,
     key: (String, u32),
     released: bool,
+}
+
+enum ReviewSubmissionRecordError {
+    /// Concurrent lifecycle work made this submission attempt or envelope
+    /// obsolete (link changed, attempt advanced, canceled, or already completed).
+    ObsoleteConflict(ApiError),
+    /// Transient persistence or parent-window hydration failure; the durable
+    /// envelope remains eligible for recovery retry.
+    Retryable(ApiError),
+}
+
+impl ReviewSubmissionRecordError {
+    fn into_api_error(self) -> ApiError {
+        match self {
+            Self::ObsoleteConflict(err) | Self::Retryable(err) => err,
+        }
+    }
 }
 
 impl std::fmt::Debug for InFlightDelegationReviewSubmissionGuard {
@@ -375,7 +393,7 @@ impl AppState {
             submission_attempt,
         ) {
             Ok(envelope) => {
-                if let Err(err) = self.record_delegation_review_submission(
+                if let Err(err) = self.record_delegation_review_submission_inner(
                     &ValidatedDelegationReviewMailboxSubmission {
                         delegation_id: delegation_id.clone(),
                         parent_session_id: parent_session_id.clone(),
@@ -387,18 +405,21 @@ impl AppState {
                         in_flight_guard: None,
                     },
                 ) {
-                    // A conflict means concurrent lifecycle work made this
-                    // attempt obsolete or already installed terminal truth.
-                    // Internal failures mean the envelope is still
-                    // applicable but could not be persisted; those must
-                    // block fan-in so the next call can retry recovery.
-                    if err.status == StatusCode::CONFLICT {
-                        eprintln!(
-                            "delegation review> durable result for child `{child_session_id}` became obsolete during recovery: {}",
-                            err.message
-                        );
-                    } else {
-                        return Err(err);
+                    // An obsolete conflict means concurrent lifecycle work made
+                    // this attempt obsolete or already installed terminal truth.
+                    // Retryable failures (including parent-window hydration
+                    // conflicts and persistence failures) leave the envelope
+                    // applicable and must block fan-in so the next call retries.
+                    match err {
+                        ReviewSubmissionRecordError::ObsoleteConflict(err) => {
+                            eprintln!(
+                                "delegation review> durable result for child `{child_session_id}` became obsolete during recovery: {}",
+                                err.message
+                            );
+                        }
+                        ReviewSubmissionRecordError::Retryable(err) => {
+                            return Err(err);
+                        }
                     }
                 }
                 None
@@ -599,30 +620,153 @@ impl AppState {
         })
     }
 
+    fn pin_and_hydrate_windows_for_review_submission<'a>(
+        &'a self,
+        submission: &ValidatedDelegationReviewMailboxSubmission,
+    ) -> std::result::Result<Vec<ColdWindowPin<'a>>, ApiError> {
+        let mut pins = Vec::new();
+        let mut hydrate_targets = Vec::new();
+        {
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
+            let Some(delegation_index) =
+                inner.indexed_delegation_for_child(&submission.child_session_id)
+            else {
+                return Ok(pins);
+            };
+            let delegation = &inner.delegations[delegation_index];
+            if delegation.id != submission.delegation_id
+                || delegation.parent_session_id != submission.parent_session_id
+                || delegation.mode != DelegationMode::Reviewer
+                || delegation.review_result_submission_attempt != submission.submission_attempt
+                || (delegation_is_terminal(delegation.status)
+                    && delegation.review_result_schema_version
+                        == Some(DELEGATION_REVIEW_RESULT_SCHEMA_VERSION))
+                || !matches!(
+                    delegation.status,
+                    DelegationStatus::Running | DelegationStatus::Failed
+                )
+            {
+                return Ok(pins);
+            }
+            let reopened_terminal = delegation.status == DelegationStatus::Failed;
+            let deferred_refresh = inner
+                .in_flight_delegation_review_submissions
+                .get(&(
+                    submission.delegation_id.clone(),
+                    submission.submission_attempt,
+                ))
+                .is_some_and(|(_, deferred)| *deferred);
+            let will_promote = reopened_terminal || deferred_refresh;
+            let session_truncated =
+                |inner: &StateInner, session_id: &str, skip_fully_cold: bool| {
+                    inner
+                        .find_visible_session_index(session_id)
+                        .map(|index| &inner.sessions[index])
+                        .is_some_and(|record| {
+                            record.is_local_session()
+                                && !(skip_fully_cold
+                                    && record.transcript_fully_cold
+                                    && record.session.messages.is_empty())
+                                && record.session.messages.len()
+                                    < SESSION_IN_MEMORY_MESSAGE_LIMIT
+                                        .min(session_message_count(record) as usize)
+                        })
+                };
+            let parent_truncated = session_truncated(&inner, &submission.parent_session_id, false);
+            let child_truncated = reopened_terminal
+                && submission.child_session_id != submission.parent_session_id
+                && session_truncated(&inner, &submission.child_session_id, true);
+            if will_promote && parent_truncated {
+                hydrate_targets.push((
+                    submission.parent_session_id.clone(),
+                    self.pin_cold_session_window_locked(&mut inner, &submission.parent_session_id),
+                ));
+            } else if !parent_truncated {
+                pins.push(self.pin_cold_session_window_protect_only_locked(
+                    &mut inner,
+                    &submission.parent_session_id,
+                ));
+            }
+            if reopened_terminal && submission.child_session_id != submission.parent_session_id {
+                if child_truncated {
+                    hydrate_targets.push((
+                        submission.child_session_id.clone(),
+                        self.pin_cold_session_window_locked(
+                            &mut inner,
+                            &submission.child_session_id,
+                        ),
+                    ));
+                } else {
+                    pins.push(self.pin_cold_session_window_protect_only_locked(
+                        &mut inner,
+                        &submission.child_session_id,
+                    ));
+                }
+            }
+        }
+        for (session_id, pin) in hydrate_targets {
+            match self.finish_cold_session_window_hydration_classified(&session_id, pin) {
+                Ok(pin) => pins.push(pin),
+                Err(ColdWindowHydrationError::InstallConflict(err)) => return Err(err),
+                Err(ColdWindowHydrationError::HistoryReadFailed(err)) => {
+                    // History read failures (including missing-position gaps,
+                    // corrupt rows, or snapshot contention) degrade
+                    // presentation hydration best-effort so they never block
+                    // delivery of an authoritative durable review result.
+                    eprintln!(
+                        "delegation review> proceeding without cold window hydration for `{session_id}`: {}",
+                        err.message
+                    );
+                }
+            }
+        }
+        Ok(pins)
+    }
+
     pub(crate) fn record_delegation_review_submission(
         &self,
         submission: &ValidatedDelegationReviewMailboxSubmission,
     ) -> std::result::Result<(), ApiError> {
-        let result = delegation_result_from_review_envelope(&submission.envelope);
+        self.record_delegation_review_submission_inner(submission)
+            .map_err(ReviewSubmissionRecordError::into_api_error)
+    }
+
+    fn record_delegation_review_submission_inner(
+        &self,
+        submission: &ValidatedDelegationReviewMailboxSubmission,
+    ) -> std::result::Result<(), ReviewSubmissionRecordError> {
+        let mut result = delegation_result_from_review_envelope(&submission.envelope);
+        // Pin (and hydrate if byte-evicted) the parent and child transcript
+        // windows off-lock before promoting a recovered terminal result so
+        // `update_parent_delegation_card_locked` updates the original parent
+        // card in place and child observations stay intact. Keep the pins
+        // alive past `inner`'s drop so release wakes persistence safely.
+        let _window_pins = self
+            .pin_and_hydrate_windows_for_review_submission(submission)
+            .map_err(ReviewSubmissionRecordError::Retryable)?;
         let (revision, lifecycle_delta, detached_child, wait_refresh) = {
             let mut inner = self.inner.lock().expect("state mutex poisoned");
             let delegation_index = inner
                 .indexed_delegation_for_child(&submission.child_session_id)
                 .ok_or_else(|| {
-                    ApiError::conflict("delegation disappeared during result submission")
+                    ReviewSubmissionRecordError::ObsoleteConflict(ApiError::conflict(
+                        "delegation disappeared during result submission",
+                    ))
                 })?;
             let delegation = &inner.delegations[delegation_index];
             if delegation.id != submission.delegation_id
                 || delegation.parent_session_id != submission.parent_session_id
                 || delegation.mode != DelegationMode::Reviewer
             {
-                return Err(ApiError::conflict(
-                    "delegation link changed during result submission",
+                return Err(ReviewSubmissionRecordError::ObsoleteConflict(
+                    ApiError::conflict("delegation link changed during result submission"),
                 ));
             }
             if delegation.review_result_submission_attempt != submission.submission_attempt {
-                return Err(ApiError::conflict(
-                    "delegation review submission attempt changed while the mailbox result was being stored; submit a fresh structured result for the current attempt",
+                return Err(ReviewSubmissionRecordError::ObsoleteConflict(
+                    ApiError::conflict(
+                        "delegation review submission attempt changed while the mailbox result was being stored; submit a fresh structured result for the current attempt",
+                    ),
                 ));
             }
             if delegation_is_terminal(delegation.status)
@@ -668,21 +812,25 @@ impl AppState {
                 if mutated {
                     inner.mark_delegation_mutated(delegation_index);
                     self.commit_locked(&mut inner).map_err(|err| {
-                        ApiError::internal(format!(
+                        ReviewSubmissionRecordError::Retryable(ApiError::internal(format!(
                             "failed to persist fail-closed canceled delegation review provenance: {err:#}"
-                        ))
+                        )))
                     })?;
                 }
-                return Err(ApiError::conflict(
-                    "delegation was canceled before its structured result could be recorded",
+                return Err(ReviewSubmissionRecordError::ObsoleteConflict(
+                    ApiError::conflict(
+                        "delegation was canceled before its structured result could be recorded",
+                    ),
                 ));
             }
             if !matches!(
                 delegation.status,
                 DelegationStatus::Running | DelegationStatus::Failed
             ) {
-                return Err(ApiError::conflict(
-                    "delegation completed before its structured result could be recorded",
+                return Err(ReviewSubmissionRecordError::ObsoleteConflict(
+                    ApiError::conflict(
+                        "delegation completed before its structured result could be recorded",
+                    ),
                 ));
             }
             if let Some(existing) = delegation.submitted_review_result.as_deref() {
@@ -705,8 +853,10 @@ impl AppState {
                 if existing == &legacy {
                     return Ok(());
                 }
-                return Err(ApiError::conflict(
-                    "delegation already submitted a different structured review result",
+                return Err(ReviewSubmissionRecordError::ObsoleteConflict(
+                    ApiError::conflict(
+                        "delegation already submitted a different structured review result",
+                    ),
                 ));
             }
 
@@ -717,11 +867,23 @@ impl AppState {
             let reopened_terminal = delegation.status == DelegationStatus::Failed;
             let preserve_legacy_summary_only =
                 reopened_terminal && delegation_result_output_is_summary_only(delegation);
+            let mut previous_observed_omitted = 0usize;
             if reopened_terminal {
                 let record = &mut inner.delegations[delegation_index];
                 record.status = DelegationStatus::Running;
                 record.completed_at = None;
-                record.result = None;
+                if let Some(previous) = record.result.take() {
+                    // Preserve same-attempt workspace observations already
+                    // snapshotted in the provisional Failed result even if the
+                    // child transcript was later byte-evicted or booted cold.
+                    // Reconcile the omitted count after terminalization via
+                    // `max` so re-scanning a resident or hydrated child does
+                    // not double-count paths already truncated once.
+                    result
+                        .observed_workspace_changes
+                        .extend(previous.observed_workspace_changes);
+                    previous_observed_omitted = previous.observed_workspace_changes_omitted;
+                }
                 if preserve_legacy_summary_only {
                     record.attempt.original_output_unavailable = true;
                 }
@@ -744,8 +906,24 @@ impl AppState {
             let (lifecycle_delta, detached_child, wait_refresh) = if reopened_terminal
                 || deferred_refresh
             {
-                let lifecycle_delta =
+                let mut lifecycle_delta =
                     refresh_delegation_from_child_locked(&mut inner, delegation_index);
+                if previous_observed_omitted > 0 {
+                    if let Some(promoted) = inner.delegations[delegation_index].result.as_mut()
+                        && promoted.observed_workspace_changes_omitted < previous_observed_omitted
+                    {
+                        promoted.observed_workspace_changes_omitted = previous_observed_omitted;
+                        inner.mark_delegation_mutated(delegation_index);
+                    }
+                    if let Some(
+                        DelegationLifecycleDelta::Completed { result, .. }
+                        | DelegationLifecycleDelta::Failed { result, .. },
+                    ) = lifecycle_delta.as_mut()
+                        && result.observed_workspace_changes_omitted < previous_observed_omitted
+                    {
+                        result.observed_workspace_changes_omitted = previous_observed_omitted;
+                    }
+                }
                 let detached_child =
                     detach_terminal_delegation_child_runtime_locked(&mut inner, delegation_index);
                 let wait_refresh = refresh_delegation_waits_locked(&mut inner);
@@ -758,9 +936,9 @@ impl AppState {
                 )
             };
             let revision = self.commit_locked(&mut inner).map_err(|err| {
-                ApiError::internal(format!(
+                ReviewSubmissionRecordError::Retryable(ApiError::internal(format!(
                     "failed to persist structured delegation review result: {err:#}"
-                ))
+                )))
             })?;
             self.enqueue_delegation_refresh_locked(
                 &inner,

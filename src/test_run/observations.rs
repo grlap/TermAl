@@ -1086,6 +1086,7 @@ impl AppState {
                 .pending_launcher_outputs
                 .remove(execution)
                 .is_some();
+            let mut persisted_observation = false;
             if closed
                 && let Some(Some(row)) = inner.test_run_observations.update(execution, |row| {
                     if row.launch_only
@@ -1100,6 +1101,10 @@ impl AppState {
                 })
             {
                 self.persist_test_command_observation_locked(&mut inner, row);
+                persisted_observation = true;
+            }
+            if closed && !persisted_observation {
+                self.wake_cold_transcript_after_launcher_release_locked(&mut inner, index, true);
             }
             if closed {
                 collect_unassociated_launch_notices_locked(&mut inner, index, session_id)
@@ -1116,9 +1121,14 @@ impl AppState {
         }
         let mut inner = self.inner.lock().expect("state mutex poisoned");
         if let Some(index) = inner.find_session_index(session_id) {
+            let mut removed_any = false;
             for id in ids {
-                inner.sessions[index].pending_launcher_outputs.remove(&id);
+                removed_any |= inner.sessions[index]
+                    .pending_launcher_outputs
+                    .remove(&id)
+                    .is_some();
             }
+            self.wake_cold_transcript_after_launcher_release_locked(&mut inner, index, removed_any);
         }
     }
 

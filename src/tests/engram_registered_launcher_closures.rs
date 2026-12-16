@@ -1737,6 +1737,7 @@ fn codex_delta_locator_notice(case: &str, expect_association: bool) -> (bool, bo
                         completed_turn_id: native_turn.into(),
                         due_at: std::time::Instant::now(),
                         launcher_outputs: Some((fixture.turn.state.clone(), executions)),
+                        window_pin: None,
                     }];
                     assert!(run_due_shared_codex_completed_turn_cleanups(
                         &Arc::downgrade(&runtime.sessions),

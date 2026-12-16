@@ -38,6 +38,7 @@
 
 use crate::codex::launcher_output::CodexLaunchCalls;
 use crate::codex::terminal_effects::SharedCodexTerminalIdentity;
+use crate::cold_transcript::OwnedColdWindowPin;
 use crate::runtime::{
     CodexTurnState, SHARED_CODEX_MAX_CONSECUTIVE_BAD_JSON_LINES, SessionRecorderState,
     SharedCodexCompletedTurnCleanup, SharedCodexSessionMap, SharedCodexSessionState,
@@ -132,6 +133,7 @@ pub(crate) fn run_due_shared_codex_completed_turn_cleanups(
     let mut sessions = sessions
         .lock()
         .expect("shared Codex session mutex poisoned");
+    let mut expired_pins = Vec::new();
     let mut index = 0usize;
     while index < pending.len() {
         if pending[index].due_at > now {
@@ -139,7 +141,10 @@ pub(crate) fn run_due_shared_codex_completed_turn_cleanups(
             continue;
         }
 
-        let cleanup = pending.swap_remove(index);
+        let mut cleanup = pending.swap_remove(index);
+        if let Some(pin) = cleanup.window_pin.take() {
+            expired_pins.push(pin);
+        }
         if let Some((state, executions)) = cleanup.launcher_outputs {
             if let Some(shared) = sessions.get_mut(&cleanup.owner.session_id) {
                 shared.turn_state.launcher_output.retain(|_, output| {
@@ -176,6 +181,8 @@ pub(crate) fn run_due_shared_codex_completed_turn_cleanups(
             &mut session_state.recorder,
         );
     }
+    drop(sessions);
+    drop(expired_pins);
     true
 }
 
@@ -353,8 +360,9 @@ pub(crate) fn schedule_shared_codex_completed_turn_cleanup(
     sessions: &SharedCodexSessionMap,
     owner: SharedCodexTerminalIdentity,
     completed_turn_id: &str,
+    window_pin: Option<Arc<OwnedColdWindowPin>>,
 ) {
-    sessions.schedule_completed_turn_cleanup(owner, completed_turn_id);
+    sessions.schedule_completed_turn_cleanup(owner, completed_turn_id, window_pin);
 }
 
 /// Returns `true` when an error chain contains a `session ... not

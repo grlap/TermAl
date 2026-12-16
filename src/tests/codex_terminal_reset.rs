@@ -459,6 +459,7 @@ fn shared_codex_terminal_cleanup_keeps_reinserted_identical_turn_ids() {
     );
     let mut pending = vec![SharedCodexCompletedTurnCleanup {
         launcher_outputs: None,
+        window_pin: None,
         owner,
         completed_turn_id: TURN.to_owned(),
         due_at: std::time::Instant::now(),

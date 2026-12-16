@@ -9,17 +9,18 @@ use crate::MessageSequence;
 use crate::acceptance::acceptance_card_may_still_change;
 use crate::delegations::delegation_is_terminal;
 use crate::messages::{
-    SESSION_IN_MEMORY_MESSAGE_LIMIT, build_message_positions, detach_retained_session_messages,
-    session_message_count, session_needs_interruption_recovery,
+    ResidentMessageBytes, SESSION_IN_MEMORY_MESSAGE_LIMIT, SESSION_IN_MEMORY_MESSAGE_MAX_BYTES,
+    build_message_positions, detach_retained_session_messages,
+    detach_retained_session_messages_with_budget, session_message_count,
+    session_needs_interruption_recovery,
 };
 use crate::persist::PersistedSessionRecord;
 use crate::session::{LocalSessionTailWindow, SessionRuntime};
 use crate::state::{AppState, PersistRequest, SessionRecord, StateInner};
-use crate::test_run::TestRunCardRef;
+use crate::test_run::{TestRunCardRef, test_run_card_holds_resident_window};
 use crate::wire::{ApiError, DelegationRecord, SessionStatus};
 use anyhow::{Context, Result};
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::sync::Arc;
 
 const TERMINAL_DELEGATION_STATUSES: [&str; 3] = ["completed", "failed", "canceled"];
 
@@ -124,6 +125,14 @@ impl DelegationLinkCut {
     pub(crate) fn is_finished_child(&self, session_id: &str) -> bool {
         self.child_links.get(session_id) == Some(&(1, true)) && !self.parents.contains(session_id)
     }
+
+    pub(crate) fn has_open_link(&self, session_id: &str) -> bool {
+        self.parents.contains(session_id)
+            || self
+                .child_links
+                .get(session_id)
+                .is_some_and(|&(count, all_terminal)| count > 1 || !all_terminal)
+    }
 }
 
 /// Sessions that own a stored test-run card whose run was still live, so the
@@ -203,6 +212,14 @@ impl ColdTranscriptState {
         self.candidates.contains(session_id)
     }
 
+    pub(crate) fn has_candidates(&self) -> bool {
+        !self.candidates.is_empty()
+    }
+
+    pub(crate) fn is_pinned(&self, session_id: &str) -> bool {
+        self.pins.contains_key(session_id)
+    }
+
     #[cfg(test)]
     pub(crate) fn has_pins(&self) -> bool {
         !self.pins.is_empty()
@@ -278,12 +295,55 @@ pub(crate) fn cold_trim_decision(
         || record
             .file_change_tracking
             .as_ref()
-            .is_some_and(|tracking| Arc::strong_count(tracking) > 1);
+            .is_some_and(|tracking| tracking.has_active_captures());
     if held {
         ColdTrimDecision::Retry
     } else {
         ColdTrimDecision::Trim
     }
+}
+
+/// True when a local session's resident window may still be read or amended by
+/// id in memory (an unsettled delegation child even while its runtime is still
+/// attached, a parent with an open delegation or pending evaluator card, a live
+/// unfinished test-run card owner, a pending launcher command card, an active
+/// `ColdWindowPin`, an open file-change grace window or capture, or an unloaded
+/// delegation inventory). Such sessions keep the count-only tail until those
+/// transient holds clear.
+fn session_resident_window_held_for_live_work(
+    inner: &StateInner,
+    record: &SessionRecord,
+    now: std::time::Instant,
+) -> bool {
+    let session_id = record.session.id.as_str();
+    if !inner.delegation_inventory_complete()
+        || !record.pending_launcher_outputs.is_empty()
+        || inner.cold_transcripts.is_pinned(session_id)
+        || record
+            .active_turn_file_change_grace_deadline
+            .is_some_and(|deadline| now <= deadline)
+        || record
+            .file_change_tracking
+            .as_ref()
+            .is_some_and(|tracking| tracking.has_active_captures())
+        || inner.test_run_cards.iter().any(|(run_id, card)| {
+            card.session_id == session_id
+                && test_run_card_holds_resident_window(inner, run_id, card)
+        })
+    {
+        return true;
+    }
+    inner.delegations.iter().any(|delegation| {
+        (delegation.child_session_id == session_id && !delegation_is_terminal(delegation.status))
+            || (delegation.parent_session_id == session_id
+                && (!delegation_is_terminal(delegation.status)
+                    || acceptance_card_may_still_change(
+                        delegation,
+                        inner
+                            .acceptance_evaluation_submissions_in_flight
+                            .contains_key(&delegation.id),
+                    )))
+    })
 }
 
 impl StateInner {
@@ -297,24 +357,69 @@ impl StateInner {
         }
     }
 
-    /// The resident window a committed persistence pass keeps for a session,
-    /// recording a finished child that a transient blocker still holds so a
-    /// later pass can trim it.
-    pub(crate) fn cold_trim_limit(&mut self, index: usize) -> usize {
-        let decision = cold_trim_decision(self, &self.sessions[index], std::time::Instant::now());
+    /// The resident `(max_messages, max_bytes)` window a committed persistence
+    /// pass keeps for a session at `now`, recording a finished child (or an
+    /// oversized local session held by live work) so a later pass can trim it
+    /// once the hold clears.
+    pub(crate) fn retained_trim_budget_at(
+        &mut self,
+        index: usize,
+        now: std::time::Instant,
+    ) -> (usize, usize) {
+        let decision = cold_trim_decision(self, &self.sessions[index], now);
         let session_id = self.sessions[index].session.id.clone();
         match decision {
             ColdTrimDecision::Trim => {
                 self.cold_transcripts.candidates.remove(&session_id);
-                0
+                (0, 0)
             }
             ColdTrimDecision::Retry => {
+                // Keep enrolled so full cold trim `(0, 0)` still runs once the
+                // full-cold blocker clears, while applying the ordinary
+                // durable-prefix byte budget when no actionable live work holds
+                // the child's resident window.
                 self.cold_transcripts.candidates.insert(session_id);
-                SESSION_IN_MEMORY_MESSAGE_LIMIT
+                let resident_bytes = {
+                    let record = &mut self.sessions[index];
+                    record.resident_message_bytes.sync(&record.session.messages)
+                };
+                if resident_bytes > SESSION_IN_MEMORY_MESSAGE_MAX_BYTES
+                    && !session_resident_window_held_for_live_work(self, &self.sessions[index], now)
+                {
+                    (
+                        SESSION_IN_MEMORY_MESSAGE_LIMIT,
+                        SESSION_IN_MEMORY_MESSAGE_MAX_BYTES,
+                    )
+                } else {
+                    (SESSION_IN_MEMORY_MESSAGE_LIMIT, usize::MAX)
+                }
             }
             ColdTrimDecision::Never => {
-                self.cold_transcripts.candidates.remove(&session_id);
-                SESSION_IN_MEMORY_MESSAGE_LIMIT
+                if !self.sessions[index].is_local_session() {
+                    self.cold_transcripts.candidates.remove(&session_id);
+                    return (SESSION_IN_MEMORY_MESSAGE_LIMIT, usize::MAX);
+                }
+                let resident_bytes = {
+                    let record = &mut self.sessions[index];
+                    record.resident_message_bytes.sync(&record.session.messages)
+                };
+                if resident_bytes <= SESSION_IN_MEMORY_MESSAGE_MAX_BYTES {
+                    self.cold_transcripts.candidates.remove(&session_id);
+                    return (
+                        SESSION_IN_MEMORY_MESSAGE_LIMIT,
+                        SESSION_IN_MEMORY_MESSAGE_MAX_BYTES,
+                    );
+                }
+                if session_resident_window_held_for_live_work(self, &self.sessions[index], now) {
+                    self.cold_transcripts.candidates.insert(session_id);
+                    (SESSION_IN_MEMORY_MESSAGE_LIMIT, usize::MAX)
+                } else {
+                    self.cold_transcripts.candidates.remove(&session_id);
+                    (
+                        SESSION_IN_MEMORY_MESSAGE_LIMIT,
+                        SESSION_IN_MEMORY_MESSAGE_MAX_BYTES,
+                    )
+                }
             }
         }
     }
@@ -354,9 +459,58 @@ impl StateInner {
                 continue;
             }
             match cold_trim_decision(self, &self.sessions[index], now) {
-                ColdTrimDecision::Retry => {}
+                ColdTrimDecision::Retry => {
+                    // Stay enrolled for full cold trim `(0, 0)` once the
+                    // blocker clears, but still enforce the durable-prefix
+                    // byte budget when no actionable live work holds the child.
+                    let resident_bytes = {
+                        let record = &mut self.sessions[index];
+                        record.resident_message_bytes.sync(&record.session.messages)
+                    };
+                    if resident_bytes > SESSION_IN_MEMORY_MESSAGE_MAX_BYTES
+                        && !session_resident_window_held_for_live_work(
+                            self,
+                            &self.sessions[index],
+                            now,
+                        )
+                    {
+                        retired.extend(detach_retained_session_messages_with_budget(
+                            &mut self.sessions[index],
+                            SESSION_IN_MEMORY_MESSAGE_LIMIT,
+                            SESSION_IN_MEMORY_MESSAGE_MAX_BYTES,
+                        ));
+                    }
+                }
                 ColdTrimDecision::Never => {
-                    self.cold_transcripts.candidates.remove(&session_id);
+                    if !self.sessions[index].is_local_session()
+                        || matches!(
+                            self.sessions[index].session.status,
+                            SessionStatus::Active
+                                | SessionStatus::Approval
+                                | SessionStatus::Stopping
+                        )
+                    {
+                        self.cold_transcripts.candidates.remove(&session_id);
+                    } else {
+                        let resident_bytes = {
+                            let record = &mut self.sessions[index];
+                            record.resident_message_bytes.sync(&record.session.messages)
+                        };
+                        if resident_bytes <= SESSION_IN_MEMORY_MESSAGE_MAX_BYTES {
+                            self.cold_transcripts.candidates.remove(&session_id);
+                        } else if !session_resident_window_held_for_live_work(
+                            self,
+                            &self.sessions[index],
+                            now,
+                        ) {
+                            self.cold_transcripts.candidates.remove(&session_id);
+                            retired.extend(detach_retained_session_messages_with_budget(
+                                &mut self.sessions[index],
+                                SESSION_IN_MEMORY_MESSAGE_LIMIT,
+                                SESSION_IN_MEMORY_MESSAGE_MAX_BYTES,
+                            ));
+                        }
+                    }
                 }
                 ColdTrimDecision::Trim => {
                     self.cold_transcripts.candidates.remove(&session_id);
@@ -388,37 +542,98 @@ impl StateInner {
     }
 }
 
+fn release_cold_window_pin(state: &AppState, session_id: &str, enroll_on_release: bool) {
+    let Ok(mut inner) = state.inner.lock() else {
+        return;
+    };
+    if enroll_on_release && inner.find_session_index(session_id).is_some() {
+        inner
+            .cold_transcripts
+            .candidates
+            .insert(session_id.to_owned());
+    }
+    let released = match inner.cold_transcripts.pins.get_mut(session_id) {
+        Some(count) => {
+            *count -= 1;
+            *count == 0
+        }
+        None => false,
+    };
+    if released {
+        inner.cold_transcripts.pins.remove(session_id);
+        // Wake one persistence recheck only when a prior trim pass deferred
+        // trimming this session or an operation that installed/rechecked a
+        // window enrolled it in `candidates`; protect-only pins on ordinary
+        // under-budget windows avoid unnecessary all-session planner passes.
+        if inner.find_session_index(session_id).is_some()
+            && inner.cold_transcripts.candidates.contains(session_id)
+        {
+            let _ = state.persist_tx.send(PersistRequest::Delta);
+        }
+    }
+}
+
 /// Keeps a session's resident window from being trimmed while an operation
 /// that installed it reads it under the lock; released on drop, on every path.
 pub(crate) struct ColdWindowPin<'a> {
     state: &'a AppState,
     session_id: String,
+    active: bool,
+    enroll_on_release: bool,
 }
 
 impl Drop for ColdWindowPin<'_> {
     fn drop(&mut self) {
-        let Ok(mut inner) = self.state.inner.lock() else {
-            return;
-        };
-        let released = match inner.cold_transcripts.pins.get_mut(&self.session_id) {
-            Some(count) => {
-                *count -= 1;
-                *count == 0
-            }
-            None => false,
-        };
-        if released {
-            inner.cold_transcripts.pins.remove(&self.session_id);
-            // The window the pinned operation installed changed no stamp, so
-            // no persistence pass would write this session again: wake a pass
-            // to recheck it under the usual rule.
-            if inner.find_session_index(&self.session_id).is_some() {
-                inner
-                    .cold_transcripts
-                    .candidates
-                    .insert(self.session_id.clone());
-                let _ = self.state.persist_tx.send(PersistRequest::Delta);
-            }
+        if self.active {
+            release_cold_window_pin(self.state, &self.session_id, self.enroll_on_release);
+        }
+    }
+}
+
+/// Outcome of off-lock cold-window hydration for one or more persisted test-run
+/// cards belonging to a session.
+pub(crate) enum ColdWindowCardHydration<'a> {
+    /// At least one target card fell inside the 64-message SQLite tail and the
+    /// window was installed and pinned; `missing_runs` lists any other target
+    /// `(run_id, message_id, total_message_count)` proven absent from that tail.
+    Installed {
+        pin: ColdWindowPin<'a>,
+        missing_runs: Vec<(String, String, u32)>,
+    },
+    /// None of the target cards existed in the 64-message SQLite tail, so the
+    /// resident window was left untouched (`message_start_index` unchanged)
+    /// and the temporary pin was released without spurious persistence wakes.
+    BeyondTail {
+        missing_runs: Vec<(String, String, u32)>,
+    },
+}
+
+/// Owned counterpart of [`ColdWindowPin`] for background lifecycle windows
+/// (such as Codex's post-turn completion grace period) that outlive a borrow
+/// of `AppState`. Released on drop and wakes one persistence recheck.
+pub(crate) struct OwnedColdWindowPin {
+    state: AppState,
+    session_id: String,
+}
+
+impl Drop for OwnedColdWindowPin {
+    fn drop(&mut self) {
+        release_cold_window_pin(&self.state, &self.session_id, false);
+    }
+}
+
+/// Classifies failures during off-lock cold-window hydration so callers can
+/// distinguish a retryable in-memory mutation race from a durable history read
+/// failure (which can also report HTTP 409 for a missing persisted position).
+pub(crate) enum ColdWindowHydrationError {
+    InstallConflict(ApiError),
+    HistoryReadFailed(ApiError),
+}
+
+impl ColdWindowHydrationError {
+    pub(crate) fn into_api_error(self) -> ApiError {
+        match self {
+            Self::InstallConflict(err) | Self::HistoryReadFailed(err) => err,
         }
     }
 }
@@ -446,6 +661,8 @@ impl AppState {
         if !cold {
             return Ok(None);
         }
+        #[cfg(test)]
+        TEST_COLD_WINDOW_READS.with(|count| count.set(count.get() + 1));
         self.read_local_session_tail_window(session_id, SESSION_IN_MEMORY_MESSAGE_LIMIT)
             .map(Some)
     }
@@ -471,7 +688,9 @@ impl AppState {
                         && record.session.messages.len()
                             < SESSION_IN_MEMORY_MESSAGE_LIMIT
                                 .min(session_message_count(record) as usize)
-                        && !links.is_finished_child(&record.session.id)
+                        && (links.has_open_link(&record.session.id)
+                            || (record.session.parent_delegation_id.is_some()
+                                && !links.is_finished_child(&record.session.id)))
                 })
                 .map(|record| record.session.id.clone())
                 .collect::<Vec<_>>()
@@ -497,22 +716,207 @@ impl AppState {
         // Pin first, so no persistence pass trims the window between the
         // read, the install and the operation's last recheck.
         let pin = self.pin_cold_session_window(session_id);
-        if let Some(window) = self.read_cold_session_window(session_id)? {
+        self.finish_cold_session_window_hydration(session_id, pin)
+    }
+
+    /// Completes hydration for a session whose resident window is already
+    /// pinned by the caller. Drops the state lock before propagating any
+    /// install conflict so `pin` can release without re-locking `self.inner`.
+    pub(crate) fn finish_cold_session_window_hydration<'a>(
+        &'a self,
+        session_id: &str,
+        pin: ColdWindowPin<'a>,
+    ) -> Result<ColdWindowPin<'a>, ApiError> {
+        self.finish_cold_session_window_hydration_classified(session_id, pin)
+            .map_err(ColdWindowHydrationError::into_api_error)
+    }
+
+    /// Like `finish_cold_session_window_hydration`, but distinguishes a
+    /// retryable in-memory install race (`InstallConflict`) from a durable
+    /// history read failure (`HistoryReadFailed`, including a persisted
+    /// position gap that also reports HTTP 409).
+    pub(crate) fn finish_cold_session_window_hydration_classified<'a>(
+        &'a self,
+        session_id: &str,
+        pin: ColdWindowPin<'a>,
+    ) -> Result<ColdWindowPin<'a>, ColdWindowHydrationError> {
+        if let Some(window) = self
+            .read_cold_session_window(session_id)
+            .map_err(ColdWindowHydrationError::HistoryReadFailed)?
+        {
+            #[cfg(test)]
+            if let Some(hook) =
+                TEST_BEFORE_INSTALL_COLD_WINDOW.with(|slot| slot.borrow_mut().take())
+            {
+                hook();
+            }
             let installed = {
                 let mut inner = self.inner.lock().expect("state mutex poisoned");
                 match inner.find_session_index(session_id) {
-                    Some(index) => install_cold_session_window(&mut inner.sessions[index], window),
+                    Some(index) => {
+                        let res = install_cold_session_window(&mut inner.sessions[index], window);
+                        if res.is_ok() {
+                            inner
+                                .cold_transcripts
+                                .candidates
+                                .insert(session_id.to_owned());
+                        }
+                        res
+                    }
                     None => Ok(()),
                 }
             };
-            installed?;
+            installed.map_err(ColdWindowHydrationError::InstallConflict)?;
         }
         Ok(pin)
+    }
+
+    /// Completes off-lock cold-window hydration for a session's target test-run
+    /// cards (`(run_id, message_id)`). Checks whether any target message sits
+    /// inside the read 64-message tail BEFORE installing the window: when none
+    /// does, leaves `message_start_index` unchanged, disarms the pin without
+    /// spurious persistence wakes, and reports the proven out-of-tail misses.
+    pub(crate) fn hydrate_cold_session_window_for_cards<'a>(
+        &'a self,
+        session_id: &str,
+        mut pin: ColdWindowPin<'a>,
+        targets: &[(String, String)],
+    ) -> Result<ColdWindowCardHydration<'a>, ApiError> {
+        let Some(window) = self.read_cold_session_window(session_id)? else {
+            return Ok(ColdWindowCardHydration::Installed {
+                pin,
+                missing_runs: Vec::new(),
+            });
+        };
+        #[cfg(test)]
+        if let Some(hook) = TEST_BEFORE_INSTALL_COLD_WINDOW.with(|slot| slot.borrow_mut().take()) {
+            hook();
+        }
+        let found_any = targets.iter().any(|(_, message_id)| {
+            window
+                .messages
+                .iter()
+                .any(|message| message.id() == message_id)
+        });
+        let outcome = {
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
+            let Some(index) = inner.find_session_index(session_id) else {
+                self.disarm_cold_window_pin_locked(&mut inner, &mut pin);
+                return Ok(ColdWindowCardHydration::BeyondTail {
+                    missing_runs: Vec::new(),
+                });
+            };
+            let count = session_message_count(&inner.sessions[index]);
+            let count_usize = count as usize;
+            if inner.sessions[index].mutation_stamp != window.session_mutation_stamp
+                || window.start_index + window.messages.len() != count_usize
+                || window.start_index > inner.sessions[index].message_start_index
+            {
+                Err(ApiError::conflict(
+                    "the session changed while its transcript window was read; retry",
+                ))
+            } else {
+                let covers_full_tail =
+                    window.messages.len() == SESSION_IN_MEMORY_MESSAGE_LIMIT.min(count_usize);
+                let missing_runs = if covers_full_tail {
+                    targets
+                        .iter()
+                        .filter(|(_, message_id)| {
+                            !window
+                                .messages
+                                .iter()
+                                .any(|message| message.id() == message_id)
+                        })
+                        .map(|(run_id, message_id)| (run_id.clone(), message_id.clone(), count))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                if found_any {
+                    let res = install_cold_session_window(&mut inner.sessions[index], window);
+                    if res.is_ok() {
+                        inner
+                            .cold_transcripts
+                            .candidates
+                            .insert(session_id.to_owned());
+                    }
+                    res.map(|()| (true, missing_runs))
+                } else {
+                    self.disarm_cold_window_pin_locked(&mut inner, &mut pin);
+                    Ok((false, missing_runs))
+                }
+            }
+        };
+        match outcome? {
+            (true, missing_runs) => Ok(ColdWindowCardHydration::Installed { pin, missing_runs }),
+            (false, missing_runs) => Ok(ColdWindowCardHydration::BeyondTail { missing_runs }),
+        }
+    }
+
+    fn disarm_cold_window_pin_locked(&self, inner: &mut StateInner, pin: &mut ColdWindowPin<'_>) {
+        if !pin.active {
+            return;
+        }
+        pin.active = false;
+        let released = match inner.cold_transcripts.pins.get_mut(&pin.session_id) {
+            Some(count) => {
+                *count -= 1;
+                *count == 0
+            }
+            None => false,
+        };
+        if released {
+            inner.cold_transcripts.pins.remove(&pin.session_id);
+            // Only wake persistence if the session was ALREADY a trim candidate
+            // (e.g. a concurrent trim hit our temporary pin during SQLite read).
+            if inner.cold_transcripts.is_candidate(&pin.session_id) {
+                let _ = self.persist_tx.send(PersistRequest::Delta);
+            }
+        }
     }
 
     fn pin_cold_session_window(&self, session_id: &str) -> ColdWindowPin<'_> {
         let mut inner = self.inner.lock().expect("state mutex poisoned");
         self.pin_cold_session_window_locked(&mut inner, session_id)
+    }
+
+    pub(crate) fn pin_cold_session_window_owned(&self, session_id: &str) -> OwnedColdWindowPin {
+        let mut inner = self.inner.lock().expect("state mutex poisoned");
+        *inner
+            .cold_transcripts
+            .pins
+            .entry(session_id.to_owned())
+            .or_insert(0) += 1;
+        OwnedColdWindowPin {
+            state: self.clone(),
+            session_id: session_id.to_owned(),
+        }
+    }
+
+    /// Wakes one persistence recheck when removing the final pending launcher
+    /// output releases a deferred over-budget candidate, matching
+    /// `ColdWindowPin` drop. No wake on partial or duplicate removal, and never
+    /// forces an unpersisted trim.
+    pub(crate) fn wake_cold_transcript_after_launcher_release_locked(
+        &self,
+        inner: &mut StateInner,
+        index: usize,
+        removed_any: bool,
+    ) {
+        if !removed_any {
+            return;
+        }
+        let Some(record) = inner.sessions.get(index) else {
+            return;
+        };
+        if !record.pending_launcher_outputs.is_empty() || !record.is_local_session() {
+            return;
+        }
+        let session_id = record.session.id.clone();
+        if inner.cold_transcripts.is_candidate(&session_id) {
+            inner.cold_transcripts.candidates.insert(session_id);
+            let _ = self.persist_tx.send(PersistRequest::Delta);
+        }
     }
 
     /// The pin above, taken under the state lock the caller holds, for an
@@ -522,6 +926,26 @@ impl AppState {
         inner: &mut StateInner,
         session_id: &str,
     ) -> ColdWindowPin<'_> {
+        self.pin_cold_session_window_with_enroll_locked(inner, session_id, true)
+    }
+
+    /// Like [`Self::pin_cold_session_window_locked`], but only protects an
+    /// already-resident window: releasing the pin wakes persistence only when a
+    /// concurrent trim pass deferred trimming that session into `candidates`.
+    pub(crate) fn pin_cold_session_window_protect_only_locked(
+        &self,
+        inner: &mut StateInner,
+        session_id: &str,
+    ) -> ColdWindowPin<'_> {
+        self.pin_cold_session_window_with_enroll_locked(inner, session_id, false)
+    }
+
+    fn pin_cold_session_window_with_enroll_locked(
+        &self,
+        inner: &mut StateInner,
+        session_id: &str,
+        enroll_on_release: bool,
+    ) -> ColdWindowPin<'_> {
         *inner
             .cold_transcripts
             .pins
@@ -530,8 +954,19 @@ impl AppState {
         ColdWindowPin {
             state: self,
             session_id: session_id.to_owned(),
+            active: true,
+            enroll_on_release,
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_COLD_WINDOW_READS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+    pub(crate) static TEST_BEFORE_INSTALL_COLD_WINDOW:
+        std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// Replaces a session's resident window with a window read from SQLite that
@@ -550,12 +985,22 @@ pub(crate) fn install_cold_session_window(
             "the session changed while its transcript window was read; retry",
         ));
     }
+    let prepended = record.message_start_index - window.start_index;
     // Direct field access: the bodies are already durable, so installing
     // them is not a mutation to persist or publish.
     record.message_start_index = window.start_index;
     record.session.messages = window.messages.into();
     record.message_positions = build_message_positions(&record.session.messages);
+    record.resident_message_bytes = ResidentMessageBytes::from_messages(&record.session.messages);
+    if !record.session.messages.is_empty() {
+        record.transcript_fully_cold = false;
+    }
     record.session.messages_loaded = window.start_index == 0;
+    if prepended > 0
+        && let Some(start) = record.active_turn_start_message_count.as_mut()
+    {
+        *start = start.saturating_add(prepended);
+    }
     Ok(())
 }
 
@@ -566,4 +1011,5 @@ pub(crate) fn start_persisted_session_cold(record: &mut PersistedSessionRecord) 
     record.message_start_index = total;
     record.session.messages = MessageSequence::default();
     record.session.messages_loaded = total == 0;
+    record.transcript_fully_cold = total > 0;
 }

@@ -23,6 +23,7 @@ use crate::MessageSequence;
 use crate::api::{FileChangeSummaryEntry, WorkspaceFileChangeKind};
 use crate::diff_change_set_id;
 use crate::file_event_attribution::FileChangeTrackingLifetime;
+use crate::message_sequence::SequenceStamp;
 use crate::state::{ACTIVE_TURN_FILE_CHANGE_GRACE, AppState, SessionRecord, StateInner};
 use crate::turns::{
     infer_command_output_language, shell_language, short_file_name, stamp_now, summarize_error,
@@ -41,8 +42,179 @@ use std::sync::Arc;
 pub(crate) const SESSION_STOPPED_BY_USER_MESSAGE: &str = "Turn stopped by user.";
 pub(crate) const SESSION_STOPPING_MESSAGE: &str = "Stopping current turn...";
 pub(crate) const SESSION_IN_MEMORY_MESSAGE_LIMIT: usize = 64;
+pub(crate) const SESSION_IN_MEMORY_MESSAGE_MAX_BYTES: usize = 2 * 1024 * 1024;
 pub(crate) const SESSION_PROMPT_HISTORY_LIMIT: usize = 64;
 pub(crate) const SESSION_PROMPT_HISTORY_MAX_BYTES: usize = 512 * 1024;
+
+/// Incremental per-session byte accounting for `SessionRecord.session.messages`.
+///
+/// Tracks per-entry sizes alongside the sequence's `SequenceStamp` so streaming
+/// in-place mutations only re-measure dirty indices via `dirty_indices_since`,
+/// appends measure only the inserted entry, and durable prefix trims subtract
+/// evicted entries in O(evicted) without rescanning retained bodies.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ResidentMessageBytes {
+    stamp: Option<SequenceStamp>,
+    entry_bytes: Vec<usize>,
+    total_bytes: usize,
+}
+
+impl ResidentMessageBytes {
+    pub(crate) fn from_messages(messages: &MessageSequence) -> Self {
+        let mut accounting = Self::default();
+        accounting.rebuild(messages);
+        accounting
+    }
+
+    fn rebuild(&mut self, messages: &MessageSequence) {
+        self.entry_bytes.clear();
+        self.entry_bytes.reserve(messages.len());
+        let mut total = 0_usize;
+        for message in messages.iter() {
+            let bytes = message.resident_bytes();
+            self.entry_bytes.push(bytes);
+            total = total.saturating_add(bytes);
+        }
+        self.total_bytes = total;
+        self.stamp = Some(messages.stamp());
+    }
+
+    /// Rebinds the cached stamp identity after a copy-on-write row clone in
+    /// O(1) without remeasuring any messages, preserving pending dirtiness
+    /// across arbitrarily many successive row detaches.
+    pub(crate) fn rebind_clone_lineage(&mut self, messages: &MessageSequence) {
+        if let Some(stamp) = &mut self.stamp {
+            messages.rebind_stamp_identity(stamp);
+        }
+    }
+
+    /// Brings accounting up to date with `messages`, measuring only indices
+    /// dirtied in place since the previous stamp when structure is unchanged.
+    pub(crate) fn sync(&mut self, messages: &MessageSequence) -> usize {
+        if let Some(stamp) = &self.stamp
+            && self.entry_bytes.len() == messages.len()
+        {
+            match messages.dirty_indices_since_including_clone(stamp) {
+                Ok(None) => {
+                    let current = messages.stamp();
+                    if *stamp != current {
+                        self.stamp = Some(current);
+                    }
+                    return self.total_bytes;
+                }
+                Ok(Some(dirty_indices)) => {
+                    for index in dirty_indices {
+                        if let Some(message) = messages.get(index) {
+                            let next = message.resident_bytes();
+                            let prev = std::mem::replace(&mut self.entry_bytes[index], next);
+                            self.total_bytes =
+                                self.total_bytes.saturating_sub(prev).saturating_add(next);
+                        }
+                    }
+                    self.stamp = Some(messages.stamp());
+                    return self.total_bytes;
+                }
+                Err(()) => {}
+            }
+        }
+        if messages.is_empty() {
+            self.entry_bytes.clear();
+            self.entry_bytes.shrink_to_fit();
+            self.total_bytes = 0;
+            self.stamp = Some(messages.stamp());
+            return 0;
+        }
+        self.rebuild(messages);
+        self.total_bytes
+    }
+
+    pub(crate) fn record_insert(
+        &mut self,
+        index: usize,
+        inserted_bytes: usize,
+        new_stamp: SequenceStamp,
+    ) {
+        self.entry_bytes.insert(index, inserted_bytes);
+        self.total_bytes = self.total_bytes.saturating_add(inserted_bytes);
+        self.stamp = Some(new_stamp);
+    }
+
+    pub(crate) fn record_remove(&mut self, index: usize, new_stamp: SequenceStamp) {
+        if index < self.entry_bytes.len() {
+            let removed = self.entry_bytes.remove(index);
+            self.total_bytes = self.total_bytes.saturating_sub(removed);
+            self.stamp = Some(new_stamp);
+        } else {
+            self.stamp = None;
+        }
+    }
+
+    fn prefix_eviction_plan(
+        &mut self,
+        messages: &MessageSequence,
+        max_messages: usize,
+        max_bytes: usize,
+    ) -> (usize, usize) {
+        self.sync(messages);
+        let len = self.entry_bytes.len();
+        let mut remove_count = len.saturating_sub(max_messages);
+        let mut remaining_bytes = self.total_bytes;
+        for &bytes in &self.entry_bytes[..remove_count] {
+            remaining_bytes = remaining_bytes.saturating_sub(bytes);
+        }
+        while remove_count < len && remaining_bytes > max_bytes {
+            remaining_bytes = remaining_bytes.saturating_sub(self.entry_bytes[remove_count]);
+            remove_count += 1;
+        }
+        (remove_count, remaining_bytes)
+    }
+
+    fn record_prefix_eviction(
+        &mut self,
+        remove_count: usize,
+        remaining_bytes: usize,
+        new_stamp: SequenceStamp,
+    ) {
+        if remove_count >= self.entry_bytes.len() {
+            self.entry_bytes = Vec::new();
+            self.total_bytes = 0;
+        } else {
+            self.entry_bytes.drain(..remove_count);
+            self.total_bytes = remaining_bytes;
+        }
+        self.stamp = Some(new_stamp);
+    }
+
+    pub(crate) fn total_bytes(&self) -> usize {
+        self.total_bytes
+    }
+}
+
+/// Computes the complete prefix length to evict from `messages` so the retained
+/// suffix stays within both `max_messages` and `max_bytes`.
+pub(crate) fn prefix_eviction_count_for_budget(
+    messages: &[Message],
+    max_messages: usize,
+    max_bytes: usize,
+) -> usize {
+    let mut entry_bytes = Vec::with_capacity(messages.len());
+    let mut total_bytes = 0_usize;
+    for message in messages {
+        let bytes = message.resident_bytes();
+        entry_bytes.push(bytes);
+        total_bytes = total_bytes.saturating_add(bytes);
+    }
+    let mut remove_count = messages.len().saturating_sub(max_messages);
+    let mut remaining_bytes = total_bytes;
+    for &bytes in &entry_bytes[..remove_count] {
+        remaining_bytes = remaining_bytes.saturating_sub(bytes);
+    }
+    while remove_count < entry_bytes.len() && remaining_bytes > max_bytes {
+        remaining_bytes = remaining_bytes.saturating_sub(entry_bytes[remove_count]);
+        remove_count += 1;
+    }
+    remove_count
+}
 
 /// Returns the transcript count carried by session-scoped SSE deltas.
 pub(crate) fn session_message_count(record: &SessionRecord) -> u32 {
@@ -91,16 +263,46 @@ pub(crate) fn detach_retained_session_messages(
     record: &mut SessionRecord,
     limit: usize,
 ) -> Option<(MessageSequence, HashMap<String, usize>)> {
-    if record.session.messages.len() <= limit {
+    let max_bytes = if limit == 0 {
+        0
+    } else {
+        SESSION_IN_MEMORY_MESSAGE_MAX_BYTES
+    };
+    detach_retained_session_messages_with_budget(record, limit, max_bytes)
+}
+
+/// Evicts the shortest complete durable prefix needed to satisfy both
+/// `max_messages` and `max_bytes`, returning the detached storage so a
+/// shared-state caller can drop it after releasing `StateInner`.
+pub(crate) fn detach_retained_session_messages_with_budget(
+    record: &mut SessionRecord,
+    max_messages: usize,
+    max_bytes: usize,
+) -> Option<(MessageSequence, HashMap<String, usize>)> {
+    let (remove_count, remaining_bytes) = record.resident_message_bytes.prefix_eviction_plan(
+        &record.session.messages,
+        max_messages,
+        max_bytes,
+    );
+    if remove_count == 0 {
+        if max_messages == 0 && record.session.messages.is_empty() && record.message_start_index > 0
+        {
+            record.transcript_fully_cold = true;
+        }
         return None;
     }
-    let remove_count = record.session.messages.len() - limit;
     let retained = record.session.messages.window(remove_count..);
     let retired = std::mem::replace(&mut record.session.messages, retained);
     record.message_start_index = record.message_start_index.saturating_add(remove_count);
     let positions = build_message_positions(&record.session.messages);
     let retired_positions = std::mem::replace(&mut record.message_positions, positions);
     record.session.messages_loaded = false;
+    record.resident_message_bytes.record_prefix_eviction(
+        remove_count,
+        remaining_bytes,
+        record.session.messages.stamp(),
+    );
+    record.transcript_fully_cold = max_messages == 0 && record.message_start_index > 0;
     Some((retired, retired_positions))
 }
 
@@ -606,7 +808,15 @@ pub(crate) fn insert_message_on_record(
     let index = index.min(record.session.messages.len());
     let prompt = message.user_prompt_text().map(str::to_owned);
     let appended = index == record.session.messages.len();
+    record.resident_message_bytes.sync(&record.session.messages);
+    let inserted_bytes = message.resident_bytes();
     record.session.messages.insert(index, message);
+    record.transcript_fully_cold = false;
+    record.resident_message_bytes.record_insert(
+        index,
+        inserted_bytes,
+        record.session.messages.stamp(),
+    );
     record.message_positions = build_message_positions(&record.session.messages);
     sync_retained_transcript_metadata(record);
     if let Some(prompt) = prompt {
@@ -786,6 +996,8 @@ pub(crate) fn replace_session_messages_on_record(
         record.body_sequence.replacement_generation.wrapping_add(1);
     record.message_start_index = 0;
     record.session.messages = messages.into();
+    record.transcript_fully_cold = false;
+    record.resident_message_bytes = ResidentMessageBytes::from_messages(&record.session.messages);
     set_prompt_history_on_record(
         record,
         prompt_history_from_messages(&record.session.messages),

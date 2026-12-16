@@ -636,6 +636,404 @@ impl Message {
             Self::Command { .. } => None,
         }
     }
+
+    /// Deterministic resident byte estimate for per-session transcript byte
+    /// accounting. Uses logical lengths (never allocator capacity) so identical
+    /// messages produce the same accounting before and after restart.
+    pub(crate) fn resident_bytes(&self) -> usize {
+        #[cfg(test)]
+        RESIDENT_BYTE_MEASUREMENTS.with(|counter| {
+            if let Some(count) = counter.get() {
+                counter.set(Some(count + 1));
+            }
+        });
+        let base = std::mem::size_of::<Self>();
+        let heap = match self {
+            Self::Text {
+                attachments,
+                id,
+                timestamp,
+                author: _,
+                text,
+                expanded_text,
+                source,
+            } => {
+                let mut bytes = id
+                    .len()
+                    .saturating_add(timestamp.len())
+                    .saturating_add(text.len())
+                    .saturating_add(expanded_text.as_deref().map_or(0, str::len))
+                    .saturating_add(
+                        attachments
+                            .len()
+                            .saturating_mul(std::mem::size_of::<MessageImageAttachment>()),
+                    );
+                for attachment in attachments {
+                    bytes = bytes
+                        .saturating_add(attachment.file_name.len())
+                        .saturating_add(attachment.media_type.len());
+                }
+                if let Some(source) = source {
+                    bytes = bytes.saturating_add(message_source_resident_bytes(source));
+                }
+                bytes
+            }
+            Self::Thinking {
+                id,
+                timestamp,
+                author: _,
+                title,
+                lines,
+            } => {
+                let mut bytes = id
+                    .len()
+                    .saturating_add(timestamp.len())
+                    .saturating_add(title.len())
+                    .saturating_add(lines.len().saturating_mul(std::mem::size_of::<String>()));
+                for line in lines {
+                    bytes = bytes.saturating_add(line.len());
+                }
+                bytes
+            }
+            Self::Command {
+                id,
+                timestamp,
+                author: _,
+                command,
+                command_language,
+                output,
+                output_language,
+                status: _,
+            } => id
+                .len()
+                .saturating_add(timestamp.len())
+                .saturating_add(command.len())
+                .saturating_add(command_language.as_deref().map_or(0, str::len))
+                .saturating_add(output.len())
+                .saturating_add(output_language.as_deref().map_or(0, str::len)),
+            Self::Diff {
+                id,
+                timestamp,
+                author: _,
+                change_set_id,
+                file_path,
+                summary,
+                diff,
+                language,
+                change_type: _,
+            } => id
+                .len()
+                .saturating_add(timestamp.len())
+                .saturating_add(change_set_id.as_deref().map_or(0, str::len))
+                .saturating_add(file_path.len())
+                .saturating_add(summary.len())
+                .saturating_add(diff.len())
+                .saturating_add(language.as_deref().map_or(0, str::len)),
+            Self::Markdown {
+                id,
+                timestamp,
+                author: _,
+                title,
+                markdown,
+            } => id
+                .len()
+                .saturating_add(timestamp.len())
+                .saturating_add(title.len())
+                .saturating_add(markdown.len()),
+            Self::SubagentResult {
+                id,
+                timestamp,
+                author: _,
+                title,
+                summary,
+                conversation_id,
+                turn_id,
+            } => id
+                .len()
+                .saturating_add(timestamp.len())
+                .saturating_add(title.len())
+                .saturating_add(summary.len())
+                .saturating_add(conversation_id.as_deref().map_or(0, str::len))
+                .saturating_add(turn_id.as_deref().map_or(0, str::len)),
+            Self::ParallelAgents {
+                id,
+                timestamp,
+                author: _,
+                agents,
+            } => {
+                let mut bytes = id.len().saturating_add(timestamp.len()).saturating_add(
+                    agents
+                        .len()
+                        .saturating_mul(std::mem::size_of::<ParallelAgentProgress>()),
+                );
+                for agent in agents {
+                    bytes = bytes
+                        .saturating_add(agent.id.len())
+                        .saturating_add(agent.title.len())
+                        .saturating_add(agent.detail.as_deref().map_or(0, str::len));
+                }
+                bytes
+            }
+            Self::TestRun {
+                id,
+                timestamp,
+                author: _,
+                schema_version: _,
+                run,
+            } => id
+                .len()
+                .saturating_add(timestamp.len())
+                .saturating_add(run.resident_bytes()),
+            Self::FileChanges {
+                id,
+                timestamp,
+                author: _,
+                title,
+                files,
+            } => {
+                let mut bytes = id
+                    .len()
+                    .saturating_add(timestamp.len())
+                    .saturating_add(title.len())
+                    .saturating_add(
+                        files
+                            .len()
+                            .saturating_mul(std::mem::size_of::<FileChangeSummaryEntry>()),
+                    );
+                for file in files {
+                    bytes = bytes.saturating_add(file.path.len());
+                }
+                bytes
+            }
+            Self::EngramControl {
+                id,
+                timestamp,
+                author: _,
+                card,
+            } => id
+                .len()
+                .saturating_add(timestamp.len())
+                .saturating_add(card.resident_bytes()),
+            Self::Approval {
+                id,
+                timestamp,
+                author: _,
+                title,
+                command,
+                command_language,
+                detail,
+                decision: _,
+                supported_decisions,
+            } => id
+                .len()
+                .saturating_add(timestamp.len())
+                .saturating_add(title.len())
+                .saturating_add(command.len())
+                .saturating_add(command_language.as_deref().map_or(0, str::len))
+                .saturating_add(detail.len())
+                .saturating_add(supported_decisions.as_ref().map_or(0, |decisions| {
+                    decisions
+                        .len()
+                        .saturating_mul(std::mem::size_of::<ApprovalDecision>())
+                })),
+            Self::UserInputRequest {
+                id,
+                timestamp,
+                author: _,
+                title,
+                detail,
+                questions,
+                state: _,
+                declinable: _,
+                submitted_answers,
+            } => {
+                let mut bytes = id
+                    .len()
+                    .saturating_add(timestamp.len())
+                    .saturating_add(title.len())
+                    .saturating_add(detail.len())
+                    .saturating_add(
+                        questions
+                            .len()
+                            .saturating_mul(std::mem::size_of::<UserInputQuestion>()),
+                    );
+                for question in questions {
+                    bytes = bytes
+                        .saturating_add(question.header.len())
+                        .saturating_add(question.id.len())
+                        .saturating_add(question.question.len());
+                    if let Some(options) = &question.options {
+                        bytes = bytes.saturating_add(
+                            options
+                                .len()
+                                .saturating_mul(std::mem::size_of::<UserInputQuestionOption>()),
+                        );
+                        for option in options {
+                            bytes = bytes
+                                .saturating_add(option.id.as_deref().map_or(0, str::len))
+                                .saturating_add(option.description.len())
+                                .saturating_add(option.label.len());
+                        }
+                    }
+                }
+                if let Some(answers) = submitted_answers {
+                    for (key, values) in answers {
+                        bytes = bytes
+                            .saturating_add(std::mem::size_of::<(String, Vec<String>)>())
+                            .saturating_add(key.len())
+                            .saturating_add(
+                                values.len().saturating_mul(std::mem::size_of::<String>()),
+                            );
+                        for value in values {
+                            bytes = bytes.saturating_add(value.len());
+                        }
+                    }
+                }
+                bytes
+            }
+            Self::McpElicitationRequest {
+                id,
+                timestamp,
+                author: _,
+                title,
+                detail,
+                request,
+                state: _,
+                submitted_action: _,
+                submitted_content,
+            } => {
+                let mut bytes = id
+                    .len()
+                    .saturating_add(timestamp.len())
+                    .saturating_add(title.len())
+                    .saturating_add(detail.len())
+                    .saturating_add(request.thread_id.len())
+                    .saturating_add(request.turn_id.as_deref().map_or(0, str::len))
+                    .saturating_add(request.server_name.len());
+                match &request.mode {
+                    McpElicitationRequestMode::Form {
+                        meta,
+                        message,
+                        requested_schema,
+                    } => {
+                        bytes = bytes
+                            .saturating_add(message.len())
+                            .saturating_add(meta.as_ref().map_or(0, json_value_resident_bytes))
+                            .saturating_add(json_value_resident_bytes(requested_schema));
+                    }
+                    McpElicitationRequestMode::Url {
+                        meta,
+                        elicitation_id,
+                        message,
+                        url,
+                    } => {
+                        bytes = bytes
+                            .saturating_add(meta.as_ref().map_or(0, json_value_resident_bytes))
+                            .saturating_add(elicitation_id.len())
+                            .saturating_add(message.len())
+                            .saturating_add(url.len());
+                    }
+                }
+                if let Some(content) = submitted_content {
+                    bytes = bytes.saturating_add(json_value_resident_bytes(content));
+                }
+                bytes
+            }
+            Self::CodexAppRequest {
+                id,
+                timestamp,
+                author: _,
+                title,
+                detail,
+                method,
+                params,
+                state: _,
+                submitted_result,
+            } => id
+                .len()
+                .saturating_add(timestamp.len())
+                .saturating_add(title.len())
+                .saturating_add(detail.len())
+                .saturating_add(method.len())
+                .saturating_add(json_value_resident_bytes(params))
+                .saturating_add(
+                    submitted_result
+                        .as_ref()
+                        .map_or(0, json_value_resident_bytes),
+                ),
+        };
+        base.saturating_add(heap)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn observe_resident_byte_measurements<T>(
+        operation: impl FnOnce() -> T,
+    ) -> (T, usize) {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                RESIDENT_BYTE_MEASUREMENTS.with(|counter| counter.set(None));
+            }
+        }
+        assert!(
+            RESIDENT_BYTE_MEASUREMENTS
+                .with(|counter| counter.replace(Some(0)))
+                .is_none()
+        );
+        let _reset = Reset;
+        let result = operation();
+        let count = RESIDENT_BYTE_MEASUREMENTS.with(|counter| counter.get().unwrap());
+        (result, count)
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static RESIDENT_BYTE_MEASUREMENTS: std::cell::Cell<Option<usize>> =
+        const { std::cell::Cell::new(None) };
+}
+
+fn message_source_resident_bytes(source: &MessageSource) -> usize {
+    let mut bytes = source
+        .session_id
+        .as_deref()
+        .map_or(0, str::len)
+        .saturating_add(source.name.len());
+    if let Some(mailbox) = &source.mailbox {
+        bytes = bytes
+            .saturating_add(mailbox.mailbox_id.len())
+            .saturating_add(mailbox.message_id.len());
+    }
+    bytes
+}
+
+fn json_value_resident_bytes(root: &Value) -> usize {
+    let mut total = 0_usize;
+    let mut stack = vec![root];
+    while let Some(value) = stack.pop() {
+        match value {
+            Value::Null | Value::Bool(_) | Value::Number(_) => {}
+            Value::String(text) => {
+                total = total.saturating_add(text.len());
+            }
+            Value::Array(items) => {
+                total =
+                    total.saturating_add(items.len().saturating_mul(std::mem::size_of::<Value>()));
+                for item in items {
+                    stack.push(item);
+                }
+            }
+            Value::Object(map) => {
+                for (key, entry) in map {
+                    total = total
+                        .saturating_add(std::mem::size_of::<(String, Value)>())
+                        .saturating_add(key.len());
+                    stack.push(entry);
+                }
+            }
+        }
+    }
+    total
 }
 
 pub(crate) struct PendingInteractionRequest<'a> {

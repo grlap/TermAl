@@ -46,6 +46,12 @@ impl Eq for SequenceStamp {}
 pub(super) struct SharedSequence<E> {
     bodies: Vec<Arc<E>>,
     identity: Arc<()>,
+    // Bounded ancestor `(identity, structural_generation, generation)` lineage
+    // preserved across non-structural clones so `dirty_indices_since_including_clone`
+    // and `rebind_stamp_identity` keep incremental byte accounting intact across
+    // repeated copy-on-write `SessionRecord` clones without relaxing
+    // `SequenceStamp` equality or `dirty_indices_since`.
+    clone_lineage: VecDeque<(Arc<()>, u64, u64)>,
     structural_generation: u64,
     generation: u64,
     dirty_log: VecDeque<(u64, usize)>,
@@ -54,13 +60,28 @@ pub(super) struct SharedSequence<E> {
 
 impl<E> Clone for SharedSequence<E> {
     fn clone(&self) -> Self {
+        let mut clone_lineage: VecDeque<(Arc<()>, u64, u64)> = self
+            .clone_lineage
+            .iter()
+            .filter(|(_, sg, _)| *sg == self.structural_generation)
+            .cloned()
+            .collect();
+        if clone_lineage.len() >= SHARED_SEQUENCE_DIRTY_LOG_LIMIT {
+            clone_lineage.pop_front();
+        }
+        clone_lineage.push_back((
+            Arc::clone(&self.identity),
+            self.structural_generation,
+            self.generation,
+        ));
         Self {
             bodies: self.bodies.clone(),
             identity: Arc::new(()),
-            structural_generation: 0,
-            generation: 0,
-            dirty_log: VecDeque::new(),
-            dirty_log_floor: 0,
+            clone_lineage,
+            structural_generation: self.structural_generation,
+            generation: self.generation,
+            dirty_log: self.dirty_log.clone(),
+            dirty_log_floor: self.dirty_log_floor,
         }
     }
 }
@@ -92,6 +113,7 @@ impl<E> Default for SharedSequence<E> {
         Self {
             bodies: Vec::new(),
             identity: Arc::new(()),
+            clone_lineage: VecDeque::new(),
             structural_generation: 0,
             generation: 0,
             dirty_log: VecDeque::new(),
@@ -162,7 +184,62 @@ impl<E: Clone + 'static> SharedSequence<E> {
         }
         Ok(Some(indices))
     }
+    fn is_ancestor_stamp(&self, since: &SequenceStamp) -> bool {
+        if self.structural_generation != since.structural_generation {
+            return false;
+        }
+        if Arc::ptr_eq(&self.identity, &since.identity) {
+            return true;
+        }
+        self.clone_lineage
+            .iter()
+            .rev()
+            .any(|(ancestor_id, ancestor_sg, ancestor_gen)| {
+                Arc::ptr_eq(ancestor_id, &since.identity)
+                    && *ancestor_sg == self.structural_generation
+                    && since.generation <= *ancestor_gen
+            })
+    }
+
+    /// Rebinds `stamp.identity` to `self.identity` in O(1) when `stamp` comes
+    /// from an exact non-structural ancestor in `clone_lineage`, preserving
+    /// `stamp.generation` and any pending pre-clone dirtiness across unbounded
+    /// sequences of copy-on-write row detaches.
+    pub(crate) fn rebind_stamp_identity(&self, stamp: &mut SequenceStamp) {
+        if !Arc::ptr_eq(&self.identity, &stamp.identity) && self.is_ancestor_stamp(stamp) {
+            stamp.identity = Arc::clone(&self.identity);
+        }
+    }
+
+    /// Like [`Self::dirty_indices_since`], but also accepts a stamp from an
+    /// exact non-structural ancestor sequence this sequence was cloned from
+    /// (at or before the clone generation, with no intervening structural
+    /// mutation). Used by `ResidentMessageBytes` so copy-on-write row clones
+    /// under immutable SSE snapshots keep incremental accounting and any
+    /// pending pre-clone dirtiness without rebuilding every unchanged payload.
+    pub(crate) fn dirty_indices_since_including_clone(
+        &self,
+        since: &SequenceStamp,
+    ) -> Result<Option<Vec<usize>>, ()> {
+        if !self.is_ancestor_stamp(since) {
+            return Err(());
+        }
+        if self.generation == since.generation {
+            return Ok(None);
+        }
+        if since.generation < self.dirty_log_floor || since.generation > self.generation {
+            return Err(());
+        }
+        let mut indices = Vec::new();
+        for &(entry_gen, idx) in &self.dirty_log {
+            if entry_gen > since.generation && !indices.contains(&idx) {
+                indices.push(idx);
+            }
+        }
+        Ok(Some(indices))
+    }
     fn note_structural_mutation(&mut self) {
+        self.clone_lineage.clear();
         self.structural_generation = self
             .structural_generation
             .checked_add(1)
@@ -360,6 +437,7 @@ impl<E: Clone + 'static> SharedSequence<E> {
         Self {
             bodies: self.bodies[start..end].to_vec(),
             identity: Arc::new(()),
+            clone_lineage: VecDeque::new(),
             structural_generation: 0,
             generation: 0,
             dirty_log: VecDeque::new(),
@@ -377,6 +455,7 @@ impl<E: Clone + 'static> FromIterator<E> for SharedSequence<E> {
         Self {
             bodies: messages.into_iter().map(Arc::new).collect(),
             identity: Arc::new(()),
+            clone_lineage: VecDeque::new(),
             structural_generation: 0,
             generation: 0,
             dirty_log: VecDeque::new(),

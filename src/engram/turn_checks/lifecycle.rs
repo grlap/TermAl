@@ -3581,9 +3581,14 @@ impl AppState {
         );
         let mut inner = self.inner.lock().expect("state mutex poisoned");
         if let Some(index) = inner.find_session_index(session_id) {
+            let mut removed_any = false;
             for id in Self::pending_launcher_outputs_locked(&inner, index, provenance, key) {
-                inner.sessions[index].pending_launcher_outputs.remove(&id);
+                removed_any |= inner.sessions[index]
+                    .pending_launcher_outputs
+                    .remove(&id)
+                    .is_some();
             }
+            self.wake_cold_transcript_after_launcher_release_locked(&mut inner, index, removed_any);
             let disposition = claude_observation_disposition(&inner.sessions[index], provenance);
             claude_exclude_observation(
                 &mut inner.sessions[index],

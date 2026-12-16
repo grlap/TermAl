@@ -486,8 +486,10 @@ impl AppState {
                         text: current_text,
                         ..
                     } if id == message_id => {
-                        current_text.clear();
-                        current_text.push_str(text);
+                        // Reallocate on replacement so a large streamed draft
+                        // replaced by shorter canonical text releases its old
+                        // heap allocation to match `resident_bytes()`.
+                        *current_text = text.to_owned();
                         let trimmed = current_text.trim();
                         if !trimmed.is_empty() && projection_allowed {
                             preview = Some(make_preview(trimmed));

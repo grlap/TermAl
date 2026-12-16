@@ -92,6 +92,7 @@ fn a_live_card_removed_with_its_session_is_compacted_by_the_same_rescan() {
                 message_id: "message-deleted".to_owned(),
                 terminal: false,
                 failure_detail_version: None,
+                started_at: None,
             },
         );
         carded
@@ -1457,6 +1458,7 @@ fn steady_state_metadata_and_lock_work_stay_bounded_across_scale_growth() {
                 message_id: "m-1".to_owned(),
                 terminal: false,
                 failure_detail_version: None,
+                started_at: None,
             },
         );
         TEST_PROJECTION_CUT_ROW_CHECKS.with(|c| c.set(0));
@@ -1644,6 +1646,7 @@ fn steady_state_metadata_and_lock_work_stay_bounded_across_scale_growth() {
                     message_id: format!("m-{card_idx:03}"),
                     terminal: true,
                     failure_detail_version: None,
+                    started_at: None,
                 },
             );
         }

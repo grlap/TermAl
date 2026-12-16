@@ -16,9 +16,10 @@
 //
 // New module, not split from another file.
 
+use crate::cold_transcript::{ColdWindowCardHydration, ColdWindowPin};
 use crate::messages::{
-    cached_message_index_on_record, global_message_index, message_index_on_record,
-    push_message_on_record, session_message_count,
+    SESSION_IN_MEMORY_MESSAGE_LIMIT, cached_message_index_on_record, global_message_index,
+    message_index_on_record, push_message_on_record, session_message_count,
 };
 use crate::persist::{PersistFence, PersistFenceTarget, PersistFenceWaiter};
 use crate::state::sse_broadcast::PersistDispatch;
@@ -38,7 +39,7 @@ use crate::turns::{make_preview, stamp_now};
 use crate::wire::{Author, DeltaEvent, Message, SessionStatus};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path as FsPath;
 use std::time::Duration;
 
@@ -53,7 +54,12 @@ const TEST_RUN_CARD_OPTIONAL_MAX_BYTES: usize = 8 * 1024;
 pub(crate) const TEST_RUN_CARD_EXCERPT_MAX_BYTES: usize = 4 * 1024;
 /// A run already terminal at first sight still gets a card when it started at
 /// most this long before: a short focused run that ended between two rescans.
-const TEST_RUN_CARD_LATE_SIGHT_WINDOW: chrono::TimeDelta = chrono::TimeDelta::minutes(10);
+pub(crate) const TEST_RUN_CARD_LATE_SIGHT_WINDOW: chrono::TimeDelta =
+    chrono::TimeDelta::minutes(10);
+/// Backoff before retrying a transient server/SQLite failure when hydrating a
+/// byte-evicted test-run card owner window off-lock.
+pub(crate) const TEST_RUN_CARD_HYDRATION_ERROR_RETRY_DELAY: chrono::TimeDelta =
+    chrono::TimeDelta::seconds(5);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -129,6 +135,42 @@ impl TestRunCardSnapshot {
     pub(crate) fn is_terminal(&self) -> bool {
         matches!(self.state, TestRunState::Passed | TestRunState::Failed)
     }
+
+    pub(crate) fn resident_bytes(&self) -> usize {
+        let mut bytes = self
+            .run_id
+            .len()
+            .saturating_add(self.worktree.len())
+            .saturating_add(self.run_dir.len())
+            .saturating_add(self.current_stage.as_deref().map_or(0, str::len))
+            .saturating_add(self.started_at.as_deref().map_or(0, str::len))
+            .saturating_add(self.ended_at.as_deref().map_or(0, str::len))
+            .saturating_add(self.error.as_deref().map_or(0, str::len))
+            .saturating_add(
+                self.stages
+                    .len()
+                    .saturating_mul(std::mem::size_of::<TestRunStageSummary>()),
+            );
+        for stage in &self.stages {
+            bytes = bytes
+                .saturating_add(stage.name.len())
+                .saturating_add(stage.started_at.as_deref().map_or(0, str::len))
+                .saturating_add(stage.ended_at.as_deref().map_or(0, str::len));
+        }
+        if let Some(failure) = &self.failure {
+            bytes = bytes
+                .saturating_add(failure.name.len())
+                .saturating_add(failure.excerpt.len());
+        }
+        if let Some(command) = &self.command {
+            bytes =
+                bytes.saturating_add(command.len().saturating_mul(std::mem::size_of::<String>()));
+            for arg in command {
+                bytes = bytes.saturating_add(arg.len());
+            }
+        }
+        bytes
+    }
 }
 
 /// Where a run's card lives, persisted in the `testRunCards` map by run id.
@@ -145,6 +187,11 @@ pub(crate) struct TestRunCardRef {
     /// The `detailVersion` the stored failure excerpt was read from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) failure_detail_version: Option<String>,
+    /// Compact `startedAt` hint from the card's snapshot so late-sight
+    /// deduplication and cleanup scheduling keep the same window semantics
+    /// after the card message leaves the resident byte tail.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) started_at: Option<String>,
 }
 
 /// When this host process first saw a run.
@@ -514,6 +561,7 @@ pub(crate) fn create_test_run_card_locked(
     let message_id = inner.next_message_id();
     let run_id = snapshot.run_id.clone();
     let terminal = snapshot.is_terminal();
+    let started_at = snapshot.started_at.clone();
     let message = Message::TestRun {
         id: message_id.clone(),
         timestamp: stamp_now(),
@@ -548,6 +596,7 @@ pub(crate) fn create_test_run_card_locked(
             message_id,
             terminal,
             failure_detail_version,
+            started_at,
         },
     );
     let stamp_after = inner.test_run_cards.stamp();
@@ -797,6 +846,155 @@ pub(crate) fn test_run_cold_card_run_ids_for(
         .collect()
 }
 
+/// Returns whether any field rendered by [`test_run_card_snapshot`] (other
+/// than the separately tracked failure excerpt) differs between `old` and `new`.
+fn test_run_card_visible_changed(old: &TestRunEntry, new: &TestRunEntry) -> bool {
+    let a = &old.summary;
+    let b = &new.summary;
+    let old_err_trunc = old
+        .disk
+        .results
+        .as_ref()
+        .is_some_and(|results| results.error_truncated);
+    let new_err_trunc = new
+        .disk
+        .results
+        .as_ref()
+        .is_some_and(|results| results.error_truncated);
+    a.run_id != b.run_id
+        || a.worktree != b.worktree
+        || a.run_dir != b.run_dir
+        || a.preset != b.preset
+        || a.detached != b.detached
+        || a.state != b.state
+        || a.unknown_reason
+            .filter(|_| a.state == TestRunState::Unknown)
+            != b.unknown_reason
+                .filter(|_| b.state == TestRunState::Unknown)
+        || a.interrupted != b.interrupted
+        || a.current_stage != b.current_stage
+        || a.started_at != b.started_at
+        || a.ended_at != b.ended_at
+        || a.exit_code != b.exit_code
+        || a.stages != b.stages
+        || a.error != b.error
+        || old_err_trunc != new_err_trunc
+        || a.command != b.command
+        || a.command_truncated != b.command_truncated
+}
+
+/// Result of off-lock card-owner pinning and Cold-tail hydration prior to
+/// reading failure excerpts and committing a test-run rescan.
+pub(crate) struct TestRunCardHydrationResult<'a> {
+    pub(crate) pins: Vec<ColdWindowPin<'a>>,
+    pub(crate) cold_card_run_ids: HashSet<String>,
+    /// Per-run retry schedule: `None` means immediate retry (e.g. session
+    /// mutated mid-read); `Some(due_at)` schedules a delayed retry after a
+    /// transient SQLite/history server error.
+    pub(crate) hydration_retry_run_ids: HashMap<String, Option<chrono::DateTime<chrono::Utc>>>,
+    pub(crate) new_beyond_tail: Vec<(String, String, String, u32)>,
+}
+
+/// Classification of a persisted test-run card's current residency under
+/// `StateInner` for off-lock card-owner pinning and hydration.
+enum TestRunExcerptCardResidency {
+    /// Card is currently in the resident window: pin the owner so an off-lock
+    /// persistence pass cannot byte-evict it before card sync runs.
+    Resident,
+    /// Card is outside the resident window of a local session whose in-memory
+    /// tail is shorter than the 64-message limit (e.g. byte-trimmed): pin and
+    /// hydrate the tail before reading the excerpt or updating the card.
+    ColdTruncatedWindow,
+    /// Card is outside a full 64-message window, belongs to a non-local or
+    /// hidden session, or is gone: no hydration or pin is needed.
+    ColdAtLimitOrGone,
+}
+
+fn test_run_card_excerpt_residency(
+    inner: &StateInner,
+    card: &TestRunCardRef,
+) -> TestRunExcerptCardResidency {
+    match test_run_card_lookup_readonly(inner, card) {
+        TestRunCardLookupRef::Resident(_) => TestRunExcerptCardResidency::Resident,
+        TestRunCardLookupRef::Cold => {
+            let truncated_local = inner
+                .find_visible_session_index(&card.session_id)
+                .map(|index| &inner.sessions[index])
+                .is_some_and(|record| {
+                    record.is_local_session()
+                        && !(record.transcript_fully_cold && record.session.messages.is_empty())
+                        && record.session.messages.len()
+                            < SESSION_IN_MEMORY_MESSAGE_LIMIT
+                                .min(session_message_count(record) as usize)
+                });
+            if truncated_local {
+                TestRunExcerptCardResidency::ColdTruncatedWindow
+            } else {
+                TestRunExcerptCardResidency::ColdAtLimitOrGone
+            }
+        }
+        TestRunCardLookupRef::Gone => TestRunExcerptCardResidency::ColdAtLimitOrGone,
+    }
+}
+
+/// True when `card` is currently resident in its owner session AND still has
+/// actionable resident card work:
+/// - an unfinished (`!card.terminal`) card that has not already settled as an
+///   unindexed `Unknown(NotIndexed)` orphan, OR
+/// - a failed card whose indexed run has an unrecorded results digest.
+///
+/// Cold cards (including cards older than the 64-message boot tail whose
+/// `terminal` flag was reset on load) and settled unindexed orphans do not
+/// hold newer session output above the byte budget; compaction gating stays
+/// conservative and independent.
+pub(crate) fn test_run_card_holds_resident_window(
+    inner: &StateInner,
+    run_id: &str,
+    card: &TestRunCardRef,
+) -> bool {
+    let TestRunCardLookupRef::Resident(stored) = test_run_card_lookup_readonly(inner, card) else {
+        return false;
+    };
+    if !card.terminal {
+        let settled_unindexed_orphan = inner.test_runs.scanned_once
+            && !inner.test_runs.entries.contains_run_id(run_id)
+            && (inner
+                .test_runs
+                .settled_orphan_owner_by_run
+                .contains_key(run_id)
+                || (stored.state == TestRunState::Unknown
+                    && stored.unknown_reason == Some(TestRunCardUnknownReason::NotIndexed)));
+        if !settled_unindexed_orphan {
+            return true;
+        }
+    }
+    inner.test_runs.entries.with_run_id(run_id).any(|entry| {
+        entry.disk.results.as_ref().is_some_and(|results| {
+            results.terminal_state == Some(TestRunState::Failed)
+                && card.failure_detail_version.as_deref() != Some(results.digest.as_str())
+        })
+    })
+}
+
+/// Returns the start timestamp used for terminal late-sight deduplication and
+/// cleanup scheduling. Resident cards read their snapshot; Cold cards reuse
+/// their compact persisted `started_at` hint; Gone or legacy Cold cards without
+/// a hint return `None` so cleanup runs immediately.
+fn terminal_card_started_at(
+    inner: &StateInner,
+    card: &TestRunCardRef,
+) -> Option<chrono::DateTime<chrono::Utc>> {
+    match test_run_card_lookup_readonly(inner, card) {
+        TestRunCardLookupRef::Resident(stored) => stored
+            .started_at
+            .as_deref()
+            .or(card.started_at.as_deref())
+            .and_then(test_run_card_time),
+        TestRunCardLookupRef::Cold => card.started_at.as_deref().and_then(test_run_card_time),
+        TestRunCardLookupRef::Gone => None,
+    }
+}
+
 /// Computes whether `sync_test_run_cards_traced_locked` has any actionable work
 /// left to perform on an otherwise unchanged scan, excluding cold-transcript
 /// cards (which cannot progress until `message_start_index` changes) and
@@ -886,33 +1084,20 @@ pub(crate) fn test_run_cards_pending_work(
                     }
                     TestRunCardLookupRef::Resident(_) | TestRunCardLookupRef::Cold => {}
                 }
-            } else {
-                match test_run_card_lookup_readonly(inner, card) {
-                    TestRunCardLookupRef::Resident(stored) => {
-                        if let Some(started) =
-                            stored.started_at.as_deref().and_then(test_run_card_time)
-                        {
-                            let cleanup_at = started
-                                + TEST_RUN_CARD_LATE_SIGHT_WINDOW
-                                + chrono::TimeDelta::seconds(1);
-                            if now >= cleanup_at {
-                                work.immediate = true;
-                                return work;
-                            }
-                            work.earliest_cleanup_at = Some(match work.earliest_cleanup_at {
-                                Some(current) => current.min(cleanup_at),
-                                None => cleanup_at,
-                            });
-                        } else {
-                            work.immediate = true;
-                            return work;
-                        }
-                    }
-                    TestRunCardLookupRef::Cold | TestRunCardLookupRef::Gone => {
-                        work.immediate = true;
-                        return work;
-                    }
+            } else if let Some(started) = terminal_card_started_at(inner, card) {
+                let cleanup_at =
+                    started + TEST_RUN_CARD_LATE_SIGHT_WINDOW + chrono::TimeDelta::seconds(1);
+                if now >= cleanup_at {
+                    work.immediate = true;
+                    return work;
                 }
+                work.earliest_cleanup_at = Some(match work.earliest_cleanup_at {
+                    Some(current) => current.min(cleanup_at),
+                    None => cleanup_at,
+                });
+            } else {
+                work.immediate = true;
+                return work;
             }
         }
         return work;
@@ -958,32 +1143,20 @@ pub(crate) fn test_run_cards_pending_work(
                 }
                 TestRunCardLookupRef::Resident(_) | TestRunCardLookupRef::Cold => {}
             }
-        } else {
-            match test_run_card_lookup_readonly(inner, card) {
-                TestRunCardLookupRef::Resident(stored) => {
-                    if let Some(started) = stored.started_at.as_deref().and_then(test_run_card_time)
-                    {
-                        let cleanup_at = started
-                            + TEST_RUN_CARD_LATE_SIGHT_WINDOW
-                            + chrono::TimeDelta::seconds(1);
-                        if now >= cleanup_at {
-                            work.immediate = true;
-                            return work;
-                        }
-                        work.earliest_cleanup_at = Some(match work.earliest_cleanup_at {
-                            Some(current) => current.min(cleanup_at),
-                            None => cleanup_at,
-                        });
-                    } else {
-                        work.immediate = true;
-                        return work;
-                    }
-                }
-                TestRunCardLookupRef::Cold | TestRunCardLookupRef::Gone => {
-                    work.immediate = true;
-                    return work;
-                }
+        } else if let Some(started) = terminal_card_started_at(inner, card) {
+            let cleanup_at =
+                started + TEST_RUN_CARD_LATE_SIGHT_WINDOW + chrono::TimeDelta::seconds(1);
+            if now >= cleanup_at {
+                work.immediate = true;
+                return work;
             }
+            work.earliest_cleanup_at = Some(match work.earliest_cleanup_at {
+                Some(current) => current.min(cleanup_at),
+                None => cleanup_at,
+            });
+        } else {
+            work.immediate = true;
+            return work;
         }
     }
     work
@@ -1021,35 +1194,45 @@ fn update_test_run_card_inner_locked(
     snapshot: TestRunCardSnapshot,
     failure_detail_version: Option<String>,
     clear_global_compaction: bool,
-) -> (Option<TestRunCardDelta>, bool) {
+) -> (Option<TestRunCardDelta>, bool, bool) {
     let Some(card) = inner.test_run_cards.get(run_id).cloned() else {
-        return (None, false);
+        return (None, false, false);
     };
     let Some(index) = inner.find_session_index(&card.session_id) else {
-        return (None, false);
+        return (None, false, false);
     };
     // Compared before the record is marked mutated, so an unchanged card is
     // neither persisted nor published.
     let Some(local_index) = message_index_on_record(&mut inner.sessions[index], &card.message_id)
     else {
-        return (None, false);
+        return (None, false, false);
     };
     let unchanged = match &inner.sessions[index].session.messages[local_index] {
         Message::TestRun { run, .. } => *run == snapshot,
-        _ => return (None, false),
+        _ => return (None, false, false),
     };
     // Bookkeeping follows the check even when the card is unchanged, so an
     // excerpt read at a new version is not read again on every rescan. Avoid
-    // bumping `test_run_cards`'s stamp when neither `terminal` nor
-    // `failure_detail_version` changed (e.g. an ordinary running-card stage
-    // update).
+    // bumping `test_run_cards`'s stamp when neither `terminal`,
+    // `failure_detail_version`, nor `started_at` changed (e.g. an ordinary
+    // running-card stage update).
     let next_terminal = snapshot.is_terminal();
     let became_terminal = !card.terminal && next_terminal;
-    if card.terminal != next_terminal || card.failure_detail_version != failure_detail_version {
+    let excerpt_updated =
+        card.failure_detail_version != failure_detail_version && failure_detail_version.is_some();
+    let next_started_at = snapshot
+        .started_at
+        .clone()
+        .or_else(|| card.started_at.clone());
+    if card.terminal != next_terminal
+        || card.failure_detail_version != failure_detail_version
+        || card.started_at != next_started_at
+    {
         let stamp_before = inner.test_run_cards.stamp();
         if let Some(stored) = inner.test_run_cards.get_mut(run_id) {
             stored.terminal = next_terminal;
             stored.failure_detail_version = failure_detail_version.clone();
+            stored.started_at = next_started_at;
         }
         let stamp_after = inner.test_run_cards.stamp();
         inner.test_runs.note_card_terminal_updated(
@@ -1064,7 +1247,7 @@ fn update_test_run_card_inner_locked(
         inner.test_runs.compaction_examined_revision = None;
     }
     if unchanged {
-        return (None, became_terminal);
+        return (None, became_terminal, excerpt_updated);
     }
     let record = inner
         .session_mut_by_index(index)
@@ -1085,7 +1268,7 @@ fn update_test_run_card_inner_locked(
         session_seq,
         run: snapshot.clone(),
     };
-    (Some(delta), became_terminal)
+    (Some(delta), became_terminal, excerpt_updated)
 }
 
 /// Enables card creation once the epoch is durable. Runs first published
@@ -1271,10 +1454,16 @@ fn sync_one_entry_card_locked(
                 non_terminal: !entry.disk.is_terminal(),
             });
     let carded = inner.test_run_cards.contains_key(run_id);
+    let retrying_hydration = inner
+        .test_runs
+        .excerpt_hydration_retry_run_ids
+        .contains_key(run_id);
     // A carded run whose excerpt was read (or was due and could not
-    // be) is applied even when its summary did not change, so a
-    // pending read is retried until it lands.
+    // be), or whose owner window just retried hydration after a conflict,
+    // is applied even when its summary did not change, so pending card
+    // updates land once hydration succeeds.
     if !changed.contains(run_id)
+        && !retrying_hydration
         && !(carded && failures.contains_key(run_id))
         && !(reevaluate && !carded)
     {
@@ -1329,7 +1518,7 @@ fn sync_one_entry_card_locked(
             }
         };
         if let Some(snapshot) = test_run_card_snapshot(entry, failure) {
-            let (delta, became_terminal) = update_test_run_card_inner_locked(
+            let (delta, became_terminal, excerpt_updated) = update_test_run_card_inner_locked(
                 inner,
                 run_id,
                 snapshot,
@@ -1337,6 +1526,9 @@ fn sync_one_entry_card_locked(
                 released_compaction_projects.is_none(),
             );
             deltas.extend(delta);
+            if became_terminal || excerpt_updated {
+                released_owners.push(card.session_id.clone());
+            }
             if became_terminal && let Some(projects) = released_compaction_projects.as_deref_mut() {
                 projects.insert(entry.summary.project_id.clone());
             }
@@ -1382,6 +1574,7 @@ fn sync_unindexed_cards_locked(
     inner: &mut StateInner,
     now: chrono::DateTime<chrono::Utc>,
     unindexed_ids: &[String],
+    prior_excerpt_needs: &HashSet<String>,
     deltas: &mut Vec<TestRunCardDelta>,
     released_owners: &mut Vec<String>,
 ) {
@@ -1410,6 +1603,9 @@ fn sync_unindexed_cards_locked(
                 let stamp_before = inner.test_run_cards.stamp();
                 let updated = if let Some(entry) = inner.test_run_cards.get_mut(&run_id) {
                     entry.terminal = true;
+                    if entry.started_at.is_none() {
+                        entry.started_at = stored.started_at.clone();
+                    }
                     // The orphaned card was not terminal, so its run can
                     // now become compaction-eligible.
                     inner.test_runs.compaction_examined_revision = None;
@@ -1425,6 +1621,7 @@ fn sync_unindexed_cards_locked(
                         &run_id,
                         true,
                     );
+                    released_owners.push(card.session_id.clone());
                 }
                 inner.test_runs.remove_settled_orphan_card(&run_id);
                 inner.test_runs.unindexed_card_ids.insert(run_id);
@@ -1445,12 +1642,14 @@ fn sync_unindexed_cards_locked(
                 inner
                     .test_runs
                     .insert_settled_orphan_card(&run_id, &card.session_id);
+                released_owners.push(card.session_id.clone());
             }
             TestRunCardLookup::Cold => {
                 inner.test_runs.unindexed_card_ids.remove(&run_id);
                 inner
                     .test_runs
                     .insert_settled_orphan_card(&run_id, &card.session_id);
+                released_owners.push(card.session_id.clone());
             }
             TestRunCardLookup::Gone => {
                 let stamp_before = inner.test_run_cards.stamp();
@@ -1484,14 +1683,8 @@ fn sync_unindexed_cards_locked(
         let Some(card) = inner.test_run_cards.get(&run_id).cloned() else {
             continue;
         };
-        let recent = match test_run_card_lookup(inner, &card) {
-            TestRunCardLookup::Resident(stored) => stored
-                .started_at
-                .as_deref()
-                .and_then(test_run_card_time)
-                .is_some_and(|started| started >= now - TEST_RUN_CARD_LATE_SIGHT_WINDOW),
-            TestRunCardLookup::Cold | TestRunCardLookup::Gone => false,
-        };
+        let recent = terminal_card_started_at(inner, &card)
+            .is_some_and(|started| started >= now - TEST_RUN_CARD_LATE_SIGHT_WINDOW);
         if !recent {
             let stamp_before = inner.test_run_cards.stamp();
             let removed = inner.test_run_cards.remove(&run_id);
@@ -1502,6 +1695,11 @@ fn sync_unindexed_cards_locked(
                     .note_card_removed(stamp_before, stamp_after, &run_id, removed_card);
             }
             inner.test_runs.unindexed_card_ids.remove(&run_id);
+            inner.test_runs.remove_excerpt_need(&run_id);
+            released_owners.push(card.session_id);
+        } else if prior_excerpt_needs.contains(&run_id)
+            || inner.test_runs.cards_needing_excerpt.contains(&run_id)
+        {
             inner.test_runs.remove_excerpt_need(&run_id);
             released_owners.push(card.session_id);
         }
@@ -1549,6 +1747,7 @@ impl AppState {
 
     /// Creates and updates cards under the lock that committed the run deltas.
     /// Failure excerpts are read before taking that lock.
+    #[cfg(test)]
     pub(crate) fn sync_test_run_cards_traced_locked(
         &self,
         inner: &mut StateInner,
@@ -1557,21 +1756,43 @@ impl AppState {
         failures: &HashMap<String, TestRunCardFailureRead>,
         publish: &dyn Fn(&StateInner, &DeltaEvent),
     ) -> TestRunTracePersistence {
-        self.sync_test_run_cards_full_traced_locked(
-            inner, entries, changed, failures, None, publish,
+        self.sync_test_run_cards_full_traced_at_locked(
+            inner,
+            entries,
+            changed,
+            failures,
+            chrono::Utc::now(),
+            None,
+            publish,
         )
     }
 
-    fn sync_test_run_cards_full_traced_locked(
+    #[cfg(test)]
+    pub(crate) fn sync_test_run_cards_at_locked(
         &self,
         inner: &mut StateInner,
         entries: &[TestRunEntry],
         changed: &HashSet<String>,
         failures: &HashMap<String, TestRunCardFailureRead>,
+        now: chrono::DateTime<chrono::Utc>,
+        publish: &dyn Fn(&StateInner, &DeltaEvent),
+    ) -> TestRunTracePersistence {
+        self.sync_test_run_cards_full_traced_at_locked(
+            inner, entries, changed, failures, now, None, publish,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn sync_test_run_cards_full_traced_at_locked(
+        &self,
+        inner: &mut StateInner,
+        entries: &[TestRunEntry],
+        changed: &HashSet<String>,
+        failures: &HashMap<String, TestRunCardFailureRead>,
+        now: chrono::DateTime<chrono::Utc>,
         mut released_compaction_projects: Option<&mut HashSet<Option<String>>>,
         publish: &dyn Fn(&StateInner, &DeltaEvent),
     ) -> TestRunTracePersistence {
-        let now = chrono::Utc::now();
         let indexed: HashSet<&str> = entries
             .iter()
             .map(|entry| entry.summary.run_id.as_str())
@@ -1582,7 +1803,7 @@ impl AppState {
             inner.test_runs.cards_enabled && std::mem::take(&mut inner.test_runs.cards_reevaluate);
         let mut deltas = Vec::new();
         let mut released_owners = Vec::new();
-        inner.test_runs.cards_needing_excerpt.clear();
+        let prior_excerpt_needs = std::mem::take(&mut inner.test_runs.cards_needing_excerpt);
         inner.test_runs.clear_cold_excerpt_cards();
         for entry in entries {
             sync_one_entry_card_locked(
@@ -1605,7 +1826,14 @@ impl AppState {
             .collect();
         inner.test_runs.clear_settled_orphan_cards();
         inner.test_runs.unindexed_card_ids = unindexed.iter().cloned().collect();
-        sync_unindexed_cards_locked(inner, now, &unindexed, &mut deltas, &mut released_owners);
+        sync_unindexed_cards_locked(
+            inner,
+            now,
+            &unindexed,
+            &prior_excerpt_needs,
+            &mut deltas,
+            &mut released_owners,
+        );
         record_settled_orphan_epochs_locked(inner, now);
         // First sights are kept only for runs still indexed.
         inner
@@ -1620,13 +1848,14 @@ impl AppState {
     /// `dirty_run_ids`, `removed_ids`, `failures`, and tracked unindexed cards
     /// instead of scanning every historical entry and card under `StateInner`.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn sync_test_run_cards_delta_traced_locked(
+    pub(crate) fn sync_test_run_cards_delta_at_locked(
         &self,
         inner: &mut StateInner,
         dirty_run_ids: &HashSet<String>,
         removed_ids: &[String],
         changed: &HashSet<String>,
         failures: &HashMap<String, TestRunCardFailureRead>,
+        now: chrono::DateTime<chrono::Utc>,
         released_compaction_projects: &mut HashSet<Option<String>>,
         publish: &dyn Fn(&StateInner, &DeltaEvent),
     ) -> TestRunTracePersistence {
@@ -1635,16 +1864,16 @@ impl AppState {
             || inner.test_runs.card_sync_cards_stamp != Some(inner.test_run_cards.stamp());
         if needs_full {
             let entries: Vec<TestRunEntry> = inner.test_runs.entries.iter().cloned().collect();
-            return self.sync_test_run_cards_full_traced_locked(
+            return self.sync_test_run_cards_full_traced_at_locked(
                 inner,
                 &entries,
                 changed,
                 failures,
+                now,
                 Some(released_compaction_projects),
                 publish,
             );
         }
-        let now = chrono::Utc::now();
         // Capture settled-orphan and cold-excerpt wakeups BEFORE
         // `sync_one_entry_card_locked` mutates any unrelated session's card
         // message (which bumps `inner.sessions.stamp()` without changing
@@ -1653,6 +1882,7 @@ impl AppState {
         let dirty_cold_excerpt = dirty_cold_excerpt_card_ids(inner);
         let mut deltas = Vec::new();
         let mut released_owners = Vec::new();
+        let mut prior_excerpt_needs = HashSet::new();
         let mut candidate_ids: BTreeSet<String> = dirty_run_ids.iter().cloned().collect();
         candidate_ids.extend(changed.iter().cloned());
         candidate_ids.extend(failures.keys().cloned());
@@ -1686,6 +1916,9 @@ impl AppState {
                 .collect();
             if matching.is_empty() {
                 inner.test_runs.first_sight.remove(&run_id);
+                if inner.test_runs.cards_needing_excerpt.contains(&run_id) {
+                    prior_excerpt_needs.insert(run_id.clone());
+                }
                 inner.test_runs.remove_excerpt_need(&run_id);
                 inner.test_runs.remove_settled_orphan_card(&run_id);
                 if inner.test_run_cards.contains_key(&run_id) {
@@ -1712,6 +1945,9 @@ impl AppState {
         for run_id in removed_ids {
             if !inner.test_runs.entries.contains_run_id(run_id) {
                 inner.test_runs.first_sight.remove(run_id);
+                if inner.test_runs.cards_needing_excerpt.contains(run_id) {
+                    prior_excerpt_needs.insert(run_id.clone());
+                }
                 inner.test_runs.remove_excerpt_need(run_id);
                 inner.test_runs.remove_settled_orphan_card(run_id);
                 if inner.test_run_cards.contains_key(run_id) {
@@ -1728,9 +1964,199 @@ impl AppState {
         }
         if !unindexed_set.is_empty() {
             let unindexed: Vec<String> = unindexed_set.into_iter().collect();
-            sync_unindexed_cards_locked(inner, now, &unindexed, &mut deltas, &mut released_owners);
+            sync_unindexed_cards_locked(
+                inner,
+                now,
+                &unindexed,
+                &prior_excerpt_needs,
+                &mut deltas,
+                &mut released_owners,
+            );
         }
         record_settled_orphan_epochs_locked(inner, now);
         self.publish_card_deltas_locked(inner, deltas, &released_owners, publish)
+    }
+
+    /// Pins every local owner of a persisted card that `prepared` can still
+    /// update (a Failed card with an unrecorded results digest, a returning
+    /// non-terminal card, a pending hydration retry card, or a terminal card
+    /// with unverified/changed card-visible summary fields) before reading
+    /// failure excerpts or taking the commit lock, hydrating byte-trimmed Cold
+    /// owners off-lock when the target card falls within the 64-message SQLite
+    /// tail and recording proven beyond-tail misses without disturbing
+    /// `message_start_index`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn pin_and_hydrate_test_run_card_owners<'a>(
+        &'a self,
+        prepared: &[TestRunEntry],
+        card_refs: &BTreeMap<String, TestRunCardRef>,
+        mut cold_card_run_ids: HashSet<String>,
+        published_versions: &HashMap<String, Option<String>>,
+        published_terminal_card_entries: &HashMap<String, TestRunEntry>,
+        boot_evicted_passed_cards: &HashMap<String, TestRunCardSnapshot>,
+        compacted_dir_keys: &HashSet<String>,
+        prior_hydration_retries: &HashMap<String, Option<chrono::DateTime<chrono::Utc>>>,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> TestRunCardHydrationResult<'a> {
+        let mut pins = Vec::new();
+        let mut resident_pinned_sessions = HashSet::new();
+        let mut checked_card_run_ids = HashSet::new();
+        let mut hydration_retry_run_ids: HashMap<String, Option<chrono::DateTime<chrono::Utc>>> =
+            HashMap::new();
+        let mut new_beyond_tail: Vec<(String, String, String, u32)> = Vec::new();
+        let mut cold_targets_by_session: HashMap<
+            String,
+            (ColdWindowPin<'a>, Vec<(String, String)>),
+        > = HashMap::new();
+        let mut eligible_cards: Vec<(
+            &str,
+            &TestRunCardRef,
+            Option<chrono::DateTime<chrono::Utc>>,
+        )> = Vec::new();
+        for entry in prepared {
+            if compacted_dir_keys.contains(entry.disk.run_dir_key()) {
+                continue;
+            }
+            let run_id = entry.summary.run_id.as_str();
+            let Some(card) = card_refs.get(run_id) else {
+                continue;
+            };
+            let needs_failed_excerpt = entry.disk.results.as_ref().is_some_and(|results| {
+                results.terminal_state == Some(TestRunState::Failed)
+                    && card.failure_detail_version.as_deref() != Some(results.digest.as_str())
+            });
+            let returning_non_terminal = !card.terminal && !published_versions.contains_key(run_id);
+            let (retrying_hydration_due, deferred_retry_due_at) =
+                match prior_hydration_retries.get(run_id).copied() {
+                    Some(None) => (true, None),
+                    Some(Some(due_at)) if now >= due_at => (true, None),
+                    Some(Some(due_at)) => (false, Some(due_at)),
+                    None => (false, None),
+                };
+            let terminal_card_changed = card.terminal
+                && match published_terminal_card_entries.get(run_id) {
+                    Some(old) => test_run_card_visible_changed(old, entry),
+                    None => boot_evicted_passed_cards
+                        .get(run_id)
+                        .is_none_or(|boot_snapshot| {
+                            test_run_card_snapshot(entry, None).as_ref() != Some(boot_snapshot)
+                        }),
+                };
+            if !needs_failed_excerpt
+                && !returning_non_terminal
+                && !retrying_hydration_due
+                && !terminal_card_changed
+                && deferred_retry_due_at.is_none()
+            {
+                continue;
+            }
+            eligible_cards.push((run_id, card, deferred_retry_due_at));
+        }
+        if !eligible_cards.is_empty() {
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
+            for (run_id, card, deferred_retry_due_at) in eligible_cards {
+                match test_run_card_excerpt_residency(&inner, card) {
+                    TestRunExcerptCardResidency::Resident => {
+                        checked_card_run_ids.insert(run_id.to_owned());
+                        if resident_pinned_sessions.insert(card.session_id.clone()) {
+                            pins.push(self.pin_cold_session_window_protect_only_locked(
+                                &mut inner,
+                                &card.session_id,
+                            ));
+                        }
+                    }
+                    TestRunExcerptCardResidency::ColdTruncatedWindow => {
+                        if let Some(due_at) = deferred_retry_due_at {
+                            // Keep a future transient-error backoff authoritative
+                            // for SQLite cold-window reads even when `needs_failed_excerpt`
+                            // or `terminal_card_changed` is still true, preserving
+                            // the original retry deadline and compaction hold.
+                            hydration_retry_run_ids.insert(run_id.to_owned(), Some(due_at));
+                            continue;
+                        }
+                        if let Some((saved_session, saved_msg, saved_total)) =
+                            inner.test_runs.cold_card_beyond_tail.get(run_id)
+                            && saved_session == &card.session_id
+                            && saved_msg == &card.message_id
+                            && inner
+                                .find_visible_session_index(&card.session_id)
+                                .is_some_and(|idx| {
+                                    session_message_count(&inner.sessions[idx]) >= *saved_total
+                                })
+                        {
+                            continue;
+                        }
+                        checked_card_run_ids.insert(run_id.to_owned());
+                        if let Some((_, targets)) =
+                            cold_targets_by_session.get_mut(&card.session_id)
+                        {
+                            targets.push((run_id.to_owned(), card.message_id.clone()));
+                        } else {
+                            let pin =
+                                self.pin_cold_session_window_locked(&mut inner, &card.session_id);
+                            cold_targets_by_session.insert(
+                                card.session_id.clone(),
+                                (pin, vec![(run_id.to_owned(), card.message_id.clone())]),
+                            );
+                        }
+                    }
+                    TestRunExcerptCardResidency::ColdAtLimitOrGone => {
+                        checked_card_run_ids.insert(run_id.to_owned());
+                    }
+                }
+            }
+            if cold_targets_by_session.is_empty() && !checked_card_run_ids.is_empty() {
+                checked_card_run_ids.extend(cold_card_run_ids.iter().cloned());
+                cold_card_run_ids = test_run_cold_card_run_ids_for(&inner, &checked_card_run_ids);
+                checked_card_run_ids.clear();
+            }
+        }
+        for (session_id, (pin, targets)) in cold_targets_by_session {
+            match self.hydrate_cold_session_window_for_cards(&session_id, pin, &targets) {
+                Ok(ColdWindowCardHydration::Installed { pin, missing_runs }) => {
+                    pins.push(pin);
+                    for (run_id, message_id, total_count) in missing_runs {
+                        new_beyond_tail.push((run_id, session_id.clone(), message_id, total_count));
+                    }
+                }
+                Ok(ColdWindowCardHydration::BeyondTail { missing_runs }) => {
+                    for (run_id, message_id, total_count) in missing_runs {
+                        new_beyond_tail.push((run_id, session_id.clone(), message_id, total_count));
+                    }
+                }
+                Err(err) if err.status == axum::http::StatusCode::CONFLICT => {
+                    for (run_id, _) in targets {
+                        hydration_retry_run_ids.insert(run_id, None);
+                    }
+                }
+                Err(err) if err.status.is_server_error() => {
+                    eprintln!(
+                        "test runs> transient error hydrating cold transcript window for `{}` (will retry): {}",
+                        session_id, err.message
+                    );
+                    let retry_at = now + TEST_RUN_CARD_HYDRATION_ERROR_RETRY_DELAY;
+                    for (run_id, _) in targets {
+                        hydration_retry_run_ids.insert(run_id, Some(retry_at));
+                    }
+                }
+                Err(err) => {
+                    eprintln!(
+                        "test runs> failed to hydrate cold transcript window for `{}`: {}",
+                        session_id, err.message
+                    );
+                }
+            }
+        }
+        if !checked_card_run_ids.is_empty() {
+            checked_card_run_ids.extend(cold_card_run_ids.iter().cloned());
+            let inner = self.inner.lock().expect("state mutex poisoned");
+            cold_card_run_ids = test_run_cold_card_run_ids_for(&inner, &checked_card_run_ids);
+        }
+        TestRunCardHydrationResult {
+            pins,
+            cold_card_run_ids,
+            hydration_retry_run_ids,
+            new_beyond_tail,
+        }
     }
 }

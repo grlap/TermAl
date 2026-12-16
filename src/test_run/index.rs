@@ -47,8 +47,9 @@ use crate::test_run::{
     TEST_RUN_WORKDIR_DOT_GIT_STATS,
 };
 use crate::test_run::{
-    TestRunCardFailureRead, TestRunCardRef, TestRunCommandObservation, TestRunCommittedInput,
-    TestRunCompacted, TestRunCompactionPersistence, TestRunFirstSight, TestRunHistory,
+    TestRunCardFailureRead, TestRunCardHydrationResult, TestRunCardRef, TestRunCardSnapshot,
+    TestRunCommandObservation, TestRunCommittedInput, TestRunCompacted,
+    TestRunCompactionPersistence, TestRunFirstSight, TestRunHistory,
     TestRunNativeCompletionRefusal, TestRunObservationCursors, TestRunObservationPersistence,
     TestRunPendingCardWork, TestRunProjectionCut, TestRunProjectionScope, TestRunProjectionSource,
     TestRunRegistrationView, TestRunRescanTrace, TestRunUnclassifiedCommand, TypedTestLaunchTurn,
@@ -1669,6 +1670,22 @@ pub(crate) struct TestRunIndex {
     /// Reverse index `run_id -> session_id` for O(1) removal from
     /// `cold_excerpt_cards_by_owner`.
     pub(crate) cold_excerpt_owner_by_run: HashMap<String, String>,
+    /// Carded runs whose off-lock cold-window hydration hit a transient
+    /// conflict (`None` = immediate retry) or transient server/SQLite read
+    /// failure (`Some(due_at)` = delayed retry) and still need a retry scan
+    /// before compaction may retire them.
+    pub(crate) excerpt_hydration_retry_run_ids:
+        HashMap<String, Option<chrono::DateTime<chrono::Utc>>>,
+    /// Carded runs whose persisted card was proven absent from the owner
+    /// session's 64-message SQLite tail at `(session_id, message_id,
+    /// total_message_count)`. While the owner's logical message count stays at
+    /// or above that watermark, off-lock rescans skip re-reading SQLite.
+    pub(crate) cold_card_beyond_tail: HashMap<String, (String, String, u32)>,
+    /// Durable `Passed` card snapshots decoded right before boot byte-eviction,
+    /// compared against the first scan's projection so unchanged sessions skip
+    /// re-hydration while offline changes still reconcile. Cleared once the
+    /// first full scan populates `entries`.
+    pub(crate) boot_evicted_passed_cards: HashMap<String, TestRunCardSnapshot>,
     /// Whether the card epoch is durable, so cards may be created.
     pub(crate) cards_enabled: bool,
     /// Set when cards become enabled in this process: the next scan
@@ -1729,6 +1746,8 @@ impl TestRunIndex {
         terminal: bool,
         replaced: Option<&TestRunCardRef>,
     ) {
+        self.cold_card_beyond_tail.remove(run_id);
+        self.boot_evicted_passed_cards.remove(run_id);
         if self.card_index_cards_stamp != Some(stamp_before) {
             return;
         }
@@ -1772,6 +1791,8 @@ impl TestRunIndex {
         run_id: &str,
         removed: &TestRunCardRef,
     ) {
+        self.cold_card_beyond_tail.remove(run_id);
+        self.boot_evicted_passed_cards.remove(run_id);
         if self.card_index_cards_stamp != Some(stamp_before) {
             return;
         }
@@ -3882,7 +3903,10 @@ impl AppState {
                 card_refs: BTreeMap<String, TestRunCardRef>,
                 cold_card_run_ids: HashSet<String>,
                 published_versions: HashMap<String, Option<String>>,
+                published_card_entries: HashMap<String, TestRunEntry>,
+                boot_evicted_passed_cards: HashMap<String, TestRunCardSnapshot>,
                 compacted_dir_keys: HashSet<String>,
+                prior_hydration_retries: HashMap<String, Option<chrono::DateTime<chrono::Utc>>>,
             },
         }
         let capture_projection_inputs =
@@ -3931,6 +3955,24 @@ impl AppState {
                             .collect();
                         (card_refs, cold_card_run_ids, published_versions)
                     };
+                let published_card_entries: HashMap<String, TestRunEntry> = card_refs
+                    .iter()
+                    .filter(|(_, card)| card.terminal)
+                    .filter_map(|(id, _)| {
+                        inner
+                            .test_runs
+                            .entries
+                            .with_run_id(id)
+                            .next()
+                            .map(|entry| (id.clone(), entry.clone()))
+                    })
+                    .collect();
+                let boot_evicted_passed_cards =
+                    if inner.test_runs.boot_evicted_passed_cards.is_empty() {
+                        HashMap::new()
+                    } else {
+                        inner.test_runs.boot_evicted_passed_cards.clone()
+                    };
                 let compacted_dir_keys: HashSet<String> = scanned
                     .iter()
                     .filter_map(|run| {
@@ -3946,12 +3988,17 @@ impl AppState {
                             .then(|| key.to_owned())
                     })
                     .collect();
+                let prior_hydration_retries =
+                    inner.test_runs.excerpt_hydration_retry_run_ids.clone();
                 (
                     projection_cut,
                     card_refs,
                     cold_card_run_ids,
                     published_versions,
+                    published_card_entries,
+                    boot_evicted_passed_cards,
                     compacted_dir_keys,
+                    prior_hydration_retries,
                 )
             };
         #[cfg(test)]
@@ -4219,7 +4266,10 @@ impl AppState {
                                 card_refs,
                                 cold_card_run_ids,
                                 published_versions,
+                                published_card_entries,
+                                boot_evicted_passed_cards,
                                 compacted_dir_keys,
+                                prior_hydration_retries,
                             ) = capture_projection_inputs(
                                 &inner,
                                 &scanned,
@@ -4233,7 +4283,10 @@ impl AppState {
                                 card_refs,
                                 cold_card_run_ids,
                                 published_versions,
+                                published_card_entries,
+                                boot_evicted_passed_cards,
                                 compacted_dir_keys,
+                                prior_hydration_retries,
                             }
                         }
                         Some(TestRunCommitDelta::DirtyRuns(mut merged))
@@ -4254,7 +4307,10 @@ impl AppState {
                     card_refs,
                     cold_card_run_ids,
                     published_versions,
+                    published_card_entries,
+                    boot_evicted_passed_cards,
                     compacted_dir_keys,
+                    prior_hydration_retries,
                 ) = capture_projection_inputs(&inner, &scanned, projection_scope, None);
                 CutOutcome::NeedsProjection {
                     delta_run_ids: None,
@@ -4263,7 +4319,10 @@ impl AppState {
                     card_refs,
                     cold_card_run_ids,
                     published_versions,
+                    published_card_entries,
+                    boot_evicted_passed_cards,
                     compacted_dir_keys,
+                    prior_hydration_retries,
                 }
             } else {
                 // State-only invalidation (e.g. non-exact delegations/session
@@ -4279,7 +4338,10 @@ impl AppState {
             card_refs,
             cold_card_run_ids,
             published_versions,
+            published_card_entries,
+            boot_evicted_passed_cards,
             compacted_dir_keys,
+            prior_hydration_retries,
         ) = match cut_outcome {
             CutOutcome::FastCommitted(running, projection) => {
                 if let Some(projection) = projection {
@@ -4317,7 +4379,10 @@ impl AppState {
                     card_refs,
                     cold_card_run_ids,
                     published_versions,
+                    published_card_entries,
+                    boot_evicted_passed_cards,
                     compacted_dir_keys,
+                    prior_hydration_retries,
                 ) = capture_projection_inputs(&inner, &scanned, projection_scope, Some(&dirty_ids));
                 (
                     Some(dirty_ids),
@@ -4326,7 +4391,10 @@ impl AppState {
                     card_refs,
                     cold_card_run_ids,
                     published_versions,
+                    published_card_entries,
+                    boot_evicted_passed_cards,
                     compacted_dir_keys,
+                    prior_hydration_retries,
                 )
             }
             CutOutcome::CollectOffLock(incremental) => {
@@ -4353,7 +4421,10 @@ impl AppState {
                     card_refs,
                     cold_card_run_ids,
                     published_versions,
+                    published_card_entries,
+                    boot_evicted_passed_cards,
                     compacted_dir_keys,
+                    prior_hydration_retries,
                 ) = capture_projection_inputs(&inner, &scanned, projection_scope, None);
                 (
                     None,
@@ -4362,7 +4433,10 @@ impl AppState {
                     card_refs,
                     cold_card_run_ids,
                     published_versions,
+                    published_card_entries,
+                    boot_evicted_passed_cards,
                     compacted_dir_keys,
+                    prior_hydration_retries,
                 )
             }
             CutOutcome::NeedsProjection {
@@ -4372,7 +4446,10 @@ impl AppState {
                 card_refs,
                 cold_card_run_ids,
                 published_versions,
+                published_card_entries,
+                boot_evicted_passed_cards,
                 compacted_dir_keys,
+                prior_hydration_retries,
             } => (
                 delta_run_ids,
                 scanned,
@@ -4380,10 +4457,31 @@ impl AppState {
                 card_refs,
                 cold_card_run_ids,
                 published_versions,
+                published_card_entries,
+                boot_evicted_passed_cards,
                 compacted_dir_keys,
+                prior_hydration_retries,
             ),
         };
         work.scanned = scanned.len();
+        points.mark("projection_cut_taken");
+        let prepared = test_run_project_entries(&projection_cut, &scanned);
+        let TestRunCardHydrationResult {
+            pins: hydrated_excerpt_pins,
+            cold_card_run_ids,
+            hydration_retry_run_ids,
+            new_beyond_tail,
+        } = self.pin_and_hydrate_test_run_card_owners(
+            &prepared,
+            &card_refs,
+            cold_card_run_ids,
+            &published_versions,
+            &published_card_entries,
+            &boot_evicted_passed_cards,
+            &compacted_dir_keys,
+            &prior_hydration_retries,
+            wall_clock(),
+        );
         // Failure excerpts, read without the lock: only for a failed run whose
         // resident card was built from other results, or an uncarded one with
         // an owner whose results this index has not published yet (or every
@@ -4422,8 +4520,6 @@ impl AppState {
                 })
             })
             .collect();
-        points.mark("projection_cut_taken");
-        let prepared = test_run_project_entries(&projection_cut, &scanned);
         points.mark("projection_ready");
         trace.flush(&mut points, Some(&work));
         #[cfg(test)]
@@ -4850,27 +4946,89 @@ impl AppState {
             // The cut precedes these body deltas in the existing broadcaster
             // mailbox. Their revisions therefore remain directly admissible.
             work.cards = inner.test_run_cards.len();
+            let card_now = wall_clock();
             let card_persistence = if let Some(dirty_ids) = &delta_run_ids {
-                self.sync_test_run_cards_delta_traced_locked(
+                self.sync_test_run_cards_delta_at_locked(
                     &mut inner,
                     dirty_ids,
                     &settled_removed,
                     &published_changed,
                     &failures,
+                    card_now,
                     &mut compaction_affected_projects,
                     publish,
                 )
             } else {
-                self.sync_test_run_cards_traced_locked(
+                self.sync_test_run_cards_full_traced_at_locked(
                     &mut inner,
                     &entries,
                     &published_changed,
                     &failures,
+                    card_now,
+                    None,
                     publish,
                 )
             };
             work.persistence.merge(card_persistence);
             points.mark("cards_done");
+            for (run_id, session_id, message_id, total_count) in new_beyond_tail {
+                inner
+                    .test_runs
+                    .cold_card_beyond_tail
+                    .insert(run_id, (session_id, message_id, total_count));
+            }
+            if delta_run_ids.is_none()
+                && !inner.test_runs.cold_card_beyond_tail.is_empty()
+                && inner.test_runs.card_index_cards_stamp != Some(inner.test_run_cards.stamp())
+            {
+                let inner_ref = &mut *inner;
+                inner_ref
+                    .test_runs
+                    .cold_card_beyond_tail
+                    .retain(|run_id, _| inner_ref.test_run_cards.contains_key(run_id));
+            }
+            // Preserve per-run pending hydration holds through compaction
+            // selection and requeue affected projects once a retry clears.
+            let cleared_retry_ids: Vec<String> = if let Some(dirty_ids) = &delta_run_ids {
+                let mut cleared = Vec::new();
+                for id in dirty_ids.iter().chain(settled_removed.iter()) {
+                    if !hydration_retry_run_ids.contains_key(id)
+                        && inner
+                            .test_runs
+                            .excerpt_hydration_retry_run_ids
+                            .remove(id)
+                            .is_some()
+                    {
+                        cleared.push(id.clone());
+                    }
+                }
+                for (id, due_at) in hydration_retry_run_ids {
+                    inner
+                        .test_runs
+                        .excerpt_hydration_retry_run_ids
+                        .insert(id, due_at);
+                }
+                cleared
+            } else {
+                let previous = std::mem::replace(
+                    &mut inner.test_runs.excerpt_hydration_retry_run_ids,
+                    hydration_retry_run_ids,
+                );
+                previous
+                    .into_keys()
+                    .filter(|id| {
+                        !inner
+                            .test_runs
+                            .excerpt_hydration_retry_run_ids
+                            .contains_key(id)
+                    })
+                    .collect()
+            };
+            for run_id in cleared_retry_ids {
+                for entry in inner.test_runs.entries.with_run_id(&run_id) {
+                    compaction_affected_projects.insert(entry.summary.project_id.clone());
+                }
+            }
             // Select only when a writer cleared the examined revision after
             // changing a selection input or when this pass produced a terminal
             // run delta (`Passed`/`Failed` with `ended_at`). Non-terminal
@@ -4919,6 +5077,9 @@ impl AppState {
             }
             points.mark("published");
             if !failed {
+                if delta_run_ids.is_none() {
+                    inner.test_runs.boot_evicted_passed_cards.clear();
+                }
                 let tail_now = wall_clock();
                 {
                     let mut hot_session_cache =
@@ -4933,8 +5094,21 @@ impl AppState {
                     compacted_cache.refresh_uninstalled_if_needed(&inner);
                     inner.test_runs.compacted_targets_cache = compacted_cache;
                 }
-                inner.test_runs.last_scan_pending_card_work =
+                let mut pending_card_work =
                     test_run_cards_pending_work(&inner, &failures, tail_now);
+                for due_at in inner.test_runs.excerpt_hydration_retry_run_ids.values() {
+                    match due_at {
+                        None => pending_card_work.immediate = true,
+                        Some(due_at) => {
+                            pending_card_work.earliest_cleanup_at = Some(
+                                pending_card_work
+                                    .earliest_cleanup_at
+                                    .map_or(*due_at, |earliest| earliest.min(*due_at)),
+                            );
+                        }
+                    }
+                }
+                inner.test_runs.last_scan_pending_card_work = pending_card_work;
                 if delta_run_ids.is_some() {
                     if matches
                         && delta_baseline_covered
@@ -4967,6 +5141,7 @@ impl AppState {
             points.mark("tail_done");
             (running, projection)
         };
+        drop(hydrated_excerpt_pins);
         tail_projection.drain_retired_off_lock();
         // Includes guard/local destruction and the final any_running traversal.
         // The shared trace ring is touched only after the state guard is gone.

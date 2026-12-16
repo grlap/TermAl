@@ -23,15 +23,32 @@ use crate::workspace_watch::{
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path as FsPath, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
 pub(crate) struct FileChangeTrackingLifetime {
     pub(crate) incarnation: Uuid,
     prompt_anchor: Option<(String, usize)>,
+    // Explicit count of live watcher captures (`FileChangeOwnerCapture`),
+    // distinct from `Arc::strong_count` so immutable SSE session snapshots
+    // cloning `SessionRecord` never masquerade as in-flight captures.
+    active_captures: AtomicUsize,
     // Accessed only while StateInner is held. Captures retain this Arc after a
     // successor replaces the record's lifetime, without retaining the session.
     pub(crate) publication: Mutex<FileChangeTrackingPublication>,
+}
+
+/// RAII token tracking one in-flight watcher capture against a
+/// `FileChangeTrackingLifetime`.
+pub(crate) struct FileChangeCaptureGuard {
+    tracking: Arc<FileChangeTrackingLifetime>,
+}
+
+impl Drop for FileChangeCaptureGuard {
+    fn drop(&mut self) {
+        self.tracking.active_captures.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 #[derive(Default)]
@@ -98,14 +115,27 @@ impl FileChangeTrackingLifetime {
         Self {
             incarnation: Uuid::new_v4(),
             prompt_anchor,
+            active_captures: AtomicUsize::new(0),
             publication: Mutex::new(FileChangeTrackingPublication::default()),
         }
+    }
+
+    pub(crate) fn acquire_capture(self: &Arc<Self>) -> FileChangeCaptureGuard {
+        self.active_captures.fetch_add(1, Ordering::AcqRel);
+        FileChangeCaptureGuard {
+            tracking: Arc::clone(self),
+        }
+    }
+
+    pub(crate) fn has_active_captures(&self) -> bool {
+        self.active_captures.load(Ordering::Acquire) > 0
     }
 }
 
 struct FileChangeOwnerCapture {
     session_id: String,
     tracking: Arc<FileChangeTrackingLifetime>,
+    _capture_guard: FileChangeCaptureGuard,
     turn_generation: u64,
     start_count: Option<usize>,
     grace_deadline: Option<std::time::Instant>,
@@ -121,6 +151,15 @@ struct FileChangeOwnerCapture {
     delete_requested: bool,
 }
 
+/// Whole-transcript turn boundary for watcher ownership checks, invariant under
+/// transcript-window hydration that prepends older durable messages and shifts
+/// the resident-relative `active_turn_start_message_count`.
+fn absolute_turn_start_message_count(record: &SessionRecord) -> Option<usize> {
+    record
+        .active_turn_start_message_count
+        .map(|start| record.message_start_index.saturating_add(start))
+}
+
 impl FileChangeOwnerCapture {
     fn from_record(record: &mut SessionRecord, captured_at: std::time::Instant) -> Self {
         let scope = FileChangeTrackingScope::for_tracking(record);
@@ -129,11 +168,14 @@ impl FileChangeOwnerCapture {
             // acquire a non-reused process-local lifetime on first capture.
             Arc::new(FileChangeTrackingLifetime::new(None))
         });
+        let tracking = Arc::clone(tracking);
+        let capture_guard = tracking.acquire_capture();
         Self {
             session_id: record.session.id.clone(),
-            tracking: Arc::clone(tracking),
+            tracking,
+            _capture_guard: capture_guard,
             turn_generation: record.active_turn_generation,
-            start_count: record.active_turn_start_message_count,
+            start_count: absolute_turn_start_message_count(record),
             grace_deadline: record.active_turn_file_change_grace_deadline,
             captured_at,
             runtime: record.runtime.runtime_token(),
@@ -172,7 +214,7 @@ impl FileChangeOwnerCapture {
             && record.engram.observation_delete_requested == self.delete_requested
             && (record.runtime.runtime_token() == self.runtime
                 || (completed && record.runtime.runtime_token().is_none()))
-            && (record.active_turn_start_message_count == self.start_count
+            && (absolute_turn_start_message_count(record) == self.start_count
                 || (completed && record.active_turn_start_message_count.is_none()))
             && self
                 .tracking
@@ -190,6 +232,16 @@ impl FileChangeOwnerCapture {
                             .is_some_and(|message| message.id() == id)
                 })
     }
+}
+
+#[cfg(test)]
+pub(crate) fn file_change_owner_capture_still_owns_after(
+    record: &mut SessionRecord,
+    mutate: impl FnOnce(&mut SessionRecord),
+) -> bool {
+    let capture = FileChangeOwnerCapture::from_record(record, std::time::Instant::now());
+    mutate(record);
+    capture.still_owns(record)
 }
 
 struct PreparedFileChange {

@@ -169,6 +169,7 @@ impl SharedCodexTerminalEffect {
             if !outputs.is_empty() {
                 let _ = sessions.cleanup_tx.send(SharedCodexCompletedTurnCleanup {
                     launcher_outputs: Some((state.clone(), outputs)),
+                    window_pin: None,
                     owner: owner.clone(),
                     completed_turn_id: session.completed_turn_id.clone().unwrap_or_default(),
                     due_at: std::time::Instant::now() + TEST_RUN_REGISTRATION_DURABILITY_BUDGET,
@@ -236,6 +237,14 @@ impl SharedCodexTerminalEffect {
         };
         match outcome {
             SharedCodexTerminalOutcome::Completed { turn_id } => {
+                // Pin the session's resident window before transitioning to
+                // Idle so late `item/completed` or `item/agentMessage/delta`
+                // updates during Codex's completed-turn grace period always
+                // find the streamed message in memory. Dropping the cleanup
+                // entry releases the pin and wakes one persistence recheck.
+                let completed_turn_window_pin = turn_id
+                    .as_ref()
+                    .map(|_| Arc::new(state.pin_cold_session_window_owned(&owner.session_id)));
                 if !deferred {
                     state.finish_turn_ok_if_runtime_and_generation_match(
                         &owner.session_id,
@@ -244,7 +253,12 @@ impl SharedCodexTerminalEffect {
                     )?;
                 }
                 if let Some(turn_id) = turn_id {
-                    schedule_shared_codex_completed_turn_cleanup(sessions, owner, &turn_id);
+                    schedule_shared_codex_completed_turn_cleanup(
+                        sessions,
+                        owner,
+                        &turn_id,
+                        completed_turn_window_pin,
+                    );
                 }
             }
             SharedCodexTerminalOutcome::Failed { detail, .. } => {

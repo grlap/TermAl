@@ -25,6 +25,7 @@ use crate::codex::{
     DeferredCodexTerminal, SharedCodexTerminalIdentity, SharedCodexTurnStartedWatchdogConfig,
     spawn_shared_codex_completed_turn_cleanup_worker,
 };
+use crate::cold_transcript::OwnedColdWindowPin;
 use crate::engram::host_adapter::EngramControlWorkBinding;
 use crate::engram::source::EngramOpeningPrompt;
 use crate::federation::executor::FederationExecutorHandoffIdentity;
@@ -1175,6 +1176,7 @@ pub(crate) const SHARED_CODEX_MAX_CONSECUTIVE_BAD_JSON_LINES: usize = 5;
 #[derive(Clone)]
 pub(crate) struct SharedCodexCompletedTurnCleanup {
     pub(crate) launcher_outputs: Option<(AppState, Vec<String>)>,
+    pub(crate) window_pin: Option<Arc<OwnedColdWindowPin>>,
     pub(crate) owner: SharedCodexTerminalIdentity,
     pub(crate) completed_turn_id: String,
     pub(crate) due_at: std::time::Instant,
@@ -1468,13 +1470,29 @@ impl SharedCodexSessions {
         self.inner.try_lock()
     }
 
+    #[cfg(test)]
+    pub(crate) fn new_with_manual_cleanup() -> (
+        SharedCodexSessionMap,
+        mpsc::Receiver<SharedCodexCompletedTurnCleanup>,
+    ) {
+        let (cleanup_tx, cleanup_rx) = mpsc::channel();
+        let sessions = Arc::new(Self {
+            inner: Mutex::new(HashMap::new()),
+            cleanup_tx,
+            thread_loads: Mutex::new(SharedCodexThreadLoads::default()),
+        });
+        (sessions, cleanup_rx)
+    }
+
     pub(crate) fn schedule_completed_turn_cleanup(
         &self,
         owner: SharedCodexTerminalIdentity,
         completed_turn_id: &str,
+        window_pin: Option<Arc<OwnedColdWindowPin>>,
     ) {
         let _ = self.cleanup_tx.send(SharedCodexCompletedTurnCleanup {
             launcher_outputs: None,
+            window_pin,
             owner,
             completed_turn_id: completed_turn_id.to_owned(),
             due_at: std::time::Instant::now() + SHARED_CODEX_COMPLETED_TURN_GRACE_PERIOD,

@@ -27,7 +27,8 @@ use crate::engram::host_adapter::EngramSessionState;
 use crate::federation::mailbox::new_federation_native_creation_id;
 use crate::mailboxes::MailboxContinuationCoverage;
 use crate::messages::{
-    build_message_positions, normalize_prompt_history, prompt_history_from_messages,
+    ResidentMessageBytes, build_message_positions, normalize_prompt_history,
+    prompt_history_from_messages,
 };
 use crate::orchestrators::{OrchestratorInstance, OrchestratorSessionInstance, PendingTransition};
 use crate::persist::PersistedSessionRecord;
@@ -900,6 +901,8 @@ fn push_remote_proxy_session_record(
                 .saturating_sub(session.messages.len())
         },
         message_positions: build_message_positions(&session.messages),
+        resident_message_bytes: ResidentMessageBytes::from_messages(&session.messages),
+        transcript_fully_cold: false,
         remote_id: Some(remote_id.to_owned()),
         remote_session_id: Some(remote_session_id.to_owned()),
         runtime: SessionRuntime::None,

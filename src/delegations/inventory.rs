@@ -8,11 +8,12 @@ use crate::federation::image_identity::{
     FederationImageFileIdentity, federation_image_file_identity,
 };
 use crate::federation::mailbox::FederationCatalogChildren;
+use crate::messages::SESSION_IN_MEMORY_MESSAGE_MAX_BYTES;
 use crate::output::encoding::Json;
 use crate::persist::{
     SQLITE_BUSY_TIMEOUT, load_delegation_records_with_fingerprint, sqlite_state_write_lock,
 };
-use crate::state::{AppState, StateInner};
+use crate::state::{AppState, PersistRequest, StateInner};
 use crate::wire::ApiError;
 use anyhow::{Context, Result};
 use axum::extract::State;
@@ -351,6 +352,11 @@ impl AppState {
                             "session `{session_id}` changed while its transcript window was read for delegation recovery"
                         );
                     }
+                    if inner.sessions[index].resident_message_bytes.total_bytes()
+                        > SESSION_IN_MEMORY_MESSAGE_MAX_BYTES
+                    {
+                        inner.cold_transcripts.enroll_candidates([session_id]);
+                    }
                 }
                 inner.delegation_inventory = DelegationInventoryState::Ready;
                 // Publication is linearized while external SQL writers are
@@ -367,8 +373,12 @@ impl AppState {
                 }
                 self.delegation_inventory_ready
                     .store(true, std::sync::atomic::Ordering::Release);
+                let wake_recheck = inner.cold_transcripts.has_candidates();
                 let count = inner.delegations.len();
                 drop(inner);
+                if wake_recheck {
+                    let _ = self.persist_tx.send(PersistRequest::Delta);
+                }
                 eprintln!(
                     "startup> delegation inventory complete rows={count} elapsed_ms={}",
                     started.elapsed().as_millis()
