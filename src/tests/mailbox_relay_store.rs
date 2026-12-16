@@ -910,20 +910,12 @@ fn mailbox_relay_conversations_and_pending_capacity_stay_bounded_as_settled_hist
             .unwrap()
         };
         assert_eq!(summaries.len(), 2);
-        let names = [
-            base_relay.sender.native_session_id.clone(),
-            base_relay.target.native_session_id.clone(),
-        ];
         for summary in &summaries {
             let conversation = target_store
                 .mailbox_relay_association(&base_relay.sender, &summary.id)
                 .unwrap()
                 .expect("association present for listed relay mailbox");
-            // Match production `list_native_mailbox_relays` (`src/mailbox_relay/routes.rs:670`),
-            // which persists/refreshes the association via `remember_mailbox_relay` per row.
-            target_store
-                .remember_mailbox_relay(&conversation, &summary.id, &names, || Ok(()))
-                .unwrap();
+            assert_eq!(conversation.home, base_relay.conversation.home);
         }
     };
     let read_message_op = |target_store: &MailboxStore| {
@@ -1101,8 +1093,8 @@ fn mailbox_relay_conversations_and_pending_capacity_stay_bounded_as_settled_hist
     };
 
     // The measurements run in the same order before and after the growth,
-    // and none of them leaves a row or a message behind: listing refreshes
-    // association rows in place, and a measured admission is taken out again.
+    // and none of them leaves a row or a message behind: local listing is
+    // read-only, and a measured admission is taken out again.
     // Settled history is the only thing that differs between the two sets.
     let mut settled_rows = SETTLED_BASELINE_ROWS;
     insert_settled_history(0, settled_rows);

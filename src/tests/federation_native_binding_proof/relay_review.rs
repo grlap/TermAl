@@ -883,6 +883,96 @@ async fn mailbox_relay_review_disabled_domain_without_history_reports_its_refusa
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mailbox_relay_review_central_discovery_does_not_wait_for_its_home_writer() {
+    let _scope = TestTempRootDirectoryScope::repository_local();
+    let fixture = Fixture::build(false, true, Some(Duration::ZERO), |router| router).await;
+    let _handles = central_handle(&fixture);
+    let (append, receipt) = append_to_central(&fixture, "discovery-with-held-writer");
+    let raw = fixture
+        .central
+        .mailbox_store
+        .append(&MailboxAppendInput {
+            sender_session_id: "old-local-peer".into(),
+            sender_name: "Old".into(),
+            target_session_id: fixture.native.clone(),
+            target_name: "Root".into(),
+            body: "independent local history".into(),
+            idempotency_key: "local-before-held-writer".into(),
+            topic: None,
+            state_stamp: None,
+        })
+        .unwrap()
+        .receipt
+        .mailbox_id;
+    let relay =
+        MailboxRelayLocator::encode(&append.conversation.home, &receipt.mailbox_id, false).unwrap();
+    let list = || {
+        list_mailboxes_api(
+            AxumPath(fixture.native.clone()),
+            State(fixture.central.clone()),
+            Query(HashMap::from([(
+                "includeRelayAvailability".into(),
+                "true".into(),
+            )])),
+        )
+    };
+    let read = || {
+        read_mailbox(
+            AxumPath((fixture.native.clone(), relay.clone())),
+            State(fixture.central.clone()),
+            Json(ReadMailboxRequest {
+                after_sequence: None,
+                limit: 1,
+                issue_receipt: false,
+                read_key: None,
+            }),
+        )
+    };
+    let normal = list().await.unwrap();
+    let held = lock_sqlite_state_writer(&fixture.central.mailbox_store.write_lock);
+    let preview = read().await.unwrap().0;
+    let contended = list().await;
+    drop(held);
+    assert_eq!(preview.messages.len(), 1);
+    assert_eq!(preview.processed_through, 0);
+    assert!(preview.receipt.is_none());
+    let normal = axum::body::to_bytes(normal.into_body(), 64 * 1024)
+        .await
+        .unwrap();
+    let contended = contended.expect("discovery must not request the held home writer");
+    let contended = axum::body::to_bytes(contended.into_body(), 64 * 1024)
+        .await
+        .unwrap();
+    let normal: Value = serde_json::from_slice(&normal).unwrap();
+    let contended: Value = serde_json::from_slice(&contended).unwrap();
+    assert_eq!(contended, normal);
+    assert_eq!(contended["unavailableRelayHomes"], json!([]));
+    let mailboxes = contended["mailboxes"].as_array().unwrap();
+    for id in [&raw, &relay] {
+        let summary = mailboxes
+            .iter()
+            .find(|row| row["id"].as_str() == Some(id.as_str()))
+            .unwrap();
+        assert_eq!(summary["unreadCount"], 1);
+    }
+    let after = read().await.unwrap().0;
+    assert_eq!(after.messages, preview.messages);
+    assert_eq!(after.processed_through, preview.processed_through);
+    assert_eq!(
+        fixture
+            .central
+            .mailbox_store
+            .connection()
+            .unwrap()
+            .query_row("SELECT count(*) FROM mailbox_read_pages", [], |row| row
+                .get::<_, u64>(0))
+            .unwrap(),
+        0
+    );
+    fixture.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mailbox_relay_review_offline_home_local_history_and_remote_list_availability_are_independent()
  {
     let _scope = TestTempRootDirectoryScope::repository_local();

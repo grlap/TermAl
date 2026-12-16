@@ -662,6 +662,7 @@ impl AppState {
             {
                 continue;
             }
+            let local_home = conversation.home.host == actor.host;
             let rows: Result<Vec<MailboxRelaySummary>, ApiError> = self
                 .call_native_mailbox_home(
                     &actor,
@@ -674,7 +675,7 @@ impl AppState {
                 .await;
             let rows = match rows {
                 Ok(rows) => rows,
-                Err(error) if conversation.home.host != actor.host => {
+                Err(error) if !local_home => {
                     // Absence of a current remote result is neither empty
                     // history nor zero unread mail. Keep that home's error
                     // separate from authoritative local summaries.
@@ -691,16 +692,19 @@ impl AppState {
             for row in rows {
                 row.conversation.require_home(&conversation.home)?;
                 row.conversation.require_member(&actor)?;
-                let names = row.participant_names();
-                let app = self.clone();
-                let saved = row.conversation.clone();
-                let mailbox = row.summary.id.clone();
-                run_blocking_api(move || {
-                    app.mailbox_store
-                        .remember_mailbox_relay(&saved, &mailbox, &names, || Ok(()))
-                        .map_err(mailbox_api_error)
-                })
-                .await?;
+                // Local history already resolved this association in this store.
+                if !local_home {
+                    let names = row.participant_names();
+                    let app = self.clone();
+                    let saved = row.conversation.clone();
+                    let mailbox = row.summary.id.clone();
+                    run_blocking_api(move || {
+                        app.mailbox_store
+                            .remember_mailbox_relay(&saved, &mailbox, &names, || Ok(()))
+                            .map_err(mailbox_api_error)
+                    })
+                    .await?;
+                }
                 summaries.push(public_mailbox_relay_summary(
                     &conversation.home,
                     row.summary,
