@@ -140,8 +140,8 @@ pub(crate) use self::index::{
     test_run_list_order, test_run_summary_from_observations,
 };
 pub(crate) use self::named_root::{
-    TestRunNamedRoot, TestRunWorktreeKeys, test_run_held_claim_owns_name,
-    test_run_named_root_fence, test_run_registration_named_binding,
+    NamedRootHeldClass, TestRunNamedRoot, TestRunWorktreeKeys, classify_named_root_for_held,
+    test_run_held_claim_owns_name, test_run_named_root_fence, test_run_registration_named_binding,
     test_run_request_is_committed_input, test_run_worktree_keys,
 };
 pub(crate) use self::native_completion::{

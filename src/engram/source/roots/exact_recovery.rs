@@ -1,6 +1,7 @@
 // Proves exact recovery on the naming route. Selection installation,
 // persistence and notice delivery still belong to roots.rs.
 
+use super::shared_worktree_warning::engram_shared_worktree_warning_locked;
 use super::{EngramSourceRootResponse, EngramWorkSourceRoot, engram_work_source_root_for_work};
 use crate::engram::host_adapter::{
     EngramAuthorityStoreKey, EngramBindingTarget, EngramControlWorkBinding,
@@ -285,7 +286,7 @@ impl ExactNamedRootRecovery {
         deadline: Instant,
     ) -> Result<EngramSourceRootResponse, ApiError> {
         let root = &self.event.root;
-        let proof = Self::read_focused_proof(state, target, binding, deadline)?;
+        let (proof, held) = Self::read_focused_proof_with_held(state, target, binding, deadline)?;
         let inner = state.inner.lock().expect("state mutex poisoned");
         self.check_current(&inner, &root.store, Some(root), &proof)?;
         if self.receipt.is_none()
@@ -296,6 +297,22 @@ impl ExactNamedRootRecovery {
                 "the existing named-root selection has no current published recovery authority",
             ));
         }
+        let mut notice = format!(
+            "`{}` already names {} as its source root.",
+            root.short_ref, root.root
+        );
+        if let Some(warning) = engram_shared_worktree_warning_locked(
+            &inner,
+            &self.event.reporter,
+            &root.store,
+            &root.work_id,
+            &root.short_ref,
+            &root.root,
+            &root.common_dir_key,
+            &held,
+        ) {
+            notice = format!("{notice} {warning}");
+        }
         Ok(EngramSourceRootResponse {
             work_ref: root.short_ref.clone(),
             work_id: root.work_id.clone(),
@@ -305,10 +322,7 @@ impl ExactNamedRootRecovery {
             generation: root.generation,
             sealed: None,
             evaluation_notice: None,
-            notice: format!(
-                "`{}` already names {} as its source root.",
-                root.short_ref, root.root
-            ),
+            notice,
         })
     }
 
@@ -318,6 +332,21 @@ impl ExactNamedRootRecovery {
         binding: &EngramControlWorkBinding,
         deadline: Instant,
     ) -> Result<EngramNamedRootReadResponse, ApiError> {
+        Self::read_focused_proof_with_held(state, target, binding, deadline).map(|(proof, _)| proof)
+    }
+
+    fn read_focused_proof_with_held(
+        state: &AppState,
+        target: &EngramBindingTarget,
+        binding: &EngramControlWorkBinding,
+        deadline: Instant,
+    ) -> Result<
+        (
+            EngramNamedRootReadResponse,
+            crate::engram::host_adapter::EngramHeldClaims,
+        ),
+        ApiError,
+    > {
         let held = target
             .adapter
             .read_held_claims(
@@ -336,7 +365,8 @@ impl ExactNamedRootRecovery {
                 "the original held claim is no longer focused for exact recovery",
             ));
         }
-        state.read_engram_authority_proof_until(target, binding, deadline)
+        let proof = state.read_engram_authority_proof_until(target, binding, deadline)?;
+        Ok((proof, held))
     }
 
     fn check_readback(

@@ -83,8 +83,10 @@ pub(crate) const ENGRAM_WORK_SOURCE_ROOT_LIMIT: usize = 64;
 
 mod exact_recovery;
 mod named_root_selection;
+mod shared_worktree_warning;
 use exact_recovery::ExactNamedRootRecovery;
 pub(crate) use named_root_selection::*;
+use shared_worktree_warning::engram_shared_worktree_warning_locked;
 
 /// One work's source root, persisted so a restart keeps it. It applies to the
 /// work's claim `claim_id` only, so a new claim on the same work does not
@@ -3775,6 +3777,21 @@ impl AppState {
         // retains runs no read has answered.
         let notice = match engram_retained_runs_notice_locked(&inner, &store, &claim.work_id) {
             Some(retained) => format!("{notice} {retained}"),
+            None => notice,
+        };
+        let notice = match validated.as_ref().and_then(|(root, common_dir_key)| {
+            engram_shared_worktree_warning_locked(
+                &inner,
+                session_id,
+                &store,
+                &claim.work_id,
+                &claim.short_ref,
+                root,
+                common_dir_key,
+                &held,
+            )
+        }) {
+            Some(warning) => format!("{notice} {warning}"),
             None => notice,
         };
         drop(inner);

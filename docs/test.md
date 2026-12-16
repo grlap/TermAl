@@ -1446,9 +1446,17 @@ handoff can retain the original name: the current holder's held read must prove
 the same work, claim and recovery run against the canonical bound naming proof.
 The original namer, naming time and generation remain unchanged, as do earlier
 registrations. The original namer's identity is not authority for the launching
-session. A complete reply proving the caller holds no matching claim leaves
-its launch unbound and ineligible for claim-bound credit, as before; uncertain
-or inconsistent authority still refuses registration.
+session. When a complete held-claims list proves the launching session no
+longer holds an earlier retained name it created on that worktree (for example
+after handoff, completion or release), launcher registration resolves to the
+session's single live held named claim on that worktree rather than refusing as
+ambiguous; when two or more held (or omitted/uncertain) claims match,
+registration refuses with the known conflicting identities and only an
+applicable remedy, without guessing. When the launching session has no own
+retained name on that worktree, a complete reply proving it holds no matching
+claim leaves its launch unbound and ineligible for claim-bound credit, as
+before; retained own names with no live held claim, and uncertain or
+inconsistent authority, still refuse registration.
 An unavailable Engram service or an unavailable selected claim refuses the
 launch before tests start; a
 changed claim fence requires naming the root again. This read shares the

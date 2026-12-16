@@ -6693,3 +6693,6 @@ fn parked_other_root_notice(case: &str) {
 
 #[path = "engram_source_root_canonical_focus.rs"]
 mod canonical_focus;
+
+#[path = "engram_source_root_shared_worktree.rs"]
+mod shared_worktree;

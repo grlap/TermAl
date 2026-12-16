@@ -126,7 +126,7 @@ pub(crate) fn test_run_registration_named_binding(
     store: Option<&EngramAuthorityStoreKey>,
     worktree: Option<&TestRunWorktreeKeys>,
 ) -> Result<(Option<EngramControlWorkBinding>, Option<TestRunNamedRoot>), ApiError> {
-    test_run_registration_named_binding_with_held(inner, session_id, store, worktree, None)
+    test_run_registration_named_binding_with_held(inner, session_id, store, worktree, None, None)
 }
 
 // A launcher's fresh held read may establish a successor holder of the same
@@ -165,59 +165,232 @@ pub(crate) fn test_run_held_claim_owns_name(
         })
 }
 
+/// How an existing `EngramWorkSourceRoot` on the same `(store, worktree)`
+/// relates to `session_id`'s live `held` claims list. Shared between
+/// committed-input registration and the naming-time shared-worktree warning so
+/// their conflict classification stays aligned.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NamedRootHeldClass {
+    /// Exact `(work_id, claim_id)` is present in `held.items`, regardless of
+    /// who originally named it or whether `control_binding` is currently
+    /// populated; `clearable` is true iff `control_binding.is_some()`.
+    Held { clearable: bool },
+    /// Absent from a truncated held list (`held.omitted > 0`), so ownership
+    /// cannot be ruled out.
+    UncertainOmitted,
+    /// Originally named by `session_id`, present before the complete held read
+    /// (`held.omitted == 0`), and proven absent from `held.items`.
+    ProvenUnheldOwn,
+    /// Originally named by `session_id` and not present in the pre-read root
+    /// snapshot, so `held` predates it and cannot prove it is unheld.
+    UnverifiedOwnRace,
+    /// Originally named by another session and proven absent from a complete
+    /// held list (`held.omitted == 0`).
+    UnheldForeign,
+}
+
+pub(crate) fn classify_named_root_for_held(
+    entry: &EngramWorkSourceRoot,
+    session_id: &str,
+    held: &EngramHeldClaims,
+    observed_before_read: bool,
+) -> NamedRootHeldClass {
+    if let Some(item) = held
+        .items
+        .iter()
+        .find(|claim| claim.work_id == entry.work_id && claim.claim_id == entry.claim_id)
+    {
+        return NamedRootHeldClass::Held {
+            clearable: item.control_binding.is_some(),
+        };
+    }
+    if held.omitted > 0 {
+        return NamedRootHeldClass::UncertainOmitted;
+    }
+    if entry.named_by_session == session_id {
+        if observed_before_read {
+            NamedRootHeldClass::ProvenUnheldOwn
+        } else {
+            NamedRootHeldClass::UnverifiedOwnRace
+        }
+    } else {
+        NamedRootHeldClass::UnheldForeign
+    }
+}
+
+enum AmbiguousRemedy<'a> {
+    NoHeldRead,
+    Held(&'a EngramHeldClaims),
+    ProvenUnheldOwn,
+}
+
+fn sanitize_bounded_identity(value: &str, limit: usize) -> String {
+    value
+        .chars()
+        .take(limit)
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                c
+            } else {
+                '?'
+            }
+        })
+        .collect()
+}
+
+fn ambiguous_named_roots_error(
+    first: &EngramWorkSourceRoot,
+    second: &EngramWorkSourceRoot,
+    remedy_context: AmbiguousRemedy<'_>,
+) -> ApiError {
+    // Keep both identities and the remedy inside the launcher's 384-character
+    // host-reason limit. No filesystem paths or arbitrary control text escape.
+    let remedy = match remedy_context {
+        AmbiguousRemedy::NoHeldRead => "Clear the earlier name or use separate worktrees.",
+        AmbiguousRemedy::ProvenUnheldOwn => {
+            "Release ended names (termal_release_named_root) or use separate worktrees."
+        }
+        AmbiguousRemedy::Held(held) => {
+            let clearable = |entry: &EngramWorkSourceRoot| {
+                held.items.iter().any(|claim| {
+                    claim.work_id == entry.work_id
+                        && claim.claim_id == entry.claim_id
+                        && claim.control_binding.is_some()
+                })
+            };
+            match (clearable(first), clearable(second)) {
+                (true, true) => "Clear the earlier name or use separate worktrees.",
+                (true, false) | (false, true) => {
+                    "Use separate worktrees, or clear a held claim's name."
+                }
+                (false, false) => {
+                    "Use separate worktrees (clearing requires an active control binding)."
+                }
+            }
+        }
+    };
+    ApiError::conflict(format!(
+        "ambiguous named roots: work {} claim {} generation {}; work {} claim {} generation {}. {remedy}",
+        sanitize_bounded_identity(&first.work_id, 48),
+        sanitize_bounded_identity(&first.claim_id, 48),
+        first.generation,
+        sanitize_bounded_identity(&second.work_id, 48),
+        sanitize_bounded_identity(&second.claim_id, 48),
+        second.generation,
+    ))
+}
+
+fn omitted_foreign_candidate_error(
+    omitted: &EngramWorkSourceRoot,
+    other: Option<&EngramWorkSourceRoot>,
+) -> ApiError {
+    let detail = match other {
+        Some(other) => format!(
+            "omitted work {} claim {} gen {}; also work {} claim {} gen {}",
+            sanitize_bounded_identity(&omitted.work_id, 36),
+            sanitize_bounded_identity(&omitted.claim_id, 36),
+            omitted.generation,
+            sanitize_bounded_identity(&other.work_id, 36),
+            sanitize_bounded_identity(&other.claim_id, 36),
+            other.generation,
+        ),
+        None => format!(
+            "omitted work {} claim {} gen {}",
+            sanitize_bounded_identity(&omitted.work_id, 36),
+            sanitize_bounded_identity(&omitted.claim_id, 36),
+            omitted.generation,
+        ),
+    };
+    ApiError::conflict(format!(
+        "named run's candidate ownership is absent from the bounded held list ({detail}). Use separate worktrees or retry with a complete held list."
+    ))
+}
+
 fn test_run_registration_named_binding_with_held(
     inner: &StateInner,
     session_id: &str,
     store: Option<&EngramAuthorityStoreKey>,
     worktree: Option<&TestRunWorktreeKeys>,
     held: Option<&EngramHeldClaims>,
+    observed_roots: Option<&[EngramWorkSourceRoot]>,
 ) -> Result<(Option<EngramControlWorkBinding>, Option<TestRunNamedRoot>), ApiError> {
     let (Some(store), Some(worktree)) = (store, worktree) else {
         return Ok((None, None));
     };
-    let mut matching = inner.engram_work_source_roots.iter().filter(|entry| {
-        &entry.store == store
-            && entry.common_dir_key == worktree.common_dir
-            && engram_exact_path_key(FsPath::new(&entry.root)) == worktree.root
-            && (entry.named_by_session == session_id
-                || held.is_some_and(|held| test_run_held_claim_owns_name(inner, entry, held)))
-    });
-    let Some(entry) = matching.next() else {
-        return Ok((None, None));
-    };
-    if let Some(other) = matching.next() {
-        // Keep both identities and the remedy inside the launcher's 384-character
-        // host-reason limit. No filesystem paths or arbitrary control text escape.
-        let identity = |value: &str| {
-            value
-                .chars()
-                .take(48)
-                .map(|c| {
-                    if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
-                        c
-                    } else {
-                        '?'
+    let mut active = Vec::new();
+    let mut proven_unheld_own = Vec::new();
+    for entry in &inner.engram_work_source_roots {
+        if &entry.store != store
+            || entry.common_dir_key != worktree.common_dir
+            || engram_exact_path_key(FsPath::new(&entry.root)) != worktree.root
+        {
+            continue;
+        }
+        match held {
+            None => {
+                if entry.named_by_session == session_id {
+                    active.push(entry);
+                }
+            }
+            Some(held) => {
+                let observed_before_read =
+                    observed_roots.is_some_and(|roots| roots.contains(entry));
+                match classify_named_root_for_held(entry, session_id, held, observed_before_read) {
+                    // Any exact held work/claim row conflicts with another
+                    // active name even when `control_binding` is currently
+                    // null; canonical credit proof is checked separately below
+                    // before granting a binding.
+                    NamedRootHeldClass::Held { .. } | NamedRootHeldClass::UnverifiedOwnRace => {
+                        active.push(entry);
                     }
-                })
-                .collect::<String>()
-        };
-        return Err(ApiError::conflict(format!(
-            "ambiguous named roots: work {} claim {} generation {}; work {} claim {} generation {}. Clear the earlier name or use separate worktrees.",
-            identity(&entry.work_id),
-            identity(&entry.claim_id),
-            entry.generation,
-            identity(&other.work_id),
-            identity(&other.claim_id),
-            other.generation,
-        )));
+                    NamedRootHeldClass::UncertainOmitted => {
+                        if entry.named_by_session == session_id {
+                            active.push(entry);
+                        }
+                    }
+                    NamedRootHeldClass::ProvenUnheldOwn => {
+                        proven_unheld_own.push(entry);
+                    }
+                    NamedRootHeldClass::UnheldForeign => {}
+                }
+            }
+        }
     }
+    let selected = match active.as_slice() {
+        [first, second, ..] => {
+            let remedy = match held {
+                Some(held) => AmbiguousRemedy::Held(held),
+                None => AmbiguousRemedy::NoHeldRead,
+            };
+            return Err(ambiguous_named_roots_error(first, second, remedy));
+        }
+        [entry] => {
+            if entry.named_by_session != session_id
+                && !held.is_some_and(|held| test_run_held_claim_owns_name(inner, entry, held))
+            {
+                return Ok((None, None));
+            }
+            *entry
+        }
+        [] => match proven_unheld_own.as_slice() {
+            [first, second, ..] => {
+                return Err(ambiguous_named_roots_error(
+                    first,
+                    second,
+                    AmbiguousRemedy::ProvenUnheldOwn,
+                ));
+            }
+            [entry] => *entry,
+            [] => return Ok((None, None)),
+        },
+    };
     Ok(
-        match engram_named_root_claim_binding(&inner.engram_work_naming_history, entry) {
+        match engram_named_root_claim_binding(&inner.engram_work_naming_history, selected) {
             Some(binding) => (
                 Some(binding),
                 Some(TestRunNamedRoot {
-                    workspace_id: entry.root.clone(),
-                    generation: entry.generation,
+                    workspace_id: selected.root.clone(),
+                    generation: selected.generation,
                 }),
             ),
             None => (None, None),
@@ -310,10 +483,14 @@ impl AppState {
                 .filter(|project| project.remote_id == LOCAL_REMOTE_ID)
                 .and_then(|project| project.engram.as_ref())
                 .and_then(|settings| settings.authority_store_key.clone());
-            // Preserve the existing ambiguity refusal for this session's own
-            // names, but discover retained names before deciding who holds them.
-            let original =
-                test_run_registration_named_binding(&inner, session_id, store.as_ref(), keys)?;
+            // For native/declared runs (`!allow_successor`), preserve the
+            // original-namer scope; for launcher runs (`allow_successor`), read
+            // the live held list before deciding whether retained names conflict.
+            let original = if allow_successor {
+                (None, None)
+            } else {
+                test_run_registration_named_binding(&inner, session_id, store.as_ref(), keys)?
+            };
             let roots = test_run_registration_root_candidates(&inner, store.as_ref(), keys)
                 .into_iter()
                 .filter(|entry| allow_successor || entry.named_by_session == session_id)
@@ -366,22 +543,31 @@ impl AppState {
                 store.as_ref(),
                 keys,
                 if allow_successor { held.as_ref() } else { None },
+                if allow_successor {
+                    Some(roots.as_slice())
+                } else {
+                    None
+                },
             )?
         };
         if allow_successor
-            && held.as_ref().is_some_and(|held| {
-                held.omitted > 0
-                    && roots.iter().any(|entry| {
-                        entry.named_by_session != session_id
-                            && !held.items.iter().any(|claim| {
-                                claim.work_id == entry.work_id && claim.claim_id == entry.claim_id
-                            })
+            && let Some(held) = held.as_ref()
+            && held.omitted > 0
+            && let Some(omitted) = roots.iter().find(|entry| {
+                entry.named_by_session != session_id
+                    && !held.items.iter().any(|claim| {
+                        claim.work_id == entry.work_id && claim.claim_id == entry.claim_id
                     })
             })
         {
-            return Err(ApiError::conflict(
-                "named run's candidate ownership is absent from the bounded held list; other claims were omitted",
-            ));
+            let other = roots.iter().find(|entry| {
+                (entry.work_id != omitted.work_id || entry.claim_id != omitted.claim_id)
+                    && (entry.named_by_session == session_id
+                        || held.items.iter().any(|claim| {
+                            claim.work_id == entry.work_id && claim.claim_id == entry.claim_id
+                        }))
+            });
+            return Err(omitted_foreign_candidate_error(omitted, other));
         }
         if allow_successor
             && named.0.is_none()
@@ -506,6 +692,11 @@ impl TestRunCurrentNamedBinding {
                         keys,
                         if *allow_successor {
                             held.as_ref()
+                        } else {
+                            None
+                        },
+                        if *allow_successor {
+                            Some(roots.as_slice())
                         } else {
                             None
                         },

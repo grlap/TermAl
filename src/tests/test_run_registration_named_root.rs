@@ -1406,3 +1406,308 @@ fn staged_and_unbound_runs_keep_their_existing_capture_deadline_behavior() {
         assert_eq!(saved.named_root, None);
     }
 }
+
+#[test]
+fn committed_registration_determines_sole_held_claim_when_earlier_own_name_is_proven_unheld() {
+    let fixture = RunFixture::new("registration-unheld-own-sibling");
+    let (session, store) = engram_owner(&fixture);
+    let first = claim("first-ended");
+    let second = claim("second-live");
+    name_root(
+        &fixture,
+        &store,
+        &first,
+        &session,
+        &canonical_root(&fixture),
+        1,
+    );
+    let second_entry = name_root(
+        &fixture,
+        &store,
+        &second,
+        &session,
+        &canonical_root(&fixture),
+        2,
+    );
+    let transport = ScriptedEngramControlTransport::new([]);
+    fixture
+        .state
+        .install_test_engram_transport(transport.clone());
+
+    // Complete held list proving `first` is no longer held by `session` (e.g.,
+    // handed off, completed or released) deterministically selects `second`.
+    transport.replace_held_claims([Ok(current_held_claim(&second))]);
+    let registered = register_run(&fixture, &session, "test-unheld-own-resolves", true);
+    assert_eq!(registered.work_binding.as_ref(), Some(&second));
+    assert_eq!(
+        registered.named_root,
+        Some(TestRunNamedRoot {
+            workspace_id: second_entry.root.clone(),
+            generation: 2,
+        })
+    );
+
+    // Negative control 1: truncated held list (`omitted > 0`) cannot prove
+    // `first` is unheld, so registration refuses without guessing and does not
+    // falsely claim the earlier unverified entry is clearable.
+    let mut omitted_held = current_held_claim(&second);
+    omitted_held.omitted = 1;
+    transport.replace_held_claims([Ok(omitted_held)]);
+    let omitted_id = "test-omitted-own-refuses";
+    let omitted_dir = registered_run(&fixture, &session, omitted_id);
+    let omitted_req_path = omitted_dir.join("request.json");
+    let mut omitted_req: Value =
+        serde_json::from_slice(&fs::read(&omitted_req_path).unwrap()).unwrap();
+    omitted_req["input"] = json!("commit");
+    fs::write(&omitted_req_path, omitted_req.to_string()).unwrap();
+    let error = fixture
+        .state
+        .register_test_run(&session, registration_request(omitted_id, &omitted_dir))
+        .err()
+        .expect("truncated held list must not guess");
+    assert_eq!(error.status, StatusCode::CONFLICT);
+    let core_reason = error.message.split("; phase=").next().unwrap();
+    assert!(
+        core_reason.contains("ambiguous named roots"),
+        "{core_reason}"
+    );
+    assert!(
+        !core_reason.contains("Clear the earlier name"),
+        "must not promise clearing an entry not confirmed clearable: {core_reason}"
+    );
+    assert!(core_reason.len() <= 384, "{}", core_reason.len());
+    assert!(
+        !fixture
+            .state
+            .inner
+            .lock()
+            .unwrap()
+            .test_run_registrations
+            .contains_key(omitted_id)
+    );
+
+    // Negative control 2: both claims held, earlier claim has no active control
+    // binding (pending handoff offer) -> refuses as ambiguous and does not
+    // offer `"Clear the earlier name"`.
+    let pending_handoff_held = EngramHeldClaims {
+        items: vec![
+            EngramHeldClaim {
+                work_id: first.work_id.clone(),
+                short_ref: "first-work".to_owned(),
+                claim_id: first.claim_id.clone(),
+                claim_fence: first.claim_fence,
+                focused: false,
+                control_binding: None,
+            },
+            current_held_claim(&second).items.remove(0),
+        ],
+        omitted: 0,
+    };
+    transport.replace_held_claims([Ok(pending_handoff_held)]);
+    let handoff_id = "test-pending-handoff-ambiguous";
+    let handoff_dir = registered_run(&fixture, &session, handoff_id);
+    let handoff_req_path = handoff_dir.join("request.json");
+    let mut handoff_req: Value =
+        serde_json::from_slice(&fs::read(&handoff_req_path).unwrap()).unwrap();
+    handoff_req["input"] = json!("commit");
+    fs::write(&handoff_req_path, handoff_req.to_string()).unwrap();
+    let error = fixture
+        .state
+        .register_test_run(&session, registration_request(handoff_id, &handoff_dir))
+        .err()
+        .expect("two held claims must refuse even if one lacks control binding");
+    assert_eq!(error.status, StatusCode::CONFLICT);
+    let core_reason = error.message.split("; phase=").next().unwrap();
+    assert!(
+        core_reason.contains("ambiguous named roots")
+            && core_reason.contains(&first.work_id)
+            && core_reason.contains(&second.work_id)
+            && !core_reason.contains("Clear the earlier name"),
+        "{core_reason}"
+    );
+    assert!(core_reason.len() <= 384, "{}", core_reason.len());
+
+    // Negative control 3: neither own-named claim is held -> refuses and points
+    // to releasing ended names rather than claiming clearing is unavailable.
+    transport.replace_held_claims([Ok(EngramHeldClaims {
+        items: Vec::new(),
+        omitted: 0,
+    })]);
+    let none_id = "test-both-unheld-own-refuses";
+    let none_dir = registered_run(&fixture, &session, none_id);
+    let none_req_path = none_dir.join("request.json");
+    let mut none_req: Value = serde_json::from_slice(&fs::read(&none_req_path).unwrap()).unwrap();
+    none_req["input"] = json!("commit");
+    fs::write(&none_req_path, none_req.to_string()).unwrap();
+    let error = fixture
+        .state
+        .register_test_run(&session, registration_request(none_id, &none_dir))
+        .err()
+        .expect("two unheld own names must refuse");
+    assert_eq!(error.status, StatusCode::CONFLICT);
+    let core_reason = error.message.split("; phase=").next().unwrap();
+    assert!(
+        core_reason.ends_with(
+            "Release ended names (termal_release_named_root) or use separate worktrees."
+        ),
+        "{core_reason}"
+    );
+    assert!(core_reason.len() <= 384, "{}", core_reason.len());
+}
+
+#[test]
+fn committed_registration_determines_adopted_handoff_claim_beside_unheld_own_name() {
+    let fixture = RunFixture::new("registration-adopted-beside-unheld-own");
+    let (session, store) = engram_owner(&fixture);
+    let own_old = claim("own-old");
+    let adopted = claim("adopted-live");
+    name_root(
+        &fixture,
+        &store,
+        &own_old,
+        &session,
+        &canonical_root(&fixture),
+        1,
+    );
+    let adopted_entry = name_root(
+        &fixture,
+        &store,
+        &adopted,
+        "another-session",
+        &canonical_root(&fixture),
+        2,
+    );
+    let transport = ScriptedEngramControlTransport::new([]);
+    fixture
+        .state
+        .install_test_engram_transport(transport.clone());
+
+    // Complete held list shows `session` holds only `adopted`, not `own_old`.
+    transport.replace_held_claims([Ok(current_held_claim(&adopted))]);
+    let registered = register_run(&fixture, &session, "test-adopted-resolves", true);
+    assert_eq!(registered.work_binding.as_ref(), Some(&adopted));
+    assert_eq!(
+        registered.named_root,
+        Some(TestRunNamedRoot {
+            workspace_id: adopted_entry.root.clone(),
+            generation: 2,
+        })
+    );
+
+    // Negative control: when `session` holds BOTH `own_old` and `adopted`,
+    // registration refuses as ambiguous and credits neither.
+    let mut both_held = current_held_claim(&own_old);
+    both_held.items.extend(current_held_claim(&adopted).items);
+    transport.replace_held_claims([Ok(both_held)]);
+    let both_id = "test-own-and-adopted-ambiguous";
+    let both_dir = registered_run(&fixture, &session, both_id);
+    let both_req_path = both_dir.join("request.json");
+    let mut both_req: Value = serde_json::from_slice(&fs::read(&both_req_path).unwrap()).unwrap();
+    both_req["input"] = json!("commit");
+    fs::write(&both_req_path, both_req.to_string()).unwrap();
+    let error = fixture
+        .state
+        .register_test_run(&session, registration_request(both_id, &both_dir))
+        .err()
+        .expect("holding both own and adopted claims on one worktree must refuse");
+    assert_eq!(error.status, StatusCode::CONFLICT);
+    assert!(
+        error.message.contains("ambiguous named roots")
+            && error.message.contains(&own_old.work_id)
+            && error.message.contains(&adopted.work_id),
+        "{}",
+        error.message
+    );
+    assert!(
+        !fixture
+            .state
+            .inner
+            .lock()
+            .unwrap()
+            .test_run_registrations
+            .contains_key(both_id)
+    );
+
+    // Negative control 2: when `session` holds its own `own_old` (active
+    // binding) AND inherited `adopted` whose `control_binding` is null (e.g.,
+    // pending handoff offer), registration must still refuse as ambiguous and
+    // never credit `own_old`.
+    let mut adopted_null = current_held_claim(&adopted).items.remove(0);
+    adopted_null.control_binding = None;
+    let mut held_with_null_inherited = current_held_claim(&own_old);
+    held_with_null_inherited.items.push(adopted_null);
+    transport.replace_held_claims([Ok(held_with_null_inherited)]);
+    let null_id = "test-inherited-null-binding-ambiguous";
+    let null_dir = registered_run(&fixture, &session, null_id);
+    let null_req_path = null_dir.join("request.json");
+    let mut null_req: Value = serde_json::from_slice(&fs::read(&null_req_path).unwrap()).unwrap();
+    null_req["input"] = json!("commit");
+    fs::write(&null_req_path, null_req.to_string()).unwrap();
+    let error = fixture
+        .state
+        .register_test_run(&session, registration_request(null_id, &null_dir))
+        .err()
+        .expect("inherited held claim with null binding must still refuse ambiguity");
+    assert_eq!(error.status, StatusCode::CONFLICT);
+    let core_reason = error.message.split("; phase=").next().unwrap();
+    assert!(
+        core_reason.contains("ambiguous named roots")
+            && core_reason.contains(&own_old.work_id)
+            && core_reason.contains(&adopted.work_id)
+            && !core_reason.contains("Clear the earlier name"),
+        "{core_reason}"
+    );
+    assert!(core_reason.len() <= 384, "{}", core_reason.len());
+    assert!(
+        !fixture
+            .state
+            .inner
+            .lock()
+            .unwrap()
+            .test_run_registrations
+            .contains_key(null_id)
+    );
+
+    // Negative control 3: truncated held list (`omitted > 0`) omitting the
+    // foreign retained root names both known roots and an applicable remedy.
+    let mut omitted_foreign = current_held_claim(&own_old);
+    omitted_foreign.omitted = 1;
+    transport.replace_held_claims([Ok(omitted_foreign)]);
+    let omitted_id = "test-omitted-foreign-identities";
+    let omitted_dir = registered_run(&fixture, &session, omitted_id);
+    let omitted_req_path = omitted_dir.join("request.json");
+    let mut omitted_req: Value =
+        serde_json::from_slice(&fs::read(&omitted_req_path).unwrap()).unwrap();
+    omitted_req["input"] = json!("commit");
+    fs::write(&omitted_req_path, omitted_req.to_string()).unwrap();
+    let error = fixture
+        .state
+        .register_test_run(&session, registration_request(omitted_id, &omitted_dir))
+        .err()
+        .expect("truncated held list omitting foreign sibling must refuse");
+    assert_eq!(error.status, StatusCode::CONFLICT);
+    let core_reason = error.message.split("; phase=").next().unwrap();
+    for expected in [
+        "candidate ownership is absent from the bounded held list",
+        &adopted.work_id,
+        &adopted.claim_id,
+        &own_old.work_id,
+        &own_old.claim_id,
+        "Use separate worktrees or retry with a complete held list.",
+    ] {
+        assert!(
+            core_reason.contains(expected),
+            "missing `{expected}` in {core_reason}"
+        );
+    }
+    assert!(core_reason.len() <= 384, "{}", core_reason.len());
+    assert!(
+        !fixture
+            .state
+            .inner
+            .lock()
+            .unwrap()
+            .test_run_registrations
+            .contains_key(omitted_id)
+    );
+}

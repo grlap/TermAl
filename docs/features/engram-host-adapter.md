@@ -1212,6 +1212,18 @@ happens elsewhere. The agent therefore names the item's worktree once with
   after the verdict is recorded. Naming the main checkout is possible, and
   takes the shared tree on the item: another session's edit there becomes
   the item's change.
+- **Shared worktrees.** Naming a second work onto a worktree that another work
+  in the same store already names warns in `notice` rather than refusing at
+  naming time, because two works may legitimately share a worktree (for example
+  the main checkout or an earlier retained name) and claim handoff can also
+  bring two claims on one worktree under one holder. When another held claim of
+  the caller names the same worktree (or an omitted held-claims list prevents
+  ruling it out), `notice` names the other work, claim and generation, warns
+  that committed-input test runs in that worktree will be refused as ambiguous,
+  and lists only remedies available for that claim's state (never offering
+  `termal_name_source_root` clear when a claim lacks an active control binding
+  or may be held by another session). No test run ever credits an ambiguous
+  claim.
 - **Naming captures** use the configured, pinned Engram source owner and keep
   its complete `source_id`, including submodule heads and local changes, in
   private host state. An unavailable owner leaves the root unmeasured; it does
