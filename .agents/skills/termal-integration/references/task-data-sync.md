@@ -5,18 +5,31 @@ The assigned integration owner performs these steps in the shared
 Workers report sync due to that owner. Observe the current store, branch and
 host holds before starting.
 
-Apply the [Engram sync instructions](../../engram-use/SKILL.md) throughout,
-including retries. Report status, counts and IDs only, without payloads. Keep
-payloads out of agent context except when resolving an actual conflict. Open
-only the conflicting ticket by ID, one at a time. Preserve all structural
-checks and holds.
+On an enrolled Central store, use the manual workflow below for every import,
+including confirm-import when resuming at step 5. For routes authorized to use
+ordinary sync, follow the
+[Engram sync procedure](../../engram-use/SKILL.md#synchronize-project-tasks-between-hosts)
+and its [result and continuation instructions](../../engram-use/SKILL.md#task-sync-output-and-conflict-handling).
 
-On an enrolled store, use the [exact-candidate removal check](../../engram-use/references/task-sync-manual.md#preview-and-import-an-exact-candidate)
-before applying an import, including the confirm-import in step 5. Compare
-the last successfully imported commit with the exact candidate using deleted
-task paths and their IDs only. Stop if the baseline is unknown or any removal
-ID lacks operator authorization. Importing a candidate with a missing task
-file can cancel the task and permanently retire its ID. Follow the
+For the Central manual workflow, follow the operator's
+[destination check](../../engram-use/references/task-sync-manual.md#verify-the-manual-git-destination).
+Start the manual workflow only after any open sync conflict is resolved.
+While a sync conflict remains open, follow Engram's
+[removal-authorization rule](../../engram-use/SKILL.md#removal-authorization)
+before any continuation or retry.
+Apply the [Engram output and conflict rules](../../engram-use/SKILL.md#task-sync-output-and-conflict-handling)
+throughout the manual workflow, including retries. Report status, counts and
+IDs only, without payloads. Keep payloads out of agent context except when
+resolving an actual conflict. Open only the conflicting ticket by ID, one at a
+time. Preserve all structural checks and holds.
+
+Use the [exact-candidate removal check](../../engram-use/references/task-sync-manual.md#preview-and-import-an-exact-candidate)
+before applying an import, including the confirm-import in step 5. Check
+deleted task paths against the last successfully imported commit and compare
+the task UUIDs of the preview's `applied` rows with the candidate's task paths.
+Use path, status and ID metadata only. Stop if the baseline is unknown or any
+removal ID lacks operator authorization. Importing a candidate with a missing
+task file can cancel the task and permanently retire its ID. Follow the
 project’s existing safeguards for deletion of memory files.
 
 Keep the same local writer through the check, preview and apply. Verify the
