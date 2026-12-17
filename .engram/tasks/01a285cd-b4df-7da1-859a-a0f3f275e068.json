@@ -1,0 +1,30 @@
+{
+  "id": "01a285cd-b4df-7da1-859a-a0f3f275e068",
+  "external_ref": null,
+  "title": "Distinguish missing and malformed selected-launch acknowledgements before the first registration GET",
+  "outcome": "The existing launcher refusal identifies which selected-launch binding check failed without guessing host age, logging values, changing admission, or starting another request.",
+  "acceptance": [
+    "With the same required Codex selected launch, a valid 201 envelope missing causalBinding and one carrying an incompatible binding produce distinct bounded reasons in the existing registration diagnostic. Identify a missing binding as a compatibility check for the active host, without declaring an old version as fact. Preserve identity_mismatch, post_validation, zero GETs, no retries and zero stages.",
+    "Use only fixed reason labels for absent binding, incompatible kind, unexpected launch stamp or invalid execution ID. No raw response or headers, process identifiers or new telemetry. Prove the client diagnostic cannot echo arbitrary supplied binding values.",
+    "A matching selectedLaunch ACK and matching registration GET still pass. Mismatching GET still fails in its own phase. Preserve ordinary, optional-binding and typed-wake behavior, credit and dispatch. Reuse bounded launcher fixtures without an actual FULL rerun for the historical incident."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "coordination",
+    "diagnostics",
+    "test-launcher"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

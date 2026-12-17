@@ -30,12 +30,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Named-root continuation fixture now wakes its observation waits on a failed persist tick and preserves the original error. The deterministic test establishes the exact successful continuation ACK, injects the policy-write refusal with the waiter armed, isolates writer wakeup from observer progress, and checks the same retained error after later phases. Expected fence and hold behavior is preserved. The fixture-only contribution 91763be7 landed unchanged in combined ecd37fbf.",
+    "completed_at": "2026-12-17T20:34:56.624531900Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }
