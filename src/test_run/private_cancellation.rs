@@ -9,7 +9,7 @@ use super::selected_launch::canonical_launcher_cwd;
 use super::{TestRunPreset, is_canonical_test_run_id};
 use crate::api::run_blocking_api;
 use crate::codex::CodexCancellationCall;
-use crate::engram::check::{engram_literal_command_words, engram_program_name};
+use crate::engram::check::{engram_private_stop_command_words, engram_program_name};
 use crate::engram::host_adapter::sha256_hex;
 use crate::engram::turn_checks::EngramHost;
 use crate::host_reads::bounded_file_read::file_metadata_is_link;
@@ -186,7 +186,7 @@ fn stop_matches(
     row: &TestRunRegistration,
     directory: &Path,
 ) -> bool {
-    let Some(words) = engram_literal_command_words(&proof.command) else {
+    let Some(words) = engram_private_stop_command_words(&proof.command) else {
         return false;
     };
     let [program, script, cancel, stalled, requested] = words.as_slice() else {

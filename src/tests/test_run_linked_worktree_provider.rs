@@ -246,6 +246,18 @@ async fn private_cancellation_rejects_an_incomplete_run_locator() {
 }
 
 #[cfg(windows)]
+#[tokio::test]
+async fn private_cancellation_literal_dollar_and_repeated_spaces_in_codex_powershell() {
+    private_cancellation_detached_full(CancellationRunOutput::LiteralCodexPowerShell).await;
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn private_cancellation_literal_dollar_in_confirmed_cmd() {
+    private_cancellation_detached_full(CancellationRunOutput::LiteralCmd).await;
+}
+
+#[cfg(windows)]
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum CancellationRunOutput {
     SplitBeforeRegistration,
@@ -256,6 +268,8 @@ enum CancellationRunOutput {
     Missing,
     Conflicting,
     Incomplete,
+    LiteralCodexPowerShell,
+    LiteralCmd,
 }
 
 #[cfg(windows)]
@@ -275,9 +289,18 @@ async fn private_cancellation_detached_full(output: CancellationRunOutput) {
         Missing => "private-missing",
         Conflicting => "private-conflicting",
         Incomplete => "private-incomplete",
+        LiteralCodexPowerShell => "private-codex  powershell",
+        LiteralCmd => "private-literal-cmd",
+    };
+    let codex_powershell = output == LiteralCodexPowerShell;
+    let literal_dollar = codex_powershell || output == LiteralCmd;
+    let worktree_name = if literal_dollar {
+        "private $folder"
+    } else {
+        label
     };
     let (fixture, foreign, owner, selector, linked) =
-        linked_worktree_fixture_with_sender(label, MailboxTestMode::Full, label);
+        linked_worktree_fixture_with_sender(label, MailboxTestMode::Full, worktree_name);
     fs::create_dir(linked.join("scripts")).unwrap();
     fs::write(linked.join("scripts/test-launcher.mjs"), "").unwrap();
     let thread = "private-thread";
@@ -367,6 +390,12 @@ async fn private_cancellation_detached_full(output: CancellationRunOutput) {
     }
     let directory = write_run(&runs, &attempt, request, Some(json!({"state": "running"})));
     let locator = test_run_display_path(&directory);
+    if literal_dollar {
+        assert!(locator.contains("$folder"));
+    }
+    if codex_powershell {
+        assert!(locator.contains(label), "{locator}");
+    }
     let run_output = format!("RUN {locator}\n");
     if !early_ready {
         start(launch_turn, launch_call, &launch_command, &launch_cwd);
@@ -476,7 +505,9 @@ async fn private_cancellation_detached_full(output: CancellationRunOutput) {
         StatusCode::CONFLICT
     );
     match output {
-        Terminal | ReadyBeforeStart => complete_launch(&run_output),
+        Terminal | ReadyBeforeStart | LiteralCodexPowerShell | LiteralCmd => {
+            complete_launch(&run_output)
+        }
         Missing => complete_launch("worker ready; no locator was reported\n"),
         Conflicting => complete_launch(&format!("RUN {}\n", test_run_display_path(&other_dir))),
         Incomplete => complete_launch(&run_output[..run_output.len() - 12]),
@@ -534,12 +565,23 @@ async fn private_cancellation_detached_full(output: CancellationRunOutput) {
         assert!(!other_dir.join("cancel-request.json").exists());
     }
     let stop_call = "private-stop-call";
-    start(
-        stop_turn,
-        stop_call,
-        &format!("node scripts/test-launcher.mjs cancel --stalled \"{locator}\""),
-        &cwd,
-    );
+    let stop_command = |path: &str| match output {
+        LiteralCodexPowerShell => {
+            // A WinB Codex command observation displays native argv as a
+            // quoted absolute pwsh.exe and one serialized -Command argument.
+            let path = path
+                .replace('/', r"\\")
+                .replace("$folder", r#""'$folder'""#);
+            format!(
+                r#""C:\\Program Files\\PowerShell\\7\\pwsh.exe" -Command "node scripts/test-launcher.mjs cancel --stalled '{path}'""#
+            )
+        }
+        LiteralCmd => {
+            format!("cmd.exe /d /c node scripts/test-launcher.mjs cancel --stalled \"{path}\"")
+        }
+        _ => format!("node scripts/test-launcher.mjs cancel --stalled \"{path}\""),
+    };
+    start(stop_turn, stop_call, &stop_command(&locator), &cwd);
     assert_eq!(
         post(&foreign, &attempt, stop_call, stop.clone())
             .await
@@ -558,6 +600,107 @@ async fn private_cancellation_detached_full(output: CancellationRunOutput) {
         assert!(!directory.join("cancel-request.json").exists());
         assert!(!other_dir.join("cancel-request.json").exists());
         return;
+    }
+    if literal_dollar {
+        let other_locator = test_run_display_path(&other_dir);
+        let command = stop_command(&locator);
+        let mut refusals = vec![
+            ("wrong-directory", stop_command(&other_locator)),
+            (
+                if codex_powershell {
+                    "malformed-display-quoting"
+                } else {
+                    "quoted-executable"
+                },
+                stop_command(&locator).replacen("node scripts/", "\"node.exe\" scripts/", 1),
+            ),
+            (
+                "quoted-wrapper",
+                format!(
+                    "\"powershell.exe\" -Command node scripts/test-launcher.mjs cancel --stalled '{locator}'"
+                ),
+            ),
+            (
+                "unconfirmed-shell",
+                format!("node scripts/test-launcher.mjs cancel --stalled '{locator}'"),
+            ),
+            (
+                "expandable-powershell",
+                format!(
+                    "powershell.exe -Command node scripts/test-launcher.mjs cancel --stalled \"{locator}\""
+                ),
+            ),
+            (
+                "cmd-apostrophes",
+                format!(
+                    "cmd.exe /d /c node scripts/test-launcher.mjs cancel --stalled '{locator}'"
+                ),
+            ),
+        ];
+        if output == LiteralCmd {
+            refusals.extend([
+                ("non-native-separator", format!("{command}\u{a0}")),
+                (
+                    "mixed-launcher-quotes",
+                    command.replacen(
+                        "scripts/test-launcher.mjs",
+                        r#"scripts\"/test-launcher.mjs""#,
+                        1,
+                    ),
+                ),
+                (
+                    "mixed-flag-quotes",
+                    command.replacen("--stalled", r#"--"stalled""#, 1),
+                ),
+            ]);
+        }
+        if codex_powershell {
+            let single_space_locator = locator.replacen(label, "private-codex powershell", 1);
+            let raw_powershell = |path: &str| {
+                format!(
+                    "powershell.exe -NoProfile -Command node scripts/test-launcher.mjs cancel --stalled '{path}'"
+                )
+            };
+            // The raw form requires refusal even without repeated spaces.
+            assert!(
+                crate::engram::check::engram_private_stop_command_words(&raw_powershell(
+                    &single_space_locator
+                ))
+                .is_none()
+            );
+            refusals.extend([
+                (
+                    "unprotected-display-dollar",
+                    command.replacen(r#""'$folder'""#, "$folder", 1),
+                ),
+                ("extra-script-argument", format!("{command} extra")),
+                ("unconfirmed-powershell-argv", raw_powershell(&locator)),
+                (
+                    "single-space-directory",
+                    stop_command(&single_space_locator),
+                ),
+            ]);
+        }
+        for (call, command) in refusals {
+            start(stop_turn, call, &command, &cwd);
+            assert_eq!(
+                post(&owner, &attempt, call, stop.clone()).await.status(),
+                StatusCode::CONFLICT,
+                "{call}"
+            );
+            assert!(!directory.join("cancel-request.json").exists());
+            assert!(!other_dir.join("cancel-request.json").exists());
+            assert!(
+                fixture
+                    .state
+                    .inner
+                    .lock()
+                    .unwrap()
+                    .test_runs
+                    .cancellation_custody
+                    .contains_key(&attempt)
+            );
+        }
     }
     if output == Terminal {
         let (creation_id, host_generation) = {
@@ -601,20 +744,26 @@ async fn private_cancellation_detached_full(output: CancellationRunOutput) {
             .unwrap()
             .host_generation = host_generation;
     }
-    let stalled = fs::read_to_string(&results_path).unwrap();
-    let mut resumed: Value = serde_json::from_str(&stalled).unwrap();
-    resumed["stages"][0]["stall"]["state"] = json!("resumed");
-    fs::write(&results_path, resumed.to_string()).unwrap();
-    let refusal = post(&owner, &attempt, stop_call, stop.clone()).await;
-    assert_eq!(refusal.status(), StatusCode::CONFLICT);
-    assert!(!refusal.headers().contains_key("content-encoding"));
-    let reason: Value =
-        serde_json::from_slice(&to_bytes(refusal.into_body(), 512).await.unwrap()).unwrap();
-    assert_eq!(reason["error"], "no unique current stalled command");
-    assert!(!directory.join("cancel-request.json").exists());
-    fs::write(&results_path, stalled).unwrap();
+    if !literal_dollar {
+        let stalled = fs::read_to_string(&results_path).unwrap();
+        let mut resumed: Value = serde_json::from_str(&stalled).unwrap();
+        resumed["stages"][0]["stall"]["state"] = json!("resumed");
+        fs::write(&results_path, resumed.to_string()).unwrap();
+        let refusal = post(&owner, &attempt, stop_call, stop.clone()).await;
+        assert_eq!(refusal.status(), StatusCode::CONFLICT);
+        assert!(!refusal.headers().contains_key("content-encoding"));
+        let reason: Value =
+            serde_json::from_slice(&to_bytes(refusal.into_body(), 512).await.unwrap()).unwrap();
+        assert_eq!(reason["error"], "no unique current stalled command");
+        assert!(!directory.join("cancel-request.json").exists());
+        fs::write(&results_path, stalled).unwrap();
+    }
     let accepted = post(&owner, &attempt, stop_call, stop.clone()).await;
-    assert_eq!(accepted.status(), StatusCode::NO_CONTENT);
+    assert_eq!(
+        accepted.status(),
+        StatusCode::NO_CONTENT,
+        "{label} owner stop"
+    );
     assert!(
         to_bytes(accepted.into_body(), 4096)
             .await
@@ -638,7 +787,7 @@ async fn private_cancellation_detached_full(output: CancellationRunOutput) {
             .as_bytes(),
     );
     assert_eq!(control["mac"], format!("{:x}", mac.finalize().into_bytes()));
-    if output == Terminal {
+    if output == Terminal || literal_dollar {
         assert_js_worker_accepts_private_cancellation(&directory, &attempt);
     }
     let mut terminal = passed_results();

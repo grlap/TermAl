@@ -402,17 +402,166 @@ fn engram_parse_focused_launch(
     })
 }
 
-/// Decode a direct invocation with literal arguments. Quoted shell operators
-/// are data; expansions, ambiguous quoting and compound commands are refused.
-pub(crate) fn engram_literal_command_words(command: &str) -> Option<Vec<String>> {
-    let (line, dialect) = engram_unwrap_shell_command(command);
-    Some(
+/// Decode the private stop command without expanding any argument.
+pub(crate) fn engram_private_stop_command_words(command: &str) -> Option<Vec<String>> {
+    let scan = if command.contains('$') {
+        if command.contains(['`', '\n', '\r']) {
+            return None;
+        }
+        let command = command.trim_matches([' ', '\t']);
+        if command.starts_with('"') {
+            let script = engram_codex_powershell_argv(command)?;
+            engram_private_stop_literal_path(&script, EngramShellDialect::PowerShell)?
+        } else {
+            let (line, dialect) = engram_unwrap_shell_command(command);
+            if dialect != EngramShellDialect::Cmd {
+                return None;
+            }
+            let line = line.trim_end_matches([' ', '\t']);
+            engram_private_stop_cmd_wrapper(command.strip_suffix(line)?)?;
+            engram_private_stop_literal_path(line, dialect)?
+        }
+    } else {
+        let (line, dialect) = engram_unwrap_shell_command(command);
         engram_literal_shell_scan(&line, dialect)?
-            .words
-            .into_iter()
-            .map(|(_, word)| word)
-            .collect(),
-    )
+    };
+    Some(scan.words.into_iter().map(|(_, word)| word).collect())
+}
+
+fn engram_private_stop_cmd_wrapper(wrapper: &str) -> Option<()> {
+    let invocation = engram_literal_shell_scan(wrapper, EngramShellDialect::Unknown)?;
+    let words = &invocation.words;
+    let [(_, program), options @ .., (_, flag)] = words.as_slice() else {
+        return None;
+    };
+    if !wrapper.starts_with(program)
+        || !words
+            .iter()
+            .enumerate()
+            .all(|(index, (_, word))| engram_raw_shell_word(wrapper, words, index) == word)
+    {
+        return None;
+    }
+    let executable = program.rsplit(['/', '\\']).next()?;
+    ((executable.eq_ignore_ascii_case("cmd") || executable.eq_ignore_ascii_case("cmd.exe"))
+        && flag.eq_ignore_ascii_case("/c")
+        && options
+            .iter()
+            .all(|(_, option)| option.eq_ignore_ascii_case("/d")))
+    .then_some(())
+}
+
+fn engram_private_powershell_flags(options: &[(usize, String)], flag: &str) -> bool {
+    (flag.eq_ignore_ascii_case("-command") || flag.eq_ignore_ascii_case("-c"))
+        && options.iter().all(|(_, option)| {
+            matches!(
+                option.to_ascii_lowercase().as_str(),
+                "-noprofile" | "-nologo" | "-noninteractive"
+            )
+        })
+}
+
+/// Codex displays native PowerShell argv as shell-quoted words. Recognize
+/// the drive-absolute executable and the single serialized script argument.
+fn engram_codex_powershell_argv(command: &str) -> Option<String> {
+    let scan = engram_direct_shell_scan(command, EngramShellDialect::Bash)?;
+    let words = &scan.words;
+    let [(_, program), options @ .., (_, flag), (_, script)] = words.as_slice() else {
+        return None;
+    };
+    let absolute =
+        matches!(program.as_bytes(), [drive, b':', b'\\', ..] if drive.is_ascii_alphabetic());
+    let executable = program.rsplit('\\').next()?.to_ascii_lowercase();
+    if !absolute
+        || !matches!(executable.as_str(), "pwsh.exe" | "powershell.exe")
+        || program.contains('$')
+        || !engram_private_powershell_flags(options, flag)
+        || !words[1..words.len() - 1]
+            .iter()
+            .enumerate()
+            .all(|(index, (_, word))| engram_raw_shell_word(command, words, index + 1) == word)
+    {
+        return None;
+    }
+    engram_codex_display_literal(engram_raw_shell_word(command, words, 0))?;
+    engram_codex_display_literal(engram_raw_shell_word(command, words, words.len() - 1))?;
+    Some(script.clone())
+}
+
+// Validate the display quoting before trusting the decoded word. Codex uses
+// doubled backslashes in double quotes and single-quoted spans for dollars.
+fn engram_codex_display_literal(raw: &str) -> Option<()> {
+    let mut rest = raw.strip_prefix('"')?;
+    loop {
+        let (quoted, tail) = rest.split_once('"')?;
+        if quoted.contains('$') || quoted.split("\\\\").any(|part| part.contains('\\')) {
+            return None;
+        }
+        if tail.is_empty() {
+            return Some(());
+        }
+        let (literal, next) = tail.strip_prefix('\'')?.split_once("'\"")?;
+        if !literal.contains('$') || literal.contains(['\'', '"', '\\']) {
+            return None;
+        }
+        rest = next;
+    }
+}
+
+fn engram_private_stop_literal_path(
+    line: &str,
+    dialect: EngramShellDialect,
+) -> Option<EngramShellWordScan> {
+    let line = line.trim_end_matches([' ', '\t']);
+    let quote = match dialect {
+        EngramShellDialect::PowerShell => '\'',
+        EngramShellDialect::Cmd if !line.contains(['%', '!']) => '"',
+        _ => return None,
+    };
+    let scan = engram_direct_shell_scan(line, dialect)?;
+    // Cmd can reinterpret a leading quote in /c, and PowerShell can parse a
+    // quoted executable as a string. Require the raw direct invocation token.
+    let words = &scan.words;
+    let [
+        (0, _),
+        (_, launcher),
+        (_, mode),
+        (_, flag),
+        (path_start, path),
+    ] = words.as_slice()
+    else {
+        return None;
+    };
+    let executable = engram_raw_shell_word(line, words, 0);
+    let raw_launcher = engram_raw_shell_word(line, words, 1);
+    let launcher_matches = (!raw_launcher.contains(['\'', '"']) && raw_launcher == launcher)
+        || engram_fully_quoted_word(raw_launcher, '"') == Some(launcher.as_str())
+        || (dialect == EngramShellDialect::PowerShell
+            && engram_fully_quoted_word(raw_launcher, '\'') == Some(launcher.as_str()));
+    if (!executable.eq_ignore_ascii_case("node") && !executable.eq_ignore_ascii_case("node.exe"))
+        || !launcher_matches
+        || engram_raw_shell_word(line, words, 2) != mode
+        || engram_raw_shell_word(line, words, 3) != flag
+        || line[..*path_start].contains('$')
+        || engram_fully_quoted_word(&line[*path_start..], quote) != Some(path.as_str())
+        || !path.contains('$')
+    {
+        return None;
+    }
+    if dialect == EngramShellDialect::PowerShell && path.chars().any(char::is_control) {
+        return None;
+    }
+    Some(scan)
+}
+
+fn engram_fully_quoted_word(raw: &str, quote: char) -> Option<&str> {
+    let literal = raw.strip_prefix(quote)?.strip_suffix(quote)?;
+    (!literal.contains(quote)).then_some(literal)
+}
+
+fn engram_raw_shell_word<'a>(line: &'a str, words: &[(usize, String)], index: usize) -> &'a str {
+    let end = words.get(index + 1).map_or(line.len(), |(start, _)| *start);
+    line[words[index].0..end].trim_end_matches([' ', '\t'])
 }
 
 fn engram_literal_shell_scan(
@@ -428,6 +577,13 @@ fn engram_literal_shell_scan(
     {
         return None;
     }
+    engram_direct_shell_scan(line, dialect)
+}
+
+fn engram_direct_shell_scan(
+    line: &str,
+    dialect: EngramShellDialect,
+) -> Option<EngramShellWordScan> {
     let scan = engram_scan_shell_words(line, dialect)?;
     if scan.unquoted_pipe
         || scan.unquoted_command_operator
