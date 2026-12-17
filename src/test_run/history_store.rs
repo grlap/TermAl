@@ -361,9 +361,12 @@ impl<V, I: RowIndex<V>> IndexedRows<V, I> {
     }
 
     /// Takes a mutable borrow of the rows, which stamps them for capture
-    /// exactly as a direct mutable borrow of the PersistTracked map did.
+    /// exactly as a direct mutable borrow of the PersistTracked map did, and
+    /// marks the dirty-key log overflowed so any unkeyed mutation falls back
+    /// to a full collection capture.
     #[cfg(test)]
     fn rows_mut(&mut self) -> &mut BTreeMap<String, V> {
+        self.dirty_keys.mark_overflow();
         &mut self.rows
     }
 

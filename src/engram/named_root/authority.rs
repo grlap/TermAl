@@ -1171,8 +1171,7 @@ impl AppState {
     ) -> Result<(), ApiError> {
         let history = inner
             .engram_work_naming_history
-            .iter_mut()
-            .find(|history| &history.store == store && history.work_id == owner.binding.work_id)
+            .find_mut(|history| &history.store == store && history.work_id == owner.binding.work_id)
             .ok_or_else(|| ApiError::conflict("named-root authority owner disappeared"))?;
         if history
             .transition
@@ -1527,12 +1526,12 @@ impl AppState {
                 && engram_refused_run_journals_settle_locked(&inner, store, &binding, &abandoned);
             let current = inner
                 .engram_work_naming_history
-                .iter_mut()
-                .find(|history| &history.store == store && history.work_id == owner.binding.work_id)
-                .filter(|history| {
-                    history.transition.as_ref().is_some_and(|current| {
-                        current.id == owner.id && current.version == owner.version
-                    })
+                .find_mut(|history| {
+                    &history.store == store
+                        && history.work_id == owner.binding.work_id
+                        && history.transition.as_ref().is_some_and(|current| {
+                            current.id == owner.id && current.version == owner.version
+                        })
                 })
                 .ok_or_else(|| ApiError::conflict("recovery batch was superseded during I/O"))?;
             match result {
@@ -1624,8 +1623,7 @@ impl AppState {
                     {
                         let history = inner
                             .engram_work_naming_history
-                            .iter_mut()
-                            .find(|history| {
+                            .find_mut(|history| {
                                 &history.store == store && history.work_id == binding.work_id
                             })
                             .expect("owned recovery history");
@@ -2206,8 +2204,7 @@ impl AppState {
             }
             let history = inner
                 .engram_work_naming_history
-                .iter_mut()
-                .find(|history| &history.store == store && &history.work_id == work)
+                .find_mut(|history| &history.store == store && &history.work_id == work)
                 .expect("checked authority history");
             history.revision = history
                 .revision
@@ -2630,8 +2627,7 @@ impl AppState {
             }
             inner
                 .engram_work_naming_history
-                .iter_mut()
-                .find(|history| &history.store == store && history.work_id == work_id)
+                .find_mut(|history| &history.store == store && history.work_id == work_id)
                 .expect("acknowledged recovery history")
                 .transition
                 .as_mut()
@@ -2919,8 +2915,9 @@ impl AppState {
             });
             let history = inner
                 .engram_work_naming_history
-                .iter_mut()
-                .find(|history| &history.store == store && history.work_id == owner.binding.work_id)
+                .find_mut(|history| {
+                    &history.store == store && history.work_id == owner.binding.work_id
+                })
                 .ok_or_else(|| ApiError::conflict("named-root authority owner disappeared"))?;
             let current = history
                 .transition
@@ -2974,8 +2971,7 @@ impl AppState {
         }
         let history = inner
             .engram_work_naming_history
-            .iter_mut()
-            .find(|history| &history.store == store && history.work_id == owner.binding.work_id)
+            .find_mut(|history| &history.store == store && history.work_id == owner.binding.work_id)
             .expect("acknowledged history");
         history
             .transition

@@ -46,7 +46,7 @@ use crate::federation::diagnostics::{
 use crate::federation::mailbox::FederationCatalogChildren;
 use crate::federation::registry::FederationState;
 use crate::orchestrators::OrchestratorInstance;
-use crate::persist::{PersistMetadataWatermarkState, PersistTracked};
+use crate::persist::{PersistMetadataWatermarkState, PersistTracked, PersistTrackedVec};
 use crate::session_waits::{PublishedSessionWaits, SessionIdIndex};
 #[cfg(test)]
 use crate::state::app_state::AppState;
@@ -193,11 +193,11 @@ pub(crate) struct StateInner {
     /// Per-fixture capacity for bounded lifecycle witnesses; never persisted.
     #[cfg(test)]
     pub(crate) test_engram_named_root_journal_limit: Option<usize>,
-    pub(crate) engram_work_naming_history: PersistTracked<Vec<EngramWorkNamingHistory>>,
+    pub(crate) engram_work_naming_history: PersistTrackedVec<EngramWorkNamingHistory>,
     /// The operator releases of retained named roots, newest last
     /// (`engram/named_root/release.rs`), persisted as their audit.
     pub(crate) engram_named_root_release_audit: PersistTracked<Vec<EngramNamedRootReleaseAudit>>,
-    pub(crate) engram_source_sightings: PersistTracked<Vec<EngramSourceSightingOwner>>,
+    pub(crate) engram_source_sightings: PersistTrackedVec<EngramSourceSightingOwner>,
     pub(crate) engram_root_read_cursor: BTreeMap<EngramAuthorityStoreKey, String>,
     pub(crate) engram_authority_read_cursor: BTreeMap<EngramAuthorityStoreKey, String>,
     /// Bounded background reads of retained runs at startup and turn
@@ -573,9 +573,9 @@ impl StateInner {
             engram_named_root_journal: PersistTracked::default(),
             #[cfg(test)]
             test_engram_named_root_journal_limit: None,
-            engram_work_naming_history: PersistTracked::default(),
+            engram_work_naming_history: PersistTrackedVec::default(),
             engram_named_root_release_audit: PersistTracked::default(),
-            engram_source_sightings: PersistTracked::default(),
+            engram_source_sightings: PersistTrackedVec::default(),
             engram_session_obligations: EngramSessionObligationLedger::empty().into(),
             engram_import_reconciliation: PersistTracked::default(),
             engram_root_read_cursor: BTreeMap::new(),

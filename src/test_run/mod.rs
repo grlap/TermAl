@@ -130,7 +130,7 @@ pub(crate) use self::disk::{
 pub(crate) use self::evidence::TestRunEvidenceAssociation;
 pub(crate) use self::exact_query::{test_run_exact_query, test_run_registered_disk_matches};
 pub(crate) use self::history_store::{
-    TestRunCompactedStore, TestRunObservationStore, TestRunRegistrationStore,
+    DirtyKeyEpoch, TestRunCompactedStore, TestRunObservationStore, TestRunRegistrationStore,
 };
 pub(crate) use self::index::{
     TEST_RUN_TERMINAL_RUNS_PER_PROJECT, TestRunDetail, TestRunDetailResponse, TestRunDiagnostics,

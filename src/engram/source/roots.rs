@@ -3548,10 +3548,10 @@ impl AppState {
         });
         let previous_acknowledged = inner
             .engram_work_naming_history
-            .iter_mut()
-            .enumerate()
-            .find(|(_, history)| history.store == store && history.work_id == claim.work_id)
-            .map(|(index, history)| {
+            .iter()
+            .position(|history| history.store == store && history.work_id == claim.work_id)
+            .map(|index| {
+                let history = &mut inner.engram_work_naming_history[index];
                 (
                     index,
                     std::mem::replace(&mut history.acknowledged_root_binding, acknowledged),

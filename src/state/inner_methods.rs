@@ -753,11 +753,9 @@ impl StateInner {
                 })
                 .collect::<Vec<_>>();
             for (store, binding) in retired_bindings {
-                if let Some(history) = self
-                    .engram_work_naming_history
-                    .iter_mut()
-                    .find(|history| history.store == store && history.work_id == binding.work_id)
-                {
+                if let Some(history) = self.engram_work_naming_history.find_mut(|history| {
+                    history.store == store && history.work_id == binding.work_id
+                }) {
                     history.retain_recovery_run(&binding);
                 }
             }

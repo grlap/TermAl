@@ -700,8 +700,7 @@ pub(crate) fn engram_record_naming_history(
     }
     if let Some(history) = inner
         .engram_work_naming_history
-        .iter_mut()
-        .find(|history| &history.store == store && history.work_id == work_id)
+        .find_mut(|history| &history.store == store && history.work_id == work_id)
     {
         if history.epoch != ENGRAM_NAMING_HISTORY_EPOCH && generation > history.known_generation {
             history.revision = history

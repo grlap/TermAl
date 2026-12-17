@@ -998,8 +998,9 @@ impl AppState {
                 }
                 let history = inner
                     .engram_work_naming_history
-                    .iter_mut()
-                    .find(|history| history.store == root.store && history.work_id == root.work_id)
+                    .find_mut(|history| {
+                        history.store == root.store && history.work_id == root.work_id
+                    })
                     .expect("validated release history");
                 if history
                     .transition

@@ -68,13 +68,14 @@ use crate::opencode::{
 use crate::orchestrators::OrchestratorInstance;
 use crate::persist::PersistSessionWriteStamp;
 use crate::persist::deserialize_engram_import_reconciliation;
-#[cfg(test)]
-use crate::persist::persist_observe;
 use crate::persist::{
-    BootStateLoadPhase, BootStateLoadTimings, PersistMetadataCapture,
-    PersistMetadataCollectionCapture, PersistMetadataStamp, PersistMetadataWatermarks,
+    BootStateLoadPhase, BootStateLoadTimings, PersistCollectionDirtyCursor, PersistMetadataCapture,
+    PersistMetadataCollectionCapture, PersistMetadataCollectionPatch,
+    PersistMetadataCollectionPatches, PersistMetadataStamp, PersistMetadataWatermarks,
     PersistTracked,
 };
+#[cfg(test)]
+use crate::persist::{persist_observe, record_test_metadata_write_stat};
 use crate::project_environment::AppliedProjectEnvironment;
 use crate::prompt_queue::QueuePauseReason;
 use crate::prompt_queue::QueuedPromptDurabilityHold;
@@ -238,6 +239,42 @@ impl PersistedState {
             .is_some_and(|capture| capture.image_stamps.get(field) == current.as_ref())
     }
 
+    pub(crate) fn metadata_collection_patch(
+        &self,
+        field: &str,
+    ) -> Option<&PersistMetadataCollectionPatch> {
+        let capture = self.metadata_capture.collections.as_ref()?;
+        let patch = capture.patches.get(field)?;
+        let current = self.metadata_collection_stamp(field);
+        (capture.image_stamps.get(field) == current.as_ref()).then_some(patch)
+    }
+
+    pub(crate) fn metadata_collection_is_patched(&self, field: &str) -> bool {
+        self.metadata_collection_patch(field).is_some()
+    }
+
+    /// True when a captured per-entry patch container was mutated in place
+    /// (same `PersistTracked` container, different generation) rather than
+    /// replaced with an explicit complete collection. Projecting such a sparse
+    /// field as a full replacement would silently delete untouched durable
+    /// entries or shift array ordinals, so writers refuse it atomically and
+    /// force a full recapture.
+    pub(crate) fn metadata_collection_patch_mutated_in_place(&self, field: &str) -> bool {
+        let Some(capture) = self.metadata_capture.collections.as_ref() else {
+            return false;
+        };
+        if !capture.patches.contains_key(field) {
+            return false;
+        }
+        let Some(image_stamp) = capture.image_stamps.get(field) else {
+            return true;
+        };
+        let Some(current) = self.metadata_collection_stamp(field) else {
+            return true;
+        };
+        &current != image_stamp && image_stamp.same_container(&current)
+    }
+
     pub(crate) fn metadata_collection_stamp(&self, field: &str) -> Option<PersistMetadataStamp> {
         Some(match field {
             "federation" => self.federation.stamp(),
@@ -291,7 +328,7 @@ impl PersistedState {
     fn capture_metadata(inner: &StateInner, changed_only: bool) -> Self {
         // Snapshot the predecessor and the small stamp map together, then let
         // the writer publish while payload clones run under StateInner.
-        let (metadata_capture, watermarks, adopted_obligation_units) = {
+        let (metadata_capture, watermarks, cursors, adopted_obligation_units) = {
             let watermarks = inner
                 .metadata_watermarks
                 .lock()
@@ -304,6 +341,11 @@ impl PersistedState {
                     Default::default()
                 },
                 if changed_only {
+                    watermarks.collection_cursors.clone()
+                } else {
+                    Default::default()
+                },
+                if changed_only {
                     watermarks.obligation_units.clone()
                 } else {
                     None
@@ -311,7 +353,9 @@ impl PersistedState {
             )
         };
         let mut selected = PersistMetadataWatermarks::new();
+        let mut selected_cursors = BTreeMap::<&'static str, PersistCollectionDirtyCursor>::new();
         let mut omitted = BTreeSet::new();
+        let mut patches = PersistMetadataCollectionPatches::new();
         macro_rules! collection {
             ($field:literal, $value:expr $(,)?) => {
                 collection!($field, $value, Default::default())
@@ -324,6 +368,130 @@ impl PersistedState {
                     $placeholder
                 } else {
                     selected.insert($field, stamp);
+                    clone_persist_metadata_field($field, &**collection).into()
+                }
+            }};
+        }
+        macro_rules! patchable_map {
+            ($field:literal, $value:expr $(,)?) => {{
+                let collection = $value;
+                let stamp = collection.stamp();
+                let cursor = PersistCollectionDirtyCursor::Map(collection.dirty_epoch());
+                if changed_only && watermarks.get($field) == Some(&stamp) {
+                    omitted.insert($field);
+                    Default::default()
+                } else if changed_only
+                    && watermarks
+                        .get($field)
+                        .is_some_and(|watermark| watermark.same_container(&stamp))
+                    && let Some(PersistCollectionDirtyCursor::Map(since)) = cursors.get($field)
+                    && let Ok(Some(dirty_keys)) = collection.dirty_keys_since(*since)
+                    && !dirty_keys.is_empty()
+                {
+                    #[cfg(test)]
+                    persist_observe(|observer| {
+                        observer.update(|tick| tick.counts.metadata_cloned_fields.push($field));
+                    });
+                    let mut upserted = BTreeMap::new();
+                    let mut removed_keys = Vec::new();
+                    for key in dirty_keys {
+                        if let Some(entry) = collection.get(&key) {
+                            upserted.insert(key, entry.clone());
+                        } else {
+                            removed_keys.push(key);
+                        }
+                    }
+                    removed_keys.sort();
+                    #[cfg(test)]
+                    record_test_metadata_write_stat(|stats| {
+                        stats.patch_captures += 1;
+                        stats.entries_cloned += upserted.len();
+                    });
+                    selected.insert($field, stamp);
+                    selected_cursors.insert($field, cursor);
+                    patches.insert(
+                        $field,
+                        PersistMetadataCollectionPatch::Map {
+                            total_len: collection.len(),
+                            removed_keys,
+                        },
+                    );
+                    upserted.into()
+                } else {
+                    selected.insert($field, stamp);
+                    selected_cursors.insert($field, cursor);
+                    #[cfg(test)]
+                    record_test_metadata_write_stat(|stats| {
+                        stats.full_collection_clones += 1;
+                        stats.entries_cloned += collection.len();
+                        if changed_only && watermarks.contains_key($field) {
+                            stats.patch_fallbacks += 1;
+                        }
+                    });
+                    clone_persist_metadata_field($field, &**collection).into()
+                }
+            }};
+        }
+        macro_rules! patchable_vec {
+            ($field:literal, $value:expr $(,)?) => {{
+                let collection = $value;
+                let stamp = collection.stamp();
+                let cursor = PersistCollectionDirtyCursor::Vec {
+                    epoch: collection.dirty_epoch(),
+                    len: collection.len(),
+                };
+                if changed_only && watermarks.get($field) == Some(&stamp) {
+                    omitted.insert($field);
+                    Default::default()
+                } else if changed_only
+                    && watermarks
+                        .get($field)
+                        .is_some_and(|watermark| watermark.same_container(&stamp))
+                    && let Some(PersistCollectionDirtyCursor::Vec {
+                        epoch: since,
+                        len: old_len,
+                    }) = cursors.get($field)
+                    && collection.len() >= *old_len
+                    && let Ok(Some(dirty_indices)) = collection.dirty_indices_since(*since)
+                    && !dirty_indices.is_empty()
+                    && dirty_indices.iter().all(|&index| index < collection.len())
+                    && (*old_len..collection.len())
+                        .all(|index| dirty_indices.binary_search(&index).is_ok())
+                {
+                    #[cfg(test)]
+                    persist_observe(|observer| {
+                        observer.update(|tick| tick.counts.metadata_cloned_fields.push($field));
+                    });
+                    let mut upserted = Vec::with_capacity(dirty_indices.len());
+                    for &index in &dirty_indices {
+                        upserted.push(collection[index].clone());
+                    }
+                    #[cfg(test)]
+                    record_test_metadata_write_stat(|stats| {
+                        stats.patch_captures += 1;
+                        stats.entries_cloned += upserted.len();
+                    });
+                    selected.insert($field, stamp);
+                    selected_cursors.insert($field, cursor);
+                    patches.insert(
+                        $field,
+                        PersistMetadataCollectionPatch::Vec {
+                            total_len: collection.len(),
+                            indices: dirty_indices,
+                        },
+                    );
+                    upserted.into()
+                } else {
+                    selected.insert($field, stamp);
+                    selected_cursors.insert($field, cursor);
+                    #[cfg(test)]
+                    record_test_metadata_write_stat(|stats| {
+                        stats.full_collection_clones += 1;
+                        stats.entries_cloned += collection.len();
+                        if changed_only && watermarks.contains_key($field) {
+                            stats.patch_fallbacks += 1;
+                        }
+                    });
                     clone_persist_metadata_field($field, &**collection).into()
                 }
             }};
@@ -349,7 +517,7 @@ impl PersistedState {
                 "engramNamedRootJournal",
                 &inner.engram_named_root_journal,
             ),
-            engram_work_naming_history: collection!(
+            engram_work_naming_history: patchable_vec!(
                 "engramWorkNamingHistory",
                 &inner.engram_work_naming_history,
             ),
@@ -357,7 +525,7 @@ impl PersistedState {
                 "engramNamedRootReleaseAudit",
                 &inner.engram_named_root_release_audit,
             ),
-            engram_source_sightings: collection!(
+            engram_source_sightings: patchable_vec!(
                 "engramSourceSightings",
                 &inner.engram_source_sightings,
             ),
@@ -397,12 +565,15 @@ impl PersistedState {
                 &inner.test_run_cards_epoch,
             ),
             test_run_cards: collection!("testRunCards", &inner.test_run_cards),
-            test_run_registrations: collection!(
+            test_run_registrations: patchable_map!(
                 "testRunRegistrations",
                 &inner.test_run_registrations,
             ),
-            test_run_observations: collection!("testRunObservations", &inner.test_run_observations,),
-            test_run_compacted: collection!("testRunCompacted", &inner.test_run_compacted,),
+            test_run_observations: patchable_map!(
+                "testRunObservations",
+                &inner.test_run_observations,
+            ),
+            test_run_compacted: patchable_map!("testRunCompacted", &inner.test_run_compacted,),
             test_run_waits: collection!("testRunWaits", &inner.test_run_waits),
             remote_test_run_facts: collection!("remoteTestRunFacts", &inner.remote_test_run_facts),
             workspace_layouts: collection!("workspaceLayouts", &inner.workspace_layouts,),
@@ -434,7 +605,9 @@ impl PersistedState {
         metadata.metadata_capture.collections = Some(PersistMetadataCollectionCapture {
             watermarks: inner.metadata_watermarks.clone(),
             selected,
+            selected_cursors,
             omitted,
+            patches,
             image_stamps,
             adopted_obligation_units,
         });
@@ -971,10 +1144,9 @@ impl PersistedState {
                     &root.claim_id,
                 )
                 .and_then(|journal| journal.read_binding.clone())
-                    && let Some(history) =
-                        inner.engram_work_naming_history.iter_mut().find(|history| {
-                            history.store == root.store && history.work_id == root.work_id
-                        })
+                    && let Some(history) = inner.engram_work_naming_history.find_mut(|history| {
+                        history.store == root.store && history.work_id == root.work_id
+                    })
                 {
                     history.retain_recovery_run(&binding);
                 }

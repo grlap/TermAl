@@ -297,9 +297,16 @@ impl PersistFenceTarget {
         let Self::EngramWorkAuthority(image) = self else {
             return Ok(false);
         };
-        if delta
+        let naming_omitted = delta
             .metadata
-            .metadata_collection_is_omitted("engramWorkNamingHistory")
+            .metadata_collection_is_omitted("engramWorkNamingHistory");
+        if !naming_omitted && image.is_superseded_by_metadata(&delta.metadata) {
+            return Ok(true);
+        }
+        if naming_omitted
+            || delta
+                .metadata
+                .metadata_collection_is_patched("engramWorkNamingHistory")
         {
             let Some(connection) = connection else {
                 return Ok(false);
@@ -313,7 +320,7 @@ impl PersistFenceTarget {
             )?
             .is_some_and(|metadata| image.is_superseded_by_metadata(&metadata)));
         }
-        Ok(image.is_superseded_by_metadata(&delta.metadata))
+        Ok(false)
     }
 
     /// A request can arrive after the worker drained its channel but before

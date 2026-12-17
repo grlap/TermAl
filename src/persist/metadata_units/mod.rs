@@ -16,6 +16,7 @@ use crate::persist::{
     PersistCheckpointMirrorIndex, SerializedPersistedSession,
     checkpoint_write_cut_index_with_previous, ensure_sqlite_table_rowid_storage,
 };
+use crate::test_run::DirtyKeyEpoch;
 use anyhow::{Context, Result, anyhow};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,12 +28,35 @@ pub(crate) type PersistMetadataUnits = BTreeMap<PersistMetadataUnitKey, PersistM
 
 mod tracking;
 pub(crate) use tracking::{
-    PersistMapUpdateOutcome, PersistMetadataStamp, PersistMetadataWatermarks, PersistTracked,
+    DirtyIndexEpoch, PersistMapUpdateOutcome, PersistMetadataStamp, PersistMetadataWatermarks,
+    PersistTracked, PersistTrackedVec,
 };
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PersistCollectionDirtyCursor {
+    Map(DirtyKeyEpoch),
+    Vec { epoch: DirtyIndexEpoch, len: usize },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum PersistMetadataCollectionPatch {
+    Map {
+        total_len: usize,
+        removed_keys: Vec<String>,
+    },
+    Vec {
+        total_len: usize,
+        indices: Vec<usize>,
+    },
+}
+
+pub(crate) type PersistMetadataCollectionPatches =
+    BTreeMap<&'static str, PersistMetadataCollectionPatch>;
 
 #[derive(Clone, Default)]
 pub(crate) struct PersistMetadataWatermarkState {
     pub(crate) stamps: PersistMetadataWatermarks,
+    pub(crate) collection_cursors: BTreeMap<&'static str, PersistCollectionDirtyCursor>,
     pub(crate) obligation_units: Option<Arc<PersistMetadataUnits>>,
 }
 
@@ -40,7 +64,9 @@ pub(crate) struct PersistMetadataWatermarkState {
 pub(crate) struct PersistMetadataCollectionCapture {
     pub(crate) watermarks: Arc<Mutex<PersistMetadataWatermarkState>>,
     pub(crate) selected: PersistMetadataWatermarks,
+    pub(crate) selected_cursors: BTreeMap<&'static str, PersistCollectionDirtyCursor>,
     pub(crate) omitted: BTreeSet<&'static str>,
+    pub(crate) patches: PersistMetadataCollectionPatches,
     pub(crate) image_stamps: PersistMetadataWatermarks,
     pub(crate) adopted_obligation_units: Option<Arc<PersistMetadataUnits>>,
 }
@@ -107,6 +133,7 @@ impl PersistMetadataCapture {
                 .lock()
                 .expect("metadata watermarks poisoned");
             watermarks.stamps.remove(field);
+            watermarks.collection_cursors.remove(field);
             if field == "engramSessionObligations" {
                 watermarks.obligation_units = None;
             }
@@ -154,11 +181,17 @@ impl PersistMetadataCapture {
                         // An edited snapshot no longer represents the captured
                         // source. Select that source field again next time.
                         watermarks.stamps.remove(field);
+                        watermarks.collection_cursors.remove(field);
                         if *field == "engramSessionObligations" {
                             watermarks.obligation_units = None;
                         }
                     } else if let Some(stamp) = capture.selected.get(field) {
                         watermarks.stamps.insert(field, stamp.clone());
+                        if let Some(cursor) = capture.selected_cursors.get(field) {
+                            watermarks.collection_cursors.insert(field, *cursor);
+                        } else {
+                            watermarks.collection_cursors.remove(field);
+                        }
                         if *field == "engramSessionObligations" {
                             watermarks.obligation_units = self
                                 .committed_obligation_units
@@ -233,6 +266,12 @@ pub(crate) struct TestMetadataUnitWriteStats {
     pub(crate) observation_entries_scanned: usize,
     pub(crate) federation_cache_hits: usize,
     pub(crate) federation_full_checks: usize,
+    pub(crate) entries_cloned: usize,
+    pub(crate) full_collection_clones: usize,
+    pub(crate) entries_serialized: usize,
+    pub(crate) patch_captures: usize,
+    pub(crate) patch_writes: usize,
+    pub(crate) patch_fallbacks: usize,
 }
 
 #[cfg(test)]
@@ -244,6 +283,12 @@ thread_local! {
             observation_entries_scanned: 0,
             federation_cache_hits: 0,
             federation_full_checks: 0,
+            entries_cloned: 0,
+            full_collection_clones: 0,
+            entries_serialized: 0,
+            patch_captures: 0,
+            patch_writes: 0,
+            patch_fallbacks: 0,
         }) };
 }
 
@@ -383,7 +428,35 @@ pub(crate) fn reserve_metadata_identity(
 
 pub(crate) fn write_metadata_units(
     connection: &rusqlite::Connection,
+    desired: PersistMetadataUnits,
+    cached: Option<PersistMetadataWriteCache>,
+    sessions: &[SerializedPersistedSession],
+    capture: Option<&PersistMetadataCapture>,
+    coupled_changes: bool,
+) -> Result<PersistMetadataUnitCache> {
+    if capture
+        .and_then(|capture| capture.collections.as_ref())
+        .is_some_and(|collections| !collections.patches.is_empty())
+    {
+        return Err(anyhow!(
+            "patched metadata capture requires active patch projection"
+        ));
+    }
+    write_metadata_units_with_patches(
+        connection,
+        desired,
+        None,
+        cached,
+        sessions,
+        capture,
+        coupled_changes,
+    )
+}
+
+pub(crate) fn write_metadata_units_with_patches(
+    connection: &rusqlite::Connection,
     mut desired: PersistMetadataUnits,
+    active_patches: Option<&PersistMetadataCollectionPatches>,
     cached: Option<PersistMetadataWriteCache>,
     sessions: &[SerializedPersistedSession],
     capture: Option<&PersistMetadataCapture>,
@@ -542,9 +615,119 @@ pub(crate) fn write_metadata_units(
             )?
         };
 
+    let empty_patches = PersistMetadataCollectionPatches::new();
+    let active_patches = active_patches.unwrap_or(&empty_patches);
+    let mut patched_field_names = BTreeSet::<String>::new();
+    for (&field, patch) in active_patches {
+        let Some(capture_ref) = capture else {
+            return Err(anyhow!(
+                "patched metadata write for `{field}` requires a verified capture"
+            ));
+        };
+        let fail_stale = || -> anyhow::Error {
+            capture_ref.require_recapture(field);
+            PersistMetadataSnapshotStale.into()
+        };
+        if untouched_retained.contains(field) {
+            return Err(fail_stale());
+        }
+        let field_owned = field.to_owned();
+        let Some((prev_kind, prev_encoded)) =
+            previous_units.get(&(field_owned.clone(), String::new()))
+        else {
+            return Err(fail_stale());
+        };
+        let Ok(old_len) = serde_json::from_str::<usize>(prev_encoded) else {
+            return Err(fail_stale());
+        };
+        match patch {
+            PersistMetadataCollectionPatch::Map {
+                total_len,
+                removed_keys,
+            } => {
+                if prev_kind != "object"
+                    || desired.get(&(field_owned.clone(), String::new()))
+                        != Some(&("object".to_owned(), total_len.to_string()))
+                {
+                    return Err(fail_stale());
+                }
+                let mut expected_len = old_len;
+                let mut seen_removed = BTreeSet::new();
+                for key in removed_keys {
+                    if !seen_removed.insert(key.as_str()) {
+                        return Err(fail_stale());
+                    }
+                    let unit_key = (field_owned.clone(), format!("/{key}"));
+                    if desired.contains_key(&unit_key) {
+                        return Err(fail_stale());
+                    }
+                    if previous_units.contains_key(&unit_key) {
+                        expected_len = match expected_len.checked_sub(1) {
+                            Some(next) => next,
+                            None => return Err(fail_stale()),
+                        };
+                    }
+                }
+                for ((_, item_key), (des_kind, _)) in desired
+                    .range((field_owned.clone(), String::new())..)
+                    .take_while(|((name, _), _)| name == &field_owned)
+                {
+                    if item_key.is_empty() {
+                        continue;
+                    }
+                    if des_kind != "entry" || !item_key.starts_with('/') {
+                        return Err(fail_stale());
+                    }
+                    if !previous_units.contains_key(&(field_owned.clone(), item_key.clone())) {
+                        expected_len = match expected_len.checked_add(1) {
+                            Some(next) => next,
+                            None => return Err(fail_stale()),
+                        };
+                    }
+                }
+                if expected_len != *total_len {
+                    return Err(fail_stale());
+                }
+            }
+            PersistMetadataCollectionPatch::Vec { total_len, indices } => {
+                if prev_kind != "array"
+                    || *total_len < old_len
+                    || desired.get(&(field_owned.clone(), String::new()))
+                        != Some(&("array".to_owned(), total_len.to_string()))
+                {
+                    return Err(fail_stale());
+                }
+                if !indices.windows(2).all(|window| window[0] < window[1])
+                    || indices.iter().any(|&index| index >= *total_len)
+                    || (old_len..*total_len).any(|index| indices.binary_search(&index).is_err())
+                {
+                    return Err(fail_stale());
+                }
+                let desired_entry_count = desired
+                    .range((field_owned.clone(), String::new())..)
+                    .take_while(|((name, _), _)| name == &field_owned)
+                    .filter(|((_, item_key), _)| !item_key.is_empty())
+                    .count();
+                if desired_entry_count != indices.len() {
+                    return Err(fail_stale());
+                }
+                for &index in indices {
+                    let unit_key = (field_owned.clone(), format!("/{index:020}"));
+                    if !desired
+                        .get(&unit_key)
+                        .is_some_and(|(kind, _)| kind == "entry")
+                    {
+                        return Err(fail_stale());
+                    }
+                }
+            }
+        }
+        patched_field_names.insert(field_owned);
+    }
+
     let mut non_retained_fields = BTreeSet::<String>::new();
     for field in previous_field_totals.keys() {
-        if !untouched_retained.contains(field) {
+        if !untouched_retained.contains(field) && !patched_field_names.contains(field) {
             non_retained_fields.insert(field.clone());
         }
     }
@@ -555,7 +738,9 @@ pub(crate) fn write_metadata_units(
                 continue;
             }
             last_field = Some(field.as_str());
-            non_retained_fields.insert(field.clone());
+            if !patched_field_names.contains(field) {
+                non_retained_fields.insert(field.clone());
+            }
         }
     }
 
@@ -580,6 +765,55 @@ pub(crate) fn write_metadata_units(
 
     let mut to_delete = Vec::<PersistMetadataUnitKey>::new();
     let mut to_upsert = Vec::<PersistMetadataUnitKey>::new();
+    for (&field, patch) in active_patches {
+        #[cfg(test)]
+        record_test_metadata_write_stat(|stats| stats.patch_writes += 1);
+        let field_owned = field.to_owned();
+        let mut totals = next_field_totals
+            .get(&field_owned)
+            .copied()
+            .unwrap_or_default();
+        if let PersistMetadataCollectionPatch::Map { removed_keys, .. } = patch {
+            for key in removed_keys {
+                let unit_key = (field_owned.clone(), format!("/{key}"));
+                #[cfg(test)]
+                record_test_metadata_write_stat(|stats| stats.entries_compared += 1);
+                if let Some((_, prev_encoded)) = previous_units.get(&unit_key) {
+                    totals.units = totals.units.saturating_sub(1);
+                    totals.encoded_bytes = totals.encoded_bytes.saturating_sub(prev_encoded.len());
+                    to_delete.push(unit_key);
+                }
+            }
+        }
+        for ((des_field, des_key), des_val) in desired
+            .range((field_owned.clone(), String::new())..)
+            .take_while(|((name, _), _)| name == &field_owned)
+        {
+            #[cfg(test)]
+            record_test_metadata_write_stat(|stats| {
+                stats.observation_entries_scanned += 1;
+                stats.entries_compared += 1;
+            });
+            let unit_key = (des_field.clone(), des_key.clone());
+            match previous_units.get(&unit_key) {
+                Some(prev_val) => {
+                    if prev_val != des_val {
+                        totals.encoded_bytes = totals
+                            .encoded_bytes
+                            .saturating_sub(prev_val.1.len())
+                            .saturating_add(des_val.1.len());
+                        to_upsert.push(unit_key);
+                    }
+                }
+                None => {
+                    totals.units += 1;
+                    totals.encoded_bytes = totals.encoded_bytes.saturating_add(des_val.1.len());
+                    to_upsert.push(unit_key);
+                }
+            }
+        }
+        next_field_totals.insert(field_owned, totals);
+    }
     for field in &non_retained_fields {
         let mut prev_iter = previous_units
             .range((field.clone(), String::new())..)

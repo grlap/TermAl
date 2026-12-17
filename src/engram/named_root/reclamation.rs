@@ -642,11 +642,11 @@ pub(crate) fn engram_publish_root_retirements_locked(
     work: &str,
 ) -> Vec<String> {
     let mut lines = Vec::new();
-    if let Some(history) = inner
-        .engram_work_naming_history
-        .iter_mut()
-        .find(|history| &history.store == store && history.work_id == work)
-    {
+    if let Some(history) = inner.engram_work_naming_history.find_mut(|history| {
+        &history.store == store
+            && history.work_id == work
+            && history.retirements.iter().any(|notice| !notice.published)
+    }) {
         for notice in &mut history.retirements {
             if !notice.published {
                 notice.published = true;
@@ -759,8 +759,7 @@ pub(crate) fn engram_retire_exact_root_locked(
     };
     let Some(history) = inner
         .engram_work_naming_history
-        .iter_mut()
-        .find(|history| history.store == root.store && history.work_id == root.work_id)
+        .find_mut(|history| history.store == root.store && history.work_id == root.work_id)
     else {
         return;
     };
@@ -793,16 +792,31 @@ pub(crate) fn acknowledge_engram_root_retirements_locked(
     session_id: &str,
     delivered: &[EngramSourceRootNotice],
 ) {
-    for notice in inner
+    let matching_indices: Vec<usize> = inner
         .engram_work_naming_history
-        .iter_mut()
-        .flat_map(|history| &mut history.retirements)
-    {
-        if notice.published
-            && notice.selection.named_by_session == session_id
-            && delivered.iter().any(|item| item.id == notice.id)
-        {
-            notice.delivered = true;
+        .iter()
+        .enumerate()
+        .filter_map(|(index, history)| {
+            history
+                .retirements
+                .iter()
+                .any(|notice| {
+                    notice.published
+                        && !notice.delivered
+                        && notice.selection.named_by_session == session_id
+                        && delivered.iter().any(|item| item.id == notice.id)
+                })
+                .then_some(index)
+        })
+        .collect();
+    for index in matching_indices {
+        for notice in &mut inner.engram_work_naming_history[index].retirements {
+            if notice.published
+                && notice.selection.named_by_session == session_id
+                && delivered.iter().any(|item| item.id == notice.id)
+            {
+                notice.delivered = true;
+            }
         }
     }
 }

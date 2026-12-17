@@ -7,7 +7,12 @@
 // include!() before.
 
 use super::fence_index::{PersistFenceMetadataIndex, PersistFenceMetadataKey};
-use super::{PersistMetadataUnitValue, PersistMetadataUnits, legacy_metadata_units_to_value};
+#[cfg(test)]
+use super::record_test_metadata_write_stat;
+use super::{
+    PersistMetadataCollectionPatch, PersistMetadataCollectionPatches, PersistMetadataUnitValue,
+    PersistMetadataUnits, legacy_metadata_units_to_value,
+};
 use crate::engram::import::EngramImportReconciliationState;
 use crate::engram::session_obligations::EngramSessionObligationLedger;
 use crate::persist::PersistedState;
@@ -133,9 +138,22 @@ thread_local! {
 }
 
 pub(crate) fn project_metadata_units(metadata: &PersistedState) -> Result<PersistMetadataUnits> {
+    let (units, active_patches) = project_metadata_units_with_patches(metadata)?;
+    if !active_patches.is_empty() {
+        return Err(anyhow!(
+            "patched metadata capture requires project_metadata_units_with_patches"
+        ));
+    }
+    Ok(units)
+}
+
+pub(crate) fn project_metadata_units_with_patches(
+    metadata: &PersistedState,
+) -> Result<(PersistMetadataUnits, PersistMetadataCollectionPatches)> {
     // Project each field independently. There is no serialized global document
     // on the write path; collection members become independent durable rows.
     let mut units = BTreeMap::new();
+    let mut active_patches = PersistMetadataCollectionPatches::new();
     macro_rules! field {
         ($name:literal, $value:expr) => {{
             if !metadata.metadata_collection_is_omitted($name) {
@@ -144,6 +162,85 @@ pub(crate) fn project_metadata_units(metadata: &PersistedState) -> Result<Persis
                 let mut one = serde_json::Map::new();
                 one.insert($name.to_owned(), serde_json::to_value($value)?);
                 units.extend(metadata_value_to_units(Value::Object(one))?);
+            }
+        }};
+    }
+    macro_rules! patchable_map_field {
+        ($name:literal, $value:expr) => {{
+            if !metadata.metadata_collection_is_omitted($name) {
+                if metadata.metadata_collection_patch_mutated_in_place($name) {
+                    metadata.metadata_capture.require_recapture($name);
+                    return Err(super::PersistMetadataSnapshotStale.into());
+                }
+                #[cfg(test)]
+                TEST_METADATA_SERIALIZED_FIELDS.with(|fields| fields.borrow_mut().push($name));
+                if let Some(patch @ PersistMetadataCollectionPatch::Map { total_len, .. }) =
+                    metadata.metadata_collection_patch($name)
+                {
+                    units.insert(
+                        ($name.to_owned(), String::new()),
+                        ("object".into(), total_len.to_string()),
+                    );
+                    for (key, entry) in ($value).iter() {
+                        #[cfg(test)]
+                        record_test_metadata_write_stat(|stats| stats.entries_serialized += 1);
+                        let canonical = serde_json::to_value(entry)?;
+                        units.insert(
+                            ($name.to_owned(), format!("/{key}")),
+                            ("entry".into(), serde_json::to_string(&canonical)?),
+                        );
+                    }
+                    active_patches.insert($name, patch.clone());
+                } else {
+                    #[cfg(test)]
+                    record_test_metadata_write_stat(|stats| {
+                        stats.entries_serialized += ($value).len();
+                    });
+                    let mut one = serde_json::Map::new();
+                    one.insert($name.to_owned(), serde_json::to_value($value)?);
+                    units.extend(metadata_value_to_units(Value::Object(one))?);
+                }
+            }
+        }};
+    }
+    macro_rules! patchable_vec_field {
+        ($name:literal, $value:expr) => {{
+            if !metadata.metadata_collection_is_omitted($name) {
+                if metadata.metadata_collection_patch_mutated_in_place($name) {
+                    metadata.metadata_capture.require_recapture($name);
+                    return Err(super::PersistMetadataSnapshotStale.into());
+                }
+                #[cfg(test)]
+                TEST_METADATA_SERIALIZED_FIELDS.with(|fields| fields.borrow_mut().push($name));
+                if let Some(patch @ PersistMetadataCollectionPatch::Vec { total_len, indices }) =
+                    metadata.metadata_collection_patch($name)
+                {
+                    if indices.len() != ($value).len() {
+                        return Err(anyhow!("patched vec metadata `{}` length mismatch", $name));
+                    }
+                    units.insert(
+                        ($name.to_owned(), String::new()),
+                        ("array".into(), total_len.to_string()),
+                    );
+                    for (&index, entry) in indices.iter().zip(($value).iter()) {
+                        #[cfg(test)]
+                        record_test_metadata_write_stat(|stats| stats.entries_serialized += 1);
+                        let canonical = serde_json::to_value(entry)?;
+                        units.insert(
+                            ($name.to_owned(), format!("/{index:020}")),
+                            ("entry".into(), serde_json::to_string(&canonical)?),
+                        );
+                    }
+                    active_patches.insert($name, patch.clone());
+                } else {
+                    #[cfg(test)]
+                    record_test_metadata_write_stat(|stats| {
+                        stats.entries_serialized += ($value).len();
+                    });
+                    let mut one = serde_json::Map::new();
+                    one.insert($name.to_owned(), serde_json::to_value($value)?);
+                    units.extend(metadata_value_to_units(Value::Object(one))?);
+                }
             }
         }};
     }
@@ -166,7 +263,7 @@ pub(crate) fn project_metadata_units(metadata: &PersistedState) -> Result<Persis
         "engramNamedRootJournal",
         &metadata.engram_named_root_journal
     );
-    field!(
+    patchable_vec_field!(
         "engramWorkNamingHistory",
         &metadata.engram_work_naming_history
     );
@@ -174,7 +271,7 @@ pub(crate) fn project_metadata_units(metadata: &PersistedState) -> Result<Persis
         "engramNamedRootReleaseAudit",
         &metadata.engram_named_root_release_audit
     );
-    field!("engramSourceSightings", &metadata.engram_source_sightings);
+    patchable_vec_field!("engramSourceSightings", &metadata.engram_source_sightings);
     field!(
         "engramSourceRootGeneration",
         &metadata.engram_source_root_generation
@@ -195,9 +292,9 @@ pub(crate) fn project_metadata_units(metadata: &PersistedState) -> Result<Persis
     field!("delegationWaits", &metadata.delegation_waits);
     field!("testRunCardsEpoch", &metadata.test_run_cards_epoch);
     field!("testRunCards", &metadata.test_run_cards);
-    field!("testRunRegistrations", &metadata.test_run_registrations);
-    field!("testRunObservations", &metadata.test_run_observations);
-    field!("testRunCompacted", &metadata.test_run_compacted);
+    patchable_map_field!("testRunRegistrations", &metadata.test_run_registrations);
+    patchable_map_field!("testRunObservations", &metadata.test_run_observations);
+    patchable_map_field!("testRunCompacted", &metadata.test_run_compacted);
     field!("testRunWaits", &metadata.test_run_waits);
     field!("remoteTestRunFacts", &metadata.remote_test_run_facts);
     field!("workspaceLayouts", &metadata.workspace_layouts);
@@ -212,7 +309,7 @@ pub(crate) fn project_metadata_units(metadata: &PersistedState) -> Result<Persis
     {
         units.extend(engram_import_reconciliation_units(journal)?);
     }
-    Ok(units)
+    Ok((units, active_patches))
 }
 
 pub(crate) fn metadata_value_to_units(value: Value) -> Result<PersistMetadataUnits> {

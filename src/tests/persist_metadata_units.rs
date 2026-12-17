@@ -2705,3 +2705,1077 @@ fn stage2_restart_recovery_preserves_metadata_units_and_warm_indexed_ticks() {
         assert!(!post_restart_serialized.contains(&field));
     }
 }
+
+fn stage2_c2_seed_registration(
+    run_id: &str,
+    project_id: &str,
+    root: &std::path::Path,
+    session_id: &str,
+) -> TestRunRegistration {
+    TestRunRegistration {
+        run_id: run_id.to_owned(),
+        native_origin: None,
+        causal_binding: None,
+        typed_launch_admitted: false,
+        native_completion: None,
+        native_completion_refusal: None,
+        source_owner: None,
+        project_id: Some(project_id.to_owned()),
+        run_directory: root.to_string_lossy().into_owned(),
+        locator_identity: None,
+        worktree: root.to_string_lossy().into_owned(),
+        request_identity: format!("req-{run_id}"),
+        initiating_session_id: session_id.to_owned(),
+        owning_session_id: session_id.to_owned(),
+        creator_pid: None,
+        registered_at: "2026-12-16T00:00:00Z".to_owned(),
+        started_at: None,
+        preset: TestRunPreset::Focused,
+        detached: Some(false),
+        stage_names: Vec::new(),
+        declared: None,
+        declared_native: None,
+        declared_terminal: None,
+        work_binding: None,
+        named_root: None,
+        authority_store: None,
+        validated_unbound: false,
+        monitoring_interrupted_at: Some("2026-12-16T00:00:01Z".to_owned()),
+        verification_record: None,
+        retired_check_disposition: None,
+        settlement_notice_undelivered: false,
+    }
+}
+
+fn stage2_c2_seed_observation(
+    fixture: &FenceFixture,
+    exec_suffix: &str,
+) -> TestRunCommandObservation {
+    let state = test_app_state();
+    let project_id = state
+        .create_project(CreateProjectRequest {
+            name: Some(format!("C2-{exec_suffix}")),
+            root_path: fixture.root.path().to_string_lossy().into_owned(),
+            remote_id: LOCAL_REMOTE_ID.to_owned(),
+        })
+        .unwrap()
+        .project_id;
+    let session_id =
+        create_test_project_session(&state, Agent::Codex, &project_id, fixture.root.path());
+    state.note_engram_command_started(
+        &session_id,
+        &EngramObservationProvenance::Ambient,
+        exec_suffix,
+        Some("cargo test"),
+        Some(&fixture.root.path().to_string_lossy()),
+    );
+    let mut obs = state
+        .inner
+        .lock()
+        .unwrap()
+        .test_run_observations
+        .values()
+        .next()
+        .unwrap()
+        .clone();
+    obs.summary.state = TestRunState::Passed;
+    obs.summary.ended_at = Some("2026-12-16T00:00:01Z".to_owned());
+    obs
+}
+
+fn stage2_c2_seed_compacted(
+    run_id: &str,
+    registration: &TestRunRegistration,
+    observation: &TestRunCommandObservation,
+) -> TestRunCompacted {
+    let mut summary = observation.summary.clone();
+    summary.run_id = run_id.to_owned();
+    TestRunCompacted {
+        compacted: true,
+        request_identity: Some(format!("req-{run_id}")),
+        summary,
+        registration: Some(registration.clone()),
+        observations: vec![observation.clone()],
+        request_stamp: None,
+        results_stamp: None,
+        reason: "seed".to_owned(),
+        artifact_conflict: false,
+        artifact_unavailable: true,
+    }
+}
+
+fn stage2_c2_seed_history(
+    root: &std::path::Path,
+    work_id: &str,
+    owner_version: u64,
+) -> EngramWorkNamingHistory {
+    EngramWorkNamingHistory {
+        store: EngramAuthorityStoreKey {
+            database_path: root.join("authority.db"),
+            project_id: "example/project".to_owned(),
+        },
+        work_id: work_id.to_owned(),
+        acknowledged_root_binding: None,
+        revision: 1,
+        known_generation: 1,
+        epoch: 0,
+        frontier: None,
+        owner_version,
+        transition: None,
+        unresolved_runs: Vec::new(),
+        retired_runs: Vec::new(),
+        proofs: Vec::new(),
+        recovery_reason: None,
+        retirements: Vec::new(),
+    }
+}
+
+fn stage2_c2_assert_sqlite_and_totals(fixture: &FenceFixture) {
+    let expected = project_metadata_units(&PersistedState::metadata_from_inner(
+        &fixture.inner.lock().unwrap(),
+    ))
+    .unwrap();
+    let actual = read_metadata_units_unchecked(metadata_units_connection(fixture)).unwrap();
+    assert_eq!(
+        actual, expected,
+        "SQLite metadata units must match full snapshot"
+    );
+    if let Some(cache) = fixture.cache.metadata_units.as_ref() {
+        assert_eq!(
+            cache.units, expected,
+            "in-memory metadata unit cache must match full snapshot"
+        );
+        assert_eq!(
+            cache.field_totals,
+            compute_metadata_unit_field_totals(&cache.units),
+            "incremental field totals must match recomputed totals"
+        );
+    }
+}
+
+#[test]
+fn stage2_c2_single_entry_updates_clone_and_serialize_only_dirty_entries_for_all_five_collections()
+{
+    let mut fixture = FenceFixture::new();
+    let project_id = "proj-c2";
+    let session_id = metadata_units_session(&fixture);
+    let obs_u1 = stage2_c2_seed_observation(&fixture, "obs-unrelated-1");
+    let obs_u2 = stage2_c2_seed_observation(&fixture, "obs-unrelated-2");
+    let obs_target = stage2_c2_seed_observation(&fixture, "obs-target");
+    let obs_new = stage2_c2_seed_observation(&fixture, "obs-new");
+
+    let reg_u1 = stage2_c2_seed_registration(
+        "reg-unrelated-1",
+        project_id,
+        fixture.root.path(),
+        &session_id,
+    );
+    let reg_u2 = stage2_c2_seed_registration(
+        "reg-unrelated-2",
+        project_id,
+        fixture.root.path(),
+        &session_id,
+    );
+    let reg_target =
+        stage2_c2_seed_registration("reg-target", project_id, fixture.root.path(), &session_id);
+    let reg_new =
+        stage2_c2_seed_registration("reg-new", project_id, fixture.root.path(), &session_id);
+
+    let cmp_u1 = stage2_c2_seed_compacted("cmp-unrelated-1", &reg_u1, &obs_u1);
+    let cmp_u2 = stage2_c2_seed_compacted("cmp-unrelated-2", &reg_u2, &obs_u2);
+    let cmp_target = stage2_c2_seed_compacted("cmp-target", &reg_target, &obs_target);
+    let cmp_new = stage2_c2_seed_compacted("cmp-new", &reg_new, &obs_new);
+
+    {
+        let mut inner = fixture.inner.lock().unwrap();
+        for (k, v) in [
+            ("reg-unrelated-1", reg_u1.clone()),
+            ("reg-unrelated-2", reg_u2.clone()),
+            ("reg-target", reg_target.clone()),
+        ] {
+            inner.test_run_registrations.insert(k.to_owned(), v);
+        }
+        for obs in [&obs_u1, &obs_u2, &obs_target] {
+            inner
+                .test_run_observations
+                .insert(obs.execution_id.clone(), obs.clone());
+        }
+        for (k, v) in [
+            ("cmp-unrelated-1", cmp_u1.clone()),
+            ("cmp-unrelated-2", cmp_u2.clone()),
+            ("cmp-target", cmp_target.clone()),
+        ] {
+            inner.test_run_compacted.insert(k.to_owned(), v);
+        }
+        for work in ["work-unrelated-1", "work-unrelated-2", "work-target"] {
+            inner
+                .engram_work_naming_history
+                .push(stage2_c2_seed_history(fixture.root.path(), work, 1));
+        }
+        for scope in [
+            "sighting-unrelated-1",
+            "sighting-unrelated-2",
+            "sighting-target",
+        ] {
+            inner
+                .engram_source_sightings
+                .push(EngramSourceSightingOwner(
+                    json!({ "scope": scope, "version": 1 }),
+                ));
+        }
+    }
+
+    // Warm the watermark and cursors with the initial full write.
+    fixture.write(&fixture.collect()).unwrap();
+    stage2_c2_assert_sqlite_and_totals(&fixture);
+
+    let run_patched_step = |fixture: &mut FenceFixture,
+                            expected_field: &'static str,
+                            expected_cloned: usize,
+                            expected_serialized: usize,
+                            expected_compared_max: usize,
+                            mutate: &mut dyn FnMut(&mut StateInner)| {
+        {
+            let mut inner = fixture.inner.lock().unwrap();
+            mutate(&mut inner);
+        }
+        crate::persist::TEST_METADATA_UNIT_WRITE_STATS
+            .with(|cell| cell.set(crate::persist::TestMetadataUnitWriteStats::default()));
+        crate::persist::TEST_METADATA_SERIALIZED_FIELDS.with(|fields| fields.borrow_mut().clear());
+        let delta = fixture.collect();
+        assert!(
+            delta
+                .metadata
+                .metadata_collection_is_patched(expected_field),
+            "{expected_field} must be captured as a per-entry patch"
+        );
+        fixture.write(&delta).unwrap();
+        let stats = crate::persist::TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.get());
+        let serialized_fields =
+            crate::persist::TEST_METADATA_SERIALIZED_FIELDS.with(|fields| fields.borrow().clone());
+        assert!(serialized_fields.contains(&expected_field));
+        assert_eq!(
+            stats.full_collection_clones, 0,
+            "{expected_field} must not clone full collection"
+        );
+        assert_eq!(stats.patch_captures, 1, "{expected_field} patch_captures");
+        assert_eq!(stats.patch_writes, 1, "{expected_field} patch_writes");
+        assert_eq!(stats.patch_fallbacks, 0, "{expected_field} patch_fallbacks");
+        assert_eq!(
+            stats.entries_cloned, expected_cloned,
+            "{expected_field} entries_cloned"
+        );
+        assert_eq!(
+            stats.entries_serialized, expected_serialized,
+            "{expected_field} entries_serialized"
+        );
+        // 6 always-emitted scalar/session root descriptors (revision, nextSessionNumber,
+        // nextMessageNumber, engramSourceRootGeneration, testRunCardsEpoch, sessions)
+        // plus at most 2 units for the patched collection (descriptor + 1 dirty entry).
+        assert!(
+            stats.entries_compared <= expected_compared_max,
+            "{expected_field} entries_compared={} exceeded max {expected_compared_max}",
+            stats.entries_compared
+        );
+        assert!(
+            stats.observation_entries_scanned <= expected_compared_max,
+            "{expected_field} observation_entries_scanned={} exceeded max {expected_compared_max}",
+            stats.observation_entries_scanned
+        );
+        stage2_c2_assert_sqlite_and_totals(fixture);
+    };
+
+    // 1. testRunRegistrations: update, insert, remove.
+    // Expected max compared/scanned: 6 always-emitted root descriptors + 2 for the patched field.
+    run_patched_step(
+        &mut fixture,
+        "testRunRegistrations",
+        1,
+        1,
+        8,
+        &mut |inner| {
+            inner
+                .test_run_registrations
+                .update("reg-target", |row| row.validated_unbound = true);
+        },
+    );
+    run_patched_step(
+        &mut fixture,
+        "testRunRegistrations",
+        1,
+        1,
+        8,
+        &mut |inner| {
+            inner
+                .test_run_registrations
+                .insert("reg-new".to_owned(), reg_new.clone());
+        },
+    );
+    run_patched_step(
+        &mut fixture,
+        "testRunRegistrations",
+        0,
+        0,
+        8,
+        &mut |inner| {
+            inner.test_run_registrations.remove("reg-new");
+        },
+    );
+
+    // 2. testRunObservations: update_unindexed_fields, insert, remove.
+    let target_obs_key = obs_target.execution_id.clone();
+    let new_obs_key = obs_new.execution_id.clone();
+    run_patched_step(&mut fixture, "testRunObservations", 1, 1, 8, &mut |inner| {
+        inner
+            .test_run_observations
+            .update_unindexed_fields(&target_obs_key, |row| {
+                row.validated_unbound = !row.validated_unbound;
+            });
+    });
+    run_patched_step(&mut fixture, "testRunObservations", 1, 1, 8, &mut |inner| {
+        inner
+            .test_run_observations
+            .insert(new_obs_key.clone(), obs_new.clone());
+    });
+    run_patched_step(&mut fixture, "testRunObservations", 0, 0, 8, &mut |inner| {
+        inner.test_run_observations.remove(&new_obs_key);
+    });
+
+    // 3. testRunCompacted: update, insert, remove.
+    run_patched_step(&mut fixture, "testRunCompacted", 1, 1, 8, &mut |inner| {
+        inner
+            .test_run_compacted
+            .update("cmp-target", |row| row.reason = "updated".to_owned());
+    });
+    run_patched_step(&mut fixture, "testRunCompacted", 1, 1, 8, &mut |inner| {
+        inner
+            .test_run_compacted
+            .insert("cmp-new".to_owned(), cmp_new.clone());
+    });
+    run_patched_step(&mut fixture, "testRunCompacted", 0, 0, 8, &mut |inner| {
+        inner.test_run_compacted.remove("cmp-new");
+    });
+
+    // 4. engramWorkNamingHistory: find_mut, IndexMut, push.
+    run_patched_step(
+        &mut fixture,
+        "engramWorkNamingHistory",
+        1,
+        1,
+        8,
+        &mut |inner| {
+            let history = inner
+                .engram_work_naming_history
+                .find_mut(|row| row.work_id == "work-target")
+                .unwrap();
+            history.revision += 1;
+        },
+    );
+    run_patched_step(
+        &mut fixture,
+        "engramWorkNamingHistory",
+        1,
+        1,
+        8,
+        &mut |inner| {
+            inner.engram_work_naming_history[2].owner_version = 2;
+        },
+    );
+    let root_path = fixture.root.path().to_path_buf();
+    run_patched_step(
+        &mut fixture,
+        "engramWorkNamingHistory",
+        1,
+        1,
+        8,
+        &mut |inner| {
+            inner
+                .engram_work_naming_history
+                .push(stage2_c2_seed_history(&root_path, "work-pushed", 1));
+        },
+    );
+
+    // 5. engramSourceSightings: IndexMut, push.
+    run_patched_step(
+        &mut fixture,
+        "engramSourceSightings",
+        1,
+        1,
+        8,
+        &mut |inner| {
+            inner.engram_source_sightings[2] =
+                EngramSourceSightingOwner(json!({ "scope": "sighting-target", "version": 2 }));
+        },
+    );
+    run_patched_step(
+        &mut fixture,
+        "engramSourceSightings",
+        1,
+        1,
+        8,
+        &mut |inner| {
+            inner
+                .engram_source_sightings
+                .push(EngramSourceSightingOwner(
+                    json!({ "scope": "sighting-pushed", "version": 1 }),
+                ));
+        },
+    );
+
+    // Restart from SQLite and verify exact restoration of all 5 collections.
+    let db_path = fixture.root.path().join("termal.sqlite");
+    let mut timings = BootStateLoadTimings::new(false);
+    let (loaded, _conn) = load_state_from_sqlite_with_timings(&db_path, false, &mut timings)
+        .expect("restarted load must succeed");
+    let restarted = loaded.expect("restarted state must exist");
+    let inner = fixture.inner.lock().unwrap();
+    assert_eq!(
+        *restarted.test_run_registrations,
+        *inner.test_run_registrations
+    );
+    assert_eq!(
+        *restarted.test_run_observations,
+        *inner.test_run_observations
+    );
+    assert_eq!(*restarted.test_run_compacted, *inner.test_run_compacted);
+    assert_eq!(
+        restarted.engram_work_naming_history,
+        inner.engram_work_naming_history
+    );
+    assert_eq!(
+        restarted.engram_source_sightings,
+        inner.engram_source_sightings
+    );
+}
+
+#[test]
+fn stage2_c2_concurrent_mutation_failed_write_and_cancel_out_preserve_exact_patches() {
+    let mut fixture = FenceFixture::new();
+    let project_id = "proj-c2-edge";
+    let session_id = metadata_units_session(&fixture);
+    let reg_base =
+        stage2_c2_seed_registration("reg-base", project_id, fixture.root.path(), &session_id);
+    let reg_a = stage2_c2_seed_registration("reg-a", project_id, fixture.root.path(), &session_id);
+    let reg_b = stage2_c2_seed_registration("reg-b", project_id, fixture.root.path(), &session_id);
+    let reg_c = stage2_c2_seed_registration("reg-c", project_id, fixture.root.path(), &session_id);
+    let reg_d = stage2_c2_seed_registration("reg-d", project_id, fixture.root.path(), &session_id);
+
+    fixture
+        .inner
+        .lock()
+        .unwrap()
+        .test_run_registrations
+        .insert("reg-base".to_owned(), reg_base.clone());
+    fixture.write(&fixture.collect()).unwrap();
+
+    // Concurrent mutation after capture A: A writes reg-a, B patches only reg-b.
+    fixture
+        .inner
+        .lock()
+        .unwrap()
+        .test_run_registrations
+        .insert("reg-a".to_owned(), reg_a.clone());
+    let expected_after_a = project_metadata_units(&PersistedState::metadata_from_inner(
+        &fixture.inner.lock().unwrap(),
+    ))
+    .unwrap();
+    let delta_a = fixture.collect();
+    assert!(
+        delta_a
+            .metadata
+            .metadata_collection_is_patched("testRunRegistrations")
+    );
+
+    fixture
+        .inner
+        .lock()
+        .unwrap()
+        .test_run_registrations
+        .insert("reg-b".to_owned(), reg_b.clone());
+    fixture.write(&delta_a).unwrap();
+    assert_eq!(
+        read_metadata_units_unchecked(metadata_units_connection(&fixture)).unwrap(),
+        expected_after_a
+    );
+
+    crate::persist::TEST_METADATA_UNIT_WRITE_STATS
+        .with(|cell| cell.set(crate::persist::TestMetadataUnitWriteStats::default()));
+    let delta_b = fixture.collect();
+    assert!(
+        delta_b
+            .metadata
+            .metadata_collection_is_patched("testRunRegistrations")
+    );
+    fixture.write(&delta_b).unwrap();
+    let stats_b = crate::persist::TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.get());
+    assert_eq!(stats_b.full_collection_clones, 0);
+    assert_eq!(stats_b.entries_cloned, 1);
+    assert_eq!(stats_b.entries_serialized, 1);
+    stage2_c2_assert_sqlite_and_totals(&fixture);
+
+    // Failed patched write does not adopt cursor; retry covers both reg-c and reg-d.
+    fixture
+        .inner
+        .lock()
+        .unwrap()
+        .test_run_registrations
+        .insert("reg-c".to_owned(), reg_c.clone());
+    metadata_units_connection(&fixture)
+        .execute_batch(
+            "CREATE TEMP TRIGGER refuse_reg_patch BEFORE INSERT ON state_metadata_units
+             WHEN new.field_name='testRunRegistrations' BEGIN SELECT RAISE(ABORT,'refuse'); END;",
+        )
+        .unwrap();
+    assert!(fixture.write(&fixture.collect()).is_err());
+    assert!(fixture.cache.connection.is_none());
+
+    fixture
+        .inner
+        .lock()
+        .unwrap()
+        .test_run_registrations
+        .insert("reg-d".to_owned(), reg_d.clone());
+    crate::persist::TEST_METADATA_UNIT_WRITE_STATS
+        .with(|cell| cell.set(crate::persist::TestMetadataUnitWriteStats::default()));
+    let retry_delta = fixture.collect();
+    assert!(
+        retry_delta
+            .metadata
+            .metadata_collection_is_patched("testRunRegistrations")
+    );
+    fixture.write(&retry_delta).unwrap();
+    let retry_stats = crate::persist::TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.get());
+    assert_eq!(retry_stats.full_collection_clones, 0);
+    assert_eq!(retry_stats.entries_cloned, 2);
+    assert_eq!(retry_stats.entries_serialized, 2);
+    stage2_c2_assert_sqlite_and_totals(&fixture);
+
+    // Insert then remove same key before one tick: 0 clones, 0 serializations, no drift.
+    {
+        let mut inner = fixture.inner.lock().unwrap();
+        let ephemeral = stage2_c2_seed_registration(
+            "reg-ephemeral",
+            project_id,
+            fixture.root.path(),
+            &session_id,
+        );
+        inner
+            .test_run_registrations
+            .insert("reg-ephemeral".to_owned(), ephemeral);
+        inner.test_run_registrations.remove("reg-ephemeral");
+    }
+    crate::persist::TEST_METADATA_UNIT_WRITE_STATS
+        .with(|cell| cell.set(crate::persist::TestMetadataUnitWriteStats::default()));
+    let cancel_delta = fixture.collect();
+    assert!(
+        cancel_delta
+            .metadata
+            .metadata_collection_is_patched("testRunRegistrations")
+    );
+    fixture.write(&cancel_delta).unwrap();
+    let cancel_stats = crate::persist::TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.get());
+    assert_eq!(cancel_stats.full_collection_clones, 0);
+    assert_eq!(cancel_stats.entries_cloned, 0);
+    assert_eq!(cancel_stats.entries_serialized, 0);
+    stage2_c2_assert_sqlite_and_totals(&fixture);
+
+    // Remove then reinsert same key with updated value before one tick.
+    {
+        let mut inner = fixture.inner.lock().unwrap();
+        inner.test_run_registrations.remove("reg-a");
+        let mut replaced = reg_a.clone();
+        replaced.validated_unbound = true;
+        inner
+            .test_run_registrations
+            .insert("reg-a".to_owned(), replaced);
+    }
+    crate::persist::TEST_METADATA_UNIT_WRITE_STATS
+        .with(|cell| cell.set(crate::persist::TestMetadataUnitWriteStats::default()));
+    let reinsert_delta = fixture.collect();
+    assert!(
+        reinsert_delta
+            .metadata
+            .metadata_collection_is_patched("testRunRegistrations")
+    );
+    fixture.write(&reinsert_delta).unwrap();
+    let reinsert_stats = crate::persist::TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.get());
+    assert_eq!(reinsert_stats.full_collection_clones, 0);
+    assert_eq!(reinsert_stats.entries_cloned, 1);
+    assert_eq!(reinsert_stats.entries_serialized, 1);
+    stage2_c2_assert_sqlite_and_totals(&fixture);
+}
+
+#[test]
+fn stage2_c2_edited_patched_delta_refuses_in_place_mutation_and_allows_whole_replacement() {
+    let mut fixture = FenceFixture::new();
+    let obs1 = stage2_c2_seed_observation(&fixture, "edit-obs-1");
+    let obs2 = stage2_c2_seed_observation(&fixture, "edit-obs-2");
+    {
+        let mut inner = fixture.inner.lock().unwrap();
+        inner
+            .test_run_observations
+            .insert(obs1.execution_id.clone(), obs1.clone());
+        inner
+            .test_run_observations
+            .insert(obs2.execution_id.clone(), obs2.clone());
+        inner
+            .engram_work_naming_history
+            .push(stage2_c2_seed_history(
+                fixture.root.path(),
+                "edit-work-1",
+                1,
+            ));
+        inner
+            .engram_work_naming_history
+            .push(stage2_c2_seed_history(
+                fixture.root.path(),
+                "edit-work-2",
+                1,
+            ));
+    }
+    fixture.write(&fixture.collect()).unwrap();
+    let before_units = read_metadata_units_unchecked(metadata_units_connection(&fixture)).unwrap();
+
+    // Mutate only entry B in each collection, then capture a patched delta.
+    {
+        let mut inner = fixture.inner.lock().unwrap();
+        inner
+            .test_run_observations
+            .update_unindexed_fields(&obs2.execution_id, |row| {
+                row.validated_unbound = !row.validated_unbound;
+            });
+        inner.engram_work_naming_history[1].revision = 2;
+    }
+    let mut edited_map = fixture.collect();
+    let mut edited_vec = fixture.collect();
+    assert!(
+        edited_map
+            .metadata
+            .metadata_collection_is_patched("testRunObservations")
+    );
+    assert!(
+        edited_vec
+            .metadata
+            .metadata_collection_is_patched("engramWorkNamingHistory")
+    );
+    // Plain project_metadata_units refuses patched captures rather than silently
+    // dropping active patch metadata.
+    assert!(project_metadata_units(&edited_map.metadata).is_err());
+
+    // 1. In-place mutation of the sparse map patch (editing B in place) must be
+    // refused atomically before any SQLite write so untouched row A is preserved.
+    edited_map
+        .metadata
+        .test_run_observations
+        .get_mut(&obs2.execution_id)
+        .unwrap()
+        .validated_unbound = false;
+    assert!(
+        edited_map
+            .metadata
+            .metadata_collection_patch_mutated_in_place("testRunObservations")
+    );
+    let map_err = fixture.write(&edited_map).unwrap_err();
+    assert!(
+        map_err
+            .downcast_ref::<PersistMetadataSnapshotStale>()
+            .is_some(),
+        "in-place edited map patch must fail closed with PersistMetadataSnapshotStale, got: {map_err:#}"
+    );
+    let db_path = fixture.root.path().join("termal.sqlite");
+    assert_eq!(
+        read_metadata_units_unchecked(fixture.cache.connection_for(&db_path).unwrap()).unwrap(),
+        before_units,
+        "failed in-place edited map patch must leave SQLite rows untouched"
+    );
+
+    // 2. In-place mutation of the sparse vec patch (editing B in place, even
+    // across clone().metadata_only()) must also fail closed so ordinal 0 (A)
+    // and ordinal 1 (B) remain intact.
+    edited_vec.metadata.engram_work_naming_history[0].revision = 99;
+    edited_vec.metadata = edited_vec.metadata.clone().metadata_only();
+    assert!(
+        edited_vec
+            .metadata
+            .metadata_collection_patch_mutated_in_place("engramWorkNamingHistory")
+    );
+    let vec_err = fixture.write(&edited_vec).unwrap_err();
+    assert!(
+        vec_err
+            .downcast_ref::<PersistMetadataSnapshotStale>()
+            .is_some(),
+        "in-place edited vec patch must fail closed with PersistMetadataSnapshotStale, got: {vec_err:#}"
+    );
+    assert_eq!(
+        read_metadata_units_unchecked(fixture.cache.connection_for(&db_path).unwrap()).unwrap(),
+        before_units,
+        "failed in-place edited vec patch must preserve untouched row A and ordinal 1 for B"
+    );
+
+    // Refusal cleared both watermarks/cursors so the next capture reconciles cleanly.
+    let recovered = fixture.collect();
+    assert!(
+        !recovered
+            .metadata
+            .metadata_collection_is_patched("testRunObservations")
+    );
+    assert!(
+        !recovered
+            .metadata
+            .metadata_collection_is_patched("engramWorkNamingHistory")
+    );
+    fixture.write(&recovered).unwrap();
+    stage2_c2_assert_sqlite_and_totals(&fixture);
+
+    // 3. Explicit whole-container replacement (new PersistTracked container)
+    // is still allowed as an intentional complete replacement and invalidates
+    // the source cursor for the next reconciliation tick.
+    {
+        let mut inner = fixture.inner.lock().unwrap();
+        inner
+            .test_run_observations
+            .update_unindexed_fields(&obs2.execution_id, |row| {
+                row.validated_unbound = !row.validated_unbound;
+            });
+        inner.engram_work_naming_history[1].revision = 3;
+    }
+    let mut replaced = fixture.collect();
+    assert!(
+        replaced
+            .metadata
+            .metadata_collection_is_patched("testRunObservations")
+    );
+    assert!(
+        replaced
+            .metadata
+            .metadata_collection_is_patched("engramWorkNamingHistory")
+    );
+    replaced.metadata.test_run_observations = Default::default();
+    replaced.metadata.engram_work_naming_history = Default::default();
+    assert!(
+        !replaced
+            .metadata
+            .metadata_collection_is_patched("testRunObservations")
+    );
+    assert!(
+        !replaced
+            .metadata
+            .metadata_collection_patch_mutated_in_place("testRunObservations")
+    );
+    assert!(
+        !replaced
+            .metadata
+            .metadata_collection_is_patched("engramWorkNamingHistory")
+    );
+    assert!(
+        !replaced
+            .metadata
+            .metadata_collection_patch_mutated_in_place("engramWorkNamingHistory")
+    );
+
+    fixture.write(&replaced).unwrap();
+    let stored = metadata_units_metadata(metadata_units_connection(&fixture));
+    assert!(stored.test_run_observations.is_empty());
+    assert!(stored.engram_work_naming_history.is_empty());
+
+    // Next capture sees invalidated watermark/cursor and reconciles full StateInner.
+    let reconcile = fixture.collect();
+    assert!(
+        !reconcile
+            .metadata
+            .metadata_collection_is_patched("testRunObservations")
+    );
+    assert!(
+        !reconcile
+            .metadata
+            .metadata_collection_is_patched("engramWorkNamingHistory")
+    );
+    fixture.write(&reconcile).unwrap();
+    stage2_c2_assert_sqlite_and_totals(&fixture);
+
+    // Subsequent single-entry mutation resumes O(1) patching.
+    fixture.inner.lock().unwrap().engram_work_naming_history[1].revision = 4;
+    crate::persist::TEST_METADATA_UNIT_WRITE_STATS
+        .with(|cell| cell.set(crate::persist::TestMetadataUnitWriteStats::default()));
+    let next = fixture.collect();
+    assert!(
+        next.metadata
+            .metadata_collection_is_patched("engramWorkNamingHistory")
+    );
+    fixture.write(&next).unwrap();
+    let stats = crate::persist::TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.get());
+    assert_eq!(stats.full_collection_clones, 0);
+    assert_eq!(stats.entries_cloned, 1);
+    assert_eq!(stats.entries_serialized, 1);
+    stage2_c2_assert_sqlite_and_totals(&fixture);
+}
+
+#[test]
+fn stage2_c2_structural_vec_mutation_and_drifted_sqlite_store_fail_closed_and_recover() {
+    let mut fixture = FenceFixture::new();
+    let project_id = "proj-c2-fail-closed";
+    let session_id = metadata_units_session(&fixture);
+    let reg1 =
+        stage2_c2_seed_registration("reg-fc-1", project_id, fixture.root.path(), &session_id);
+    let reg2 =
+        stage2_c2_seed_registration("reg-fc-2", project_id, fixture.root.path(), &session_id);
+    {
+        let mut inner = fixture.inner.lock().unwrap();
+        inner
+            .test_run_registrations
+            .insert("reg-fc-1".to_owned(), reg1.clone());
+        inner
+            .test_run_registrations
+            .insert("reg-fc-2".to_owned(), reg2.clone());
+        inner
+            .engram_work_naming_history
+            .push(stage2_c2_seed_history(fixture.root.path(), "fc-work-1", 1));
+        inner
+            .engram_work_naming_history
+            .push(stage2_c2_seed_history(fixture.root.path(), "fc-work-2", 1));
+    }
+    fixture.write(&fixture.collect()).unwrap();
+
+    // Structural insert at index 0 shifts ordinals -> must fall back to full capture.
+    fixture
+        .inner
+        .lock()
+        .unwrap()
+        .engram_work_naming_history
+        .insert(
+            0,
+            stage2_c2_seed_history(fixture.root.path(), "fc-work-0", 1),
+        );
+    crate::persist::TEST_METADATA_UNIT_WRITE_STATS
+        .with(|cell| cell.set(crate::persist::TestMetadataUnitWriteStats::default()));
+    let fallback_delta = fixture.collect();
+    assert!(
+        !fallback_delta
+            .metadata
+            .metadata_collection_is_patched("engramWorkNamingHistory")
+    );
+    fixture.write(&fallback_delta).unwrap();
+    let fallback_stats = crate::persist::TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.get());
+    assert_eq!(fallback_stats.patch_fallbacks, 1);
+    assert_eq!(fallback_stats.full_collection_clones, 1);
+    stage2_c2_assert_sqlite_and_totals(&fixture);
+
+    // Next single-entry find_mut returns to O(1) patch.
+    fixture
+        .inner
+        .lock()
+        .unwrap()
+        .engram_work_naming_history
+        .find_mut(|row| row.work_id == "fc-work-2")
+        .unwrap()
+        .revision = 9;
+    crate::persist::TEST_METADATA_UNIT_WRITE_STATS
+        .with(|cell| cell.set(crate::persist::TestMetadataUnitWriteStats::default()));
+    let patched_after = fixture.collect();
+    assert!(
+        patched_after
+            .metadata
+            .metadata_collection_is_patched("engramWorkNamingHistory")
+    );
+    fixture.write(&patched_after).unwrap();
+    let patched_stats = crate::persist::TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.get());
+    assert_eq!(patched_stats.full_collection_clones, 0);
+    assert_eq!(patched_stats.entries_cloned, 1);
+    assert_eq!(patched_stats.entries_serialized, 1);
+    stage2_c2_assert_sqlite_and_totals(&fixture);
+
+    // External SQLite drift at the same metadata_units_generation must fail closed
+    // with PersistMetadataSnapshotStale and clear the cursor so retry reconciles.
+    metadata_units_connection(&fixture)
+        .execute(
+            "DELETE FROM state_metadata_units WHERE field_name='testRunRegistrations' AND item_key='/reg-fc-1'",
+            [],
+        )
+        .unwrap();
+    metadata_units_connection(&fixture)
+        .execute(
+            "UPDATE state_metadata_units SET value_json='1' WHERE field_name='testRunRegistrations' AND item_key=''",
+            [],
+        )
+        .unwrap();
+    fixture.cache.metadata_units = None;
+
+    fixture
+        .inner
+        .lock()
+        .unwrap()
+        .test_run_registrations
+        .update("reg-fc-2", |row| row.validated_unbound = true);
+    let drifted_delta = fixture.collect();
+    assert!(
+        drifted_delta
+            .metadata
+            .metadata_collection_is_patched("testRunRegistrations")
+    );
+    let err = fixture.write(&drifted_delta).unwrap_err();
+    assert!(
+        err.downcast_ref::<PersistMetadataSnapshotStale>().is_some(),
+        "drifted map patch must fail closed with PersistMetadataSnapshotStale, got: {err:#}"
+    );
+    let recovered_delta = fixture.collect();
+    assert!(
+        !recovered_delta
+            .metadata
+            .metadata_collection_is_patched("testRunRegistrations")
+    );
+    fixture.write(&recovered_delta).unwrap();
+    stage2_c2_assert_sqlite_and_totals(&fixture);
+}
+
+#[test]
+fn stage2_c2_fences_acknowledge_patched_deltas_and_detect_superseded_authority() {
+    let mut fixture = FenceFixture::new();
+    let project_id = "proj-c2-fence";
+    let session_id = metadata_units_session(&fixture);
+    let mut reg_target = stage2_c2_seed_registration(
+        "reg-fence-target",
+        project_id,
+        fixture.root.path(),
+        &session_id,
+    );
+    let reg_other = stage2_c2_seed_registration(
+        "reg-fence-other",
+        project_id,
+        fixture.root.path(),
+        &session_id,
+    );
+    let mut obs_target = stage2_c2_seed_observation(&fixture, "obs-fence-target");
+    let obs_other = stage2_c2_seed_observation(&fixture, "obs-fence-other");
+    let mut cmp_target = stage2_c2_seed_compacted("cmp-fence-target", &reg_target, &obs_target);
+    let cmp_other = stage2_c2_seed_compacted("cmp-fence-other", &reg_other, &obs_other);
+
+    {
+        let mut inner = fixture.inner.lock().unwrap();
+        inner
+            .test_run_registrations
+            .insert("reg-fence-other".to_owned(), reg_other);
+        inner
+            .test_run_registrations
+            .insert("reg-fence-target".to_owned(), reg_target.clone());
+        inner
+            .test_run_observations
+            .insert(obs_other.execution_id.clone(), obs_other);
+        inner
+            .test_run_observations
+            .insert(obs_target.execution_id.clone(), obs_target.clone());
+        inner
+            .test_run_compacted
+            .insert("cmp-fence-other".to_owned(), cmp_other);
+        inner
+            .test_run_compacted
+            .insert("cmp-fence-target".to_owned(), cmp_target.clone());
+        inner
+            .engram_work_naming_history
+            .push(stage2_c2_seed_history(fixture.root.path(), "work-w1", 1));
+        inner
+            .engram_work_naming_history
+            .push(stage2_c2_seed_history(fixture.root.path(), "work-w2", 1));
+    }
+    fixture.write(&fixture.collect()).unwrap();
+
+    // Capture W1's authority image at owner_version = 1 before superseding it.
+    let store = EngramAuthorityStoreKey {
+        database_path: fixture.root.path().join("authority.db"),
+        project_id: "example/project".to_owned(),
+    };
+    let w1_old_image =
+        EngramAuthorityImage::capture(&fixture.inner.lock().unwrap(), &store, "work-w1")
+            .expect("capture W1 authority image");
+
+    // Supersede W1 to owner_version = 2 and commit it first.
+    fixture
+        .inner
+        .lock()
+        .unwrap()
+        .engram_work_naming_history
+        .find_mut(|row| row.work_id == "work-w1")
+        .unwrap()
+        .owner_version = 2;
+    fixture.write(&fixture.collect()).unwrap();
+
+    // Now enqueue fences for W1 (old image) + patched single-entry updates for
+    // reg_target, obs_target, cmp_target, and unrelated work-w2.
+    {
+        let mut inner = fixture.inner.lock().unwrap();
+        inner
+            .test_run_registrations
+            .update("reg-fence-target", |row| row.validated_unbound = true);
+        reg_target.validated_unbound = true;
+        inner
+            .test_run_observations
+            .update_unindexed_fields(&obs_target.execution_id, |row| {
+                row.validated_unbound = !row.validated_unbound;
+            });
+        obs_target.validated_unbound = !obs_target.validated_unbound;
+        inner
+            .test_run_compacted
+            .update("cmp-fence-target", |row| row.reason = "fenced".to_owned());
+        cmp_target.reason = "fenced".to_owned();
+        inner
+            .engram_work_naming_history
+            .find_mut(|row| row.work_id == "work-w2")
+            .unwrap()
+            .revision = 2;
+    }
+
+    let w1_waiter = fixture.enqueue(PersistFenceTarget::EngramWorkAuthority(Box::new(
+        w1_old_image,
+    )));
+    let reg_waiter = fixture.enqueue(PersistFenceTarget::TestRunRegistration(reg_target));
+    let obs_waiter = fixture.enqueue(PersistFenceTarget::TestRunObservation(Box::new(obs_target)));
+    let cmp_waiter = fixture.enqueue(PersistFenceTarget::TestRunCompaction(Box::new(cmp_target)));
+    for _ in 0..4 {
+        fixture.receive(false);
+    }
+
+    crate::persist::TEST_METADATA_UNIT_WRITE_STATS
+        .with(|cell| cell.set(crate::persist::TestMetadataUnitWriteStats::default()));
+    let delta = fixture.collect();
+    assert!(
+        delta
+            .metadata
+            .metadata_collection_is_patched("testRunRegistrations")
+    );
+    assert!(
+        delta
+            .metadata
+            .metadata_collection_is_patched("testRunObservations")
+    );
+    assert!(
+        delta
+            .metadata
+            .metadata_collection_is_patched("testRunCompacted")
+    );
+    assert!(
+        delta
+            .metadata
+            .metadata_collection_is_patched("engramWorkNamingHistory")
+    );
+    // Verify the three test-run fences match directly via is_in_delta on the patched delta.
+    assert!(fixture.batch.pending[1].target.is_in_delta(&delta));
+    assert!(fixture.batch.pending[2].target.is_in_delta(&delta));
+    assert!(fixture.batch.pending[3].target.is_in_delta(&delta));
+    // W1 is absent from the patched delta (which only carries W2).
+    assert!(!fixture.batch.pending[0].target.is_in_delta(&delta));
+
+    fixture.write(&delta).unwrap();
+    let stats = crate::persist::TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.get());
+    assert_eq!(stats.full_collection_clones, 0);
+    assert_eq!(stats.entries_cloned, 4);
+    assert_eq!(stats.entries_serialized, 4);
+
+    assert_eq!(
+        poll(&w1_waiter),
+        Some(Err(PersistFenceError::Superseded)),
+        "superseded W1 authority fence must still detect supersession via keyed readback when only W2 is patched"
+    );
+    assert_eq!(poll(&reg_waiter), Some(Ok(())));
+    assert_eq!(poll(&obs_waiter), Some(Ok(())));
+    assert_eq!(poll(&cmp_waiter), Some(Ok(())));
+    stage2_c2_assert_sqlite_and_totals(&fixture);
+}

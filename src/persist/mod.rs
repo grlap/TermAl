@@ -1896,7 +1896,7 @@ fn persist_state_parts_via_connection(
     write_guard: SqliteStateWriterGuard<'_>,
     adopt_locked_source: bool,
 ) -> Result<(u64, Vec<PersistSessionRejection>)> {
-    let metadata_units = project_metadata_units(metadata)?;
+    let (metadata_units, metadata_patches) = project_metadata_units_with_patches(metadata)?;
     let mut rejected_sessions = Vec::new();
     let (serialized_sessions, any_visible_mirror) =
         serialize_persisted_sessions_with_isolation(sessions, &mut rejected_sessions);
@@ -1915,9 +1915,10 @@ fn persist_state_parts_via_connection(
         )
     })?;
     write_federation_host_generation(&tx, metadata)?;
-    let mut committed_metadata = write_metadata_units(
+    let mut committed_metadata = write_metadata_units_with_patches(
         &tx,
         metadata_units,
+        Some(&metadata_patches),
         None,
         &serialized_sessions,
         Some(&metadata.metadata_capture),
@@ -2327,7 +2328,8 @@ fn persist_delta_via_cache_inner(
         && cache.transcripts.values().any(|row| row.transcript_valid);
     let mut rejected_sessions = Vec::new();
     let serialized = (|| -> Result<_> {
-        let metadata_units = project_metadata_units(&delta.metadata)?;
+        let (metadata_units, metadata_patches) =
+            project_metadata_units_with_patches(&delta.metadata)?;
         // A baseline belongs to the exact cached store connection. A reopen
         // or path switch must send the complete captured coverage again.
         let baseline = (cache.path.as_deref() == Some(path)).then_some(&cache.transcripts);
@@ -2369,14 +2371,20 @@ fn persist_delta_via_cache_inner(
             .collect::<Result<Vec<_>>>()?;
         Ok((
             metadata_units,
+            metadata_patches,
             serialized_sessions,
             any_visible_mirror,
             serialized_delegations,
         ))
     })();
     timings.serialize = serialize_started.elapsed();
-    let (metadata_units, serialized_sessions, any_visible_mirror, serialized_delegations) =
-        serialized?;
+    let (
+        metadata_units,
+        metadata_patches,
+        serialized_sessions,
+        any_visible_mirror,
+        serialized_delegations,
+    ) = serialized?;
     persist_observe_payload("", &serialized_sessions, &serialized_delegations);
     let mut persisted_session_ids = Vec::new();
     // Opening covers a reopen after an invalidated cache (schema setup and
@@ -2578,9 +2586,10 @@ fn persist_delta_via_cache_inner(
                     let mut committed_metadata = {
                         let _group =
                             persist_statement_group_scope(PersistStatementGroup::MetadataUnits);
-                        let mut committed_metadata = write_metadata_units(
+                        let mut committed_metadata = write_metadata_units_with_patches(
                             &tx,
                             metadata_units,
+                            Some(&metadata_patches),
                             previous_metadata_units,
                             &serialized_sessions,
                             Some(&delta.metadata.metadata_capture),
