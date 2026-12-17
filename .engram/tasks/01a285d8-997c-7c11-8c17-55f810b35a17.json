@@ -1,0 +1,34 @@
+{
+  "id": "01a285d8-997c-7c11-8c17-55f810b35a17",
+  "external_ref": null,
+  "title": "Use scripted durability clock in federation_production_writer_confirms_the_exact_committed_domain_and_meta_identity",
+  "outcome": "federation_production_writer_confirms_the_exact_committed_domain_and_meta_identity uses an unadvanced scripted durability clock on the same real-writer AppState so busy-host commit latency does not expire its fence under FULL load, while keeping real termal-persist, SQLite, fence, and all existing assertions unchanged.",
+  "acceptance": [
+    "In src/tests/federation_persistence.rs, federation_production_writer_confirms_the_exact_committed_domain_and_meta_identity sets test_federation_durability_clock = EngramBudgetClock::scripted() (unadvanced) on the same AppState before the first mutation, without starting a second writer or changing production code, deadlines, or existing assertions (exact committed image, stale rejection, placement currency, shutdown, reopen readback, and empty links).",
+    "Focused checks on the exact committed input pass for federation_production_writer_confirms_the_exact_committed_domain_and_meta_identity and existing controlled federation durability-expiry coverage, preserving the original 0fa98e8a / test-d2263f0c-4f36-46e7-bc37-1508ae857c46 failure as incident evidence, followed by a clean 2-vendor review pair."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "Critical",
+    "cross-project",
+    "federation",
+    "gate-failure",
+    "gate-load",
+    "host-persistence",
+    "performance",
+    "test-defect"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a15102-d358-7642-acdd-1fcaa9b93d12",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
