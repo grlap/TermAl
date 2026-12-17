@@ -23,7 +23,7 @@
   ],
   "evaluation_mode": null,
   "kind": "bug",
-  "priority": 3,
+  "priority": 0,
   "labels": [
     "mailbox"
   ],
