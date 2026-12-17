@@ -1,0 +1,29 @@
+{
+  "id": "01a284fd-009c-7793-bc8d-763d3343f856",
+  "external_ref": null,
+  "title": "Explain unavailable Stop for a queued wait while Claude cleanup owns an Error session",
+  "outcome": "Make the composer reflect the host's ability to stop a queued native wait in Error, or provide actionable cleanup feedback when the host refuses the request. Preserve cleanup ownership and the existing withdrawal guards.",
+  "acceptance": [
+    "With Claude report A enqueued but unacknowledged, report B still queued, and failed descriptor teardown retaining the runtime in Error, the operator no longer sees an apparently usable Stop followed only by a generic conflict. Show the cleanup requirement or withhold the unavailable action.",
+    "An Error session with an eligible unsent report and no conflicting owner still offers Stop and targets the right session. Unknown alone does not enable it. A cleanup conflict cannot clear the retained attempt or withdraw the queued report.",
+    "Cover the operator-visible cases using controlled fixture states and explicit React completion, with no real timer waits."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "Low",
+    "ui"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
