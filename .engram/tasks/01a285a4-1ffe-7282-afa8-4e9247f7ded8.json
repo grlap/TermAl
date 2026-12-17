@@ -1,0 +1,27 @@
+{
+  "id": "01a285a4-1ffe-7282-afa8-4e9247f7ded8",
+  "external_ref": null,
+  "title": "Correct the ordinary collision diagnostic when RUN locators conflict",
+  "outcome": "Describe the absence of a unique RUN locator accurately for absent and conflicting evidence in the ordinary reused-item collision path. Preserve settlement, markers and credit.",
+  "acceptance": [
+    "For both missing and conflicting RUN evidence, the collision diagnostic accurately describes the lack of a unique match without claiming that conflicting lines are absent. Existing ownership and outcomes remain unchanged."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 4,
+  "labels": [
+    "codex",
+    "diagnostics"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
