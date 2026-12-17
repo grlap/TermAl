@@ -274,8 +274,9 @@ termal_acknowledge_mailbox {mailboxId, receipt} → acknowledge the processed
 
 UI browsing is a non-issuing preview; the agent MCP/CLI bridge explicitly opts
 into issuance. Legacy numeric ACK remains CAS but cannot cover unissued rows.
-Replies sent after a read are outside its receipt: acknowledge that page, then
-read/process/acknowledge the page containing the reply. See
+A fresh receipt ACK also advances the cursor past contiguous own sends appended
+immediately after that page without skipping unread inbound mail (if inbound
+mail arrived before the reply, read from the durable cursor). See
 [agent mailboxes](features/agent-mailboxes.md) for bridge upgrade requirements.
 
 Sends are session-addressed; the pair mailbox is created lazily on the

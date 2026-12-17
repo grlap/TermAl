@@ -23,7 +23,7 @@ fn compact_tool_summary(name: &str) -> Option<&'static str> {
             "Read a FIFO mailbox page without acknowledging; omit afterSequence to start at the durable cursor. Process bodies in order (own sends have bodyOmitted:true), then acknowledge the unchanged receipt via termal_acknowledge_mailbox.",
         ),
         "termal_acknowledge_mailbox" => Some(
-            "Acknowledge a processed mailbox page with mailboxId and its unchanged receipt (do not mix numeric fields). Optional noContinuation:true on standalone local receipt ACK declares all work through that boundary is handled.",
+            "Acknowledge a processed page with mailboxId and unchanged receipt (no numeric fields); a fresh receipt ACK covers contiguous own sends without skipping unread mail. Optional noContinuation:true (standalone local receipt ACK) declares that boundary handled.",
         ),
         "termal_list_sessions" => Some(
             "List root-level sessions for termal_send_to_session (excludes delegation children). Use returned host:<host UUID>::<native session-id> for ordinary remote native mail, or bare local ids; role reports descriptive session role.",

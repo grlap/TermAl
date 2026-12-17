@@ -440,6 +440,33 @@ impl MailboxStore {
                     "mailbox acknowledgement includes messages not issued to this participant; read from the current cursor using the current MCP/CLI bridge, process, then acknowledge. Old bridges without issueReceipt only preview: upgrade/restart the bridge or use the current CLI",
                 ));
             }
+            if receipt.is_some() {
+                // When a participant replies before acknowledging its read page,
+                // the send could not auto-advance past the unacknowledged page.
+                // After the page itself is validated and issued, advance across
+                // any immediately contiguous messages authored by this same
+                // participant (using the `(mailbox_id, sequence)` unique index)
+                // and stop at the first non-own message so unread inbound mail
+                // is never skipped.
+                let mut trailing = transaction.prepare(
+                    "SELECT sequence, sender_session_id, target_session_id
+                     FROM mailbox_messages
+                     WHERE mailbox_id = ?1 AND sequence > ?2
+                     ORDER BY sequence ASC",
+                )?;
+                let mut rows = trailing.query(rusqlite::params![mailbox_id, processed_through])?;
+                while let Some(row) = rows.next()? {
+                    let seq: u64 = row.get(0)?;
+                    let sender: String = row.get(1)?;
+                    let target: String = row.get(2)?;
+                    if seq == processed_through + 1 && sender == session_id && target != session_id
+                    {
+                        processed_through = seq;
+                    } else {
+                        break;
+                    }
+                }
+            }
         }
         let updated = transaction
             .execute(

@@ -134,9 +134,11 @@ the owed continuation.
   Keep it unchanged even after sending. Tokens are participant/mailbox-bound,
   survive restart, and may be replayed safely. A later page cannot skip an
   earlier unacknowledged visible page. Do not combine receipt and numeric flags.
-  A reply sent after the read is outside its page: ACK the original page, then
-  read/process/ACK the page containing your reply. Numeric ACK through that
-  unissued reply returns `409`; sending alone does not issue a page.
+  A fresh receipt ACK also advances the cursor past contiguous own sends
+  appended immediately after that page without skipping unread inbound mail; if
+  inbound mail arrived before your reply or more mail remains, read from the
+  durable cursor. Numeric ACK through an unissued reply still returns `409`;
+  sending alone does not issue a page.
 - Legacy numeric acknowledgement remains a forward-only compare-and-set:
   every newly acknowledged visible message must have recorded issuance.
   Pre-upgrade reads may need repeating. `--expected` must

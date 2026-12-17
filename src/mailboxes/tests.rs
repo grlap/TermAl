@@ -297,22 +297,10 @@ fn mailbox_receipt_survives_send_restart_and_lost_ack_response() {
         .read_range("session-target", &first.mailbox_id, None, 10)
         .unwrap();
     assert_eq!(
-        own.processed_through, 1,
-        "old receipt cannot cover the subsequent reply"
+        own.processed_through, 2,
+        "acknowledging the read page receipt covers the contiguous own reply"
     );
-    assert_eq!(own.messages.len(), 1);
-    assert_eq!(own.messages[0].sender_session_id, "session-target");
-    assert_eq!(own.messages[0].sequence, 2);
-    store
-        .acknowledge("session-target", &first.mailbox_id, 1, 2)
-        .unwrap();
-    store
-        .acknowledge_page(
-            "session-target",
-            &first.mailbox_id,
-            own.receipt.as_deref().unwrap(),
-        )
-        .unwrap();
+    assert!(own.messages.is_empty());
     reply.idempotency_key = "reply-after-ack".into();
     assert_eq!(store.append(&reply).unwrap().sender_processed_through, 3);
     store
@@ -2315,4 +2303,303 @@ fn mailbox_dispatch_finalization_guard_drop_recovers_poisoned_mutex() {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     assert!(!state.pending_message_ids.contains("msg-target"));
     assert!(state.pending_message_ids.contains("msg-other"));
+}
+
+#[test]
+fn receipt_ack_advances_past_contiguous_own_replies_without_reread() {
+    let root = MailboxTestRoot::new();
+    let store = MailboxStore::open(&root.database_path()).unwrap();
+    let first = store.append(&test_input()).unwrap();
+    let page = store
+        .read_range("session-target", &first.mailbox_id, None, 10)
+        .unwrap();
+    let receipt = page.receipt.as_deref().unwrap();
+
+    // Reply twice before acknowledging the read page.
+    let mut reply_one = test_input();
+    std::mem::swap(
+        &mut reply_one.sender_session_id,
+        &mut reply_one.target_session_id,
+    );
+    reply_one.idempotency_key = "reply-before-ack-1".into();
+    let r1 = store.append(&reply_one).unwrap();
+    assert_eq!(r1.sequence, 2);
+    assert_eq!(r1.sender_processed_through, 0);
+    assert!(!r1.sender_cursor_advanced);
+
+    let mut reply_two = reply_one.clone();
+    reply_two.idempotency_key = "reply-before-ack-2".into();
+    let r2 = store.append(&reply_two).unwrap();
+    assert_eq!(r2.sequence, 3);
+    assert_eq!(r2.sender_processed_through, 0);
+    assert!(!r2.sender_cursor_advanced);
+
+    // Numeric ack without a receipt still refuses unissued sequences.
+    let numeric_err = store
+        .acknowledge("session-target", &first.mailbox_id, 0, 2)
+        .unwrap_err();
+    assert_eq!(mailbox_api_error(numeric_err).status, StatusCode::CONFLICT);
+
+    // Receipt acknowledgement with declaration covers the read page AND the
+    // contiguous trailing own replies without a second read, while preserving
+    // the exact read-receipt boundary in `receipt_through` and the audit row.
+    let (summary, receipt_through) = store
+        .acknowledge_page_with_declaration("session-target", &first.mailbox_id, receipt, Some(7))
+        .unwrap();
+    assert_eq!(receipt_through, 1);
+    assert_eq!(summary.unread_count, 0);
+    let target_cursor = summary
+        .participants
+        .iter()
+        .find(|p| p.session_id == "session-target")
+        .unwrap()
+        .processed_through;
+    assert_eq!(
+        target_cursor, 3,
+        "receipt ack must advance cursor past contiguous own replies without a second read"
+    );
+    let declared_through: u64 = store
+        .connection()
+        .unwrap()
+        .query_row(
+            "SELECT through_sequence FROM mailbox_continuation_declarations
+             WHERE session_id = ?1 AND mailbox_id = ?2 AND receipt = ?3",
+            rusqlite::params!["session-target", &first.mailbox_id, receipt],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(declared_through, 1);
+
+    // Subsequent default read sees an empty page at cursor 3.
+    let after = store
+        .read_range("session-target", &first.mailbox_id, None, 10)
+        .unwrap();
+    assert_eq!(after.processed_through, 3);
+    assert!(after.messages.is_empty());
+
+    // Replaying the receipt is idempotent; a later send auto-advances normally.
+    let replay = store
+        .acknowledge_page("session-target", &first.mailbox_id, receipt)
+        .unwrap();
+    assert_eq!(
+        replay
+            .participants
+            .iter()
+            .find(|p| p.session_id == "session-target")
+            .unwrap()
+            .processed_through,
+        3
+    );
+    let mut reply_three = reply_one.clone();
+    reply_three.idempotency_key = "reply-after-ack-3".into();
+    let r3 = store.append(&reply_three).unwrap();
+    assert!(r3.sender_cursor_advanced);
+    assert_eq!(r3.sender_processed_through, 4);
+
+    // Exercise the shared `acknowledge_authorized` entry point used by relay
+    // and federated callers.
+    let mut peer_msg = test_input();
+    peer_msg.idempotency_key = "peer-msg-for-authorized-ack".into();
+    let fifth = store.append(&peer_msg).unwrap();
+    assert_eq!(fifth.sequence, 5);
+    let page_five = store
+        .read_range("session-target", &first.mailbox_id, None, 10)
+        .unwrap();
+    let mut reply_six = reply_one;
+    reply_six.idempotency_key = "reply-before-authorized-ack".into();
+    let r6 = store.append(&reply_six).unwrap();
+    assert_eq!(r6.sequence, 6);
+    assert!(!r6.sender_cursor_advanced);
+    let auth_summary = store
+        .acknowledge_authorized(
+            "session-target",
+            &first.mailbox_id,
+            page_five.receipt.as_deref(),
+            0,
+            0,
+            || Ok(()),
+        )
+        .unwrap();
+    assert_eq!(auth_summary.unread_count, 0);
+    assert_eq!(
+        auth_summary
+            .participants
+            .iter()
+            .find(|p| p.session_id == "session-target")
+            .unwrap()
+            .processed_through,
+        6
+    );
+}
+
+#[test]
+fn receipt_ack_never_skips_inbound_arriving_between_read_and_reply_or_after_reply() {
+    let root = MailboxTestRoot::new();
+    let store = MailboxStore::open(&root.database_path()).unwrap();
+
+    // Case A: inbound message arrives BETWEEN read (seq 1) and own reply (seq 3).
+    let first = store.append(&test_input()).unwrap();
+    let page_one = store
+        .read_range("session-target", &first.mailbox_id, None, 10)
+        .unwrap();
+    let mut inbound_between = test_input();
+    inbound_between.idempotency_key = "inbound-between-read-and-reply".into();
+    let second = store.append(&inbound_between).unwrap();
+    assert_eq!(second.sequence, 2);
+
+    let mut reply_after_inbound = test_input();
+    std::mem::swap(
+        &mut reply_after_inbound.sender_session_id,
+        &mut reply_after_inbound.target_session_id,
+    );
+    reply_after_inbound.idempotency_key = "reply-after-intervening-inbound".into();
+    let third = store.append(&reply_after_inbound).unwrap();
+    assert_eq!(third.sequence, 3);
+    assert!(!third.sender_cursor_advanced);
+
+    let summary_a = store
+        .acknowledge_page(
+            "session-target",
+            &first.mailbox_id,
+            page_one.receipt.as_deref().unwrap(),
+        )
+        .unwrap();
+    assert_eq!(
+        summary_a
+            .participants
+            .iter()
+            .find(|p| p.session_id == "session-target")
+            .unwrap()
+            .processed_through,
+        1,
+        "unread inbound seq 2 between read and reply must never be skipped"
+    );
+    assert_eq!(summary_a.unread_count, 1);
+
+    let next_page = store
+        .read_range("session-target", &first.mailbox_id, None, 10)
+        .unwrap();
+    assert_eq!(next_page.processed_through, 1);
+    assert_eq!(
+        next_page
+            .messages
+            .iter()
+            .map(|m| m.sequence)
+            .collect::<Vec<_>>(),
+        vec![2, 3]
+    );
+    // Once a subsequent read issues both the intervening inbound message and
+    // the participant's own reply, numeric ACK succeeds and replaying the
+    // page receipt remains idempotent.
+    let summary_numeric = store
+        .acknowledge("session-target", &first.mailbox_id, 1, 3)
+        .unwrap();
+    assert_eq!(
+        summary_numeric
+            .participants
+            .iter()
+            .find(|p| p.session_id == "session-target")
+            .unwrap()
+            .processed_through,
+        3
+    );
+    assert_eq!(summary_numeric.unread_count, 0);
+    let summary_caught_up = store
+        .acknowledge_page(
+            "session-target",
+            &first.mailbox_id,
+            next_page.receipt.as_deref().unwrap(),
+        )
+        .unwrap();
+    assert_eq!(
+        summary_caught_up
+            .participants
+            .iter()
+            .find(|p| p.session_id == "session-target")
+            .unwrap()
+            .processed_through,
+        3
+    );
+    assert_eq!(summary_caught_up.unread_count, 0);
+
+    // Case B: own reply (seq 5) arrives right after read (seq 4), THEN peer
+    // sends inbound (seq 6) before ack. Cursor advances to 5 and stops before 6.
+    let mut fourth_in = test_input();
+    fourth_in.idempotency_key = "inbound-4".into();
+    let fourth = store.append(&fourth_in).unwrap();
+    assert_eq!(fourth.sequence, 4);
+    let page_four = store
+        .read_range("session-target", &first.mailbox_id, None, 10)
+        .unwrap();
+    let mut fifth_reply = reply_after_inbound.clone();
+    fifth_reply.idempotency_key = "own-reply-5".into();
+    let fifth = store.append(&fifth_reply).unwrap();
+    assert_eq!(fifth.sequence, 5);
+    assert!(!fifth.sender_cursor_advanced);
+    let mut sixth_in = test_input();
+    sixth_in.idempotency_key = "inbound-after-reply-6".into();
+    let sixth = store.append(&sixth_in).unwrap();
+    assert_eq!(sixth.sequence, 6);
+
+    let summary_b = store
+        .acknowledge_page(
+            "session-target",
+            &first.mailbox_id,
+            page_four.receipt.as_deref().unwrap(),
+        )
+        .unwrap();
+    assert_eq!(
+        summary_b
+            .participants
+            .iter()
+            .find(|p| p.session_id == "session-target")
+            .unwrap()
+            .processed_through,
+        5,
+        "cursor should cover own reply seq 5 and stop before unread inbound seq 6"
+    );
+    assert_eq!(summary_b.unread_count, 1);
+    let page_six = store
+        .read_range("session-target", &first.mailbox_id, None, 10)
+        .unwrap();
+    assert_eq!(
+        page_six
+            .messages
+            .iter()
+            .map(|m| m.sequence)
+            .collect::<Vec<_>>(),
+        vec![6]
+    );
+    store
+        .acknowledge_page(
+            "session-target",
+            &first.mailbox_id,
+            page_six.receipt.as_deref().unwrap(),
+        )
+        .unwrap();
+
+    // Case C: stale receipt replay cannot skip a new inbound message.
+    let mut seventh_in = test_input();
+    seventh_in.idempotency_key = "inbound-7".into();
+    assert_eq!(store.append(&seventh_in).unwrap().sequence, 7);
+    let mut eighth_reply = reply_after_inbound;
+    eighth_reply.idempotency_key = "own-reply-8".into();
+    assert_eq!(store.append(&eighth_reply).unwrap().sequence, 8);
+    let summary_stale = store
+        .acknowledge_page(
+            "session-target",
+            &first.mailbox_id,
+            page_four.receipt.as_deref().unwrap(),
+        )
+        .unwrap();
+    assert_eq!(
+        summary_stale
+            .participants
+            .iter()
+            .find(|p| p.session_id == "session-target")
+            .unwrap()
+            .processed_through,
+        6
+    );
+    assert_eq!(summary_stale.unread_count, 1);
 }

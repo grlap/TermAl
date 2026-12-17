@@ -256,6 +256,14 @@ fn delegation_mcp_compact_tools_preserves_schemas_and_stays_within_budget() {
             desc.len(),
             COMPACT_MCP_TOOL_DESCRIPTION_MAX_BYTES
         );
+        if name == "termal_acknowledge_mailbox" {
+            assert!(
+                desc.contains("contiguous own sends")
+                    && desc.contains("noContinuation:true")
+                    && desc.contains("standalone local"),
+                "{name} compact description must keep both contiguous own-send and noContinuation guidance: {desc}"
+            );
+        }
         assert_eq!(
             strip_schema_descriptions(&full_tool["inputSchema"]),
             strip_schema_descriptions(&compact_tool["inputSchema"]),

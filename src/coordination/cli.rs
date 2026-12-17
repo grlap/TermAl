@@ -83,9 +83,10 @@ issuance is missing (including unacknowledged pre-upgrade reads).
 Domain receiptPending pages have no ACK authority until receipt issuance finishes;
 repeat the identical read to resolve the bridge-owned key. readKeyExpired requires
 a fresh logical read after expiry or a central restart.
-A reply sent after reading is outside that page: acknowledge the original page,
-then read/process/acknowledge the reply on the next page. Numeric ACK through
-that unissued reply returns 409. Reads through an old MCP bridge that omits
+A fresh receipt ACK advances the cursor past contiguous own sends appended
+immediately after that page without skipping unread inbound mail; if inbound
+mail arrived before your reply or more remains, read from the durable cursor.
+Numeric ACK through an unissued reply still returns 409. Reads through an old MCP bridge that omits
 issueReceipt are previews; upgrade/restart that bridge or use the current CLI.
 Exit codes: 0 success; 2 usage or argument error (no request was sent);
 1 any failure after a request was attempted (details on stderr).";

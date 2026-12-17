@@ -654,10 +654,12 @@ The routine workflow is read -> process/reply -> acknowledge:
    Listing is discovery only when the mailbox id is already known.
 2. Process the whole page in order. Reply using a stable idempotency key.
    Retry ambiguous sends with the same intent/key; do not recalculate the
-   page receipt when sending changes the cursor. A reply appended after this
-   read is outside the page. Acknowledge the original page, then read/process/
-   acknowledge the next page containing that own reply. A numeric ACK through
-   the unissued reply returns `409`; sending does not issue a read page.
+   page receipt when sending changes the cursor. A fresh receipt ACK advances
+   the cursor past contiguous own sends appended immediately after that page
+   without skipping unread inbound mail (keeping the original receipt boundary
+   for continuation coverage); if inbound mail arrived before the reply or more
+   mail remains, read from the durable cursor. A numeric ACK through an unissued
+   reply still returns `409`; sending does not issue a read page.
 3. Call `termal_acknowledge_mailbox({mailboxId, receipt})`, or
    `mailbox acknowledge --mailbox-id <id> --receipt <receipt>`.
    Supply no numeric boundaries with a receipt.
