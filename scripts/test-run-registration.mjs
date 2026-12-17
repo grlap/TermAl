@@ -399,7 +399,17 @@ function validateAcknowledgement(acknowledgement, runId) {
   }
 }
 
-function validateCausalBinding(request, binding, { requireSelectedBinding = false } = {}) {
+// Only these labels may reach the diagnostic, never values from the binding.
+function selectedBindingMismatch(binding) {
+  if (binding === undefined) return "missing_binding";
+  if (binding?.kind !== "selectedLaunch") return "incompatible_kind";
+  if (binding.launchStamp !== undefined) return "unexpected_launch_stamp";
+  if (typeof binding.executionId !== "string" || !/^observed-[0-9a-f]{64}$/u.test(binding.executionId)) {
+    return "invalid_execution_id";
+  }
+}
+
+function validateCausalBinding(request, binding, { requireSelectedBinding = false, phase } = {}) {
   if (request.typedLaunchStamp !== undefined) {
     if (request.requestMessageId !== undefined
         || binding?.kind !== "typedWake" || binding.launchStamp !== request.typedLaunchStamp
@@ -409,15 +419,16 @@ function validateCausalBinding(request, binding, { requireSelectedBinding = fals
     return { kind: binding.kind, launchStamp: binding.launchStamp, executionId: binding.executionId };
   }
   if (request.requestMessageId !== undefined) {
-    if (binding === undefined) {
-      if (requireSelectedBinding) {
-        throw responseFailure("identity_mismatch", "host did not acknowledge the original selected launch binding; no tests started");
+    if (binding === undefined && !requireSelectedBinding) return undefined;
+    const reason = selectedBindingMismatch(binding);
+    if (reason) {
+      let detail = "";
+      if (requireSelectedBinding && phase === "post_validation") {
+        detail = `selectedLaunchReason=${reason}; `;
+        if (reason === "missing_binding") detail += "check the active host for compatibility with selectedLaunch; ";
       }
-      return undefined;
-    }
-    if (binding?.kind !== "selectedLaunch" || binding.launchStamp !== undefined
-        || typeof binding.executionId !== "string" || !/^observed-[0-9a-f]{64}$/u.test(binding.executionId)) {
-      throw responseFailure("identity_mismatch", "host did not acknowledge the original selected launch binding; no tests started");
+      throw responseFailure("identity_mismatch",
+        `host did not acknowledge the original selected launch binding; ${detail}no tests started`);
     }
     return { kind: binding.kind, executionId: binding.executionId };
   }
@@ -614,7 +625,9 @@ async function registerTestRunWithin(request, runDirectory, env) {
       definitiveRefusal = true;
       diagnostics.enter("post_validation");
       validateAcknowledgement(acknowledgement, request.runId);
-      const causalBinding = validateCausalBinding(request, acknowledgement.causalBinding, { requireSelectedBinding });
+      const causalBinding = validateCausalBinding(request, acknowledgement.causalBinding, {
+        requireSelectedBinding, phase: diagnostics.phase,
+      });
       const run = await queryRegisteredRun(request, runDirectory, configuration, deadline, diagnostics, causalBinding);
       diagnostics.enter("post_immutable");
       if (requestIdentity(request) !== identity) throw new Error("registration error: immutable request changed during acknowledgement");

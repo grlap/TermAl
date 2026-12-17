@@ -248,6 +248,7 @@ test("selected Codex launch sends thread/call headers, validates selectedLaunch 
     assert.equal(request.typedLaunchStamp, undefined);
     assert.deepEqual(request.registration.causalBinding, selectedCausalBinding);
     assert.equal(host.requests.length, 2);
+    assert.equal(host.queries.length, 1);
     assert.equal(host.requests[0].rawBody, host.requests[1].rawBody);
     for (const req of host.requests) {
       assert.equal(req.body.requestMessageId, selector);
@@ -283,22 +284,54 @@ test("selected Codex launch fails closed when ACK omits/mismatches binding or GE
   f.request.requestMessageId = selector;
   saveRequest(f);
   const codex = (host) => ({ ...env(host), CODEX_THREAD_ID: "selected-thread", CODEX_TOOL_CALL_ID: "selected-call" });
+  const secret = "untrusted-binding-value";
+  for (const [binding, reason] of [
+    [undefined, "missing_binding"],
+    [causalBinding, "incompatible_kind"],
+    [{ ...selectedCausalBinding, kind: secret }, "incompatible_kind"],
+    [{ ...selectedCausalBinding, launchStamp: secret }, "unexpected_launch_stamp"],
+    [{ ...selectedCausalBinding, executionId: secret }, "invalid_execution_id"],
+  ]) {
+    await registrationHost(async (host) => {
+      await assert.rejects(registerTestRun(f.request, f.runDirectory, codex(host)), ({ message }) => {
+        assert.match(message, /original selected launch binding/u);
+        assert.match(message, /phase=post_validation; category=identity_mismatch;/u);
+        assert.match(message, /httpStatus=201;/u);
+        assert.equal(/selectedLaunchReason=([^;]+)/u.exec(message)?.[1], reason);
+        if (binding === undefined) assert.match(message, /check.*active host.*compatibility/iu);
+        assert.doesNotMatch(message, /untrusted-binding-value|selected-thread|selected-call|observed-/u);
+        return true;
+      });
+      assert.equal(host.requests.length, 1);
+      assert.equal(host.queries.length, 0);
+    }, { autoAcknowledge: true, acknowledgement: ack => ({ ...ack, causalBinding: binding, extra: secret }) });
+  }
+  // Outside Codex the binding is optional, but an invalid one still refuses registration.
   await registrationHost(async (host) => {
-    await assert.rejects(registerTestRun(f.request, f.runDirectory, codex(host)), /original selected launch binding/u);
-    assert.equal(host.queries.length, 0, "missing selectedLaunch binding stops before GET");
-  }, { autoAcknowledge: true });
-  await registrationHost(async (host) => {
-    await assert.rejects(registerTestRun(f.request, f.runDirectory, codex(host)), /original selected launch binding/u);
-    assert.equal(host.queries.length, 0, "typedWake binding on selected launch stops before GET");
-  }, { autoAcknowledge: true, acknowledgement: ack => ({ ...ack, causalBinding }) });
-  await registrationHost(async (host) => {
-    await assert.rejects(registerTestRun(f.request, f.runDirectory, codex(host)), /original selected launch execution/u);
+    await assert.rejects(registerTestRun(f.request, f.runDirectory, env(host)), ({ message }) => {
+      assert.match(message, /phase=post_validation; category=identity_mismatch;/u);
+      assert.doesNotMatch(message, /selectedLaunchReason/u);
+      return true;
+    });
     assert.equal(host.requests.length, 1);
-  }, {
-    autoAcknowledge: true,
-    acknowledgement: ack => ({ ...ack, causalBinding: selectedCausalBinding }),
-    queryTransform: run => ({ ...run, causalBinding: { kind: "selectedLaunch", executionId: `observed-${"d".repeat(64)}` } }),
-  });
+    assert.equal(host.queries.length, 0);
+  }, { autoAcknowledge: true, acknowledgement: ack => ({ ...ack, causalBinding }) });
+  for (const observed of [undefined, { ...selectedCausalBinding, executionId: `observed-${"d".repeat(64)}` }]) {
+    await registrationHost(async (host) => {
+      await assert.rejects(registerTestRun(f.request, f.runDirectory, codex(host)), ({ message }) => {
+        assert.match(message, /phase=get_identity; category=identity_mismatch;/u);
+        if (observed) assert.match(message, /original selected launch execution/u);
+        assert.doesNotMatch(message, /selectedLaunchReason/u);
+        return true;
+      });
+      assert.equal(host.requests.length, 1);
+      assert.equal(host.queries.length, 1);
+    }, {
+      autoAcknowledge: true,
+      acknowledgement: ack => ({ ...ack, causalBinding: selectedCausalBinding }),
+      queryTransform: run => ({ ...run, causalBinding: observed }),
+    });
+  }
 });
 
 test("CLI rejects duplicate, malformed and missing selectors before any stage", async () => {
@@ -360,12 +393,24 @@ test("a selected focused request executes only after the exact original ACK", as
   const f = fixture(t);
   initializeRepository(f.root);
   const marker = join(f.root, ".git", "selected-stage-executed");
+  const options = { root: f.root, input: "commit", requestMessageId: selector,
+    stages: [{ name: "focused", command: process.execPath,
+      args: ["-e", `require('node:fs').appendFileSync(${JSON.stringify(marker)}, 'once\\n')`] }],
+  };
+  await registrationHost(async (host) => {
+    await assert.rejects(createRun(options, {
+      ...env(host), CODEX_THREAD_ID: "selected-thread", CODEX_TOOL_CALL_ID: "selected-call",
+    }), /selectedLaunchReason=missing_binding/u);
+    assert.equal(host.requests.length, 1);
+    assert.equal(host.queries.length, 0);
+    const result = JSON.parse(readFileSync(join(host.requests[0].body.runDirectory, "results.json"), "utf8"));
+    assert.match(result.registration.reason, /selectedLaunchReason=missing_binding/u);
+    assert.deepEqual(result.stages.map(stage => stage.state), ["unrun"]);
+    assert.equal(existsSync(marker), false);
+  }, { autoAcknowledge: true });
   await registrationHost(async (host) => {
     const runEnv = env(host);
-    const runDir = await createRun({ root: f.root, input: "commit", requestMessageId: selector,
-      stages: [{ name: "focused", command: process.execPath,
-        args: ["-e", `require('node:fs').appendFileSync(${JSON.stringify(marker)}, 'once\\n')`] }],
-    }, runEnv);
+    const runDir = await createRun(options, runEnv);
     assert.equal(existsSync(marker), false);
     assert.equal((await executeRun(runDir, runEnv)).state, "passed");
     assert.equal(readFileSync(marker, "utf8"), "once\n");
