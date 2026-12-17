@@ -19,12 +19,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Removed unchanged `value_json` retention from `PersistMetadataUnitCache` and `PersistFenceMetadataIndex`, preserving exact C2 delta/collision/Revalidate/rollback/totals/checkpoint/fence semantics and sparse `engramNamedRootJournal` + `engramNamedRootReleaseAudit` + omitted `testRunCardsEpoch` paths. Landed on `origin/master` as `7d873017780977fcfd8daf3a2036472121585fb7` (tree `0abfae3a468ae100d5ecd1a1acff78435edc9171`), Central Windows FULL `test-e24703fa-99b4-4740-8e8f-8b99d090d09d` PASS 6/6, installed via `test-befc4087-c320-44af-962f-8a23a33d2a50` at `2026-12-17T05:45:04Z`, post-landing focused PASS `test-c9a10512-d552-4302-b389-b38704b88636` (settled `74f1e4cd0b5d4cf7be2e716884c31946`).",
+    "completed_at": "2026-12-17T05:52:30.263947318Z",
+    "actor": {
+      "actor_id": "dev/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }
