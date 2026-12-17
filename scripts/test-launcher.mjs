@@ -1475,6 +1475,31 @@ function windowsFixtureBudgetMode(request) {
   return directMode;
 }
 
+// A normal nonzero test exit fails FULL without ending the remaining tests.
+// Owner or launch errors and interrupted commands still stop the run.
+function completedTestFailure(request, name, outcome, owned, rustExitFile, report) {
+  if (!request.full || !Number.isInteger(outcome.code) || outcome.code === 0 ||
+      crashed(outcome) || outcome.error || outcome.interrupted) return false;
+  if (owned && (outcome.cleanup?.state !== "reaped" || outcome.cleanup.trigger !== "command-exit")) return false;
+  try {
+    if (name === "node-helper-tests") {
+      // A reporter load error can exit like a failed test. Only the runner's
+      // final summary (not an individual file's summary) confirms completion.
+      if (report?.kind !== "node-test-events") return false;
+      const events = readFileSync(report.artifact, "utf8").trimEnd();
+      const last = JSON.parse(events.slice(events.lastIndexOf("\n") + 1));
+      return last.type === "test:summary" && last.file === null;
+    }
+    if (name !== "rust-tests") return false;
+    // The shell, Node and Cargo can all return the same nonzero code.
+    const receipt = fs.lstatSync(rustExitFile);
+    return receipt.isFile() && receipt.size === String(outcome.code).length &&
+      readFileSync(rustExitFile, "utf8") === String(outcome.code);
+  } catch {
+    return false;
+  }
+}
+
 export async function executeRun(runDir, env = process.env, {
   onReady, diskSpace, signal, cancellationController, cancellationKey, progress, commandPhase, uiSetup,
   ownedCommand = runOwnedCommand, observeSource = captureCommitInputStatus,
@@ -1541,6 +1566,9 @@ export async function executeRun(runDir, env = process.env, {
   }
   const sourceEnv = sourceObservationEnvironment(env, request.sourceBinary);
   const childEnv = runEnvironment(env, runDir);
+  for (const key of Object.keys(childEnv)) {
+    if (key.toUpperCase() === "TERMAL_RUST_EXIT_FILE") delete childEnv[key];
+  }
   signal ??= cancellationController?.signal;
   let cancellation;
   const checkCancelled = () => {
@@ -1560,7 +1588,7 @@ export async function executeRun(runDir, env = process.env, {
   let commandMayHaveUsedTemp = false;
   const markCommandStarted = () => { commandMayHaveUsedTemp = true; };
   const interrupted = () => signal?.aborted && !commandDecidedRun;
-  const runStageCommand = async (entry, command, args, settings, { required, lastStage } = {}) => {
+  const runStageCommand = async (entry, command, args, settings, { required, lastStage, canContinue } = {}) => {
     let stopProgress;
     const notices = [];
     const releaseCommandPhase = commandPhase?.();
@@ -1600,7 +1628,8 @@ export async function executeRun(runDir, env = process.env, {
       cancellation?.settleCommand(outcome);
       cancellationCleanup = outcome.cleanup?.state ?? "unresolved";
       unresolvedCleanup ||= cancellationCleanup === "unresolved";
-      const decidesRun = lastStage || (required && (outcome.code !== 0 || outcome.error));
+      const decidesRun = lastStage || (required && (outcome.code !== 0 || outcome.error) &&
+        !canContinue?.(outcome));
       // An owner can finish the deciding command before a crossed stop
       // arrives. Preserve that outcome through accounting and finalization.
       if (decidesRun && outcome.interrupted === false) commandDecidedRun = true;
@@ -1957,6 +1986,13 @@ export async function executeRun(runDir, env = process.env, {
       const args = report
         ? [...report.prefix, ...stage.args, ...report.suffix]
         : stage.args;
+      let rustExitFile;
+      if (request.full && stage.name === "rust-tests") {
+        rustExitFile = join(runDir, "rust-tests.exit");
+        if (fs.lstatSync(rustExitFile, { throwIfNoEntry: false })) {
+          throw new Error("Rust exit record already exists before launch");
+        }
+      }
       const running = { ...entry,
         state: "running",
         started: new Date().toISOString(),
@@ -1985,9 +2021,21 @@ export async function executeRun(runDir, env = process.env, {
         dartBatch: stage.name === "focused" && !request.full && /\.bat$/iu.test(stage.command) &&
           isSdkBatchTest(stage.command, stage.args),
       };
+      if (rustExitFile) {
+        settings.env = { ...stageEnv, TERMAL_RUST_EXIT_FILE: rustExitFile };
+        if (stageEnv.WSL_INTEROP) {
+          const forwarded = (stageEnv.WSLENV ?? "").split(":").filter((item) =>
+            item && item.split("/")[0] !== "TERMAL_RUST_EXIT_FILE");
+          settings.env.WSLENV = [...forwarded, "TERMAL_RUST_EXIT_FILE/p"].join(":");
+        }
+      }
+      // Decide once, before closing cancellation, and reuse the decision after accounting.
+      let continuation;
+      const canContinue = (outcome) =>
+        continuation ??= completedTestFailure(request, stage.name, outcome, owned, rustExitFile, report);
       const outcome = owned
         ? await runStageCommand(entry, stage.command, args, settings,
-          { required: true, lastStage: index === request.stages.length - 1 })
+          { required: true, lastStage: index === request.stages.length - 1, canContinue })
         : await runCommand(stage.command, args, settings);
       Object.assign(entry, outcome, {
         ended: new Date().toISOString(),
@@ -2031,12 +2079,13 @@ export async function executeRun(runDir, env = process.env, {
           entry.error = `UI project accounting ${entry.accounting.status}: ${entry.accounting.reason ?? "no reason recorded"}`;
         }
       }
-      if (entry.state === "failed") cancellation?.close();
+      const stop = entry.state === "failed" && !canContinue(outcome);
+      if (stop) cancellation?.close();
       if (entry.error) entry.error = boundedRunError(entry.error, runDir);
       entry.diagnostics = await diagnostics(entry.log, entry.state === "failed");
       fitDurationReport(result, entry, runDir, request.sourceId);
       save(resultPath, result);
-      if (entry.state === "failed") break;
+      if (stop) break;
     }
     // The workload outcome is decided. A late command must not replace an
     // actual failure while the launcher captures its final source snapshot.
@@ -2682,6 +2731,7 @@ export async function recoverRun(runDir, env = process.env, {
         const plainPosix = process.platform !== "win32" && isDetachedPlainFocused(request);
         if (plainPosix) recoverPlainPosixCommands(runDir, request, result);
         const interruption = `worker ${result.pid} exited without saving a terminal result`;
+        const firstFailure = result.stages.find((stage) => stage.state === "failed");
         for (const stage of commandEntries()) {
           if (stage.state === "running") {
             if (!plainPosix && stage.processOwner) {
@@ -2701,11 +2751,12 @@ export async function recoverRun(runDir, env = process.env, {
         }
         Object.assign(result, {
           state: "failed",
-          exitCode: 1,
+          exitCode: Number.isInteger(firstFailure?.code) && firstFailure.code !== 0 ? firstFailure.code : 1,
           interrupted: true,
           error: `interrupted: ${interruption}; no stage was rerun`,
           ended: new Date().toISOString(),
         });
+        if (result.input?.kind === "commit") result.input.eligible = false;
         delete result.cancellationKeyDigest;
         attachFailureInvestigation(result, runDir);
         saveResult(resultPath, result);

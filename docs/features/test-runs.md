@@ -641,8 +641,14 @@ addition: preserving these invariants across every slice).
   each other (`scripts/test-launcher.mjs:873-886`, `1886-1905`, `2015-2041`,
   `2207-2215`). Changed or unavailable input cannot produce a passing run
   (`scripts/test-launcher.mjs:1893-1914`, `2040-2066`).
-- The first failing stage stops the run; later stages stay `unrun`
-  (`scripts/test-launcher.mjs:794-798`, `2009`).
+- In FULL, a nonzero exit from `node-helper-tests` or `rust-tests` with
+  confirmed cleanup leaves later test stages runnable. The first failure
+  determines the exit code even if recovery interrupts a later stage.
+  The run remains ineligible for passing credit. For Node, continuation
+  requires the runner's final summary in the event log. For a failed Rust stage,
+  continuation requires a matching Cargo exit record in `rust-tests.exit`.
+  Failures in `fmt`, `cargo-check` or `typescript`, launch errors, interruption,
+  cancellation and unresolved cleanup leave later stages `unrun`.
 - Each run owns one directory below Git's `review-runs` metadata directory:
   `request.json` and `results.json` are written up front, `input.json` is
   recorded once source admission succeeds, and each executed stage gets its
@@ -2022,7 +2028,7 @@ worktree if you need to start another check.
 
 | Event | Resulting run state | `results.json` | What the requester sees |
 | --- | --- | --- | --- |
-| Stage exits non-zero | `failed` | Terminal (`state: "failed"`, `ended`, integer `exitCode`; failing stage `failed`, later stages `unrun`) | `FAIL` verdict with first failing stage and bounded diagnostics excerpt; later stages did not run |
+| Stage exits non-zero | `failed` | Each stage keeps its result. FULL continues after a completed Node helper or Rust test failure with confirmed cleanup. Skipped stages stay `unrun`. | `FAIL` with the first failing stage, its exit code and bounded diagnostics |
 | Agent session exits while run is active | `running` while the launcher or worker survives. If it dies without a terminal result, the run can remain `unknown` until recovery succeeds. | A surviving worker keeps writing results. Recovery, including the pre-admission exception above, records `failed` with `interrupted: true`. Refusal leaves the last recorded preflight and stage states unchanged. | The Test Runs tab shows the surviving run's outcome. Eligible waits resume, but archiving or removing the session consumes waits without a prompt. Wait for live owners to exit. If proof remains unavailable, use a disjoint worktree. |
 | TermAl host restarts while run is active | A surviving CLI run stays `running` or has already finished as `passed` or `failed`. A lost worker can leave the run `unknown`. Slice 3 host-owned restart survival remains pending the decision above. | Completed results persist. A killed run's non-terminal record stays unchanged until successful recovery, including the pre-admission exception above, records an interrupted failure. | The first full index scan on boot settles pending waits for completed runs. Eligible idle, unlatched sessions resume. If recovery cannot establish ownership or cleanup, use a disjoint worktree. |
 | OS reboot while run is active | `unknown` for `processGone` (including PID reuse proven by the index's creation-time check), `resultsUnreadable` or `noPid` (neither `pid` nor `creatorPid` recorded). A reused PID can appear `running` if creation or file time is unavailable or within the 2 s reuse margin. | Results can be missing, unreadable or non-terminal. A live or reused owner PID prevents recovery. A missing worker PID permits only the pre-admission exception above. Successful recovery records `failed` with `interrupted: true`. | For a matching non-terminal indexed entry, only `processGone` settles a host wait as `UNKNOWN`. Other cases leave the ordinary index wait pending. See [Settled](#settled) for lost, replaced or unreadable artifacts dropped from the index and for final matching verification records. If recovery cannot settle a detached plain run, use a disjoint worktree. |

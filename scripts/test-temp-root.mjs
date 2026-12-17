@@ -997,6 +997,7 @@ export async function runInTestTemp(command, args, {
   ];
   report(`Test temp run: ${runRoot}`);
   let exitCode;
+  let signalled = false;
   let spawnError;
   try {
     exitCode = await new Promise((resolveExit, reject) => {
@@ -1012,7 +1013,10 @@ export async function runInTestTemp(command, args, {
       child.once("spawn", () => {
         writeFileSync(marker, JSON.stringify({ version: 1, pid: process.pid, childPid: child.pid }));
       });
-      child.once("close", (code) => resolveExit(code ?? 1));
+      child.once("close", (code) => {
+        signalled = code === null;
+        resolveExit(code ?? 1);
+      });
     });
   } catch (error) {
     spawnError = new Error(`Test executable ${command} failed; retained ${runRoot}: ${error.message}`, { cause: error });
@@ -1028,7 +1032,7 @@ export async function runInTestTemp(command, args, {
     report(`Retained failed test run: ${runRoot}`);
   }
   if (spawnError) throw spawnError;
-  return { exitCode, runRoot };
+  return { exitCode, runRoot, signalled };
 }
 
 // Node resolves this module's own path through links, while argv keeps the
@@ -1051,7 +1055,19 @@ if (invokedDirectly()) {
     process.exitCode = 2;
   } else {
     try {
-      process.exitCode = (await runInTestTemp(command, args)).exitCode;
+      // Only the wrapper can distinguish Cargo's exit from a setup failure.
+      // Keep the launcher's receipt out of the test process and its children.
+      const exitFile = process.env.TERMAL_RUST_EXIT_FILE;
+      delete process.env.TERMAL_RUST_EXIT_FILE;
+      const { exitCode, signalled } = await runInTestTemp(command, args);
+      process.exitCode = exitCode;
+      if (exitFile && exitCode !== 0 && !signalled) {
+        try {
+          writeFileSync(exitFile, String(exitCode), { flag: "wx" });
+        } catch (error) {
+          console.error(`Could not record Cargo exit ${exitCode}: ${error.message}`);
+        }
+      }
     } catch (error) {
       console.error(error.message);
       process.exitCode = 1;

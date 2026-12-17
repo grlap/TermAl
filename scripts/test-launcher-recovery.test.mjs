@@ -1119,6 +1119,27 @@ const recordingSend = (calls) => async (command, args) => {
   return { code: 0, signal: null };
 };
 
+test("recover preserves the first FULL failure when the worker exits during Vitest", async (t) => {
+  await repository(t, async (root, env) => {
+    const runDir = await createRun({
+      root, input: "commit", full: true, stages: [stage("rust-tests"), stage("vitest")],
+    }, env);
+    rewriteResult(runDir, (running) => {
+      running.pid = 4242;
+      Object.assign(running.stages[0], { state: "failed", code: 101 });
+      running.stages[1].state = "running";
+    });
+    await recoverRun(runDir, env, { isAlive: () => false });
+    const result = json(join(runDir, "results.json"));
+    assert.equal(result.state, "failed");
+    assert.equal(result.exitCode, 101);
+    assert.equal(result.input.eligible, false);
+    assert.equal(result.interrupted, true);
+    assert.equal(result.stages[0].code, 101);
+    assert.equal(result.stages[1].interrupted, true);
+  });
+});
+
 test("recover keeps a terminal result the worker saved after recovery first read the run", async (t) => {
   await repository(t, async (root, registrationFixtureEnv) => {
     const runDir = await createRun({

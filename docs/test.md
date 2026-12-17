@@ -70,10 +70,20 @@ The maintained full gate is one launcher invocation:
 node scripts/test-launcher.mjs full
 ```
 
-It runs six stages in fail-fast order. The stages run `cargo fmt --check`,
+It runs six stages in order. The stages run `cargo fmt --check`,
 `cargo check`, TypeScript `--noEmit`, the Node launcher and helper fixtures
 (`node-helper-tests`), the Rust wrapper (Git Bash on Windows), and the full
-Vitest suite. Before any stage starts, the launcher provisions isolated, short
+Vitest suite. A failure in any of the first three stages stops the run.
+If the Node helpers or Rust tests finish with a nonzero exit and confirmed
+cleanup, the launcher runs the remaining tests in the same FULL. For Node,
+the event log must end with the runner's overall summary. For Rust,
+the wrapper records Cargo's nonzero exit in `rust-tests.exit` in the run
+directory. A missing or mismatched exit record stops the run. Launch errors,
+interruption, cancellation and unresolved cleanup also stop execution.
+The first failed stage supplies the exit code. Later passes cannot turn a
+failed run into a pass or make it eligible for credit.
+
+Before any stage starts, the launcher provisions isolated, short
 repository-local temporary storage (`<repo>/.tmp/t/termal/tests/run-*` when
 `.tmp/` is Git-ignored, otherwise `<git-common-dir>/t/termal/tests/run-*`) and
 redirects `TERMAL_TEST_USER_TEMP`, `TERMAL_TEST_RUN_ROOT`, `TEMP`, `TMP`,
@@ -141,13 +151,9 @@ exception. Separate focused or category runs cannot fill a gap in that FULL.
 The launcher still reports the run as ineligible for landing-gate credit.
 The check-in decision uses the original `FAIL` and that recorded ineligibility.
 
-With the current fail-fast launcher, only a failure in the final test stage
-can meet the complete-run requirement. A separate launcher change is
-planned to continue later test stages after a completed test-stage failure.
-After that change, a Rust test failure will still produce `FAIL` and will
-also run Vitest, occupying the FULL slot longer. The added time on Windows B
-has not been measured. Eligibility also requires complete Rust test execution,
-including any test binaries that Cargo would leave unrun after a failure.
+For example, after a Rust test failure, Vitest can still report its result
+in the same FULL. Check the Rust summary separately. If Cargo skipped a test
+binary after the failure, required execution is still incomplete.
 
 - **Eligible.** Vitest, the final stage, reports one failed fixture test in its
   final summary. Its original accounting covers every required project and
@@ -162,7 +168,8 @@ including any test binaries that Cargo would leave unrun after a failure.
   on `018d08b3` failed in `rust-tests`. The Coder traced a pre-existing
   cache condition on both inputs that explains how the fixture could miss a
   pending run. The directory modification time during the incident was
-  unavailable. Fail-fast left Vitest unrun, which alone blocks the exception.
+  unavailable. The launcher at the time stopped after the Rust failure and
+  left Vitest unrun, which alone blocks the exception.
   Preserve the original FAIL and the unrun stage. When the repair and returned
   package are ready and compatible, take them through one ordinary FULL on
   the new combined input.
@@ -966,8 +973,11 @@ remaining stages.
 A successful request only means it was posted. Inspect `summary`
 or wait for the registered terminal result. A late stop preserves an already
 settled command outcome that decides the run. Confirmed teardown is recorded as
-`CANCELLED` with nonzero exit and no test credit. If teardown is unresolved,
-the artifact records an interrupted failure with unresolved cleanup. Use
+`CANCELLED` with nonzero exit and no test credit. A cancelled FULL can still
+contain a completed Node or Rust test failure. Check the stage results and
+investigate that failure even if the cancellation summary omits the prompt.
+If teardown is unresolved, the artifact records an interrupted failure
+with unresolved cleanup. Use
 `recover` only after the launcher and command owner have exited. Runs started
 before this control was available cannot be cancelled through it.
 The 15-second notification budget includes its process-owner bootstrap; a
@@ -1207,9 +1217,9 @@ copy of the test binary on purpose, in the test's temporary directory, so a core
 file never lands in the repository. On Windows and macOS the operating system
 may still record a crash report for it outside the repository.
 
-Known gap: when `scripts/test-rust.sh` runs `cargo.exe` through WSL interop, it
-forwards only `RUST_TEST_THREADS`. So there is no journal and no backtrace
-setting, and after an abort the summary says no panic was recorded.
+When `scripts/test-rust.sh` runs `cargo.exe` through WSL interop,
+the wrapper does not forward the journal or backtrace settings. After an
+abort the summary says no panic was recorded.
 
 ### Per-test durations
 

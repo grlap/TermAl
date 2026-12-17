@@ -560,6 +560,19 @@ function assertWrapperThreads(result, expected) {
 }
 
 describe("rust-wrapper", { concurrency: 4 }, () => {
+test("scripts/test-rust.sh reports a Cargo exit only when the child ran", async (t) => {
+  const fixture = createRustWrapperFixture(t);
+  const exitFile = join(fixture.root, "cargo.exit");
+  const extraEnv = { TERMAL_RUST_EXIT_FILE: exitFile };
+  const refused = await fixture.runAsync({ extraEnv: { ...extraEnv, TERMAL_TEST_THREADS: "0" } });
+  assert.equal(refused.status, 2);
+  assert.equal(existsSync(exitFile), false);
+  writeFileSync(join(fixture.repoDir, "test"), "process.exitCode = process.env.TERMAL_RUST_EXIT_FILE ? 3 : 2;");
+  const failed = await fixture.runAsync({ extraEnv });
+  assert.equal(failed.status, 2, failed.stderr);
+  assert.equal(fs.readFileSync(exitFile, "utf8"), "2");
+});
+
 test("scripts/test-rust.sh preserves override precedence and rejects invalid values", async (t) => {
   const fixture = createRustWrapperFixture(t);
   fixture.writeShim("uname", "echo Linux");

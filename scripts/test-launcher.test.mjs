@@ -940,6 +940,76 @@ test("clean pass retains logs and summarizes without passing-test lists", async 
   });
 });
 
+test("FULL collects later test results after completed failures but stops on a prerequisite failure", async (t) => {
+  await repository(t, async (root, env) => {
+    const key = "c".repeat(64);
+    const helper = join(root, ".git", "failing.test.mjs");
+    writeFileSync(helper, "import test from 'node:test'; test('failure', () => { throw Error('helper failed'); });");
+    const reporter = join(root, ".git", "refused-reporter.mjs");
+    writeFileSync(reporter, "console.error('reporter refused startup'); process.exit(1);");
+    const run = async (codes, { cancelAfterRust, unresolved, refuseReporter, cargoStarted = true } = {}) => {
+      const stages = Object.keys(codes).map((name) => name === "node-helper-tests" ? {
+        name, command: process.execPath, durationReport: "node-test-events",
+        args: ["--test", "--test-force-exit", ...(refuseReporter ? [
+          `--test-reporter=${pathToFileURL(reporter).href}`,
+          "--test-reporter-destination=stderr",
+        ] : []), helper],
+      } : stage(name));
+      const runDir = await createRun({ root, input: "commit", full: true, stages }, env);
+      const request = json(join(runDir, "request.json"));
+      const resultPath = join(runDir, "results.json");
+      const calls = [];
+      await executeRun(runDir, env, {
+        uiSetup: { run: runCommand },
+        cancellationController: new AbortController(), cancellationKey: key,
+        ownedCommand: async (command, args, { cwd, log, env }) => {
+          const name = basename(log, ".log");
+          calls.push(name);
+          const cleanup = { state: unresolved ? "unresolved" : "reaped", trigger: "command-exit", pids: [] };
+          if (name === "node-helper-tests") {
+            const { NODE_TEST_CONTEXT: _parentRunner, ...childEnv } = env;
+            const outcome = await runCommand(command, args, { cwd, log, env: childEnv });
+            return { ...outcome, interrupted: false, cleanup };
+          }
+          writeFileSync(log, name);
+          if (name === "rust-tests" && cargoStarted && env.TERMAL_RUST_EXIT_FILE) {
+            writeFileSync(env.TERMAL_RUST_EXIT_FILE, String(codes[name]));
+          }
+          if (cancelAfterRust && name === "rust-tests") {
+            requestRunCancellation(runDir, request, json(resultPath), key, false);
+          }
+          return { code: codes[name], signal: null, interrupted: false, cleanup };
+        },
+      });
+      const result = json(resultPath);
+      assert.equal(result.state, "failed", result.error);
+      assert.equal(result.input.eligible, false);
+      assert.equal(result.exitCode, Object.values(codes)[0], result.error);
+      assert.deepEqual(calls, result.stages.filter((s) => s.state !== "unrun").map((s) => s.name));
+      return result;
+    };
+    const states = (result) => result.stages.map((s) => s.state);
+    const rustFailure = { "rust-tests": 101, vitest: 0 };
+    assert.deepEqual(states(await run({ "cargo-check": 23, ...rustFailure })), ["failed", "unrun", "unrun"]);
+    assert.deepEqual(states(await run(rustFailure)), ["failed", "passed"]);
+    const wrapperFailure = { "rust-tests": 127, vitest: 0 };
+    assert.deepEqual(states(await run(wrapperFailure, { cargoStarted: false })), ["failed", "unrun"]);
+    assert.deepEqual(states(await run(wrapperFailure)), ["failed", "passed"]);
+    const helperFailure = { "node-helper-tests": 1, ...rustFailure };
+    const multiple = await run(helperFailure);
+    assert.match(readFileSync(multiple.stages[0].log, "utf8"), /helper failed/u);
+    assert.deepEqual(multiple.stages.map((s) => [s.state, s.code]), [["failed", 1], ["failed", 101], ["passed", 0]]);
+    const startup = await run(helperFailure, { refuseReporter: true });
+    assert.match(readFileSync(startup.stages[0].log, "utf8"), /reporter refused startup/u);
+    assert.equal(startup.stages[0].code, 1);
+    assert.deepEqual(states(startup), ["failed", "unrun", "unrun"]);
+    assert.deepEqual(states(await run(rustFailure, { unresolved: true })), ["failed", "unrun"]);
+    const cancelled = await run(rustFailure, { cancelAfterRust: true });
+    assert.equal(cancelled.cancelled, true);
+    assert.deepEqual(states(cancelled), ["failed", "unrun"]);
+  });
+});
+
 test("nonzero exit is preserved and later stages remain unrun", async (t) => {
   await repository(t, async (root, registrationFixtureEnv) => {
     const marker = join(root, ".git", "should-not-run");
