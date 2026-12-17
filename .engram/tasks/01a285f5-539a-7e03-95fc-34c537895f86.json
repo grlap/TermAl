@@ -1,0 +1,35 @@
+{
+  "id": "01a285f5-539a-7e03-95fc-34c537895f86",
+  "external_ref": null,
+  "title": "Coordination A2 — derive package status, current actors, review round and next action for the operator UI",
+  "outcome": "Implement the shared read-only package and participant model in the planned A2 slice after A1. Support UI, MCP and CLI on the same authorized facts. Provide worked examples for B3, E1 and F1/F2 without assuming unfinished producers exist.",
+  "acceptance": [
+    "For one package with an author, two reviewers and a test runner on configurable hosts, answer who owns it, who acts where, revision, concurrent progress, blockers and next responsible actor. Package and session grouping agree, including a session with two packages. Missing assignment, offline host and queued resume never imply idle or running.",
+    "An explicit third review round with one of two required results stays R3 and 1/2 on reviewer retry, duplicate delivery and a late R2 result. Distinguish findings, dispositions and a requested scope decision. A changed input does not inherit the previous verdict or silently start a new round. Preserve the original attempt and explicit carry proof.",
+    "Exercise a returned package, one FULL serving two revisions of different packages, and a published package with open review coverage. Keep execution, applicability, credit, installation, activation and acceptance distinct. Equivalent per-producer histories yield equivalent summaries, preserve unknowns and conflicts and expose no revoked facts.",
+    "Replay equivalent authorized facts in standalone, star, chain and redundant cyclic graph examples. Co-located or distributed roles and different observer placements preserve the same package, R3 progress and one count per attempt. Alternate paths do not duplicate work. A partition exposes only permitted stale or unknown data. Reconnection converges, revocation hides data and a replacement host generation cannot inherit the old session. This tests the read model independently of transport support.",
+    "Given two assignments to one session, accept a handoff for one with the same claim ID and a higher fence. Only that assignment changes holder. Preserve the other assignment, authorship and R3 participants. An old-fence event or R2 result on the same input cannot advance R3. Without a confirmed role or activity binding, show the new holder separately and leave execution unknown.",
+    "On one host and project, two logical stores with identical work, run, claim and fence yield two local assignments. Deliver one store’s R3 result over two authorized routes and count it once per view. A contradiction under the same identity stays disputed. Missing provenance leaves correlation unknown. A view authorized for only one store reveals no counts from the other."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "feature",
+  "priority": 0,
+  "labels": [
+    "coordination",
+    "federated-board",
+    "greg-directed"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [
+    "01a27b39-2224-75c2-8c8b-d299e9bd8706"
+  ],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
