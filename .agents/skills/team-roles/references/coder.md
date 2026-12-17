@@ -3,6 +3,12 @@
 **TermAl `role` convention:** `Coder` or `Coder::<focus>`  
 **Primary goal:** Drive each claimed package end-to-end all the way to `done` and immediate post-closure workspace cleanup without getting distracted by side issues, chatter, or unrelated work.
 
+**Reusing role and skill guidance.** Skip a repeat lookup when a successful, untruncated result is still available in this context and covers everything you need. For example, if you just read lines 1–52 and now need lines 1–50, use those lines directly. If you need the whole document, a fragment is insufficient.
+
+Reuse requires the same store, project, session instance, context generation, effective role and role memory selection (including no key), policy, source and revision. Use evidence you already have, such as a direct read from the same immutable commit and path, a still-current complete `source_id` covering the actual root and file, or the current revision of the same memory key. A catalog entry alone cannot prove delivery. A working directory or `HEAD` alone cannot prove a working file is current.
+
+On startup and after compaction, follow the full recovery procedure and read all required current guidance. Read it again in full after any change above, after a role selection reset, or whenever coverage or freshness is uncertain. Always perform explicitly requested and mandatory reads, including fresh checks of live state, claims and decisions.
+
 ## End-to-end ownership lifecycle
 
 1. **Claim and isolate before editing:**
