@@ -66,6 +66,7 @@ use crate::engram::turn_checks::claude_interference::{
     engram_reconcile_claude_work, engram_session_may_write_cached, session_may_write_with_cache,
 };
 use crate::engram::turn_checks::host::{EngramHost, EngramRecorderObservation};
+use crate::engram::turn_checks::plain_writer_interference::detached_plain_writer_cause;
 use crate::engram::turn_checks::reported_ends::{
     engram_carried_running_key, engram_check_end_matches, engram_check_start_matches,
     engram_forget_running_codex_test, engram_read_check_end, engram_record_check_end,
@@ -89,12 +90,11 @@ use crate::host_reads::capture_lifetime::CaptureLifetime;
 #[cfg(test)]
 use crate::host_reads::pinned_git_read::SOURCE_READ_TIMEOUT;
 use crate::state::{AppState, SessionRecord, StateInner};
-use crate::test_run::TestRunState;
-use crate::test_run::test_run_display_path;
 use crate::test_run::{
     TestCommandOriginalStart, TestRunCommandOrigin,
     clear_finished_unclassified_test_commands_locked, test_run_runtime_identity,
 };
+use crate::test_run::{TestRunState, plain_writer_root};
 use crate::turns::stamp_now;
 #[cfg(test)]
 use crate::wire::DelegationWritePolicy;
@@ -110,7 +110,7 @@ thread_local! {
     pub(crate) static TEST_ENGRAM_COMMAND_START_TIMING: std::cell::RefCell<Option<(String, Option<String>)>> = const {
         std::cell::RefCell::new(None)
     };
-    // Optional test hook invoked in `note_engram_command_started_at` after
+    // Optional test hook invoked in `note_engram_command_started_with_card` after
     // off-lock resolution and before the final state-lock placement write,
     // used to deterministically interleave a closing capture with start
     // processing.
@@ -811,8 +811,8 @@ pub(crate) fn engram_command_worktrees(
             if absolute.is_some() || !scripts.is_empty() {
                 worktrees.push(None);
                 for script in scripts {
-                    if let Some(root) = engram_launcher_writer_worktree(&script) {
-                        worktrees.push(Some(root));
+                    if let Some(root) = engram_launcher_writer_worktree(FsPath::new(&script)) {
+                        worktrees.push(Some(engram_path_key(&root)));
                     }
                 }
             }
@@ -1166,7 +1166,7 @@ fn engram_other_writer_candidate_cause(record: &SessionRecord, root: &str) -> Op
 }
 
 /// Whether another session that may write is in a turn now (running,
-/// awaiting approval or stopping) in the worktree with key `root`, where a
+/// awaiting approval or stopping) in the worktree with exact key `root`, where a
 /// check of the session at `index` runs, or runs a command there wherever it
 /// works (`engram_writer_worktrees`): its writes could land under the check
 /// without the check's agent making them. Whatever such a session does later
@@ -1182,6 +1182,10 @@ pub(crate) fn engram_other_writer_cause_cached(
     index: usize,
     root: &str,
 ) -> Option<String> {
+    if let Some(cause) = detached_plain_writer_cause(inner, index, root) {
+        return Some(cause);
+    }
+    let root = engram_path_key(FsPath::new(root));
     let StateInner {
         sessions,
         delegations,
@@ -1193,7 +1197,7 @@ pub(crate) fn engram_other_writer_cause_cached(
         if other == index {
             continue;
         }
-        let Some(cause) = engram_other_writer_candidate_cause(&sessions[other], root) else {
+        let Some(cause) = engram_other_writer_candidate_cause(&sessions[other], &root) else {
             continue;
         };
         if session_may_write_with_cache(read_only_cache, sessions, delegations, other) {
@@ -1211,6 +1215,10 @@ pub(crate) fn engram_other_writer_cause(
     index: usize,
     root: &str,
 ) -> Option<String> {
+    if let Some(cause) = detached_plain_writer_cause(inner, index, root) {
+        return Some(cause);
+    }
+    let root = engram_path_key(FsPath::new(root));
     inner
         .sessions
         .iter()
@@ -1219,7 +1227,7 @@ pub(crate) fn engram_other_writer_cause(
             if other == index {
                 return None;
             }
-            let cause = engram_other_writer_candidate_cause(record, root)?;
+            let cause = engram_other_writer_candidate_cause(record, &root)?;
             engram_session_may_write(inner, other).then_some(cause)
         })
 }
@@ -1439,6 +1447,7 @@ pub(crate) fn engram_mark_checks_overlapped_by(
                 inner,
                 &other_active_check_sessions,
                 &worktrees,
+                engram_path_key,
                 Some(writer),
                 &cause,
             );
@@ -1460,10 +1469,11 @@ pub(crate) fn engram_mark_checks_overlapped_by(
 /// for a worktree TermAl could not name). A check carries the worktree it ran
 /// in, so this touches no file system. `cause` names what overlapped a check
 /// in the worktree with the key it is given.
-fn engram_mark_open_turn_checks_in_worktrees(
+pub(super) fn engram_mark_open_turn_checks_in_worktrees(
     inner: &mut StateInner,
     candidates: &[usize],
     worktrees: &[Option<String>],
+    path_key: fn(&FsPath) -> String,
     except: Option<usize>,
     cause: &dyn Fn(&str) -> String,
 ) {
@@ -1480,16 +1490,13 @@ fn engram_mark_open_turn_checks_in_worktrees(
                 .iter()
                 .any(|check| {
                     check.open_to_writes()
-                        && engram_worktrees_may_hold(
-                            worktrees,
-                            &engram_path_key(&check.target.root),
-                        )
+                        && engram_worktrees_may_hold(worktrees, &path_key(&check.target.root))
                 });
         if !has_matching_open_check {
             continue;
         }
         for check in &mut inner.sessions[other].engram.active_turn_checks {
-            let root = engram_path_key(&check.target.root);
+            let root = path_key(&check.target.root);
             if check.open_to_writes() && engram_worktrees_may_hold(worktrees, &root) {
                 check.note_overlap(|| cause(&root));
             }
@@ -1520,12 +1527,22 @@ fn engram_mark_open_checks_in_worktrees(
                 .collect::<Vec<_>>(),
         )
     };
-    engram_mark_open_turn_checks_in_worktrees(inner, &active_candidates, worktrees, None, &|_| {
-        cause.to_owned()
-    });
+    engram_mark_open_turn_checks_in_worktrees(
+        inner,
+        &active_candidates,
+        worktrees,
+        engram_path_key,
+        None,
+        &|_| cause.to_owned(),
+    );
     for other in carried_candidates {
         if !inner.sessions[other].engram.carried_checks.is_empty() {
-            engram_fence_carried_checks(&mut inner.sessions[other], worktrees, cause);
+            engram_fence_carried_checks(
+                &mut inner.sessions[other],
+                worktrees,
+                engram_path_key,
+                cause,
+            );
         }
     }
 }
@@ -1726,17 +1743,19 @@ impl AppState {
         ran: Option<&str>,
         cwd: Option<&str>,
     ) {
-        self.note_engram_command_started_at(
+        self.note_engram_command_started_with_card(
             session_id,
             provenance,
             key,
             ran,
             cwd,
             engram_interference_tick(),
-        );
+            &mut || Ok(()),
+        )
+        .expect("a start without a transcript update cannot fail");
     }
 
-    pub(crate) fn note_engram_command_started_at(
+    pub(super) fn note_engram_command_started_with_card(
         &self,
         session_id: &str,
         provenance: &EngramObservationProvenance,
@@ -1744,7 +1763,8 @@ impl AppState {
         ran: Option<&str>,
         cwd: Option<&str>,
         observed_interference_tick: u64,
-    ) {
+        publish_card: &mut dyn FnMut() -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
         // Observe this command's boundary before off-lock target/capture work.
         // The launcher still must start at or after this correlated event, and
         // the caller-supplied interference tick preserves this first-start
@@ -1760,6 +1780,10 @@ impl AppState {
             }
         };
         let recognised = ran.and_then(|ran| engram_check_command_in(ran, dialect));
+        let focused_launch = recognised
+            .is_none()
+            .then(|| ran.and_then(|line| engram_observed_focused_launch(line, provenance)))
+            .flatten();
         // A runtime that reports no directory may run its commands in one
         // shell, which keeps a `cd` for the commands after it.
         let shell_move = match (cwd, ran) {
@@ -1790,7 +1814,8 @@ impl AppState {
         ) = {
             let mut inner = self.inner.lock().expect("state mutex poisoned");
             let Some(index) = inner.find_session_index(session_id) else {
-                return;
+                drop(inner);
+                return publish_card();
             };
             let (
                 session_agent,
@@ -1804,10 +1829,10 @@ impl AppState {
                 directories,
                 places,
                 position,
-                open_check,
+                mediated_check,
                 has_child_binding_shape,
                 turn_generation,
-                test_run_origin,
+                mut test_run_origin,
                 prior_detached_notice,
             ) = {
                 let record = &inner.sessions[index];
@@ -1862,6 +1887,23 @@ impl AppState {
                     engram.pending_detached_launcher_notices.get(key).cloned(),
                 )
             };
+            let launcher = recognised
+                .as_ref()
+                .filter(|cmd| EngramHost::launcher_arguments(cmd).is_some())
+                .or(focused_launch.as_ref());
+            // Non-launcher checks (including declarations resolved off-lock)
+            // also need to remember writers that settle before installation.
+            let needs_exposure = ran.is_none()
+                || (mediated_check.is_some() && launcher.is_none())
+                || launcher.is_some_and(|command| {
+                    !test_run_origin.describe_deferred_launcher(&inner, provenance, command)
+                });
+            if needs_exposure
+                && !(matches!(provenance, EngramObservationProvenance::Claude(_))
+                    && test_run_origin.take_frame_start(&mut inner))
+            {
+                test_run_origin.track_deferred_start(&mut inner, launcher);
+            }
             // Only a recognised test can start a check that counts the
             // other writers in a turn now (`engram_other_writer_cause_cached`).
             let unresolved_writers = if recognised.is_some() {
@@ -1881,7 +1923,7 @@ impl AppState {
                 directories,
                 places,
                 position,
-                open_check,
+                mediated_check,
                 has_child_binding_shape,
                 turn_generation,
                 unresolved_writers,
@@ -1889,12 +1931,17 @@ impl AppState {
                 prior_detached_notice,
             )
         };
+        // A visible Running card can race a registration. The original
+        // launch now carries its plan, even on a repeated ACP start. Publish
+        // outside the state lock, before any filesystem work or snapshots.
+        publish_card()?;
         if ran.is_none() {
             self.remember_unclassified_test_command(
                 test_run_origin.clone(),
                 workdir.clone(),
                 started_at.clone(),
                 places.clone(),
+                write_places.possible_directories(),
             );
         }
         // Where the command's `cd` leads, from where its shell is presumed to
@@ -1989,13 +2036,15 @@ impl AppState {
                 })
                 .flatten()
         });
+        let check_exposure = target
+            .as_ref()
+            .and_then(|_| test_run_origin.check_start_exposure());
         let observation_command = recognised
             .as_ref()
             .or_else(|| declared.as_ref().map(|(command, _, _)| command))
             .or_else(|| visibility_declared.as_ref().map(|(command, _, _)| command));
-        let launch_observation = (observation_command.is_none() && !has_original_start)
-            .then(|| ran.and_then(|line| engram_observed_focused_launch(line, provenance)))
-            .flatten();
+        let launch_observation =
+            focused_launch.filter(|_| observation_command.is_none() && !has_original_start);
         if let Some(command) = observation_command.or(launch_observation.as_ref())
             && !has_original_start
         {
@@ -2004,7 +2053,7 @@ impl AppState {
             // session worktree, nor lent to a different command.
             let observed_root = match target.as_ref() {
                 Some((_, validated_command, target)) => {
-                    (validated_command == command).then(|| test_run_display_path(&target.root))
+                    (validated_command == command).then(|| target.root.clone())
                 }
                 None if launch_observation.is_some() => engram_launcher_observation_worktree(
                     command,
@@ -2020,8 +2069,7 @@ impl AppState {
                         local_project_root.as_deref().map(FsPath::new),
                         places.as_deref(),
                     )
-                })
-                .map(|root| test_run_display_path(&root)),
+                }),
                 None => engram_observed_check_root(
                     command,
                     FsPath::new(&workdir),
@@ -2035,10 +2083,13 @@ impl AppState {
                         local_project_root.as_deref().map(FsPath::new),
                         places.as_deref(),
                     )
-                })
-                .map(|root| test_run_display_path(&root)),
-            }
-            .unwrap_or_default();
+                }),
+            };
+            test_run_origin.resolve_possible_launcher_roots(
+                command,
+                FsPath::new(&workdir),
+                write_places.possible_directories(),
+            );
             let declared_binding = declared
                 .as_ref()
                 .map(|(_, _, binding)| binding)
@@ -2046,7 +2097,7 @@ impl AppState {
             self.observe_test_command_start(
                 test_run_origin,
                 command,
-                &observed_root,
+                &observed_root.unwrap_or_default(),
                 &started_at,
                 declared_binding,
             );
@@ -2150,7 +2201,7 @@ impl AppState {
         // Before any writer is counted below, in this same hold of the lock.
         engram_note_writer_worktrees(&mut inner, resolved_writers);
         let Some(index) = inner.find_session_index(session_id) else {
-            return;
+            return Ok(());
         };
         // Whether the session's grant may take this command, decided in the
         // section that applies it.
@@ -2277,7 +2328,7 @@ impl AppState {
                 provenance,
                 &EngramRecorderObservation::CommandStarted { key, ran, cwd },
             );
-            return;
+            return Ok(());
         }
         let record = &mut inner.sessions[index];
         if diagnostics_enabled
@@ -2298,7 +2349,7 @@ impl AppState {
         // a later binding cannot manufacture its missing source snapshots.
         if record.engram.work_binding.is_none() || runtime_observation_check_owner(record).is_none()
         {
-            return;
+            return Ok(());
         }
         if original_start == TestCommandOriginalStart::ThisTurn
             && !record.engram.running_command_keys.contains_key(key)
@@ -2308,13 +2359,18 @@ impl AppState {
             // earlier turn's unended start does not count: this turn's start
             // forgot that turn's running commands, so a start of this key now
             // is measured as this turn's own.
-            return;
+            return Ok(());
         }
         let host_turn_ref = runtime_observation_check_owner(record)
             .map(str::to_owned)
             .expect("observation owner checked above");
         let other_writer = target.as_ref().and_then(|(_, _, target)| {
-            engram_other_writer_cause_cached(&mut inner, index, &engram_path_key(&target.root))
+            let root = plain_writer_root(&target.root);
+            engram_other_writer_cause_cached(&mut inner, index, &root).or_else(|| {
+                check_exposure.as_ref()
+                    .is_some_and(|start| start.overlapped(&inner, &root))
+                    .then(|| "another session's detached plain worker overlapped this check as it started".to_owned())
+            })
         });
         let provenance = engram_turn_root_capture_locked(&inner, session_id);
         // Retained Claude work that may overlap the check from its start: the
@@ -2434,7 +2490,7 @@ impl AppState {
                         && *command == check.command
                         && *target == check.target
                 }) {
-                    return;
+                    return Ok(());
                 }
                 // It names another test or another place now: the check it
                 // started no longer says what ran where, and no new one can
@@ -2443,11 +2499,11 @@ impl AppState {
                 let sequence = check.sequence;
                 engram_retire_changed_check(record, key, sequence);
                 record.engram.withheld_command_keys.insert(key.to_owned());
-                return;
+                return Ok(());
             }
             // A repeated start that names no test adds nothing.
-            None if !fresh && recognised.is_none() && declared.is_none() => return,
-            None if engram.withheld_command_keys.contains(key) => return,
+            None if !fresh && recognised.is_none() && declared.is_none() => return Ok(()),
+            None if engram.withheld_command_keys.contains(key) => return Ok(()),
             None => {}
         }
         // A test named only by a later start of its command (an ACP title,
@@ -2456,11 +2512,11 @@ impl AppState {
         // unknown.
         let named_late = !fresh;
         let Some((workdir, command, target)) = target else {
-            return;
+            return Ok(());
         };
         if record.session.workdir != workdir {
             // The session moved while the target was resolved.
-            return;
+            return Ok(());
         }
         // While the session's capture workers are at their limit, a new test
         // starts no check: its snapshots would add to work that has not
@@ -2483,7 +2539,7 @@ impl AppState {
                     &mut std::io::stderr(),
                 );
             }
-            return;
+            return Ok(());
         }
         // Only the latest checks are reported, so a finished check past the
         // limit is dropped now rather than kept, with its snapshots, until
@@ -2512,7 +2568,7 @@ impl AppState {
                         &mut std::io::stderr(),
                     );
                 }
-                return;
+                return Ok(());
             };
             record.engram.active_turn_checks.remove(oldest);
         }
@@ -2587,6 +2643,7 @@ impl AppState {
             ended_at: None,
             keyed_by_line: ran == Some(key),
         });
+        Ok(())
     }
 
     /// The runtime of `session_id` said again what the running command `key`
@@ -2605,16 +2662,26 @@ impl AppState {
         ran: Option<&str>,
         cwd: Option<&str>,
     ) {
-        let (location_origin, location_workdir) = {
-            let inner = self.inner.lock().expect("state mutex poisoned");
-            let Some(index) = inner.find_session_index(session_id) else {
-                return;
-            };
-            (
-                TestRunCommandOrigin::capture(&inner, index, provenance, key),
-                inner.sessions[index].session.workdir.clone(),
-            )
-        };
+        self.note_engram_command_described_with_flush(
+            session_id,
+            provenance,
+            key,
+            ran,
+            cwd,
+            || Ok(()),
+        )
+        .expect("a description without a transcript update cannot fail");
+    }
+
+    pub(super) fn note_engram_command_described_with_flush(
+        &self,
+        session_id: &str,
+        provenance: &EngramObservationProvenance,
+        key: &str,
+        ran: Option<&str>,
+        cwd: Option<&str>,
+        flush: impl FnOnce() -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
         let dialect = match provenance {
             EngramObservationProvenance::Claude(_) => EngramShellDialect::Bash,
             EngramObservationProvenance::Ambient | EngramObservationProvenance::Runtime { .. } => {
@@ -2622,6 +2689,31 @@ impl AppState {
             }
         };
         let described_command = ran.and_then(|line| engram_check_command_in(line, dialect));
+        let focused_launch = described_command
+            .is_none()
+            .then(|| ran.and_then(|line| engram_observed_focused_launch(line, provenance)))
+            .flatten();
+        let (location_origin, location_workdir) = {
+            let inner = self.inner.lock().expect("state mutex poisoned");
+            let Some(index) = inner.find_session_index(session_id) else {
+                drop(inner);
+                return flush();
+            };
+            let origin = TestRunCommandOrigin::capture(&inner, index, provenance, key);
+            if let Some(command) = described_command
+                .as_ref()
+                .filter(|cmd| EngramHost::launcher_arguments(cmd).is_some())
+                .or(focused_launch.as_ref())
+            {
+                origin.describe_deferred_launcher(&inner, provenance, command);
+            }
+            (origin, inner.sessions[index].session.workdir.clone())
+        };
+        flush()?;
+        #[cfg(test)]
+        if let Some(post) = crate::test_run::TEST_BEFORE_LATE_COMMAND_TARGET.take() {
+            post();
+        }
         // Read the original placeholder before the ordinary description
         // owner consumes it. A description alone cannot invent a start.
         let launch_location = self.observed_full_launch_location(
@@ -2632,7 +2724,7 @@ impl AppState {
         );
         self.observe_test_command_description(session_id, provenance, key, ran, cwd);
         if ran.is_none() && cwd.is_none() {
-            return;
+            return Ok(());
         }
         let shell_move = match (cwd, ran) {
             (None, Some(ran)) => engram_shell_move(ran),
@@ -2644,7 +2736,7 @@ impl AppState {
         let (runtime, turn_generation, feedback, prior_detached_notice, position, running, started) = {
             let inner = self.inner.lock().expect("state mutex poisoned");
             let Some(index) = inner.find_session_index(session_id) else {
-                return;
+                return Ok(());
             };
             let record = &inner.sessions[index];
             let engram = &record.engram;
@@ -2804,7 +2896,7 @@ impl AppState {
         };
         let mut inner = self.inner.lock().expect("state mutex poisoned");
         let Some(index) = inner.find_session_index(session_id) else {
-            return;
+            return Ok(());
         };
         let disposition = claude_observation_disposition(&inner.sessions[index], provenance);
         let diagnostics_enabled = ordinary_runtime_observation_enabled(&inner, session_id);
@@ -2932,6 +3024,7 @@ impl AppState {
                 },
             );
         }
+        Ok(())
     }
 
     /// A declared test's artifact verdict is its run's outcome in the Test
@@ -3376,7 +3469,7 @@ impl AppState {
                 .active_turn_checks
                 .iter()
                 .find(|check| running_check(check))
-                .map(|check| engram_path_key(&check.target.root));
+                .map(|check| plain_writer_root(&check.target.root));
             let other_writer = ending_check_root
                 .as_deref()
                 .and_then(|root| engram_other_writer_cause_cached(&mut inner, index, root));

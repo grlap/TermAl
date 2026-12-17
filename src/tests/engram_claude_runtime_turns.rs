@@ -1192,7 +1192,7 @@ mod outstanding_work;
 
 /// One Claude runtime's stdout reader on an ordinary fixture session: frames go
 /// through the production frame application.
-struct ClaudeReaderOn {
+pub(super) struct ClaudeReaderOn {
     context: ClaudeRuntimeContext,
     frames: ClaudeReaderFrames,
     recorder: SessionRecorder,
@@ -1200,6 +1200,16 @@ struct ClaudeReaderOn {
 }
 
 impl ClaudeReaderOn {
+    pub(super) fn on_current_prompt(turn: &EOCheckedTurn) -> Self {
+        let ownership = new_claude_turn_ownership();
+        let mut reader = Self::new(turn, ownership.clone());
+        let prompt = host_prompt("Run the checks.", turn.record(|r| r.active_turn_generation));
+        lock_claude_turn_ownership(&ownership).reserve(claude_host_prompt_owner(&prompt));
+        reader.feed(capable_init());
+        reader.feed(lifecycle(&prompt, "started"));
+        reader
+    }
+
     fn new(turn: &EOCheckedTurn, ownership: ClaudeTurnOwnership) -> Self {
         let token = turn.record(|record| record.runtime.runtime_token().expect("runtime"));
         let (input_tx, input_rx) = std::sync::mpsc::channel();
@@ -1221,7 +1231,7 @@ impl ClaudeReaderOn {
         }
     }
 
-    fn feed(&mut self, frame: Value) {
+    pub(super) fn feed(&mut self, frame: Value) {
         let outcome =
             apply_claude_frame(&self.context, &mut self.frames, &mut self.recorder, &frame);
         assert_eq!(outcome.next, ClaudeFrameApplied::Continue, "{frame}");

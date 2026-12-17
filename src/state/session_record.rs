@@ -45,7 +45,7 @@ use crate::session::{
 #[cfg(doc)]
 use crate::state::inner::StateInner;
 use crate::state::stop::{RuntimeStopOwner, RuntimeStopOwnerKind};
-use crate::test_run::LauncherOutputOwner;
+use crate::test_run::PendingLauncherOutput;
 use crate::wire::{
     AgentCommand, CodexApprovalPolicy, CodexReasoningEffort, CodexSandboxMode, PendingPrompt,
     Session, SessionLiveActivity, SessionStatus,
@@ -140,7 +140,7 @@ pub(crate) struct SessionRecord {
     /// unrelated work may still write the same sources.
     pub(crate) claude_outstanding: ClaudeOutstandingWork,
     /// Original launcher executions whose provider output can still name a run.
-    pub(crate) pending_launcher_outputs: BTreeMap<String, LauncherOutputOwner>,
+    pub(crate) pending_launcher_outputs: BTreeMap<String, PendingLauncherOutput>,
     /// Process-local: what the recorder saw in turns no prompt owned, kept as
     /// unassigned and never credited, bounded and newest last.
     pub(crate) unassigned_claude_observations: VecDeque<UnassignedClaudeObservation>,

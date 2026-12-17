@@ -76,6 +76,17 @@ impl<'a> DynTurnRecorderRef<'a> {
 }
 
 impl TurnRecorder for DynTurnRecorderRef<'_> {
+    fn native_command_started(
+        &mut self,
+        id: Option<&str>,
+        frame: &Value,
+        command: &str,
+        ran: Option<&str>,
+        cwd: Option<&str>,
+    ) -> Result<()> {
+        self.inner
+            .native_command_started(id, frame, command, ran, cwd)
+    }
     fn native_tool_activity(&mut self, key: Option<&str>, is_command: bool) -> Result<()> {
         self.inner.native_tool_activity(key, is_command)
     }

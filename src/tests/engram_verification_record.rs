@@ -238,6 +238,7 @@ fn record_run(fixture: &RunFixture, run_id: &str, request: Value, results: Value
     let registration = TestRunRegistration {
         causal_binding: None,
         typed_launch_admitted: false,
+        pending_plain_writer: Default::default(),
         run_id: run_id.to_owned(),
         native_origin: None,
         native_completion: None,
@@ -984,6 +985,7 @@ fn producer_fixture_run(
     let registration = TestRunRegistration {
         causal_binding: None,
         typed_launch_admitted: false,
+        pending_plain_writer: Default::default(),
         request_identity: registration["request_identity"]
             .as_str()
             .unwrap()

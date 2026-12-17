@@ -286,6 +286,303 @@ fn a_committed_input_run_in_the_sessions_named_root_binds_its_claim_with_control
     assert_eq!(older.work_binding, registration.work_binding);
 }
 
+fn register_plain(fixture: &RunFixture, writer: &str) -> &'static str {
+    let worker = "test-plain-worker";
+    let directory = write_run(
+        &fixture.runs_dir(),
+        worker,
+        json!({
+            "root": fixture.root, "owner": writer, "full": false, "detached": true,
+            "started": "2026-10-14T01:00:00.000Z",
+            "stages": [{"name":"focused","command":"cargo","args":["test"]}]
+        }),
+        None,
+    );
+    fixture
+        .state
+        .register_test_run(writer, registration_request(worker, &directory))
+        .unwrap();
+
+    worker
+}
+
+#[cfg(unix)]
+#[test]
+fn detached_plain_writer_preserves_literal_posix_backslash() {
+    let fixture = RunFixture::new("plain-native-paths");
+    let (reader, store) = engram_owner(&fixture);
+    let writer = owner(&fixture);
+    run_git_test_command(
+        &fixture.root,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "-m",
+            "seed",
+        ],
+    );
+    let linked = |name: &str| {
+        let path = fixture.root.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        run_git_test_command(
+            &fixture.root,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "--detach",
+                path.to_str().unwrap(),
+                "HEAD",
+            ],
+        );
+        fs::canonicalize(path).unwrap()
+    };
+    let literal = linked(r"a\b");
+    let nested = linked("a/b");
+    name_root(&fixture, &store, &claim("reader"), &reader, &nested, 1);
+    let worker = "test-literal";
+    let dir = write_run(
+        &engram_git_run_directory(&literal).unwrap(),
+        worker,
+        json!({"root":literal,"owner":writer,"full":false,"detached":true,
+            "started":"2026-10-14T01:00:00.000Z",
+            "stages":[{"name":"focused","command":"cargo","args":["test"]}]}),
+        None,
+    );
+    fixture
+        .state
+        .register_test_run(&writer, registration_request(worker, &dir))
+        .unwrap();
+    let next = "test-nested";
+    let mut request = full_request(&nested, "2026-10-14T01:00:00.000Z");
+    request["owner"] = json!(reader);
+    request["input"] = json!("commit");
+    let dir = write_run(
+        &engram_git_run_directory(&nested).unwrap(),
+        next,
+        request,
+        None,
+    );
+    fixture
+        .state
+        .register_test_run(&reader, registration_request(next, &dir))
+        .unwrap();
+    let inner = fixture.state.inner.lock().unwrap();
+    assert!(inner.test_run_registrations[next].named_root.is_some());
+    assert!(
+        inner
+            .other_plain_writer(&reader, literal.to_str().unwrap())
+            .is_some()
+    );
+}
+
+#[test]
+fn detached_plain_writer_upgrade_excludes_other_launch_modes() {
+    let fixture = RunFixture::new("plain-legacy-modes");
+    let writer = owner(&fixture);
+    let reader = owner(&fixture);
+    let key = crate::test_run::plain_writer_root(&canonical_root(&fixture));
+    let register = |id: &str, mode: Value| {
+        let mut request = json!({"root":fixture.root, "owner":writer, "detached":true,
+            "started":"2026-10-14T01:00:00.000Z", "full":false,
+            "stages":[{"name":"focused","command":"cargo","args":["test"]}]});
+        request
+            .as_object_mut()
+            .unwrap()
+            .extend(mode.as_object().unwrap().clone());
+        let dir = write_run(&fixture.runs_dir(), id, request, None);
+        fixture
+            .state
+            .register_test_run(&writer, registration_request(id, &dir))
+            .unwrap();
+        dir.join("request.json")
+    };
+    let commit = register("test-old-commit", json!({"input":"commit"}));
+    let scope = register("test-old-scope", json!({"scope":{"category":"unit"}}));
+    let foreground = register("test-old-foreground", json!({"detached":false}));
+    let mut image = serde_json::to_value(PersistedState::from_inner(
+        &fixture.state.inner.lock().unwrap(),
+    ))
+    .unwrap();
+    for row in image["testRunRegistrations"]
+        .as_object_mut()
+        .unwrap()
+        .values_mut()
+    {
+        row.as_object_mut().unwrap().remove("pendingPlainWriter");
+    }
+    let boot = || {
+        serde_json::from_value::<PersistedState>(image.clone())
+            .unwrap()
+            .into_inner()
+            .unwrap()
+    };
+    fs::rename(&foreground, foreground.with_extension("saved")).unwrap();
+    assert!(boot().other_plain_writer(&reader, &key).is_none());
+
+    // Both detached modes become uncertain with missing requests, and
+    // both must be excluded again even when no terminal exists.
+    for path in [&commit, &scope] {
+        fs::rename(path, path.with_extension("saved")).unwrap();
+    }
+    let restored = boot();
+    assert!(restored.other_plain_writer(&reader, &key).is_some());
+    assert!(
+        restored
+            .other_plain_writer(&reader, &format!("{key}/other"))
+            .is_none()
+    );
+    fixture.state.inner.lock().unwrap().test_run_registrations = restored.test_run_registrations;
+    for path in [&commit, &scope] {
+        fs::rename(path.with_extension("saved"), path).unwrap();
+    }
+    // Leave the scoped result absent and make the committed one unreadable.
+    // Neither invalidates the independent proof of the launch mode.
+    fs::write(commit.with_file_name("results.json"), b"{").unwrap();
+    fixture.refresh(&[]);
+    assert!(
+        fixture
+            .state
+            .inner
+            .lock()
+            .unwrap()
+            .other_plain_writer(&reader, &key)
+            .is_none()
+    );
+}
+
+#[test]
+fn detached_plain_writer_leaves_unbound_registration_available() {
+    let fixture = RunFixture::new("plain-worker-unbound");
+    let (reader, _) = engram_owner(&fixture);
+    register_plain(&fixture, &owner(&fixture));
+    let registration = register_run(&fixture, &reader, "test-unbound", true);
+    assert!(registration.named_root.is_none() && registration.work_binding.is_none());
+}
+
+#[test]
+fn detached_plain_writer_blocks_new_bound_posts_but_not_an_existing_ack() {
+    let fixture = RunFixture::new("plain-worker-admission");
+    let (reader, store) = engram_owner(&fixture);
+    let writer = owner(&fixture);
+    name_root(
+        &fixture,
+        &store,
+        &claim("reader"),
+        &reader,
+        &canonical_root(&fixture),
+        1,
+    );
+    let accepted = register_run(&fixture, &reader, "test-accepted", true);
+    assert!(accepted.named_root.is_some());
+
+    let worker = register_plain(&fixture, &writer);
+
+    // No provider start for the new request. Admission itself must check live
+    // writers, including the interval before the first artifact scan.
+    let next = "test-new-bound";
+    let mut request = full_request(&fixture.root, "2026-10-14T01:00:00.000Z");
+    request["owner"] = json!(reader);
+    request["input"] = json!("commit");
+    let next_dir = write_run(&fixture.runs_dir(), next, request, None);
+    let assert_blocked = || {
+        let error = fixture
+            .state
+            .register_test_run(&reader, registration_request(next, &next_dir))
+            .err()
+            .expect("an unsettled worker must prevent new bound admission");
+        assert_eq!(error.status, StatusCode::CONFLICT);
+        assert!(
+            error.message.contains("detached plain worker"),
+            "{}",
+            error.message
+        );
+    };
+    assert_blocked();
+    assert!(
+        fixture
+            .state
+            .register_test_run(
+                &reader,
+                registration_request(&accepted.run_id, &fixture.runs_dir().join(&accepted.run_id))
+            )
+            .unwrap()
+            .registered
+    );
+
+    fixture.refresh(&[]);
+    assert_eq!(fixture.summary(worker).state, TestRunState::Unknown);
+    assert_blocked();
+    // A terminal copied from another run cannot clear this worker.
+    let mut foreign = passed_results();
+    foreign["runId"] = json!("test-other");
+    fs::write(
+        fixture.runs_dir().join(worker).join("results.json"),
+        foreign.to_string(),
+    )
+    .unwrap();
+    fixture.refresh(&[]);
+    assert_eq!(fixture.summary(worker).state, TestRunState::Passed);
+    assert_blocked();
+
+    // The command owner can disappear while a detached child still writes.
+    // Even the right run's terminal failure cannot settle unresolved cleanup.
+    let result_path = fixture.runs_dir().join(worker).join("results.json");
+    // Recovery can interrupt a running command before onOwner was saved.
+    let interrupted = json!({"runId":worker,"state":"failed","interrupted":true,
+        "pid":4241,"exitCode":1,"ended":test_run_timestamp(),
+        "stages":[{"name":"focused","state":"failed","interrupted":true,
+                   "error":"interrupted: command outcome is unknown"}]});
+    fs::write(&result_path, interrupted.to_string()).unwrap();
+    fixture.refresh(&[]);
+    assert_blocked();
+    // A legacy probe may have left its owner request but no running entry.
+    let probe_request = result_path.with_file_name("preflight-cargo.log.owner-request.json");
+    fs::write(&probe_request, "{}").unwrap();
+    let mut legacy = interrupted.clone();
+    legacy["stages"][0] = json!({"name":"focused","state":"unrun"});
+    fs::write(&result_path, legacy.to_string()).unwrap();
+    fixture.refresh(&[]);
+    assert_blocked();
+    legacy["preflight"] = json!([{"name":"cargo","state":"failed","interrupted":true}]);
+    fs::write(&result_path, legacy.to_string()).unwrap();
+    fixture.refresh(&[]);
+    assert_blocked();
+    let mut failure = json!({
+        "runId":worker, "state":"failed","exitCode":1,"ended":test_run_timestamp(),
+        "stages":[{"name":"focused","state":"failed","processOwner":{"pid":4242},
+                   "cleanup":{"state":"unresolved","trigger":"owner-failure","pids":[]}}]
+    });
+    fs::write(&result_path, failure.to_string()).unwrap();
+    fixture.refresh(&[]);
+    assert_eq!(fixture.summary(worker).state, TestRunState::Failed);
+    assert_blocked();
+    failure["stages"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("cleanup");
+    fs::write(&result_path, failure.to_string()).unwrap();
+    fixture.refresh(&[]);
+    assert_blocked();
+    failure["preflight"] = json!([{"name":"cargo","state":"failed","interrupted":true,
+        "cleanup":{"state":"reaped","trigger":"launcher-exit","pids":[4243],"ownership":"posix-process-group"}}]);
+    failure["stages"][0]["cleanup"] = json!({"state":"reaped","trigger":"command-exit","pids":[]});
+    fs::write(&result_path, failure.to_string()).unwrap();
+    fixture.refresh(&[]);
+    assert!(
+        fixture
+            .state
+            .register_test_run(&reader, registration_request(next, &next_dir))
+            .unwrap()
+            .registered
+    );
+}
+
 #[test]
 fn a_committed_input_run_ignores_a_stale_session_binding_for_another_claim() {
     let fixture = RunFixture::new("registration-named-root-stale");

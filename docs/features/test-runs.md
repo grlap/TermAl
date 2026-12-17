@@ -412,6 +412,46 @@ Only a standalone invocation with no `TERMAL_BASE_URL`, `TERMAL_SESSION_ID` or
 `TERMAL_CLI` environment variables may execute as `UNTRACKED`; a partial context
 fails closed. Registration and its receipt never establish test credit.
 
+A registered detached plain focused worker can write in its worktree after
+`STARTED` and the end of its launcher's turn. Until the host reads the exact
+terminal result and confirms cleanup for executed stages and probes, it
+marks other sessions' checks there as overlapping and refuses a new bound
+committed registration with HTTP 409. A failed run with unresolved cleanup
+or a missing cleanup record for an owned command can still have a writing
+child. Use a disjoint worktree if cleanup cannot be confirmed. An exposed open
+launcher retains the overlap through its POST. A matching Codex start
+waiting for turn confirmation can also block an exposed POST. Until the
+turn is confirmed, that start cannot establish artifact ownership or credit.
+When an ACP update first identifies a launcher, its original start retains
+any overlap while the host resolves the worktree. A commandless placeholder
+alone cannot identify a matching launch.
+If a shell reports no working directory after a successful `cd`, the host
+tracks interference separately for the session directory and the directory
+selected by `cd`. If a directory change fails, the host still checks the
+known locations where the shell could have ended up. An absolute launcher
+script selects its own checkout even when `pushd` selects a different one.
+For a local symlink, the host checks the checkout of the resolved script.
+If the shell location is unknown, for example after `cd "$OTHER"`, the
+host remembers which worktrees had an overlapping worker while the launcher
+was open. The POST identifies which worktree to check. These possible
+locations alone cannot establish verification credit.
+A typed execution ID or confirmed original `RUN` distinguishes a fresh identical launch after
+settlement. If several possible launches remain and one overlapped, the
+response explains the ambiguity. Let those invocations close and launch a
+new check. Without an original observation, only current interference applies.
+Registration replays, unbound checks and disjoint worktrees keep their
+existing registration behavior. An earlier registration stays acknowledged
+even when a worker starts and finishes while the host is recording the
+check. That overlap prevents the check from supplying a clean closing
+baseline. The plain worker earns no verification.
+
+On upgrade, the host checks older detached focused registrations before
+accepting new work. If it cannot read the original request, it protects the
+registered worktree until a scan identifies the request and rules out a
+plain worker or confirms its cleanup. The original request can rule out a
+plain worker even when its results are unreadable. Once the host saves a release, later
+restarts keep it even if the run directory has been removed.
+
 Rows distinguish `registered`, `hostObserved` and `discovered` provenance. An
 observed command merges with a launcher row only through its explicitly returned
 run locator and matching immutable request identity, or the existing validated
@@ -585,11 +625,26 @@ addition: preserving these invariants across every slice).
   (`scripts/test-launcher.mjs:212-217`).
 - `recover RUN_DIRECTORY` settles a run once its recorded launcher PID and any
   active command-owner PIDs are proven gone, marking the run `failed` with
-  `interrupted: true` and never rerunning a stage; it refuses when no process
-  ever took ownership (`pid` missing), while a recorded launcher or
-  command-owner PID may still be alive, or when the recorded PID was reused by
-  an unrelated process, leaving the run `UNKNOWN`
-  (`scripts/test-launcher.mjs:2419-2512`).
+  `interrupted: true` and never rerunning a stage. A live or reused PID leaves
+  the outcome `UNKNOWN`.
+- Detached plain focused workers persist the running probe or stage before
+  invoking its process owner. On POSIX, an interrupted command can have a
+  child even when the owner PID is missing. Under the recovery lock, recovery
+  checks the original owner request and matching final group cleanup record
+  for each pending command, including previously unrecorded probes. Missing
+  or conflicting proof leaves the run unchanged and sends no completion.
+  Retry the same recovery once the owner records confirmed cleanup.
+- Before worker admission, a missing `pid` permits only explicit recovery of
+  a registered detached plain focused launch by its original owner in the
+  original directory. Under `recovery.lock`, the launcher checks the dead
+  creator, pristine records and durable registration. It must exclusively
+  create `execution.lock` and reconfirm registration, creator exit and unchanged
+  records before saving an interrupted failure with all stages `unrun`.
+  Only the matching terminal result releases the worker's protection.
+  Even an empty existing execution lock prevents takeover. A failed write
+  leaves that lock in place, the outcome `UNKNOWN` and no completion sent.
+  Retrying cannot acquire that lock. Preserve the evidence and use a disjoint
+  worktree if settlement cannot be established.
 
 ## Slice 1: launcher fields
 
@@ -1925,14 +1980,29 @@ for the shared wire contract, truth rules, and `sessionWaitsSeq` ordering.
 
 ## Failure taxonomy
 
+For the exit and restart cases below, `recover` preserves existing terminal
+results. It never reruns stages or turns an interrupted run into a pass.
+It normally requires the recorded worker and command owners to be gone.
+The pre-admission exception lets the original owner of a registered detached
+plain focused run recover without a worker PID. Recovery must confirm creator
+exit, pristine records and durable registration and win the exclusive
+`execution.lock` in the original directory as described above.
+If ownership or cleanup remains uncertain, preserve the evidence. A detached
+plain worker can still block new bound checks in that worktree. Use a disjoint
+worktree if you need to start another check.
+
 | Event | Resulting run state | `results.json` | What the requester sees |
 | --- | --- | --- | --- |
 | Stage exits non-zero | `failed` | Terminal (`state: "failed"`, `ended`, integer `exitCode`; failing stage `failed`, later stages `unrun`) | `FAIL` verdict with first failing stage and bounded diagnostics excerpt; later stages did not run |
-| Agent session exits while run is active | `running` while the launcher/worker stays alive; `unknown` if the launcher also died, then `failed` (`interrupted: true`) after `recover` once recorded owners are proven gone (or stays `unknown` if `recover` refuses) | Live run keeps updating until terminal; killed launcher leaves non-terminal `results.json` (`state: "running"`, no `ended`, preserving the last recorded preflight and stage states — whether all `unrun`, a running stage, or completed stages before closing source capture) until `recover` settles it (or unchanged if `recover` refuses on missing owner, live owner, or reused PID) | Surviving detached run finishes in the Test Runs tab (and resumes an eligible wait, if one remains; archived or removed sessions have their waits consumed without a prompt); if the launcher died without saving terminal results, once disappearance is proven (`processGone`) an eligible wait resume prompt carries `node scripts/test-launcher.mjs recover "<RUN_DIRECTORY>"`, the transcript card names the launcher's recover command, and the Test Runs tab shows `unknown` (missing terminal evidence and the run directory, without recover advice); wait for exit if an owner is still live, or if `recover` refuses on missing owner or reused PID, the run stays `UNKNOWN` and the requester starts a new run — never `PASS` |
-| TermAl host restarts while run is active | For CLI-started runs: `running` if the launcher/worker survived and is still executing, `passed` or `failed` if it finished while TermAl was down, or `unknown` if the launcher died (`failed` with `interrupted: true` after `recover` once recorded owners are proven gone; stays `unknown` if `recover` refuses); Slice 3 host-owned restart survival remains pending the decision above | Non-terminal and still updating if the surviving launcher is still running; terminal (`passed`/`failed`) if it finished while TermAl was down; non-terminal (`state: "running"`, no `ended`, preserving the last recorded preflight and stage states) if the launcher died, until `recover` settles it (or unchanged if `recover` refuses on missing owner, live owner, or reused PID) | Surviving runs stay `running` and settle on completion (for runs that finished while TermAl was down, a pending wait settles after the first full index scan on boot and an eligible idle, unlatched session resumes); killed runs that did not save terminal results show `unknown` on the Test Runs tab (missing terminal evidence and the run directory, without recover advice), the transcript card names the launcher's recover command for `processGone`, and an eligible wait resume prompt carries `node scripts/test-launcher.mjs recover "<RUN_DIRECTORY>"` (if `recover` refuses on missing owner or reused PID, the run stays `UNKNOWN` and the requester starts a new run — never `PASS`) |
-| OS reboot while run is active | `unknown` once disappearance is proven (`processGone`, including a reused PID rejected by the index's creation-time check), settling to `failed` (`interrupted: true`) only if CLI `recover` succeeds; `unknown` with `resultsUnreadable` (no readable `results.json`) or `noPid` (neither `pid` nor `creatorPid` recorded); or `running` if a live reused PID cannot be disproved because creation/file time is unavailable or within the 2 s reuse margin | Missing or unreadable if interrupted before `results.json` was written; otherwise non-terminal (`state: "running"`, no `ended`, preserving the last recorded preflight and stage states — all `unrun`, a running stage, or completed stages before closing source capture). `recover` marks it `failed` with `interrupted: true` only when a recorded owner PID exists and no live process holds the recorded launcher or command-owner PIDs; when a recorded PID is occupied by a reused process or missing, `results.json` remains non-terminal | For a matching non-terminal entry that remains indexed, a host wait (`termal_resume_after_test_runs`) settles as `UNKNOWN` only on `processGone` (including creation-time PID-reuse rejection), while `resultsUnreadable`, `noPid`, and an unproved live/reused PID leave the ordinary index wait pending independently of CLI `recover`; see [Settled](#settled) for runs dropped from the index with lost, replaced, or unreadable artifacts and for settlement from a final matching verification record. For `processGone`, an eligible wait resume prompt carries `node scripts/test-launcher.mjs recover "<RUN_DIRECTORY>"`, the transcript card names the launcher's recover command, and the Test Runs tab shows `unknown` (missing terminal evidence and the run directory, without recover advice); `recover` settles the run as `failed` (`interrupted: true`) without rerunning stages when recorded owners are proven gone, whereas when `recover` refuses (reused PID or missing owner) the run stays `UNKNOWN` — never `PASS` — and the requester starts a new run |
+| Agent session exits while run is active | `running` while the launcher or worker survives. If it dies without a terminal result, the run can remain `unknown` until recovery succeeds. | A surviving worker keeps writing results. Recovery, including the pre-admission exception above, records `failed` with `interrupted: true`. Refusal leaves the last recorded preflight and stage states unchanged. | The Test Runs tab shows the surviving run's outcome. Eligible waits resume, but archiving or removing the session consumes waits without a prompt. Wait for live owners to exit. If proof remains unavailable, use a disjoint worktree. |
+| TermAl host restarts while run is active | A surviving CLI run stays `running` or has already finished as `passed` or `failed`. A lost worker can leave the run `unknown`. Slice 3 host-owned restart survival remains pending the decision above. | Completed results persist. A killed run's non-terminal record stays unchanged until successful recovery, including the pre-admission exception above, records an interrupted failure. | The first full index scan on boot settles pending waits for completed runs. Eligible idle, unlatched sessions resume. If recovery cannot establish ownership or cleanup, use a disjoint worktree. |
+| OS reboot while run is active | `unknown` for `processGone` (including PID reuse proven by the index's creation-time check), `resultsUnreadable` or `noPid` (neither `pid` nor `creatorPid` recorded). A reused PID can appear `running` if creation or file time is unavailable or within the 2 s reuse margin. | Results can be missing, unreadable or non-terminal. A live or reused owner PID prevents recovery. A missing worker PID permits only the pre-admission exception above. Successful recovery records `failed` with `interrupted: true`. | For a matching non-terminal indexed entry, only `processGone` settles a host wait as `UNKNOWN`. Other cases leave the ordinary index wait pending. See [Settled](#settled) for lost, replaced or unreadable artifacts dropped from the index and for final matching verification records. If recovery cannot settle a detached plain run, use a disjoint worktree. |
 | Drift before or during the run | `failed` | Terminal (`state: "failed"`, `ended`): on an opening or closing comparison mismatch/unavailable (`scripts/test-launcher.mjs:1893-1905`, `2037-2062`), sets `reason` (`"input-changed"` or `"input-unverified"`, keeping any already-recorded reason), sets `sourceInputReason` on unverified input and on closing-observation drift, and uses `exitCode: 1` when no stage failed while preserving a failing stage's non-zero `exitCode` and prior `error` if a stage also failed; if the opening source probe itself throws before comparison (e.g. `ENGRAM_SOURCE_UNAVAILABLE`, `scripts/test-launcher.mjs:1886-1888`, `2067-2098`), saves `error` and `exitCode: 1` without setting `reason` or `sourceInputReason` | `FAIL` verdict reporting input mismatch or unverified `source_id`; never passes or earns verification credit |
 | Notification or wake lost | Unchanged (`passed` or `failed`) | Terminal `results.json` intact on disk; for CLI `--notify`, a failed send records the failure in `notification.json` and `notification-receipt-*.json` without resending automatically (`scripts/test-launcher.mjs:2334-2352`) | Verdict unchanged, tests never rerun: a pending host run wait (`termal_resume_after_test_runs`) settles from the terminal `results.json` on host rescan/reconciliation, whereas a failed CLI `--notify` mailbox send is not resent automatically and the owner retries explicitly with `node scripts/test-launcher.mjs notify RUN_DIRECTORY` under the run's idempotency key |
+
+For `processGone`, the Test Runs tab shows `unknown` with the run directory
+and missing terminal evidence. The transcript card and an eligible wait
+resume prompt give the command `node scripts/test-launcher.mjs recover "<RUN_DIRECTORY>"`.
 
 ## Related
 

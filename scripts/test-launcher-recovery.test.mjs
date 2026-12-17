@@ -64,7 +64,7 @@ import { isolatedGitEnvironment } from "./git-environment.mjs";
 import { cargoConfigTexts, focusedCountSummaryLines, focusedTestCounts, focusedTestThreads } from "./test-counts.mjs";
 import { removeFixture, removeFixtureOnPass } from "./test-fixture-cleanup.mjs";
 import { testTempDirectory } from "./test-temp-root.mjs";
-import { withHostedRegistrationFixture } from "./test-launcher-registration-fixtures.mjs";
+import { registrationHost, withHostedRegistrationFixture } from "./test-launcher-registration-fixtures.mjs";
 import {
   capacity,
   copiedLauncherFiles,
@@ -691,6 +691,224 @@ test("an admitted worker that cannot save its terminal result sends one UNKNOWN 
     assert.match(body, /recover/u);
     assert.match(body, /recover fails the same way and the run stays UNKNOWN/u);
     assert.equal(existsSync(join(runDir, "notification.json")), false);
+  });
+});
+
+const plainBeforeStart = (root, env, options = {}) => createRun({
+  root, detached: true, input: "plain", notifyTo: "fixture-parent", stages: [stage("focused")], ...options,
+}, env);
+
+test("recover requires group cleanup after POSIX spawn before the owner reports", {
+  skip: process.platform === "win32",
+}, async (t) => {
+  await repository(t, async (root, env) => {
+    const host = { ...env, FIXTURE_PROBE: process.execPath };
+    for (const probe of [true, false]) {
+      const runDir = await plainBeforeStart(root, host, probe ? { requiredBinaryEnv: ["FIXTURE_PROBE"] } : {});
+      const resultPath = join(runDir, "results.json");
+      let atSpawn, owner;
+      const result = await executeRun(runDir, host, {
+        cancellationController: new AbortController(), cancellationKey: "c".repeat(64),
+        ownedCommand: (command, args, settings) => runOwnedCommand(command, args, settings, {
+          spawnOwner(_program, [, request]) {
+            owner = json(request);
+            atSpawn = json(resultPath);
+            throw new Error("stop before onOwner");
+          },
+        }),
+      });
+      assert.ok(atSpawn, result.error);
+      const entry = probe ? atSpawn.preflight[0] : atSpawn.stages[0];
+      assert.equal(entry.state, "running");
+      assert.equal(entry.processOwner, undefined);
+      assert.equal(entry.log, owner.log);
+      // Simulate death at this boundary, before the launcher's catch.
+      save(resultPath, atSpawn);
+      const calls = [];
+      const options = { send: recordingSend(calls), isAlive: () => false };
+      const refuse = async () => {
+        await assert.rejects(recoverRun(runDir, host, options), /UNKNOWN: (preflight-FIXTURE_PROBE|focused) cleanup/u);
+        assert.deepEqual(json(resultPath), atSpawn);
+        assert.equal(calls.length, 0);
+      };
+      await refuse();
+      if (probe) {
+        // Earlier workers left only an owner request before onOwner.
+        atSpawn.preflight = [];
+        save(resultPath, atSpawn);
+        await refuse();
+      }
+      const cleanup = { state: "reaped", trigger: "launcher-exit", pids: [723], ownership: "posix-process-group" };
+      const proof = { code: 1, signal: null, nonce: owner.nonce, pid: 723, interrupted: true, cleanup };
+      for (const bad of [{ nonce: "other" }, { pid: 724 }, { cleanup: { ...cleanup, state: "unresolved" } }]) {
+        save(owner.ledger, { ...proof, ...bad });
+        await refuse();
+      }
+      if (!probe) {
+        // An owner can also have reported its PID before the interruption.
+        // Check the known owner independently of the child process group.
+        entry.processOwner = { pid: 725, nonce: owner.nonce, ledger: owner.ledger };
+        save(resultPath, atSpawn);
+        await assert.rejects(recoverRun(runDir, host, { ...options, isAlive: (pid) => pid === 725 }),
+          /process owner pid 725.*disjoint worktree/u);
+        save(owner.ledger, { ...proof, pid: null, cleanup: { ...cleanup, pids: [], trigger: "command-exit" } });
+        await refuse();
+      }
+      save(owner.ledger, proof);
+      await recoverRun(runDir, host, options);
+      const recovered = json(resultPath);
+      const settled = probe ? recovered.preflight[0] : recovered.stages[0];
+      assert.equal(recovered.interrupted, true);
+      assert.equal(settled.interrupted, true);
+      assert.deepEqual(settled.cleanup, cleanup);
+      assert.equal(calls.length, 1);
+    }
+  });
+});
+
+test("recover excludes a late detached plain worker before settling without a pid", async (t) => {
+  await repository(t, async (root, env) => {
+    const runDir = await plainBeforeStart(root, env);
+    const request = json(join(runDir, "request.json"));
+    assert.equal(request.registration.state, "registered");
+    assert.equal(request.creatorPid, process.pid);
+    const result = json(join(runDir, "results.json"));
+    assert.equal(result.inputSelection.kind, "plain");
+    assert.equal(result.pid, undefined);
+    assert.equal(result.state, "running");
+    const calls = [];
+    const options = { send: recordingSend(calls), isAlive: () => false };
+    assert.deepEqual(await recoverRun(runDir, env, options), { settled: true, notification: "sent" });
+    const terminal = json(join(runDir, "results.json"));
+    assert.equal(terminal.state, "failed");
+    assert.equal(terminal.exitCode, 1);
+    assert.equal(terminal.interrupted, true);
+    assert.ok(terminal.ended);
+    assert.equal(terminal.pid, undefined);
+    assert.deepEqual(terminal.stages, [{ name: "focused", state: "unrun" }]);
+    assert.match(terminal.error, /before admission/u);
+    await assert.rejects(executeRun(runDir, env), { code: "EEXIST" });
+    assert.deepEqual(await recoverRun(runDir, env, options), { settled: false, notification: "already delivered" });
+    assert.equal(calls.length, 1);
+  });
+});
+
+test("recover can exclude admission after ACK before the plain source measurement", async (t) => {
+  await repository(t, async (root, env) => {
+    let directory, before;
+    const runDir = await plainBeforeStart(root, env, {
+      onRunCreated: (dir) => { directory = dir; },
+      commitInputStatus: () => {
+        before = json(join(directory, "results.json"));
+        throw new Error("stop fixture before measurement");
+      },
+    });
+    // Reproduce creator exit at the captured boundary, before its error handler.
+    assert.equal(json(join(runDir, "request.json")).sourceId, undefined);
+    assert.equal(existsSync(join(runDir, "input.json")), false);
+    save(join(runDir, "results.json"), before);
+    const calls = [];
+    const options = { send: recordingSend(calls), isAlive: () => false };
+    assert.equal((await recoverRun(runDir, env, options)).settled, true);
+    assert.equal(json(join(runDir, "results.json")).interrupted, true);
+    assert.equal(calls.length, 1);
+  });
+});
+
+test("recover requires the original plain owner, dead creator and pristine records", async (t) => {
+  await repository(t, async (root, env) => {
+    const runDir = await plainBeforeStart(root, env);
+    const requestPath = join(runDir, "request.json");
+    const resultPath = join(runDir, "results.json");
+    const request = json(requestPath);
+    const initial = json(resultPath);
+    const calls = [];
+    const options = { send: recordingSend(calls), isAlive: () => false };
+    await assert.rejects(recoverRun(runDir, env, { send: options.send }), /creator may still/u);
+    await assert.rejects(recoverRun(runDir, { ...env, TERMAL_SESSION_ID: "other" }, options), /original inherited/u);
+    for (const patch of [{ registration: { state: "pending" } }, { registration: { state: "untracked" } },
+      { registration: undefined }, { scope: { kind: "category" } }, { input: "commit" },
+      { typedLaunchStamp: {} }, { requestMessageId: "selected" }, { liveEngram: {} }]) {
+      save(requestPath, { ...request, ...patch });
+      await assert.rejects(recoverRun(runDir, env, options), /no process ever took ownership/u);
+    }
+    save(requestPath, request);
+    for (const patch of [{ heartbeat: "started" }, { cancellationKeyDigest: "recorded" },
+      { preflight: [{ state: "running" }] }, { stages: [{ name: "focused", state: "unrun", attempts: [] }] },
+      { stages: [{ name: "focused", state: "running", processOwner: { pid: process.pid } }] }]) {
+      save(resultPath, { ...initial, ...patch });
+      await assert.rejects(recoverRun(runDir, env, options), /pristine/u);
+      assert.deepEqual(json(resultPath), { ...initial, ...patch });
+    }
+    assert.equal(existsSync(join(runDir, "execution.lock")), false);
+    assert.equal(existsSync(join(runDir, "recovery.lock")), false);
+    assert.equal(calls.length, 0);
+  });
+});
+
+test("recover never takes over an empty execution lock, including after a failed save", async (t) => {
+  await repository(t, async (root, env) => {
+    const calls = [];
+    const options = { send: recordingSend(calls), isAlive: () => false };
+    for (const workerFirst of [true, false]) {
+      const runDir = await plainBeforeStart(root, env);
+      const resultPath = join(runDir, "results.json");
+      const before = readFileSync(resultPath);
+      const lock = join(runDir, "execution.lock");
+      if (workerFirst) closeSync(openSync(lock, "wx"));
+      else {
+        await assert.rejects(recoverRun(runDir, env, {
+          ...options, saveResult() { throw new Error("failed write"); },
+        }), /UNKNOWN.*failed write/u);
+      }
+      const original = statSync(lock);
+      await assert.rejects(recoverRun(runDir, env, options), /execution\.lock already exists/u);
+      assert.equal(statSync(lock).ino, original.ino);
+      assert.equal(statSync(lock).size, 0);
+      assert.deepEqual(readFileSync(resultPath), before);
+      assert.equal(existsSync(join(runDir, "recovery.lock")), false);
+    }
+    assert.equal(calls.length, 0);
+  });
+});
+
+test("recover rechecks durable registration and preserves changes during confirmation", async (t) => {
+  await repository(t, async (root, env) => {
+    let transform;
+    await registrationHost(async ({ url }) => {
+      const host = { ...env, TERMAL_BASE_URL: url };
+      const calls = [];
+      const options = { isAlive: () => false, send: recordingSend(calls) };
+      for (const fault of ["registration", "request", "result", "terminal"]) {
+        transform = undefined;
+        const runDir = await plainBeforeStart(root, host);
+        const resultPath = join(runDir, "results.json");
+        const requestPath = join(runDir, "request.json");
+        let expected = json(resultPath);
+        transform = (run) => {
+          if (!existsSync(join(runDir, "execution.lock"))) return run;
+          if (fault === "registration") return { ...run, trackingDurability: "unconfirmed" };
+          if (fault === "request") save(requestPath, { ...json(requestPath), creatorPid: 1 });
+          else {
+            expected = fault === "terminal"
+              ? { ...expected, state: "failed", exitCode: 1, ended: expected.started, error: "already settled" }
+              : { ...expected, heartbeat: "changed" };
+            save(resultPath, expected);
+          }
+          return run;
+        };
+        if (fault === "terminal") {
+          assert.equal((await recoverRun(runDir, host, options)).settled, false);
+          assert.equal(calls.length, 1);
+        } else {
+          await assert.rejects(recoverRun(runDir, host, options), /UNKNOWN/u);
+          assert.equal(calls.length, 0);
+        }
+        assert.deepEqual(json(resultPath), expected);
+        assert.equal(existsSync(join(runDir, "execution.lock")), true);
+        assert.equal(existsSync(join(runDir, "recovery.lock")), false);
+      }
+    }, { autoAcknowledge: true, queryTransform: (run) => transform ? transform(run) : run });
   });
 });
 

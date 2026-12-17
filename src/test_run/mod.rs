@@ -12,6 +12,7 @@
 //   bounded registration-confirmation projection of the detail route;
 // - registration: the durable launch identity of a run and its
 //   acknowledgement;
+// - plain_writer: restore and settlement of detached plain worker protection;
 // - registration_target: admission of the one registration path a request
 //   names;
 // - named_root: the work binding a committed-input run's registration is
@@ -80,6 +81,7 @@ mod native_completion;
 mod observations;
 mod overview;
 mod phase_trace;
+mod plain_writer;
 mod registration;
 mod registration_target;
 mod remote_waits;
@@ -149,8 +151,9 @@ pub(crate) use self::native_completion::{
     test_run_native_input,
 };
 pub(crate) use self::observations::{
-    LauncherOutputOwner, TestCommandOriginalStart, TestRunCommandObservation, TestRunCommandOrigin,
-    TestRunObservationCursors, TestRunObservationPersistence, TestRunProjectionCut,
+    CheckStartExposure, LauncherOutputOwner, PendingLauncherOutput, TestCommandOriginalStart,
+    TestRunCommandObservation, TestRunCommandOrigin, TestRunObservationCursors,
+    TestRunObservationPersistence, TestRunObservedArtifact, TestRunProjectionCut,
     TestRunProjectionScope, TestRunProjectionSource, TestRunUnclassifiedCommand,
     clear_finished_unclassified_test_commands_locked, test_run_artifact_fallback,
     test_run_enrich_artifact_summary, test_run_enrich_artifact_summary_from_observations,
@@ -164,10 +167,11 @@ pub(crate) use self::phase_trace::{
 pub(crate) use self::registration::{
     RegisterTestRunRequest, TEST_RUN_REGISTRATION_DURABILITY_BUDGET, TestRunCausalBinding,
     TestRunRegistration, TestRunRegistrationDiagnostics, TestRunRegistrationView,
-    register_session_test_run, test_run_diagnostic_id, test_run_matching_registration,
-    test_run_registration_deadline, test_run_registration_final_observation,
-    test_run_registration_identity, test_run_registration_view_from_observations,
-    test_run_terminal_digest_matches, test_run_timestamp,
+    plain_writer_root, register_session_test_run, test_run_diagnostic_id,
+    test_run_matching_registration, test_run_registration_deadline,
+    test_run_registration_final_observation, test_run_registration_identity,
+    test_run_registration_view_from_observations, test_run_terminal_digest_matches,
+    test_run_timestamp,
 };
 pub(crate) use self::registration_target::{
     test_run_registration_relative_parent, test_run_registration_target,

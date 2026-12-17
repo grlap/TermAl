@@ -77,6 +77,19 @@ pub(crate) trait TurnRecorder {
     ) -> Result<()> {
         self.native_tool_activity(key, is_command)
     }
+    /// One provider frame supplies both the native first-tool evidence
+    /// and the ordinary start. Session recorders protect the whole event.
+    fn native_command_started(
+        &mut self,
+        id: Option<&str>,
+        frame: &Value,
+        command: &str,
+        ran: Option<&str>,
+        cwd: Option<&str>,
+    ) -> Result<()> {
+        self.native_tool_start(id, true, frame)?;
+        self.command_started_in(id.unwrap_or(command), command, ran, cwd)
+    }
     /// Records the agent-native session/thread id discovered mid-turn so it can
     /// be associated with this termal session (for later reconnect / resume).
     fn note_external_session(&mut self, session_id: &str) -> Result<()>;
@@ -301,8 +314,31 @@ impl SessionRecorder {
         ran: Option<&str>,
         cwd: Option<&str>,
         observed_at: u64,
+        flush: impl FnMut(&mut Self) -> Result<()>,
     ) -> Result<()> {
-        recorder_command_started_at(self, key, command, ran, cwd, observed_at)
+        recorder_command_started_at(self, key, command, ran, cwd, observed_at, flush)
+    }
+
+    /// Like a repeated start, a description can identify an earlier ACP
+    /// placeholder before any pending transcript output is published.
+    pub(crate) fn command_described_with_flush(
+        &mut self,
+        key: &str,
+        ran: Option<&str>,
+        cwd: Option<&str>,
+        flush: impl FnOnce(&mut Self) -> Result<()>,
+    ) -> Result<()> {
+        let state = self.state.clone();
+        let session_id = self.session_id.clone();
+        let provenance = self.recorder_state.observation_provenance.clone();
+        state.engram_host().command_described_with_flush(
+            &session_id,
+            &provenance,
+            key,
+            ran,
+            cwd,
+            || flush(self),
+        )
     }
 
     /// ACP may end a tool call with only a display title. Keep the actual
@@ -527,25 +563,6 @@ pub(crate) trait SessionRecorderAccess {
         self.state()
             .engram_host()
             .observe(&session_id, &provenance, observation);
-    }
-
-    fn observe_command_started_at(
-        &mut self,
-        key: &str,
-        ran: Option<&str>,
-        cwd: Option<&str>,
-        observed_interference_tick: u64,
-    ) {
-        let provenance = self.recorder_state_mut().observation_provenance.clone();
-        let session_id = self.session_id().to_owned();
-        self.state().engram_host().observe_command_started_at(
-            &session_id,
-            &provenance,
-            key,
-            ran,
-            cwd,
-            observed_interference_tick,
-        );
     }
 }
 
@@ -990,9 +1007,13 @@ fn recorder_reset_turn_state<R: SessionRecorderAccess>(recorder: &mut R) -> Resu
 
 #[cfg(test)]
 thread_local! {
+    // Between native declaration handling and the ordinary command card.
+    pub(crate) static TEST_AFTER_NATIVE_TOOL_START:
+        std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+
     // Optional one-shot test hook invoked in `recorder_command_started_at` after
-    // capturing the interference tick and updating the command card, right
-    // before forwarding `CommandStarted` to Engram.
+    // capturing the interference tick and updating the command card, before
+    // resolving the target and installing the measured check.
     pub(crate) static TEST_RECORDER_AFTER_COMMAND_STARTED_CARD:
         std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
 }
@@ -1013,7 +1034,56 @@ fn recorder_command_started<R: SessionRecorderAccess>(
     // state lock for command-card updates so a closing capture settling
     // concurrently cannot appear to precede this command's start.
     let observed_at = crate::engram::turn_checks::engram_interference_tick();
-    recorder_command_started_at(recorder, key, command, ran, cwd, observed_at)
+    recorder_command_started_at(recorder, key, command, ran, cwd, observed_at, |_| Ok(()))
+}
+
+fn recorder_native_tool_start<R: SessionRecorderAccess + TurnRecorder>(
+    recorder: &mut R,
+    key: Option<&str>,
+    is_command: bool,
+    frame: &Value,
+) -> Result<()> {
+    recorder.native_tool_activity(key, is_command)?;
+    let state = recorder.recorder_state_mut();
+    let provenance = state
+        .native_tool_provenance
+        .as_ref()
+        .unwrap_or(&state.observation_provenance)
+        .clone();
+    recorder.state().start_native_declared_run(
+        recorder.session_id(),
+        &provenance,
+        key,
+        is_command,
+        frame,
+    );
+    #[cfg(test)]
+    if let Some(hook) = TEST_AFTER_NATIVE_TOOL_START.take() {
+        hook();
+    }
+    Ok(())
+}
+
+fn recorder_native_command_started<R: SessionRecorderAccess + TurnRecorder>(
+    recorder: &mut R,
+    id: Option<&str>,
+    frame: &Value,
+    command: &str,
+    ran: Option<&str>,
+    cwd: Option<&str>,
+) -> Result<()> {
+    // The native callback can itself acquire the state lock and resolve
+    // artifacts. Capture interference first, but let native declarations
+    // reserve their execution before publishing the ordinary command.
+    recorder_command_started_at(
+        recorder,
+        id.unwrap_or(command),
+        command,
+        ran,
+        cwd,
+        crate::engram::turn_checks::engram_interference_tick(),
+        |recorder| recorder.native_tool_start(id, true, frame),
+    )
 }
 
 fn recorder_command_started_at<R: SessionRecorderAccess>(
@@ -1023,32 +1093,43 @@ fn recorder_command_started_at<R: SessionRecorderAccess>(
     ran: Option<&str>,
     cwd: Option<&str>,
     observed_at: u64,
+    mut before_card: impl FnMut(&mut R) -> Result<()>,
 ) -> Result<()> {
     let state = recorder.state().clone();
     let session_id = recorder.session_id().to_owned();
-    let state_for_entry = state.clone();
-    let message_id = recorder
-        .recorder_state_mut()
-        .command_messages
-        .entry(key.to_owned())
-        .or_insert_with(|| state_for_entry.allocate_message_id())
-        .clone();
-
-    state.upsert_command_message(
+    let provenance = recorder.recorder_state_mut().observation_provenance.clone();
+    state.engram_host().command_started_with_card(
         &session_id,
-        &message_id,
-        command,
-        "",
-        CommandStatus::Running,
-    )?;
-    #[cfg(test)]
-    if let Some(hook) =
-        TEST_RECORDER_AFTER_COMMAND_STARTED_CARD.with(|slot| slot.borrow_mut().take())
-    {
-        hook();
-    }
-    recorder.observe_command_started_at(key, ran, cwd, observed_at);
-    Ok(())
+        &provenance,
+        key,
+        ran,
+        cwd,
+        observed_at,
+        || {
+            before_card(recorder)?;
+            let message_id = recorder
+                .recorder_state_mut()
+                .command_messages
+                .entry(key.to_owned())
+                .or_insert_with(|| state.allocate_message_id())
+                .clone();
+
+            state.upsert_command_message(
+                &session_id,
+                &message_id,
+                command,
+                "",
+                CommandStatus::Running,
+            )?;
+            #[cfg(test)]
+            if let Some(hook) =
+                TEST_RECORDER_AFTER_COMMAND_STARTED_CARD.with(|slot| slot.borrow_mut().take())
+            {
+                hook();
+            }
+            Ok(())
+        },
+    )
 }
 
 // Ends the command message keyed by `key` as an error whose output is the
@@ -1369,22 +1450,23 @@ impl CodexTurnRecorder for BorrowedSessionRecorder<'_> {
 // Wires `SessionRecorder` to the shared `TurnRecorder` surface by
 // delegating every method to the corresponding `recorder_*` free function.
 impl TurnRecorder for SessionRecorder {
+    fn native_command_started(
+        &mut self,
+        id: Option<&str>,
+        frame: &Value,
+        command: &str,
+        ran: Option<&str>,
+        cwd: Option<&str>,
+    ) -> Result<()> {
+        recorder_native_command_started(self, id, frame, command, ran, cwd)
+    }
     fn native_tool_start(
         &mut self,
         key: Option<&str>,
         is_command: bool,
         frame: &Value,
     ) -> Result<()> {
-        self.native_tool_activity(key, is_command)?;
-        let provenance = self
-            .recorder_state
-            .native_tool_provenance
-            .as_ref()
-            .unwrap_or(&self.recorder_state.observation_provenance)
-            .clone();
-        self.state
-            .start_native_declared_run(&self.session_id, &provenance, key, is_command, frame);
-        Ok(())
+        recorder_native_tool_start(self, key, is_command, frame)
     }
     fn native_tool_activity(&mut self, key: Option<&str>, is_command: bool) -> Result<()> {
         let provenance = self
@@ -1550,22 +1632,23 @@ impl TurnRecorder for SessionRecorder {
 // Wires `BorrowedSessionRecorder` to the shared `TurnRecorder` surface —
 // same delegation pattern as the `SessionRecorder` impl above.
 impl TurnRecorder for BorrowedSessionRecorder<'_> {
+    fn native_command_started(
+        &mut self,
+        id: Option<&str>,
+        frame: &Value,
+        command: &str,
+        ran: Option<&str>,
+        cwd: Option<&str>,
+    ) -> Result<()> {
+        recorder_native_command_started(self, id, frame, command, ran, cwd)
+    }
     fn native_tool_start(
         &mut self,
         key: Option<&str>,
         is_command: bool,
         frame: &Value,
     ) -> Result<()> {
-        self.native_tool_activity(key, is_command)?;
-        let provenance = self
-            .recorder_state
-            .native_tool_provenance
-            .as_ref()
-            .unwrap_or(&self.recorder_state.observation_provenance)
-            .clone();
-        self.state
-            .start_native_declared_run(&self.session_id, &provenance, key, is_command, frame);
-        Ok(())
+        recorder_native_tool_start(self, key, is_command, frame)
     }
     fn native_tool_activity(&mut self, key: Option<&str>, is_command: bool) -> Result<()> {
         let provenance = self

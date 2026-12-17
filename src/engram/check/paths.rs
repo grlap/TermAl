@@ -851,10 +851,34 @@ pub(crate) fn engram_dart_worktree_matches(expected: &FsPath, observed: &FsPath)
 
 /// A possible writer can overlap another session's check even when its
 /// script spelling is insufficient for verification. Follow only local paths.
-pub(crate) fn engram_launcher_writer_worktree(script: &str) -> Option<String> {
-    let script = engram_resolve_local_path(None, FsPath::new(script), true)?;
-    let root = engram_local_worktree_root(script.parent()?)?;
-    Some(engram_path_key(&root))
+pub(crate) fn engram_launcher_writer_worktree(script: &FsPath) -> Option<PathBuf> {
+    let script = engram_resolve_local_path(None, script, true)?;
+    engram_local_worktree_root(script.parent()?)
+}
+
+/// Resolve a relative launcher in a possible shell directory. Even if the
+/// script has disappeared, its known directory still identifies a checkout.
+pub(crate) fn engram_relative_launcher_writer_worktree(
+    workdir: &FsPath,
+    directory: Option<&str>,
+    script: &FsPath,
+) -> Option<PathBuf> {
+    let cwd = directory.map(engram_msys_drive_path);
+    let path = cwd.as_deref().map_or(workdir, FsPath::new);
+    let base = Some(workdir);
+    let resolved = engram_resolve_local_path(base, path, true)?;
+    if !resolved.is_dir() {
+        return None;
+    }
+    // As for a shell move, logical and physical climbs must agree.
+    if path.components().any(|step| step == Component::ParentDir)
+        && engram_resolve_local_path(None, &engram_lexical_join_steps(base, path)?, true)?
+            != resolved
+    {
+        return None;
+    }
+    let script = engram_canonical_local_path(Some(&resolved), script)?;
+    engram_local_worktree_root(script.parent()?)
 }
 
 /// Resolves a canonical local absolute launcher script path

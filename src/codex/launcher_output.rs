@@ -12,15 +12,15 @@ use crate::codex::terminal_ownership::{
     apply_owned_shared_codex_notification,
 };
 use crate::engram::check::{
-    EngramCheckCommand, EngramCommandExit, engram_command_directories,
-    engram_launcher_observation_worktree, engram_network_path, engram_observed_focused_launch,
-    engram_truncate_utf8,
+    EngramCheckCommand, EngramCommandExit, engram_launcher_observation_worktree,
+    engram_network_path, engram_observed_focused_launch, engram_truncate_utf8,
 };
 use crate::engram::declared_tests::engram_declared_start;
 use crate::engram::host_adapter::sha256_hex;
 use crate::engram::turn_checks::EngramHost;
 use crate::engram::turn_checks::{
     ENGRAM_TURN_CHECK_LIMIT, EngramTurnCheck, engram_command_started_at,
+    engram_command_write_places,
 };
 use crate::engram::unadmitted::runtime_observation_check_owner;
 use crate::messages::{insert_message_on_record, message_index_on_record};
@@ -29,8 +29,8 @@ use crate::session::{RuntimeToken, SessionRuntime};
 use crate::state::{AppState, StateInner};
 use crate::test_run::{
     LauncherOutputOwner, TEST_RUN_REGISTRATION_DURABILITY_BUDGET, TestRunCommandOrigin,
-    current_typed_launch_turn, is_canonical_test_run_id, stale_typed_launch,
-    test_run_runtime_identity,
+    TestRunObservedArtifact, current_typed_launch_turn, is_canonical_test_run_id,
+    stale_typed_launch, test_run_runtime_identity,
 };
 use crate::test_run::{TEST_RUN_PATH_MAX_BYTES, test_run_display_path};
 use crate::turns::{infer_command_output_language, shell_language, stamp_now};
@@ -184,7 +184,7 @@ fn deferred_loss_marker_uses_remaining_space_and_replays_only_on_its_route() {
 pub(crate) struct DeferredFocusedStart {
     origin: TestRunCommandOrigin,
     command: EngramCheckCommand,
-    worktree: String,
+    worktree: PathBuf,
     started_at: String,
     card_time: String,
     preceding_message: Option<String>,
@@ -201,8 +201,8 @@ impl DeferredFocusedStart {
         command: EngramCheckCommand,
     ) -> Option<Box<Self>> {
         let started_at = engram_command_started_at();
-        let (origin, workdir, places, preceding_message) = {
-            let inner = state.inner.lock().expect("state mutex poisoned");
+        let (origin, workdir, write_places, preceding_message) = {
+            let mut inner = state.inner.lock().expect("state mutex poisoned");
             let index = inner.find_session_index(session)?;
             let record = &inner.sessions[index];
             if !record.runtime.matches_runtime_token(runtime)
@@ -214,17 +214,20 @@ impl DeferredFocusedStart {
                 token: runtime.clone(),
                 turn_generation: generation,
             };
-            (
+            let mut start = (
                 TestRunCommandOrigin::capture(&inner, index, &provenance, key),
                 record.session.workdir.clone(),
-                engram_command_directories(record, key, item["cwd"].as_str()),
+                engram_command_write_places(record, key, item["cwd"].as_str()),
                 record
                     .session
                     .messages
                     .last()
                     .map(|message| message.id().to_owned()),
-            )
+            );
+            start.0.track_deferred_start(&mut inner, Some(&command));
+            start
         };
+        let places = (!write_places.shell_lost).then_some(write_places.directories.as_slice());
         let credit_root = origin
             .source_root
             .as_ref()
@@ -232,7 +235,7 @@ impl DeferredFocusedStart {
         if engram_declared_start(
             item["command"].as_str(),
             FsPath::new(&workdir),
-            places.as_deref(),
+            places,
             credit_root,
         )
         .0
@@ -240,16 +243,30 @@ impl DeferredFocusedStart {
         {
             return None;
         }
-        let target = engram_launcher_observation_worktree(
+        let tracked = origin.resolve_possible_launcher_roots(
             &command,
             FsPath::new(&workdir),
-            places.as_deref(),
+            write_places.possible_directories(),
+        );
+        let worktree = if let Some(target) = engram_launcher_observation_worktree(
+            &command,
+            FsPath::new(&workdir),
+            places,
             origin.source_root.as_ref(),
-        )?;
+        ) {
+            origin.resolve_deferred_worktree(&target.root);
+            target.root
+        } else if tracked {
+            // As on normal dispatch, keep the original interference through
+            // turn proof. Empty placement cannot establish artifact custody.
+            PathBuf::new()
+        } else {
+            return None;
+        };
         Some(Box::new(Self {
             origin,
             command,
-            worktree: test_run_display_path(&target.root),
+            worktree,
             started_at,
             card_time: stamp_now(),
             preceding_message,
@@ -1154,6 +1171,8 @@ impl CodexLauncherTurn {
 }
 
 pub(crate) struct CodexLauncherOutput {
+    // Invalidating or dropping the item also retires its admission-only RUN.
+    provisional_run: Option<Arc<TestRunObservedArtifact>>,
     start: CodexLauncherStart,
     capture: CodexLauncherLocator,
 }
@@ -1173,13 +1192,53 @@ enum CodexLauncherStart {
 pub(crate) struct CodexLauncherLocator {
     line: String,
     skipping_line: bool,
+    saw_run: bool,
     pub(crate) locator: Option<PathBuf>,
     pub(crate) invalid: bool,
 }
 
 impl CodexLauncherOutput {
     pub(crate) fn invalidate(&mut self) {
+        self.provisional_run = None;
         self.capture.invalid = true;
+    }
+
+    fn offer_pending_run(
+        &mut self,
+        state: &AppState,
+        session: &str,
+        runtime: &RuntimeToken,
+        key: &str,
+    ) {
+        if self.capture.invalid {
+            self.invalidate();
+            return;
+        }
+        if !self.capture.saw_run || self.provisional_run.is_some() {
+            return;
+        }
+        let CodexLauncherStart::LaunchOnly {
+            execution,
+            command,
+            generation,
+            ..
+        } = &self.start
+        else {
+            return;
+        };
+        if let Some(path) = &self.capture.locator {
+            state.validate_test_command_artifact(
+                session,
+                &EngramObservationProvenance::Runtime {
+                    token: runtime.clone(),
+                    turn_generation: *generation,
+                },
+                key,
+                command,
+                &format!("RUN {}", test_run_display_path(path)),
+                Some((execution, &mut self.provisional_run)),
+            );
+        }
     }
 
     pub(crate) fn same_start(&self, other: &Self) -> bool {
@@ -1295,7 +1354,7 @@ impl CodexLauncherOutput {
         if item.get("status").and_then(Value::as_str) == Some("declined")
             || item.get("command").and_then(Value::as_str) != Some(command.as_str())
         {
-            self.capture.invalid = true;
+            self.invalidate();
             return;
         }
         let turn_generation = *generation;
@@ -1306,7 +1365,7 @@ impl CodexLauncherOutput {
         {
             let inner = state.inner.lock().expect("state mutex poisoned");
             let Some(index) = inner.find_session_index(session) else {
-                self.capture.invalid = true;
+                self.invalidate();
                 return;
             };
             let record = &inner.sessions[index];
@@ -1315,7 +1374,7 @@ impl CodexLauncherOutput {
                     .as_slice()
                     != std::slice::from_ref(execution)
             {
-                self.capture.invalid = true;
+                self.invalidate();
                 return;
             }
         }
@@ -1340,11 +1399,17 @@ impl CodexLauncherOutput {
             }
         }
         self.capture.invalid |= snapshot.invalid;
+        self.capture.saw_run |= snapshot.saw_run;
         self.capture.locator = snapshot.locator;
         if finished && self.capture.has_complete_run_directory() {
             self.capture.append("\n", false);
         }
-        if !finished || self.capture.invalid {
+        if self.capture.invalid {
+            self.invalidate();
+            return;
+        }
+        if !finished {
+            self.offer_pending_run(state, session, runtime, key);
             return;
         }
         if let Some(path) = &self.capture.locator {
@@ -1411,6 +1476,7 @@ impl CodexLauncherLocator {
                         {
                             self.invalid = true;
                         } else {
+                            self.saw_run |= line.starts_with("RUN ");
                             self.locator = Some(path);
                         }
                     }
@@ -1531,6 +1597,7 @@ impl AppState {
             return None;
         }
         Some(CodexLauncherOutput {
+            provisional_run: None,
             start: CodexLauncherStart::Measured(Box::new(check.clone())),
             capture: CodexLauncherLocator::default(),
         })
@@ -1567,8 +1634,10 @@ impl AppState {
         });
         inner.sessions[index]
             .pending_launcher_outputs
-            .insert(execution.clone(), LauncherOutputOwner::CodexItem);
+            .get_mut(execution)?
+            .owner = LauncherOutputOwner::CodexItem;
         Some(CodexLauncherOutput {
+            provisional_run: None,
             start: CodexLauncherStart::LaunchOnly {
                 execution: execution.clone(),
                 command: line.to_owned(),
@@ -1585,13 +1654,16 @@ impl AppState {
         session: &str,
         runtime: &RuntimeToken,
         generation: Option<u64>,
+        key: &str,
         output: &mut CodexLauncherOutput,
         delta: &str,
     ) {
+        let had_run = output.capture.saw_run;
         output.capture.append(delta, false);
-        // The keyed launch capture can outlive its turn. Its terminal path
-        // validates the original runtime and pending execution before attachment.
         if output.is_launch_only() {
+            if output.capture.invalid || !had_run && output.capture.saw_run {
+                output.offer_pending_run(self, session, runtime, key);
+            }
             return;
         }
         {

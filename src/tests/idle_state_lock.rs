@@ -78,6 +78,7 @@ fn registered_history(count: usize) -> RunFixture {
             TestRunRegistration {
                 causal_binding: None,
                 typed_launch_admitted: false,
+                pending_plain_writer: Default::default(),
                 run_id: disk.run_id.clone(),
                 native_origin: None,
                 native_completion: None,

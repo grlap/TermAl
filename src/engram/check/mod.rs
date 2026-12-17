@@ -65,9 +65,10 @@ pub(crate) use self::paths::{
     engram_launcher_observation_worktree, engram_launcher_writer_worktree,
     engram_literal_directory, engram_local_project_root, engram_msys_drive_path,
     engram_network_path, engram_note_shell_move, engram_observed_check_root, engram_path_key,
-    engram_path_within, engram_project_launcher_worktree, engram_resolve_shell_move,
-    engram_settle_shell_move, engram_shell_commands, engram_shell_move, engram_shell_position,
-    engram_word_changes_directory, engram_worktree_root, engram_worktree_root_path,
+    engram_path_within, engram_project_launcher_worktree, engram_relative_launcher_writer_worktree,
+    engram_resolve_shell_move, engram_settle_shell_move, engram_shell_commands, engram_shell_move,
+    engram_shell_position, engram_word_changes_directory, engram_worktree_root,
+    engram_worktree_root_path,
 };
 #[cfg(test)]
 pub(crate) use self::paths::{

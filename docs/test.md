@@ -783,34 +783,62 @@ that. Settle such a run on request with:
 node scripts/test-launcher.mjs recover RUN_DIRECTORY
 ```
 
-`recover` refuses while the launcher pid recorded in `results.json` may still
-be alive (only proof of its exit counts), and refuses a run no process ever took
-ownership of, since no stage ran under it. Otherwise it records the run as
-failed and interrupted: a stage that was running gets an unknown outcome, never
-a pass, and no stage runs again. The result is read again under
-`recovery.lock`, so a terminal result the worker saved in the meantime is kept,
-and the lock is released after every attempt, so a failed write can simply be
-retried. It then sends the completion under the run's own key, but only when run
-by the session that owns the run; a coordinator may settle and read the run but
-not speak for its owner. A second `recover` changes nothing and never resends a
-delivered completion.
+For a run with a worker PID, `recover` requires proof that the recorded worker
+has exited. It rereads the result under `recovery.lock` and preserves any
+terminal result. Otherwise it records a failed, interrupted run. A stage that
+was running has an unknown outcome. No stage runs again. A failed write for
+this case can be retried. A coordinator may settle and read this run. Only
+the owning session can send the completion under the run's original key.
+Repeating `recover` after settlement never resends a delivered completion.
+
+Without a worker PID, only the original owner can recover a registered,
+detached `focused` plain run in its original directory. This covers a launcher
+that exited after registration but before worker admission. Recovery requires
+proof the creator exited, an intact initial request and result, and confirmation
+of the saved registration by the host. It exclusively creates `execution.lock`
+to exclude even a late worker, confirms the registration again and records a
+failed, interrupted run with every stage `unrun`. Plain earns no verification.
+
+An existing `execution.lock`, even an empty one, prevents this recovery.
+If the final write fails after recovery acquires the lock, the outcome stays
+`UNKNOWN`. No completion is sent and retry cannot take over the lock. Keep
+the evidence intact. Until the host confirms the matching terminal result
+and cleanup of any owned commands, another session's new bound check in this
+worktree can receive HTTP 409. A failed run with `unresolved` cleanup still
+protects the worktree because a child process may be writing there.
+Use a disjoint worktree if the evidence is missing or uncertain.
 [Host architecture](features/host-architecture.md#84-launcher-recovery-is-a-declaration-about-a-run)
 describes how a recovered run is recorded in the proposed execution record.
 
 For any owned command, recovery refuses while its recorded process owner may
 be alive and cleaning up. On Windows this includes both the Node guardian and
 the PowerShell job owner. Once the recorded owners have exited, recovery
-imports the nonce-matched cleanup ledger when available. A missing ledger remains
-`unresolved`. Recovery never converts an interrupted test into a pass or
+normally imports the nonce-matched cleanup ledger when available. A missing
+ledger normally leaves cleanup `unresolved`.
+
+On POSIX, a detached plain focused worker can die after starting a probe or
+command and before recording its owner PID. For these runs, `recover` checks
+each possible start against the original owner request and the final process
+group cleanup record, including probes missing from older results. If proof
+is incomplete or conflicting, the run stays `UNKNOWN` with no completion
+sent. Retry `recover` on the same directory once cleanup is confirmed. Keep
+the evidence intact and use another worktree if cleanup remains uncertain.
+
+Recovery never converts an interrupted test into a pass or
 reruns it. Older runs with unowned commands can still have a child that
 outlived their launcher; their raw logs need not be final after recovery.
 If the Windows guardian exits after admission and the native cleanup ledger
 is unavailable, the launcher leaves the run recoverable. Run `recover` once
 the recorded native owner has exited.
-If the recorded pid has been reused by an unrelated process, `recover` keeps
-refusing and the run stays `UNKNOWN`, which is never a pass: start a new run
-instead of editing its evidence. If a killed `recover` left `recovery.lock`
-behind, remove that file by hand once no other `recover` is running.
+If an unrelated process has reused the recorded PID, `recover` keeps
+refusing and the run stays `UNKNOWN`. Leave the run directory and locks
+intact and start a new run. Use a disjoint worktree if the host still
+protects the original checkout for a registered detached plain focused worker.
+
+For a run with a recorded worker PID, if a killed `recover` left a stale
+`recovery.lock`, first confirm that no recovery of that run is in progress.
+Only then remove that stale `recovery.lock` and retry `recover`. Never remove
+`execution.lock`. It permanently prevents a second execution.
 
 When a command is launched through TermAl's native Windows terminal or bounded
 reader with confirmed job membership, the host owns a kill-on-close job and

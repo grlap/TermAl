@@ -597,6 +597,7 @@ fn noop_and_missing_history_store_updates_omit_collections_from_delta_capture() 
         native_origin: None,
         causal_binding: None,
         typed_launch_admitted: false,
+        pending_plain_writer: Default::default(),
         native_completion: None,
         native_completion_refusal: None,
         source_owner: None,

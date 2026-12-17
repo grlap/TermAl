@@ -43,6 +43,36 @@ const isValidTerminalResult = (value, expectedNonce) =>
     (value.signal === undefined || value.signal === null) &&
     value.cleanup.trigger === "command-exit"
   ));
+// Recovery can see the request before the launcher has recorded onOwner.
+// Only the final ledger for this exact command proves group cleanup.
+export function recoveredPosixCleanup(log, entry) {
+  const read = (suffix) => JSON.parse(readFileSync(log + suffix, "utf8"));
+  const request = read(".owner-request.json");
+  const owner = entry.processOwner;
+  if (entry.log !== log || request.log !== log || request.ledger !== log + ".owner-result.json" ||
+      typeof request.nonce !== "string" || !request.nonce ||
+      typeof request.command !== "string" || !request.command ||
+      !Array.isArray(request.args) || !request.args.every((arg) => typeof arg === "string") ||
+      JSON.stringify([request.command, ...request.args]) !== JSON.stringify(entry.command) ||
+      typeof request.cwd !== "string" || !request.cwd || request.cwd !== entry.cwd ||
+      (owner !== undefined && (!isPositiveInt(owner?.pid) ||
+        owner.nonce !== request.nonce || owner.ledger !== request.ledger ||
+        (owner.bootstrapPid !== undefined && !isPositiveInt(owner.bootstrapPid))))) {
+    throw new Error("process owner request does not match the recorded command");
+  }
+  const result = read(".owner-result.json");
+  if (!isValidTerminalResult(result, request.nonce) ||
+      result.cleanup.ownership !== "posix-process-group" || result.cleanup.state !== "reaped" ||
+      !result.cleanup.trigger || (entry.pid !== undefined && entry.pid !== result.pid) ||
+      (result.pid === null
+        ? result.cleanup.pids.length !== 0 || result.cleanup.trigger === "command-exit" ||
+          !(result.interrupted || result.cleanup.trigger === "spawn-failure" || result.cleanup.trigger === "invalid-env")
+        : !isPositiveInt(result.pid) || result.cleanup.pids.length !== 1 || result.cleanup.pids[0] !== result.pid)) {
+    throw new Error("missing or inconsistent confirmation of POSIX process group cleanup");
+  }
+  return result.cleanup;
+}
+
 const isPrematureCommandCompletion = (value, environmentSent) =>
   !environmentSent && (value.code === 0 || value.cleanup.trigger === "command-exit");
 const projectTerminalResult = (value) => ({

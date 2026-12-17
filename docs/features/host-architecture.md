@@ -1496,15 +1496,23 @@ restart-lost check credit.
 The recover utility invocation, `LauncherRun` and observed stage/process
 executions are distinct linked records. In
 `scripts/test-launcher.mjs::recoverRun`, successful persistence of a validated
-settlement after the recorded worker is judged gone is an explicit witness for
-the `LauncherRun`'s terminal interruption. Calling `recover`, seeing its
-command succeed or restarting the host is not that witness.
+settlement witnesses the `LauncherRun`'s terminal interruption. Normally
+the recorded worker must be gone. Before admission, the original owner of
+a registered detached plain focused run can instead prove creator exit and
+exclude worker startup by exclusively acquiring the permanent execution lock.
+Recovery reconfirms registration and unchanged initial records before saving
+the interruption with all stages unrun. Calling `recover` or restarting the
+host alone supplies no terminal witness.
 
 The current saved result has `state=failed`, `exitCode=1`, `interrupted=true`
 and an end time. That exit code is a declared run failure, not an observed
 stage exit. A previously running stage is marked failed with an explicit
-unknown outcome. Recovery neither reruns it nor proves its exit, descendant
-cleanup or pipe EOF. Linked processes lacking their own terminal witness
+unknown outcome. Recovery never reruns the stage. On POSIX, recovery of an
+interrupted detached plain focused command requires separate evidence that
+the owner reaped its process group. This also applies to probes that could
+have started before the owner PID was recorded. Incomplete or conflicting
+evidence leaves the run unknown. Group cleanup establishes neither a stage
+verdict nor pipe EOF. Linked processes lacking their own terminal witness
 remain unresolved and can complete later under their original ids. Their
 completion cannot change the interrupted run into a pass.
 

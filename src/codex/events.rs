@@ -54,8 +54,8 @@
 use crate::claude::EngramObservationProvenance;
 use crate::codex::app_requests::{
     codex_command_status, codex_mcp_tool_approval_result, handle_codex_app_server_item_completed,
-    handle_codex_app_server_request, observe_codex_native_item_start, parse_codex_approval_request,
-    parse_codex_mcp_tool_approval, record_codex_command_completed, record_codex_item_start,
+    handle_codex_app_server_item_started, handle_codex_app_server_request,
+    parse_codex_approval_request, parse_codex_mcp_tool_approval, record_codex_command_completed,
 };
 use crate::codex::approval_sandbox::{CodexApprovalSandbox, note_codex_sandbox_refusal_locked};
 use crate::codex::launcher_output::{
@@ -1386,9 +1386,6 @@ pub(crate) fn handle_shared_codex_app_server_notification(
                             )
                             .is_some()
                         });
-                // Native declarations keep their existing admission rules. Bind only
-                // the observed launcher start before checking for a repeated item.
-                observe_codex_native_item_start(item, recorder)?;
                 if let Some(turn_generation) = runtime_generation.filter(|_| scoped_launcher) {
                     let previous = std::mem::replace(
                         &mut recorder.recorder_state.observation_provenance,
@@ -1397,11 +1394,21 @@ pub(crate) fn handle_shared_codex_app_server_notification(
                             turn_generation,
                         },
                     );
-                    let result = record_codex_item_start(item, recorder);
+                    // Scoping the ordinary launch must not promote an ambient
+                    // native tool event to a proven turn.
+                    let native = &mut recorder.recorder_state.native_tool_provenance;
+                    let inherited = native.is_none();
+                    if inherited {
+                        *native = Some(previous.clone());
+                    }
+                    let result = handle_codex_app_server_item_started(item, recorder);
+                    if inherited {
+                        recorder.recorder_state.native_tool_provenance = None;
+                    }
                     recorder.recorder_state.observation_provenance = previous;
                     result?;
                 } else {
-                    record_codex_item_start(item, recorder)?;
+                    handle_codex_app_server_item_started(item, recorder)?;
                 }
                 if let (Some(key), Some(thread), Some(active_turn)) = (
                     item.get("id").and_then(Value::as_str),
@@ -1508,6 +1515,7 @@ pub(crate) fn handle_shared_codex_app_server_notification(
                     session_id,
                     runtime_token,
                     runtime_generation,
+                    key,
                     output,
                     delta,
                 );

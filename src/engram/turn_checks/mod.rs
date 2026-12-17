@@ -9,6 +9,8 @@
 //   reported;
 // - claude_interference: whether outstanding Claude work fences a
 //   verification record or mixes a grant, and its reconciliation;
+// - plain_writer_interference: how a registered detached plain worker
+//   affects open launches and checks in its worktree;
 // - write_places: where a command may write, for overlap marking, when
 //   TermAl cannot follow the command's shell;
 // - batch_binds: the captured members of an ordinary carried launch;
@@ -18,7 +20,7 @@
 //   this machinery (docs/features/host-architecture.md, sections 5.2 and
 //   9).
 //
-// The eight are private. This module re-exports by name what production
+// These modules are private. This module re-exports by name what production
 // code in the rest of termal takes from them. Under cfg(test) it
 // re-exports six whole, which the crate root globbed for the test tree;
 // the test tree takes nothing more from batch_binds, and host has no
@@ -28,7 +30,7 @@
 // in src/engram/check/. Declared test commands are in
 // src/engram/declared_tests/.
 //
-// The children were modules of src/: engram_turn_checks.rs,
+// The original children were modules of src/: engram_turn_checks.rs,
 // engram_carried_checks.rs, engram_reported_ends.rs,
 // engram_claude_interference.rs, engram_write_places.rs,
 // engram_batch_binds.rs, engram_verification_bind.rs and engram_host.rs.
@@ -38,6 +40,7 @@ mod carried;
 mod claude_interference;
 mod host;
 mod lifecycle;
+mod plain_writer_interference;
 mod reported_ends;
 mod verification_bind;
 mod write_places;
@@ -61,11 +64,14 @@ pub(crate) use self::lifecycle::{
     collect_unassociated_launch_notices_locked, engram_close_unended_checks,
     engram_command_started_at, engram_mark_checks_overlapped_by, engram_publish_check_notice,
 };
+pub(crate) use self::plain_writer_interference::engram_note_plain_worker;
 pub(crate) use self::reported_ends::{
     EngramRunningCodexTest, engram_carry_running_codex_checks, engram_check_key_is_its_line,
 };
 pub(crate) use self::verification_bind::{EngramBindMeasurement, EngramVerificationBindTarget};
-pub(crate) use self::write_places::{EngramLostMove, engram_command_position};
+pub(crate) use self::write_places::{
+    EngramLostMove, engram_command_position, engram_command_write_places,
+};
 
 #[cfg(test)]
 pub(crate) use self::{

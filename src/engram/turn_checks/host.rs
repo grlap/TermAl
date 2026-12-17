@@ -105,9 +105,9 @@ impl EngramHost<'_> {
         );
     }
 
-    /// Reports a started command whose interference tick was captured at
-    /// recorder entry before command-card updates acquired the state lock.
-    pub(crate) fn observe_command_started_at(
+    /// Publish the running card after capturing launch interference and
+    /// before resolving the command target. A failed upsert stops the start.
+    pub(crate) fn command_started_with_card(
         &self,
         session_id: &str,
         provenance: &EngramObservationProvenance,
@@ -115,15 +115,32 @@ impl EngramHost<'_> {
         ran: Option<&str>,
         cwd: Option<&str>,
         observed_interference_tick: u64,
-    ) {
-        self.state.note_engram_command_started_at(
+        mut publish_card: impl FnMut() -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        self.state.note_engram_command_started_with_card(
             session_id,
             provenance,
             key,
             ran,
             cwd,
             observed_interference_tick,
-        );
+            &mut publish_card,
+        )
+    }
+
+    /// Match the original start before flushing the transcript, then
+    /// resolve the described target only if the flush succeeded.
+    pub(crate) fn command_described_with_flush(
+        &self,
+        session_id: &str,
+        provenance: &EngramObservationProvenance,
+        key: &str,
+        ran: Option<&str>,
+        cwd: Option<&str>,
+        flush: impl FnOnce() -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        self.state
+            .note_engram_command_described_with_flush(session_id, provenance, key, ran, cwd, flush)
     }
 
     /// Reports what a recorder saw in `session_id`, produced as `provenance`

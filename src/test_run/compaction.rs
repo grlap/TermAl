@@ -271,7 +271,7 @@ fn test_run_compaction_eligible_with(
             .test_run_registrations
             .get(&run.run_id)
             .is_some_and(|registration| {
-                matches!(
+                registration.pending_plain_writer.root().is_some() || matches!(
                     registration.verification_record,
                     Some(TestRunVerificationAck::Received { .. })
                 )

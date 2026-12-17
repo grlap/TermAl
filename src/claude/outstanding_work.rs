@@ -34,7 +34,10 @@ use crate::claude::runtime_turns::{
     push_unassigned_claude_observation, unassigned_claude_observation_text,
     unmediated_claude_turn_hides_observations,
 };
-use crate::engram::check::{engram_path_key, engram_worktree_root};
+use crate::engram::check::{
+    EngramShellDialect, engram_check_command_in, engram_observed_focused_launch, engram_path_key,
+    engram_worktree_root,
+};
 use crate::engram::source::EngramBasisPlace;
 use crate::engram::turn_checks::ENGRAM_CHECK_CREDIT_LINE_PREFIX;
 use crate::engram::turn_checks::{EngramHost, EngramRecorderObservation};
@@ -44,6 +47,7 @@ use crate::engram::unadmitted::{
 use crate::prompt_queue::human_prompt_turn_is_current;
 use crate::session::RuntimeToken;
 use crate::state::{AppState, SessionRecord, StateInner};
+use crate::test_run::{CheckStartExposure, TestRunCommandOrigin};
 use crate::turns::stamp_now;
 use crate::wire::{Author, Message};
 use serde_json::Value;
@@ -595,6 +599,8 @@ impl StateInner {
 pub(crate) struct ClaudeFrameWork {
     /// The frame starts a tool call, registered or not: new activity.
     starts_work: bool,
+    /// Key and actual command for each Bash start, in parser order.
+    bash: Vec<(String, String)>,
     /// Tool calls to register: key, background, recognised simple full gate.
     pub(crate) started: Vec<(String, bool, bool)>,
     /// Tool results, by tool-use id, with whether the result says the call
@@ -659,6 +665,11 @@ pub(crate) fn claude_frame_work(message: &Value, nested: bool) -> ClaudeFrameWor
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
                 let name = content.get("name").and_then(Value::as_str);
+                if name == Some("Bash")
+                    && let Some(line) = content.pointer("/input/command").and_then(Value::as_str)
+                {
+                    work.bash.push((key.to_owned(), line.to_owned()));
+                }
                 if claude_tool_call_may_outlive_its_turn(name, nested, background) {
                     let self_gate = !nested
                         && name == Some("Bash")
@@ -726,21 +737,38 @@ impl AppState {
         provenance: &ClaudeObservationProvenance,
         nested: bool,
         work: &ClaudeFrameWork,
-    ) {
+    ) -> Vec<CheckStartExposure> {
         if !work.proves_activity() {
-            return;
+            return Vec::new();
         }
+        let observation = EngramObservationProvenance::Claude(provenance.clone());
+        let commands = work
+            .bash
+            .iter()
+            .map(|(key, line)| {
+                let launcher = engram_check_command_in(line, EngramShellDialect::Bash)
+                    .or_else(|| engram_observed_focused_launch(line, &observation))
+                    .filter(|cmd| EngramHost::launcher_arguments(cmd).is_some());
+                (key, launcher)
+            })
+            .collect::<Vec<_>>();
         let mut inner = self.inner.lock().expect("state mutex poisoned");
         let Some(index) = inner.find_session_index(session_id) else {
-            return;
+            return Vec::new();
         };
         let current = inner.sessions[index].runtime.runtime_token();
         let turn_generation = inner.sessions[index].active_turn_generation;
         let adopted_generation = inner.sessions[index].adopted_claude_turn_generation;
-        let disposition = claude_observation_disposition(
-            &inner.sessions[index],
-            &EngramObservationProvenance::Claude(provenance.clone()),
-        );
+        let disposition = claude_observation_disposition(&inner.sessions[index], &observation);
+        // Keep exposure from this first observation through preceding tools
+        // and transcript updates. Only the recorder can install the check.
+        let mut starts = Vec::new();
+        if disposition == ClaudeObservationDisposition::Current {
+            for (key, launcher) in commands {
+                let origin = TestRunCommandOrigin::capture(&inner, index, &observation, key);
+                starts.push(origin.track_frame_start(&mut inner, launcher.as_ref()));
+            }
+        }
         // Work registered or promoted here: what it may overlap is reconciled
         // with it through the interference rule once the registry holds it.
         let mut changed: Vec<String> = Vec::new();
@@ -796,6 +824,7 @@ impl AppState {
         if !changed.is_empty() {
             EngramHost::reconcile_claude_work(&mut inner, index, &changed);
         }
+        starts
     }
 
     /// Settles one Claude frame after its effects were applied: a result

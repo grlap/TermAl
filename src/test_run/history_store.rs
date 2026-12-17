@@ -450,7 +450,7 @@ impl<V, I: RowIndex<V>> IndexedRows<V, I> {
     /// presence and artifact run id; and whether the observation has ended. For
     /// compacted proofs: summary run id, and each nested observation's
     /// execution id and association store and binding ids. For
-    /// registrations: run id, original causal request key, whether
+    /// registrations: run id, original causal request key, pending plain writer key, whether
     /// native terminal retention is still pending, and whether verification
     /// record ticking still applies (binding fields and non-terminal
     /// verification_record ack). For compacted proofs, also the causal key from
@@ -960,6 +960,7 @@ pub(crate) struct TestRunRegistrationIndex {
     causal: BTreeMap<TestRunCausalKey, BTreeSet<String>>,
     run: BTreeMap<String, BTreeSet<String>>,
     pending_native_run: BTreeSet<String>,
+    plain_writers: BTreeMap<String, BTreeSet<String>>,
     pending_verification_run: BTreeSet<String>,
 }
 
@@ -972,6 +973,9 @@ fn needs_native_terminal_retention(row: &TestRunRegistration) -> bool {
 
 impl RowIndex<TestRunRegistration> for TestRunRegistrationIndex {
     fn add(&mut self, key: &str, row: &TestRunRegistration) {
+        if let Some(root) = row.pending_plain_writer.root() {
+            add_member(&mut self.plain_writers, root.clone(), key);
+        }
         if let Some(causal) = test_run_causal_key(row) {
             add_member(&mut self.causal, causal, key);
         }
@@ -984,6 +988,9 @@ impl RowIndex<TestRunRegistration> for TestRunRegistrationIndex {
         }
     }
     fn remove(&mut self, key: &str, row: &TestRunRegistration) {
+        if let Some(root) = row.pending_plain_writer.root() {
+            remove_member(&mut self.plain_writers, root, key);
+        }
         if let Some(causal) = test_run_causal_key(row) {
             remove_member(&mut self.causal, &causal, key);
         }
@@ -998,6 +1005,14 @@ impl RowIndex<TestRunRegistration> for TestRunRegistrationIndex {
 }
 
 impl TestRunRegistrationIndex {
+    pub(crate) fn plain_writers(&self, root: &str) -> impl Iterator<Item = &String> {
+        members(&self.plain_writers, root)
+    }
+
+    pub(crate) fn pending_plain_runs(&self) -> impl Iterator<Item = &String> {
+        self.plain_writers.values().flatten()
+    }
+
     pub(crate) fn causal(&self, key: &TestRunCausalKey) -> impl Iterator<Item = &String> {
         members(&self.causal, key)
     }

@@ -204,6 +204,7 @@ fn write_and_register_focused_run(
     let registration = TestRunRegistration {
         causal_binding: None,
         typed_launch_admitted: false,
+        pending_plain_writer: Default::default(),
         run_id,
         native_origin: None,
         native_completion: None,

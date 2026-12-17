@@ -17,6 +17,7 @@ use crate::engram::source::{
     engram_source_owner_authority_locked, engram_source_owner_registration_refusal,
     engram_source_owner_run, test_run_request_source_owner,
 };
+use crate::engram::turn_checks::engram_note_plain_worker;
 use crate::engram::verification_record::{
     TestRunVerificationAck, engram_verification_record_registration_bound,
 };
@@ -41,8 +42,8 @@ use crate::test_run::causal_request::{
 };
 use crate::test_run::compaction::test_run_compact_is_installed;
 use crate::test_run::named_root::{
-    TestRunCurrentNamedBinding, TestRunNamedRoot, test_run_request_is_committed_input,
-    test_run_worktree_keys,
+    TestRunCurrentNamedBinding, TestRunNamedRoot, resolved_worktree_keys,
+    test_run_request_is_committed_input,
 };
 use crate::test_run::native_completion::{TestRunNativeCompletion, TestRunNativeCompletionRefusal};
 #[cfg(test)]
@@ -52,6 +53,7 @@ use crate::test_run::observations::{
     test_run_projection_carried_matches,
 };
 use crate::test_run::phase_trace::TestRunPhaseTrace;
+use crate::test_run::plain_writer::PlainWriter;
 use crate::test_run::registration_target::test_run_registration_target;
 use crate::test_run::typed_launch::{
     current_typed_launch_turn, typed_registration_matches_observation,
@@ -120,6 +122,10 @@ pub(crate) struct TestRunRegistration {
     /// while the launch still owns its turn. A pending pair cannot authorize replay.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) typed_launch_admitted: bool,
+    /// A detached plain worker can outlive its launcher and session. Persist its
+    /// canonical writer key until this registration's own terminal is retained.
+    #[serde(default, skip_serializing_if = "PlainWriter::is_legacy")]
+    pub(crate) pending_plain_writer: PlainWriter,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) native_completion: Option<TestRunNativeCompletion>,
     // Latest failed native-retention prerequisite, never an identity or proof.
@@ -185,6 +191,33 @@ pub(crate) struct TestRunRegistration {
     pub(crate) settlement_notice_undelivered: bool,
 }
 
+// These paths are canonical. A backslash is a filename character on POSIX.
+// Keep the named-root and ordinary writer comparison conventions separate.
+pub(crate) fn plain_writer_root(path: &FsPath) -> String {
+    #[cfg(windows)]
+    {
+        crate::engram::check::engram_exact_path_key(path)
+    }
+    #[cfg(not(windows))]
+    {
+        path.to_string_lossy().into_owned()
+    }
+}
+
+impl StateInner {
+    pub(crate) fn other_plain_writer(
+        &self,
+        session: &str,
+        root: &str,
+    ) -> Option<&TestRunRegistration> {
+        self.test_run_registrations
+            .index()
+            .plain_writers(root)
+            .filter_map(|run| self.test_run_registrations.get(run))
+            .find(|row| row.initiating_session_id != session)
+    }
+}
+
 impl TestRunRegistration {
     pub(crate) fn source_owner_selection(&self) -> Option<(&str, u32)> {
         self.source_owner
@@ -225,6 +258,15 @@ impl TestRunRegistration {
         // Old wire metadata survives disk writes but is outside the registration fence.
         identity.source_owner.clone_from(&expected.source_owner);
         identity.settlement_notice_undelivered = expected.settlement_notice_undelivered;
+        // Terminal retention can release a writer during original ACK readback.
+        if identity
+            .pending_plain_writer
+            .compatible_with(&expected.pending_plain_writer)
+        {
+            identity
+                .pending_plain_writer
+                .clone_from(&expected.pending_plain_writer);
+        }
         // This note does not change registration or verification identity.
         identity.retired_check_disposition = expected.retired_check_disposition.clone();
         if expected.native_completion.is_some() {
@@ -1179,9 +1221,19 @@ impl AppState {
             Some(prior) => prior.declared,
             None => native.map(|start| start.declaration.clone()),
         };
-        let worktree_keys = committed_input
-            .then(|| test_run_worktree_keys(FsPath::new(&disk.worktree)))
-            .flatten();
+        // The launcher omits "input" for plain. Resolve aliases off the state lock.
+        let pending_plain_writer = if !committed_input && disk.plain_worker {
+            let root = fs::canonicalize(&disk.worktree)
+                .map_err(|_| ApiError::conflict("detached worker worktree is unavailable"))?;
+            PlainWriter::Active(plain_writer_root(&root))
+        } else {
+            PlainWriter::Inactive
+        };
+        let (worktree_keys, writer_root) = committed_input
+            .then(|| resolved_worktree_keys(FsPath::new(&disk.worktree)))
+            .flatten()
+            .map(|(keys, canonical)| (Some(keys), Some(plain_writer_root(&canonical))))
+            .unwrap_or_default();
         let requested = std::time::Instant::now();
         let clock = self.engram_budget_clock();
         let source_owner = test_run_request_source_owner(&value)?;
@@ -1306,6 +1358,7 @@ impl AppState {
                 run_id: request.run_id.clone(),
                 causal_binding: typed_launch.map(|launch| launch.binding.clone()),
                 typed_launch_admitted: false,
+                pending_plain_writer,
                 native_completion: None,
                 native_completion_refusal: None,
                 source_owner: source_owner.map(Into::into),
@@ -1445,6 +1498,25 @@ impl AppState {
                 ) {
                     test_run_registration_remaining(&clock, deadline, diagnostics)?;
                 }
+                // A replay keeps its original ACK. Only new bound launches can be
+                // refused, before typed start effects or publication of the row.
+                if engram_verification_record_registration_bound(&registration)
+                    && let Some(root) = &writer_root
+                {
+                    if inner.other_plain_writer(session_id, root).is_some()
+                        || inner.launch_overlapped_plain_worker(
+                            index,
+                            &registration,
+                            root,
+                            &disk,
+                            &value,
+                        )?
+                    {
+                        return Err(ApiError::conflict(
+                            "this check overlaps another session's detached plain worker in this worktree. Start a new check after its terminal result and command cleanup are confirmed or use a disjoint worktree",
+                        ));
+                    }
+                }
                 if let Some(launch) = typed_launch {
                     let observation = launch.observation(&inner, &registration)?;
                     inner
@@ -1454,6 +1526,9 @@ impl AppState {
                     return Err(ApiError::conflict(
                         "original typed registration changed; no tests started",
                     ));
+                }
+                if let Some(root) = registration.pending_plain_writer.root() {
+                    engram_note_plain_worker(&mut inner, index, root, &registration.run_id);
                 }
                 inner
                     .test_run_registrations
@@ -1912,12 +1987,12 @@ pub(crate) fn test_run_matching_registration<'a>(
         .projection_registrations()
         .get(&disk.run_id)
         .filter(|registration| {
-            registration.locator_identity.is_some()
-                && registration.locator_identity == disk.locator_identity
-                && test_run_path_key(&registration.run_directory)
-                    == test_run_path_key(&test_run_display_path(&disk.run_dir))
-                && disk.owner.as_deref() == Some(&registration.initiating_session_id)
-                && disk.request_identity.as_ref() == Some(&registration.request_identity)
+            registration.matches_artifact_identity(
+                disk.locator_identity.as_deref(),
+                &disk.run_dir_display,
+                disk.owner.as_deref(),
+                disk.request_identity.as_deref(),
+            )
         })
 }
 

@@ -986,6 +986,7 @@ impl PersistedState {
                 .test_run_registrations
                 .into_iter()
                 .map(|(id, mut registration)| {
+                    registration.restore_plain_writer(&id);
                     if !terminal_unbound_registrations.contains(&id) {
                         registration
                             .monitoring_interrupted_at

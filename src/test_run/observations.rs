@@ -55,6 +55,8 @@ use std::path::Path as FsPath;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+mod launcher_admission;
+use launcher_admission::{LauncherPlan, LauncherRoots, possible_launcher_roots};
 mod projection;
 pub(crate) use projection::*;
 mod declared_settlement;
@@ -63,6 +65,7 @@ mod untraced_declared;
 
 #[cfg(test)]
 thread_local! {
+    pub(crate) static TEST_BEFORE_LATE_COMMAND_TARGET: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
     pub(crate) static TEST_TEST_RUN_ASSOCIATION_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     // Full-history summary projections built on this thread.
     pub(crate) static TEST_TEST_RUN_FULL_PROJECTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -88,6 +91,36 @@ thread_local! {
 pub(crate) enum LauncherOutputOwner {
     Recorder,
     CodexItem,
+}
+
+/// Keep a collision with the original, still-open launcher output. This
+/// survives worker settlement, but ends with the provider invocation. Never
+/// persist the invocation's arguments or attach them to the public summary.
+#[derive(Clone)]
+pub(crate) struct PendingLauncherOutput {
+    pub(crate) owner: LauncherOutputOwner,
+    // A shell may keep a previous cd or reset to its workdir. A POST names
+    // one of these roots. Interference at the other must not affect it.
+    roots: LauncherRoots,
+    plain_overlaps: HashSet<String>,
+    // The provider capture owns this proof until it is cut or dropped.
+    // It never attaches an artifact or supplies verification evidence.
+    pub(super) provisional_run: std::sync::Weak<TestRunObservedArtifact>,
+    plan: LauncherPlan,
+}
+
+impl PendingLauncherOutput {
+    pub(crate) fn plain_overlap(&self, root: &str) -> Option<bool> {
+        self.roots
+            .includes(root)
+            .then(|| self.plain_overlaps.contains(root))
+    }
+
+    pub(crate) fn note_plain_worker(&mut self, root: &str) {
+        if self.plain_overlap(root) == Some(false) {
+            self.plain_overlaps.insert(root.to_owned());
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -403,8 +436,101 @@ fn test_run_observation_runtime_matches(
         == expected
 }
 
+// An original item can be held for provider proof or a late description.
+// While the target is unknown, remember only roots whose writers settled
+// during this start. Live writers are checked when the output is installed.
+// A discarded frame drops the token without ever publishing an observation.
+#[derive(Debug)]
+struct DeferredStart {
+    // A commandless ACP start can gain a plan on its first description.
+    plan: std::sync::OnceLock<LauncherPlan>,
+    roots: std::sync::OnceLock<LauncherRoots>,
+    runtime_identity: Option<String>,
+}
+
+#[derive(Debug)]
+pub(crate) struct DeferredExposure {
+    token: std::sync::Weak<DeferredStart>,
+    session: String,
+    // A Claude assistant frame can admit several Bash calls before the
+    // recorder reaches the first one. Each call consumes its own token.
+    awaiting_recorder: Option<String>,
+    roots: HashSet<String>,
+    // After the recorder installs its output only that output participates
+    // in POST admission. The measured check may still be resolving.
+    transferred: bool,
+}
+
+/// The exact frame, including checks without launcher output. Keep it live
+/// until the check can sample current writers under the installation lock.
+pub(crate) struct CheckStartExposure(Arc<DeferredStart>);
+
+impl CheckStartExposure {
+    pub(crate) fn overlapped(&self, inner: &StateInner, root: &str) -> bool {
+        let token = Arc::downgrade(&self.0);
+        inner
+            .test_runs
+            .deferred_exposures
+            .iter()
+            .any(|pending| pending.token.ptr_eq(&token) && pending.roots.contains(root))
+    }
+}
+
+impl StateInner {
+    fn unclassified_starts<'a>(
+        &'a self,
+        session_id: &'a str,
+        runtime: Option<&'a str>,
+        tool: &'a str,
+        provenance: &'a EngramObservationProvenance,
+    ) -> impl Iterator<Item = &'a TestRunUnclassifiedCommand> {
+        self.test_runs
+            .unclassified_commands
+            .values()
+            .filter(move |pending| {
+                pending.origin.session_id == session_id
+                    && pending.origin.runtime_identity.as_deref() == runtime
+                    && pending.origin.runtime_identity.is_some()
+                    && pending.origin.tool_identity == tool
+                    && match provenance {
+                        EngramObservationProvenance::Runtime {
+                            turn_generation, ..
+                        } => pending.origin.turn_generation == *turn_generation,
+                        EngramObservationProvenance::Claude(origin) => match &origin.origin {
+                            ClaudeWorkOrigin::Attempt { turn_generation } => {
+                                pending.origin.turn_generation == *turn_generation
+                            }
+                            ClaudeWorkOrigin::Adopted { .. } | ClaudeWorkOrigin::Unattributed => {
+                                false
+                            }
+                        },
+                        EngramObservationProvenance::Ambient => true,
+                    }
+            })
+    }
+
+    pub(super) fn note_settling_plain_worker(&mut self, run: &str) {
+        let Some(row) = self.test_run_registrations.get(run) else {
+            return;
+        };
+        let Some(root) = row.pending_plain_writer.root() else {
+            return;
+        };
+        self.test_runs.deferred_exposures.retain_mut(|pending| {
+            if pending.token.strong_count() == 0 {
+                return false;
+            }
+            if pending.session != row.initiating_session_id {
+                pending.roots.insert(root.clone());
+            }
+            true
+        });
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct TestRunCommandOrigin {
+    exposure: Option<Arc<DeferredStart>>,
     pub(crate) session_id: String,
     pub(crate) project_id: Option<String>,
     pub(crate) runtime_identity: Option<String>,
@@ -424,6 +550,9 @@ pub(crate) struct TestRunUnclassifiedCommand {
     pub(crate) workdir: String,
     pub(crate) started_at: String,
     pub(crate) directories: Option<Vec<Option<String>>>,
+    // Only used for admission when the original shell could not be placed
+    // and a later description still supplies no working directory.
+    fallback_directories: Option<Vec<Option<String>>>,
     pub(crate) project_environment_present: BTreeSet<String>,
 }
 
@@ -443,6 +572,124 @@ pub(crate) enum TestCommandOriginalStart {
 }
 
 impl TestRunCommandOrigin {
+    // Called in the frame's first state read, before resolving directories.
+    // A repeated ACP start and a statusless description both name the same
+    // invocation. Keep its settled roots and avoid indexing a second start.
+    pub(crate) fn describe_deferred_launcher(
+        &self,
+        inner: &StateInner,
+        provenance: &EngramObservationProvenance,
+        command: &EngramCheckCommand,
+    ) -> bool {
+        let mut starts = inner.unclassified_starts(
+            &self.session_id,
+            self.runtime_identity.as_deref(),
+            &self.tool_identity,
+            provenance,
+        );
+        let Some(start) = starts
+            .next()
+            .and_then(|pending| pending.origin.exposure.as_ref())
+        else {
+            return false;
+        };
+        if starts.next().is_some() {
+            return false;
+        }
+        start
+            .plan
+            .get_or_init(|| LauncherPlan::from_command(command));
+        true
+    }
+
+    pub(crate) fn track_deferred_start(
+        &mut self,
+        inner: &mut StateInner,
+        command: Option<&EngramCheckCommand>,
+    ) {
+        self.exposure = Some(self.track_start(inner, command, None));
+    }
+
+    pub(crate) fn track_frame_start(
+        &self,
+        inner: &mut StateInner,
+        command: Option<&EngramCheckCommand>,
+    ) -> CheckStartExposure {
+        CheckStartExposure(self.track_start(inner, command, Some(self.execution_id())))
+    }
+
+    pub(crate) fn take_frame_start(&mut self, inner: &mut StateInner) -> bool {
+        let execution = self.execution_id();
+        for entry in &mut inner.test_runs.deferred_exposures {
+            if entry.awaiting_recorder.as_ref() == Some(&execution)
+                && let Some(token) = entry.token.upgrade()
+            {
+                entry.awaiting_recorder = None;
+                self.exposure = Some(token);
+                return true;
+            }
+        }
+        false
+    }
+
+    fn track_start(
+        &self,
+        inner: &mut StateInner,
+        command: Option<&EngramCheckCommand>,
+        awaiting_recorder: Option<String>,
+    ) -> Arc<DeferredStart> {
+        let token = Arc::new(DeferredStart {
+            plan: command
+                .map(|command| LauncherPlan::from_command(command).into())
+                .unwrap_or_default(),
+            roots: Default::default(),
+            runtime_identity: self.runtime_identity.clone(),
+        });
+        let starts = &mut inner.test_runs.deferred_exposures;
+        starts.retain(|pending| pending.token.strong_count() != 0);
+        starts.push(DeferredExposure {
+            session: self.session_id.clone(),
+            awaiting_recorder,
+            token: Arc::downgrade(&token),
+            roots: HashSet::new(),
+            transferred: false,
+        });
+        token
+    }
+
+    pub(crate) fn check_start_exposure(&self) -> Option<CheckStartExposure> {
+        self.exposure.clone().map(CheckStartExposure)
+    }
+
+    pub(crate) fn resolve_deferred_worktree(&self, root: &FsPath) {
+        if let Some(start) = &self.exposure {
+            start.roots.get_or_init(|| LauncherRoots::at(root));
+        }
+    }
+
+    /// Resolve admission independently of custody. Even a known shell
+    /// directory can contain a launcher link to a different checkout.
+    /// Return whether the original frame identified a matching launcher.
+    pub(crate) fn resolve_possible_launcher_roots(
+        &self,
+        command: &EngramCheckCommand,
+        workdir: &FsPath,
+        directories: Option<&[Option<String>]>,
+    ) -> bool {
+        if let Some(start) = &self.exposure
+            && start
+                .plan
+                .get()
+                .is_some_and(|plan| !matches!(plan, LauncherPlan::Other))
+        {
+            start
+                .roots
+                .get_or_init(|| possible_launcher_roots(command, workdir, directories));
+            return true;
+        }
+        false
+    }
+
     pub(crate) fn execution_id(&self) -> String {
         format!(
             "observed-{}",
@@ -472,6 +719,7 @@ impl TestRunCommandOrigin {
             .then(|| record.engram.work_binding.clone())
             .flatten();
         Self {
+            exposure: None,
             session_id: record.session.id.clone(),
             project_id: record.session.project_id.clone(),
             runtime_identity: test_run_runtime_identity(record, provenance),
@@ -670,6 +918,7 @@ impl AppState {
         workdir: String,
         started_at: String,
         directories: Option<Vec<Option<String>>>,
+        write_directories: Option<&[Option<String>]>,
     ) {
         if origin.runtime_identity.is_none() {
             return;
@@ -692,6 +941,9 @@ impl AppState {
                 origin,
                 workdir,
                 started_at,
+                fallback_directories: write_directories
+                    .filter(|_| directories.is_none())
+                    .map(|dirs| dirs.to_vec()),
                 directories,
                 project_environment_present: present,
             });
@@ -715,29 +967,8 @@ impl AppState {
             };
             let runtime = test_run_runtime_identity(&inner.sessions[index], provenance);
             let tool = sha256_hex(key.as_bytes());
-            let mut candidates = inner
-                .test_runs
-                .unclassified_commands
-                .values()
-                .filter(|pending| {
-                    pending.origin.session_id == session_id
-                        && pending.origin.runtime_identity == runtime
-                        && pending.origin.runtime_identity.is_some()
-                        && pending.origin.tool_identity == tool
-                        && match provenance {
-                            EngramObservationProvenance::Runtime {
-                                turn_generation, ..
-                            } => pending.origin.turn_generation == *turn_generation,
-                            EngramObservationProvenance::Claude(origin) => match &origin.origin {
-                                ClaudeWorkOrigin::Attempt { turn_generation } => {
-                                    pending.origin.turn_generation == *turn_generation
-                                }
-                                ClaudeWorkOrigin::Adopted { .. }
-                                | ClaudeWorkOrigin::Unattributed => false,
-                            },
-                            EngramObservationProvenance::Ambient => true,
-                        }
-                });
+            let mut candidates =
+                inner.unclassified_starts(session_id, runtime.as_deref(), &tool, provenance);
             let Some(pending) = candidates.next().cloned() else {
                 // Further ACP pending/in-progress frames may repeat a start
                 // after its original placeholder has already been consumed.
@@ -788,6 +1019,22 @@ impl AppState {
             .map(|directory| vec![Some(directory.to_owned())])
             .or(pending.directories.clone());
         let recognised = EngramHost::recognized_check(ran);
+        let focused_launch = recognised
+            .is_none()
+            .then(|| engram_observed_focused_launch(ran, provenance))
+            .flatten();
+        // Some providers first report command text at completion. Preserve
+        // the same admission boundary before looking for declarations on disk.
+        if let Some(start) = &pending.origin.exposure
+            && let Some(command) = recognised
+                .as_ref()
+                .filter(|cmd| EngramHost::launcher_arguments(cmd).is_some())
+                .or(focused_launch.as_ref())
+        {
+            start
+                .plan
+                .get_or_init(|| LauncherPlan::from_command(command));
+        }
         let mut declared = recognised
             .is_none()
             .then(|| {
@@ -809,11 +1056,7 @@ impl AppState {
         let observation_command = recognised
             .as_ref()
             .or_else(|| declared.as_ref().map(|(command, _, _)| command));
-        let launch_observation = if observation_command.is_none() {
-            engram_observed_focused_launch(ran, provenance)
-        } else {
-            None
-        };
+        let launch_observation = focused_launch.filter(|_| observation_command.is_none());
         let Some(command) = observation_command.or(launch_observation.as_ref()) else {
             return TestCommandOriginalStart::ThisTurn;
         };
@@ -821,10 +1064,11 @@ impl AppState {
             return TestCommandOriginalStart::ThisTurn;
         }
         let workdir = FsPath::new(&pending.workdir);
+        let mut directories = places.as_deref();
         let target = if launch_observation.is_some() {
             // An explicit cwd at the start belongs to the original
             // invocation. A late frame can supply a previously missing cwd.
-            let directories = match pending.directories.as_deref() {
+            directories = match pending.directories.as_deref() {
                 Some(directories @ [Some(_)]) => Some(directories),
                 _ => places.as_deref(),
             };
@@ -859,9 +1103,12 @@ impl AppState {
                 )
             })
         };
-        let worktree = target
-            .map(|root| test_run_display_path(&root))
-            .unwrap_or_default();
+        pending.origin.resolve_possible_launcher_roots(
+            command,
+            workdir,
+            directories.or(pending.fallback_directories.as_deref()),
+        );
+        let worktree = target.unwrap_or_default();
         let id = pending.origin.execution_id();
         self.observe_test_command_start(
             pending.origin,
@@ -883,7 +1130,7 @@ impl AppState {
         &self,
         origin: TestRunCommandOrigin,
         command: &EngramCheckCommand,
-        worktree: &str,
+        worktree: impl AsRef<FsPath>,
         started_at: &str,
         declared: Option<&EngramDeclaredBinding>,
     ) {
@@ -896,7 +1143,7 @@ impl AppState {
         &self,
         origin: TestRunCommandOrigin,
         command: &EngramCheckCommand,
-        worktree: &str,
+        worktree: impl AsRef<FsPath>,
         started_at: &str,
         declared: Option<&EngramDeclaredBinding>,
         native: Option<DeclaredRunReservation>,
@@ -904,8 +1151,18 @@ impl AppState {
         if command.kind != EngramVerificationKind::Test {
             return;
         }
+        // Keep the resolved path for admission. A display alias such as
+        // macOS /tmp loses the canonical /private prefix.
+        let worktree = worktree.as_ref();
+        origin.resolve_deferred_worktree(worktree);
+        let display = if native.is_some() {
+            worktree.to_string_lossy().into_owned()
+        } else {
+            test_run_display_path(worktree)
+        };
         let mut inner = self.inner.lock().expect("state mutex poisoned");
         let TestRunCommandOrigin {
+            exposure,
             session_id,
             project_id,
             runtime_identity,
@@ -949,10 +1206,39 @@ impl AppState {
                     &EngramObservationProvenance::Ambient,
                 )
         {
+            let roots = exposure
+                .as_ref()
+                .and_then(|start| start.roots.get())
+                .cloned()
+                .unwrap_or_else(|| LauncherRoots::at(worktree));
+            let mut plain_overlaps = roots.live_overlaps(&inner, &session_id);
+            // Transfer under the admission lock so the invocation participates
+            // exactly once on either side of provider confirmation.
+            if let Some(token) = &exposure {
+                let token = Arc::downgrade(token);
+                let starts = &mut inner.test_runs.deferred_exposures;
+                if let Some(start) = starts
+                    .iter_mut()
+                    .find(|pending| pending.token.ptr_eq(&token))
+                {
+                    plain_overlaps
+                        .extend(start.roots.iter().filter(|r| roots.includes(r)).cloned());
+                    start.transferred = true;
+                }
+            }
+            let output = PendingLauncherOutput {
+                owner: LauncherOutputOwner::Recorder,
+                roots,
+                plain_overlaps,
+                provisional_run: Default::default(),
+                plan: exposure
+                    .and_then(|start| start.plan.get().cloned())
+                    .unwrap_or_else(|| LauncherPlan::from_command(command)),
+            };
             inner.sessions[index]
                 .pending_launcher_outputs
                 .entry(execution_id.clone())
-                .or_insert(LauncherOutputOwner::Recorder);
+                .or_insert(output);
         }
         let observation = TestRunCommandObservation {
             execution_id: execution_id.clone(),
@@ -985,7 +1271,7 @@ impl AppState {
                 registration: TestRunRegistrationView::default(),
                 run_id: execution_id.clone(),
                 project_id,
-                worktree: worktree.to_owned(),
+                worktree: display,
                 run_dir: String::new(),
                 preset: if EngramHost::is_full_launcher(command) {
                     TestRunPreset::Full
@@ -1062,7 +1348,7 @@ impl AppState {
         record
             .pending_launcher_outputs
             .iter()
-            .filter_map(|(id, actual)| owner.is_none_or(|o| o == *actual).then_some(id))
+            .filter_map(|(id, actual)| owner.is_none_or(|o| o == actual.owner).then_some(id))
             .filter(|id| {
                 inner.test_run_observations.get(*id).is_some_and(|row| {
                     row.runtime_identity == runtime
@@ -1203,7 +1489,8 @@ impl AppState {
                     && inner.sessions[index]
                         .pending_launcher_outputs
                         .get(&row.execution_id)
-                        != Some(&LauncherOutputOwner::CodexItem)
+                        .map(|output| output.owner)
+                        != Some(LauncherOutputOwner::CodexItem)
             })
             .map(|row| row.execution_id.clone())
             .collect();

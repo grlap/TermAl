@@ -24,13 +24,15 @@ use crate::test_run::observations::{
     test_run_runtime_identity,
 };
 use crate::test_run::{
-    TEST_RUN_PATH_MAX_BYTES, TestRunDisk, test_run_display_path, test_run_path_key,
+    TEST_RUN_PATH_MAX_BYTES, TestRunDisk, test_run_display_path, test_run_matching_registration,
+    test_run_path_key,
 };
 use crate::test_run::{TestRunPreset, TestRunState, TestRunUnknownReason};
 use anyhow::Result;
 use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::path::{Path as FsPath, PathBuf};
+use std::sync::Arc;
 use uuid::Uuid;
 
 #[cfg(test)]
@@ -131,12 +133,14 @@ impl AppState {
         let pending = observations
             .index()
             .unfinished_artifact_runs()
-            .chain(inner.test_run_registrations.index().pending_native_runs());
+            .chain(inner.test_run_registrations.index().pending_native_runs())
+            .chain(inner.test_run_registrations.index().pending_plain_runs());
         let keys = pending
             .flat_map(|run| entries.keys_for_run_id(run))
             .collect::<BTreeSet<_>>();
         let mut terminal = Vec::new();
         let mut native_outcomes = Vec::new();
+        let mut writer_updates = Vec::new();
         for key in keys {
             let Some(entry) = entries.get_by_key(key) else {
                 continue;
@@ -144,6 +148,29 @@ impl AppState {
             #[cfg(test)]
             TEST_TEST_RUN_TERMINAL_RETENTION_ENTRIES.with(|count| count.set(count.get() + 1));
             let run_id = &entry.summary.run_id;
+            let disk = &entry.disk;
+            // A legacy request can reappear before the results. The exact
+            // request alone resolves mode, never completion of a writer.
+            if disk.run_id == *run_id
+                && disk.request_read
+                && let Some(row) = inner.test_run_registrations.get(run_id)
+                && row.run_id == *run_id
+                && row.pending_plain_writer.root().is_some()
+                && disk.worktree == row.worktree
+                && disk.detached == Some(true)
+                && disk.preset == TestRunPreset::Focused
+                && let Some(next) = row.pending_plain_writer.after_read(
+                    disk.plain_worker,
+                    disk.is_clean_terminal()
+                        && disk
+                            .results
+                            .as_ref()
+                            .is_some_and(|r| r.plain_worker_finished),
+                )
+                && test_run_matching_registration(inner, disk).is_some()
+            {
+                writer_updates.push((run_id.clone(), next));
+            }
             if entry.disk.run_id != *run_id
                 || !entry.disk.is_terminal()
                 || !matches!(
@@ -236,7 +263,15 @@ impl AppState {
                 }
             }
         }
-        let mut native_changed = false;
+        let mut registration_changed = !writer_updates.is_empty();
+        for (run, next) in writer_updates {
+            if next.root().is_none() {
+                inner.note_settling_plain_worker(&run);
+            }
+            inner
+                .test_run_registrations
+                .update(&run, |row| row.pending_plain_writer = next);
+        }
         let mut native_completed = false;
         for (run_id, completion, refusal) in native_outcomes {
             if inner.test_run_registrations.get(&run_id).is_none_or(|row| {
@@ -245,7 +280,7 @@ impl AppState {
             }) {
                 continue;
             }
-            native_changed = true;
+            registration_changed = true;
             inner.test_run_registrations.update(&run_id, |row| {
                 if row.native_completion.is_none() {
                     row.native_completion = completion;
@@ -296,12 +331,12 @@ impl AppState {
                 self.persist_test_run_evidence_batch_locked(inner, retained_rows, Vec::new());
             }
         }
-        if native_changed && !observation_changed {
+        if registration_changed && !observation_changed {
             // A foreground provider may already have persisted its terminal.
             // Remote publication still requires exact durable read-back of
             // this registration and its original observation.
             if let Err(error) = self.persist_internal_locked(inner) {
-                eprintln!("native completion persistence deferred: {error:#}");
+                eprintln!("test run terminal persistence deferred: {error:#}");
             }
         }
         if native_completed {
@@ -320,9 +355,23 @@ impl AppState {
         output: &str,
         output_cut: bool,
     ) {
-        if output_cut {
-            return;
+        if !output_cut {
+            self.validate_test_command_artifact(session_id, provenance, key, line, output, None);
         }
+    }
+
+    /// A complete Codex RUN can distinguish two open launches before POST.
+    /// Use the same locator validation but leave durable association and any
+    /// refusal to the original terminal output.
+    pub(crate) fn validate_test_command_artifact(
+        &self,
+        session_id: &str,
+        provenance: &EngramObservationProvenance,
+        key: &str,
+        line: &str,
+        output: &str,
+        provisional: Option<(&str, &mut Option<Arc<TestRunObservedArtifact>>)>,
+    ) {
         let Some(command) = EngramHost::recognized_check(line)
             .or_else(|| engram_observed_focused_launch(line, provenance))
             .filter(|command| command.simple && EngramHost::launcher_arguments(command).is_some())
@@ -345,7 +394,7 @@ impl AppState {
                         if row.turn_generation != *turn_generation)
                     && row.tool_identity == tool_identity
                     && row.command_fingerprint == fingerprint
-                    && (matches!(provenance, EngramObservationProvenance::Runtime { .. }) || inner.sessions[index].pending_launcher_outputs.get(&row.execution_id) != Some(&LauncherOutputOwner::CodexItem))
+                    && (matches!(provenance, EngramObservationProvenance::Runtime { .. }) || inner.sessions[index].pending_launcher_outputs.get(&row.execution_id).map(|output| output.owner) != Some(LauncherOutputOwner::CodexItem))
             });
             let Some(row) = rows.next().cloned() else {
                 return;
@@ -356,7 +405,7 @@ impl AppState {
             let owner = inner.sessions[index]
                 .pending_launcher_outputs
                 .get(&row.execution_id)
-                .copied();
+                .map(|output| output.owner);
             (
                 row,
                 owner,
@@ -371,8 +420,11 @@ impl AppState {
         }
         use TestRunNativeCompletionFact::*;
         use TestRunNativeCompletionRefusalCode::*;
-        let refuse =
-            |code, facts: &[_]| self.retain_test_command_artifact_refusal(&row, code, facts);
+        let refuse = |code, facts: &[_]| {
+            if provisional.is_none() {
+                self.retain_test_command_artifact_refusal(&row, code, facts);
+            }
+        };
         let mut locators = std::collections::BTreeSet::new();
         for line in output.lines() {
             let line = line.trim();
@@ -456,60 +508,106 @@ impl AppState {
             refuse(ArtifactDirectoryMismatch, &[(DirectoryMatches, false)]);
             return;
         }
-        let Some(disk) = TestRunDisk::read(&canonical, None) else {
-            refuse(ArtifactRequestUnavailable, &[(RequestReadable, false)]);
-            return;
-        };
         let launch = engram_focused_launcher(&command.program, &command.argv[1..])
             .and_then(Result::ok)
             .filter(|launch| launch.detached || gemini);
-        let worktree_matches = if launch.is_some() {
-            engram_dart_worktree_matches(
-                FsPath::new(&row.summary.worktree),
-                FsPath::new(&disk.worktree),
+        let (started, request_identity) = if provisional.is_some() {
+            // A RUN can precede registration and results. Only read the bounded
+            // request, with no file digest or history projection. The POST
+            // rechecks this same immutable registration identity under lock.
+            let Some(launch) = launch.as_ref().filter(|launch| launch.detached) else {
+                return;
+            };
+            let Ok((bytes, _)) = crate::host_reads::bounded_file_read::read_bounded_file_versioned(
+                &canonical.join("request.json"),
+                crate::test_run::TEST_RUN_JSON_MAX_BYTES,
+            ) else {
+                return;
+            };
+            let Ok(request) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+                return;
+            };
+            let Some(root) = request["root"].as_str() else {
+                return;
+            };
+            if request["runId"].as_str() != Some(run_id)
+                || request["owner"].as_str() != Some(session_id)
+                || !engram_dart_worktree_matches(
+                    FsPath::new(&row.summary.worktree),
+                    FsPath::new(root),
+                )
+                || request["full"].as_bool() != Some(false)
+                || !request["liveEngram"].is_null()
+                || !request["scope"].is_null()
+                || request["detached"].as_bool() != Some(true)
+                || request["input"].as_str() != Some("commit")
+                || launch.input.is_some_and(|v| v != "commit")
+                || !TestRunDisk::focused_request_matches(&request, launch.inner)
+            {
+                return;
+            }
+            let Ok(identity) = crate::test_run::test_run_registration_identity(&request) else {
+                return;
+            };
+            (
+                request["started"].as_str().map(str::to_owned),
+                Some(identity),
             )
         } else {
-            test_run_path_key(&disk.worktree) == test_run_path_key(&row.summary.worktree)
+            let Some(disk) = TestRunDisk::read(&canonical, None) else {
+                refuse(ArtifactRequestUnavailable, &[(RequestReadable, false)]);
+                return;
+            };
+            let worktree_matches = if launch.is_some() {
+                engram_dart_worktree_matches(
+                    FsPath::new(&row.summary.worktree),
+                    FsPath::new(&disk.worktree),
+                )
+            } else {
+                test_run_path_key(&disk.worktree) == test_run_path_key(&row.summary.worktree)
+            };
+            if disk.run_id != run_id
+                || disk.owner.as_deref() != Some(session_id)
+                || !worktree_matches
+                || disk.request_identity.is_none()
+            {
+                refuse(
+                    ArtifactRequestMismatch,
+                    &[
+                        (RunMatches, disk.run_id == run_id),
+                        (
+                            RequestOwnerMatches,
+                            disk.owner.as_deref() == Some(session_id),
+                        ),
+                        (WorktreeMatches, worktree_matches),
+                        (RequestIdentityPresent, disk.request_identity.is_some()),
+                    ],
+                );
+                return;
+            }
+            let mode =
+                EngramHost::launcher_arguments(&command).and_then(|words| words.get(2).cloned());
+            if (disk.preset == TestRunPreset::Full) != (mode.as_deref() == Some("full")) {
+                refuse(ArtifactModeMismatch, &[(ModeMatches, false)]);
+                return;
+            }
+            // A Gemini terminal delta can name a different run by the same owner
+            // in this checkout. Check its foreground request as well as detached
+            // launches. Automatic input selection can produce either input kind.
+            if let Some(launch) = launch
+                && (disk.preset != TestRunPreset::Focused
+                    || disk.detached != Some(launch.detached)
+                    || (launch.detached && !disk.committed_input)
+                    || launch
+                        .input
+                        .is_some_and(|kind| (kind == "commit") != disk.committed_input)
+                    || !disk.matches_focused_argv(launch.inner))
+            {
+                refuse(ArtifactRequestMismatch, &[(ObservationMatches, false)]);
+                return;
+            }
+            (disk.started_at, disk.request_identity)
         };
-        if disk.run_id != run_id
-            || disk.owner.as_deref() != Some(session_id)
-            || !worktree_matches
-            || disk.request_identity.is_none()
-        {
-            refuse(
-                ArtifactRequestMismatch,
-                &[
-                    (RunMatches, disk.run_id == run_id),
-                    (
-                        RequestOwnerMatches,
-                        disk.owner.as_deref() == Some(session_id),
-                    ),
-                    (WorktreeMatches, worktree_matches),
-                    (RequestIdentityPresent, disk.request_identity.is_some()),
-                ],
-            );
-            return;
-        }
-        let mode = EngramHost::launcher_arguments(&command).and_then(|words| words.get(2).cloned());
-        if (disk.preset == TestRunPreset::Full) != (mode.as_deref() == Some("full")) {
-            refuse(ArtifactModeMismatch, &[(ModeMatches, false)]);
-            return;
-        }
-        // A Gemini terminal delta can name a different run by the same owner
-        // in this checkout. Check its foreground request as well as detached
-        // launches. Automatic input selection can produce either input kind.
-        if let Some(launch) = launch
-            && (disk.preset != TestRunPreset::Focused
-                || disk.detached != Some(launch.detached)
-                || (launch.detached && !disk.committed_input)
-                || launch
-                    .input
-                    .is_some_and(|kind| (kind == "commit") != disk.committed_input)
-                || !disk.matches_focused_argv(launch.inner))
-        {
-            refuse(ArtifactRequestMismatch, &[(ObservationMatches, false)]);
-            return;
-        }
         // The locator is explicit; this interval is only an anti-replay guard,
         // never a way of choosing a nearby run from a directory scan.
         let Some(observed) = row
@@ -524,11 +622,7 @@ impl AppState {
             );
             return;
         };
-        let Some(requested) = disk
-            .started_at
-            .as_deref()
-            .and_then(EngramHost::check_timestamp)
-        else {
+        let Some(requested) = started.as_deref().and_then(EngramHost::check_timestamp) else {
             refuse(
                 ArtifactRequestTimeUnavailable,
                 &[(RequestTimeAvailable, false)],
@@ -548,9 +642,40 @@ impl AppState {
         let artifact = TestRunObservedArtifact {
             run_id: run_id.to_owned(),
             run_directory: test_run_display_path(&canonical),
-            request_identity: disk.request_identity.clone(),
+            request_identity,
             terminal_digest: None,
         };
+        if let Some((execution, capture)) = provisional {
+            if row.execution_id != execution || output_owner != Some(LauncherOutputOwner::CodexItem)
+            {
+                return;
+            }
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
+            let Some(index) = inner.find_session_index(session_id) else {
+                return;
+            };
+            if !matches!(provenance, EngramObservationProvenance::Runtime { token, turn_generation }
+                if inner.sessions[index].runtime.matches_runtime_token(token) && *turn_generation == row.turn_generation)
+                || !inner
+                    .test_run_observations
+                    .get(execution)
+                    .is_some_and(|current| {
+                        test_run_artifact_observation_matches_snapshot(current, &row)
+                    })
+            {
+                return;
+            }
+            if let Some(pending) = inner.sessions[index]
+                .pending_launcher_outputs
+                .get_mut(execution)
+                && pending.owner == LauncherOutputOwner::CodexItem
+            {
+                let proof = Arc::new(artifact);
+                pending.provisional_run = Arc::downgrade(&proof);
+                *capture = Some(proof);
+            }
+            return;
+        }
         if self.attach_validated_command_artifact(
             session_id,
             provenance,
@@ -579,7 +704,7 @@ impl AppState {
         if record
             .pending_launcher_outputs
             .get(&snapshot.execution_id)
-            .copied()
+            .map(|output| output.owner)
             != output_owner
             || (output_owner == Some(LauncherOutputOwner::CodexItem)
                 && !matches!(provenance, EngramObservationProvenance::Runtime { token, turn_generation }

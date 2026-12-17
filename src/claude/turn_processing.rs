@@ -2555,15 +2555,15 @@ pub(crate) fn register_claude_tool_use(
     state: &mut ClaudeTurnState,
     recorder: &mut dyn TurnRecorder,
 ) -> Result<()> {
-    recorder.native_tool_start(
-        content.get("id").and_then(Value::as_str),
-        content.get("name").and_then(Value::as_str) == Some("Bash"),
-        content,
-    )?;
-    let Some(tool_id) = content.get("id").and_then(Value::as_str) else {
+    let id = content.get("id").and_then(Value::as_str);
+    let name = content.get("name").and_then(Value::as_str);
+    if id.is_none() || name != Some("Bash") {
+        recorder.native_tool_start(id, name == Some("Bash"), content)?;
+    }
+    let Some(tool_id) = id else {
         return Ok(());
     };
-    let Some(name) = content.get("name").and_then(Value::as_str) else {
+    let Some(name) = name else {
         return Ok(());
     };
 
@@ -2613,7 +2613,13 @@ pub(crate) fn register_claude_tool_use(
                 .unwrap_or("Bash");
             // Only the command line itself says what runs; the description
             // shown in its place is prose.
-            recorder.command_started_in(tool_id, command_label, command.as_deref(), None)?;
+            recorder.native_command_started(
+                id,
+                content,
+                command_label,
+                command.as_deref(),
+                None,
+            )?;
         }
         "Task" => {
             if state.parallel_agent_group_key.is_none() {

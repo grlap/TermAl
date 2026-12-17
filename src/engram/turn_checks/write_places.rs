@@ -61,6 +61,11 @@ pub(crate) struct EngramCommandPlaces {
 }
 
 impl EngramCommandPlaces {
+    /// Only a bounded shell can rule out a checkout by its directory.
+    pub(crate) fn possible_directories(&self) -> Option<&[Option<String>]> {
+        (!self.anywhere).then_some(&self.directories)
+    }
+
     /// The places of a command whose shell TermAl follows, or whose runtime
     /// reports where it runs.
     pub(crate) fn at(directories: Vec<Option<String>>) -> Self {

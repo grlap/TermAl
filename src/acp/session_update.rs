@@ -45,7 +45,7 @@ pub(crate) fn handle_acp_session_update(
             }
         }
         "agent_message_chunk" => {
-            finish_acp_thinking(recorder, turn_state, agent)?;
+            finish_acp_thinking(recorder, &mut turn_state.thinking_buffer, agent)?;
             let next_message_id = update
                 .get("messageId")
                 .and_then(Value::as_str)
@@ -62,13 +62,29 @@ pub(crate) fn handle_acp_session_update(
             // Capture the interference tick on adapter entry before buffered
             // thinking or streaming-text flushes acquire the state lock.
             let frame_observed_at = engram_interference_tick();
-            finish_acp_thinking(recorder, turn_state, agent)?;
             let create = update_type == "tool_call";
-            if create {
-                recorder.finish_streaming_text()?;
+            let identity = acp_tool_identity(update, agent);
+            let gemini = agent == AcpAgent::Gemini;
+            if gemini && identity.is_some() {
+                let origin = &recorder.recorder_state.observation_provenance;
+                if turn_state.gemini_call_origin != *origin {
+                    turn_state.retire_gemini_calls();
+                    turn_state.gemini_call_origin = origin.clone();
+                }
             }
-            let Some((key, command)) = acp_tool_identity(update, agent) else {
-                return Ok(());
+            // An identified frame must be visible to admission before a
+            // concurrent scan can retire a writer during either flush.
+            // Ignored frames still drain the same transcript prefix.
+            let needs_flush = create || !turn_state.thinking_buffer.is_empty();
+            let mut flush = |recorder: &mut SessionRecorder| -> Result<()> {
+                finish_acp_thinking(recorder, &mut turn_state.thinking_buffer, agent)?;
+                if create {
+                    recorder.finish_streaming_text()?;
+                }
+                Ok(())
+            };
+            let Some((key, command)) = identity else {
+                return flush(recorder);
             };
             let status = update.get("status").and_then(Value::as_str);
             let cancelled = matches!(status, Some("cancelled" | "canceled"));
@@ -76,20 +92,14 @@ pub(crate) fn handle_acp_session_update(
             let starts = !terminal && (create || matches!(status, Some("pending" | "in_progress")));
             let ran = acp_tool_command(update, agent);
             let cwd = acp_tool_cwd(update);
-            let gemini = agent == AcpAgent::Gemini;
             if gemini {
-                let origin = &recorder.recorder_state.observation_provenance;
-                if turn_state.gemini_call_origin != *origin {
-                    turn_state.retire_gemini_calls();
-                    turn_state.gemini_call_origin = origin.clone();
-                }
                 // Only a create opens an invocation. A progress delta must
                 // never recreate a closed call, even if it repeats rawInput.
                 if key.trim().is_empty()
                     || turn_state.gemini_finished_calls.contains(&key)
                     || (!create && !turn_state.gemini_calls.contains_key(&key))
                 {
-                    return Ok(());
+                    return flush(recorder);
                 }
                 if create && !terminal {
                     if let Some(previous) = turn_state.gemini_calls.get_mut(&key) {
@@ -107,6 +117,31 @@ pub(crate) fn handle_acp_session_update(
                     }
                     call.observe(update, ran, cwd);
                 }
+            }
+            if starts {
+                // Kimi streams inputs into a pending placeholder before dispatch.
+                let placeholder = if create {
+                    status == Some("pending")
+                } else {
+                    update.get("rawInput").is_none()
+                };
+                if agent == AcpAgent::Kimi && placeholder {
+                    return flush(recorder);
+                }
+                let display = ran.or_else(|| turn_state.gemini_calls.get(&key)?.command.as_deref());
+                return recorder.command_started_in_at(
+                    &key,
+                    display.unwrap_or(&command),
+                    ran,
+                    cwd,
+                    frame_observed_at,
+                    flush,
+                );
+            }
+            if needs_flush {
+                recorder.command_described_with_flush(&key, ran, cwd, flush)?;
+            } else {
+                recorder.command_described(&key, ran, cwd)?;
             }
             if terminal {
                 // Consume the open invocation on either terminal frame shape.
@@ -129,31 +164,10 @@ pub(crate) fn handle_acp_session_update(
                     &key,
                     reported.unwrap_or(&command),
                     reported,
-                    cwd,
                     update,
                     agent,
                     exit,
                 )?;
-            } else if starts {
-                // Kimi streams inputs into a pending placeholder before dispatch.
-                let placeholder = if create {
-                    status == Some("pending")
-                } else {
-                    update.get("rawInput").is_none()
-                };
-                if agent != AcpAgent::Kimi || !placeholder {
-                    let display =
-                        ran.or_else(|| turn_state.gemini_calls.get(&key)?.command.as_deref());
-                    recorder.command_started_in_at(
-                        &key,
-                        display.unwrap_or(&command),
-                        ran,
-                        cwd,
-                        frame_observed_at,
-                    )?;
-                }
-            } else {
-                recorder.command_described(&key, ran, cwd)?;
             }
         }
         kind if is_acp_config_update_kind(kind, agent) => {
@@ -210,15 +224,14 @@ pub(super) fn finish_acp_turn_state(
     agent: AcpAgent,
 ) -> Result<()> {
     turn_state.retire_gemini_calls();
-    finish_acp_thinking(recorder, turn_state, agent)?;
+    finish_acp_thinking(recorder, &mut turn_state.thinking_buffer, agent)?;
     recorder.finish_streaming_text()
 }
 
 #[cfg(test)]
 thread_local! {
     // Optional one-shot test hook invoked in `finish_acp_thinking` right after
-    // flushing buffered thinking to the recorder, before a following tool
-    // update enters the recorder.
+    // flushing buffered thinking, before publishing a following tool card.
     pub(crate) static TEST_ACP_AFTER_THINKING_FLUSH:
         std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
 }
@@ -226,22 +239,21 @@ thread_local! {
 /// Finishes ACP thinking.
 fn finish_acp_thinking(
     recorder: &mut SessionRecorder,
-    turn_state: &mut AcpTurnState,
+    thinking_buffer: &mut String,
     agent: AcpAgent,
 ) -> Result<()> {
-    if turn_state.thinking_buffer.trim().is_empty() {
-        turn_state.thinking_buffer.clear();
+    if thinking_buffer.trim().is_empty() {
+        thinking_buffer.clear();
         return Ok(());
     }
 
-    let lines = turn_state
-        .thinking_buffer
+    let lines = thinking_buffer
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty())
         .map(str::to_owned)
         .collect::<Vec<_>>();
-    turn_state.thinking_buffer.clear();
+    thinking_buffer.clear();
     if lines.is_empty() {
         return Ok(());
     }

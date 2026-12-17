@@ -22,6 +22,7 @@ import fs, {
 import nodePath, { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { isolatedGitEnvironment, withoutGitOverrides } from "./git-environment.mjs";
 import { captureCommitInputStatus, compareSourceIds, sourceBinaryPath, sourceIdsEqual, sourceIdDifference,
   sourceOwnerPinValid, sourceIdLimitations, encodeRunRecord, encodeTerminalRunResult,
@@ -52,7 +53,7 @@ import {
   resolveCategory,
 } from "./test-categories-plan.mjs";
 import { cargoConfigTexts, focusedCountSummaryLines, focusedTestCounts, focusedTestThreads } from "./test-counts.mjs";
-import { runOwnedCommand, OwnerCleanupPending, OWNER_RESPONSE_CHARACTER_LIMIT, OWNER_STDERR_CHARACTER_LIMIT } from "./test-process-owner.mjs";
+import { runOwnedCommand, recoveredPosixCleanup, OwnerCleanupPending, OWNER_RESPONSE_CHARACTER_LIMIT, OWNER_STDERR_CHARACTER_LIMIT } from "./test-process-owner.mjs";
 import { watchCommandProgress } from "./test-command-progress.mjs";
 import { cancelKeyEnvironment, requestRunCancellation, scrubCancellationEnvironment, watchRunCancellation } from "./test-run-cancellation.mjs";
 import { bootstrapUiDependencies } from "./test-ui-bootstrap.mjs";
@@ -1628,7 +1629,13 @@ export async function executeRun(runDir, env = process.env, {
       { owned: Boolean(cancellation) });
     const settings = { cwd: request.root, env: childEnv, log, onStart: markCommandStarted };
     const running = cancellation ? { ...entry, state: "running" } : entry;
-    if (cancellation) entries.push(running);
+    if (cancellation) {
+      // The POSIX owner may spawn its child before onOwner is delivered.
+      if (isDetachedPlainFocused(request)) {
+        save(resultPath, { ...result, [field]: [...entries, running] });
+      }
+      entries.push(running);
+    }
     let outcome;
     try {
       outcome = cancellation ? await runStageCommand(running, command, args, settings,
@@ -2438,13 +2445,176 @@ export async function notifyRunnerFailure(runDir, error, env = process.env, send
   });
 }
 
-// Settles a run whose worker is gone, once, on request: nothing watches or
-// polls for it. It never runs a stage. It refuses while the recorded worker
-// may be alive (only proof of its death counts), and for a run no process ever
-// took ownership of: no stage ran under it. A settled run is failed and marked
+function isDetachedPlainFocused(request) {
+  return request.detached === true && !request.full && request.input === undefined &&
+    request.scope === undefined && request.liveEngram === undefined &&
+    request.stages?.length === 1 && request.stages[0]?.name === "focused";
+}
+
+// Older workers could die before saving a probe's running entry. Include
+// those owner requests in the same proof as the recorded attempts.
+function recoverPlainPosixCommands(runDir, request, result) {
+  const directory = realpathSync.native(runDir);
+  const probes = [...(result.preflight ?? []), ...(result.toolchainProbes ?? [])];
+  const unknown = (name, reason) => {
+    throw new Error(`UNKNOWN: ${name} cleanup not confirmed: ${reason}. Preserve the run and retry recover after owner settlement.`);
+  };
+  for (const file of fs.readdirSync(directory)) {
+    const name = /^preflight-([a-zA-Z0-9_-]+)\.log\.owner-request\.json$/u.exec(file)?.[1];
+    if (!name || probes.some((probe) => probe.name === name)) continue;
+    const log = join(directory, `preflight-${name}.log`);
+    const toolchain = request.needsCargo && ["rustc", "rustup"].includes(name);
+    if (!(toolchain || request.needsCargo && name === "cargo" || request.requiredBinaryEnv?.includes(name))) {
+      unknown(name, "unexpected probe owner request");
+    }
+    let command;
+    try { command = readJson(join(directory, file)).command; }
+    catch (error) { unknown(name, error.message); }
+    const args = name === "rustup" ? ["show", "active-toolchain"] : ["--version"];
+    if (!isAbsolute(command ?? "") || name === "cargo" && command !== result.cargo?.path) {
+      unknown(name, "probe command mismatch");
+    }
+    const probe = { name, log, cwd: request.root, command: [command, ...args], state: "running" };
+    (result[toolchain ? "toolchainProbes" : "preflight"] ??= []).push(probe);
+    probes.push(probe);
+  }
+  const [focused] = result.stages;
+  if (result.stages.length !== 1 || focused.name !== "focused") unknown("focused", "stage mismatch");
+  for (const entry of [...probes, focused]) {
+    const name = entry === focused ? "focused" : `preflight-${entry.name}`;
+    if (!/^[a-zA-Z0-9_-]+$/u.test(name)) unknown(name, "invalid log name");
+    const log = join(directory, name + ".log");
+    if (entry === focused && entry.state === "unrun" && !entry.processOwner &&
+        entry.pid === undefined && !existsSync(log + ".owner-request.json")) continue;
+    if (entry.state !== "running") {
+      if (entry.cleanup?.state !== "reaped") unknown(name, "missing command cleanup");
+      continue;
+    }
+    try { entry.cleanup = recoveredPosixCleanup(log, entry); }
+    catch (error) { unknown(name, error.message); }
+  }
+}
+
+// A registration ACK precedes source measurement. Only accept the two
+// complete initial states createRun writes, never a partly published input.
+function validateUnstartedPlain(runDir, request, result, env) {
+  if (request.detached !== true || request.full !== false || request.input !== undefined ||
+      request.scope !== undefined || request.liveEngram !== undefined ||
+      request.typedLaunchStamp !== undefined || request.requestMessageId !== undefined ||
+      request.registration?.state !== "registered" || !request.notifyTo ||
+      typeof request.started !== "string" || !Number.isFinite(Date.parse(request.started)) ||
+      request.stages?.length !== 1 || request.stages[0]?.name !== "focused" ||
+      !Number.isSafeInteger(request.creatorPid) || request.creatorPid <= 0 ||
+      result.inputSelection?.kind !== "plain" || typeof result.inputSelection.reason !== "string" ||
+      !result.inputSelection.reason.trim()) {
+    throw new Error("no process ever took ownership of this run and it is not a registered detached plain focused launch; inspect it with summary");
+  }
+  validateInitialRequest(runDir, request, env);
+  const expected = join(gitRunDirectory(request.root, isolatedGitEnvironment(env)), request.runId);
+  if (realpathSync.native(runDir) !== expected) {
+    throw new Error("run directory does not belong to the recorded checkout");
+  }
+  const source = unknownSource("not_yet_measured");
+  const inputPath = join(runDir, "input.json");
+  if (request.sourceId === undefined) {
+    if (fs.lstatSync(inputPath, { throwIfNoEntry: false })) {
+      throw new Error("incomplete source publication before admission");
+    }
+  } else {
+    validateInitialResult(request, result);
+    const input = readJson(inputPath);
+    if (!isDeepStrictEqual(input, { root: input.root, sourceId: request.sourceId }) ||
+        realpathSync.native(input.root) !== realpathSync.native(request.root)) {
+      throw new Error("source record differs from the original request");
+    }
+    delete source.unknownReason;
+    source.commit = request.sourceId.commit;
+    source.tree = request.sourceId.tree;
+    source.clean = result.source?.clean;
+    source.launcherVersion = result.source?.launcherVersion;
+    if (typeof source.clean !== "boolean" ||
+        (request.sourceId.git_delta && source.clean === request.sourceId.git_delta.dirty) ||
+        !(source.launcherVersion === null || /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u.test(source.launcherVersion))) {
+      throw new Error("invalid initial source metadata");
+    }
+  }
+  source.measuredAt = result.source?.measuredAt;
+  if (typeof source.measuredAt !== "string" || !Number.isFinite(Date.parse(source.measuredAt)) ||
+      !isDeepStrictEqual(result, {
+        runId: request.runId, state: "running", started: request.started, source,
+        sourceIdBefore: null, sourceIdAfter: null,
+        inputSelection: { kind: "plain", reason: result.inputSelection.reason },
+        preflight: [], stages: [{ name: "focused", state: "unrun" }],
+      })) {
+    throw new Error("missing worker pid without pristine initial results; execution cannot be excluded");
+  }
+}
+
+// Called under recovery.lock. A dead creator cannot rule out a late child.
+// Compete for the same permanent exclusive admission as executeRun. Even
+// a failed save must leave execution.lock in place and the result unknown.
+async function recoverBeforeAdmission(runDir, env, request, initial, readResult, isAlive, saveResult) {
+  const requestPath = join(runDir, "request.json");
+  const resultPath = join(runDir, "results.json");
+  const original = readFileSync(requestPath);
+  const before = readFileSync(resultPath);
+  if (!isDeepStrictEqual(JSON.parse(original), request) || !isDeepStrictEqual(JSON.parse(before), initial)) {
+    throw new Error("launch records changed during recovery");
+  }
+  validateUnstartedPlain(runDir, request, initial, env);
+  const requireCreatorExited = () => {
+    if (isAlive(request.creatorPid)) throw new Error("detached launcher creator may still be running");
+  };
+  requireCreatorExited();
+  await validateRunRegistration(request, env, runDir);
+  const recheck = () => {
+    requireCreatorExited();
+    if (!readFileSync(requestPath).equals(original)) throw new Error("request changed during recovery");
+    const bytes = readFileSync(resultPath);
+    const result = readResult(JSON.parse(bytes));
+    if (isTerminal(result)) return result;
+    if (!bytes.equals(before)) throw new Error("results changed during recovery");
+    validateUnstartedPlain(runDir, request, initial, env);
+    return null;
+  };
+  const completed = recheck();
+  if (completed) return { result: completed, settled: false };
+  const lock = join(runDir, "execution.lock");
+  let fd;
+  try {
+    fd = openSync(lock, "wx");
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    throw new Error("execution.lock already exists. Admission cannot be excluded. Leave the evidence intact and use a disjoint worktree.", { cause: error });
+  }
+  try {
+    fsyncSync(fd);
+    await validateRunRegistration(request, env, runDir);
+    const terminal = recheck();
+    if (terminal) return { result: terminal, settled: false };
+    const owned = fs.fstatSync(fd);
+    const current = fs.lstatSync(lock);
+    if (!current.isFile() || current.dev !== owned.dev || current.ino !== owned.ino || current.size !== 0) {
+      throw new Error("exclusive admission changed during recovery");
+    }
+    const result = { ...initial, state: "failed", interrupted: true, exitCode: 1,
+      ended: new Date().toISOString(), error: "interrupted before admission; no stage ran" };
+    attachFailureInvestigation(result, runDir);
+    saveResult(resultPath, result);
+    return { result, settled: true };
+  } catch (error) {
+    throw new Error(`UNKNOWN after exclusive admission. Keep execution.lock and use a disjoint worktree. ${error.message}`, { cause: error });
+  } finally {
+    closeSync(fd);
+  }
+}
+
+// Settles a run once, on request. It refuses while a recorded worker may
+// still be alive. Before ownership, only the exclusive detached plain
+// recovery above may settle a run. A settled run is failed and marked
 // interrupted; a stage that was running has an unknown outcome, never a pass.
 // `recovery.lock` serialises settlement and is released after every attempt,
-// so a failed write can be retried; the result is read again under it, so a
+// allowing a retry for a recorded worker. The result is reread under it so a
 // terminal result the worker saved meanwhile is kept, not overwritten. The
 // completion then goes out as `notify` would send it, under the run's own key,
 // and only from the session that owns the run.
@@ -2455,8 +2625,7 @@ export async function recoverRun(runDir, env = process.env, {
 } = {}) {
   const resultPath = join(runDir, "results.json");
   const request = readJson(join(runDir, "request.json"));
-  const readResult = () => {
-    const current = readJson(resultPath);
+  const readResult = (current = readJson(resultPath)) => {
     if (!current || typeof current !== "object" || current.runId !== basename(runDir) ||
         !Array.isArray(current.stages)) {
       throw new Error(`results.json does not describe run ${basename(runDir)}`);
@@ -2472,19 +2641,23 @@ export async function recoverRun(runDir, env = process.env, {
       const active = [pid, bootstrapPid].find((candidate) =>
         Number.isSafeInteger(candidate) && candidate > 0 && isAlive(candidate));
       if (active !== undefined) {
-        throw new Error(`process owner pid ${active} may still be cleaning up; wait before recovering. If this PID was reused, the run stays UNKNOWN: start a new run instead of editing its evidence (docs/test.md).`);
+        const remedy = isDetachedPlainFocused(request)
+          ? "Start a new run in a disjoint worktree."
+          : "Start a new run.";
+        throw new Error(`process owner pid ${active} may still be cleaning up. Wait before recovering. If this PID was reused, the run stays UNKNOWN. ${remedy} Leave its evidence intact (docs/test.md).`);
       }
     }
   };
   let settled = false;
   if (!isTerminal(result)) {
-    if (!Number.isSafeInteger(result.pid) || result.pid <= 0) {
-      throw new Error("no process ever took ownership of this run (it never started, or died before admission), so no stage ran under it; inspect it with summary");
+    const beforeAdmission = result.pid === undefined;
+    if (!beforeAdmission && (!Number.isSafeInteger(result.pid) || result.pid <= 0)) {
+      throw new Error("no process ever took ownership of this run; invalid worker pid");
     }
-    if (isAlive(result.pid)) {
+    if (!beforeAdmission && isAlive(result.pid)) {
       throw new Error(`worker pid ${result.pid} may still be running; wait for its completion, or see docs/test.md if that pid now belongs to another process`);
     }
-    requireOwnersExited();
+    if (!beforeAdmission) requireOwnersExited();
     const lock = join(runDir, "recovery.lock");
     let locked = false;
     try {
@@ -2496,16 +2669,22 @@ export async function recoverRun(runDir, env = process.env, {
     try {
       // Read again under the lock: the worker, or a concurrent recovery,
       // may have saved a terminal result since the first read.
+      const initial = result;
       result = readResult();
       if (!isTerminal(result) && !locked) {
         throw new Error(`another recovery of this run is in progress, or one was killed before releasing ${lock}`);
       }
-      if (!isTerminal(result)) {
+      if (!isTerminal(result) && beforeAdmission) {
+        if (!isDeepStrictEqual(result, initial)) throw new Error("results changed before recovery");
+        ({ result, settled } = await recoverBeforeAdmission(runDir, env, request, initial, readResult, isAlive, saveResult));
+      } else if (!isTerminal(result)) {
         requireOwnersExited();
+        const plainPosix = process.platform !== "win32" && isDetachedPlainFocused(request);
+        if (plainPosix) recoverPlainPosixCommands(runDir, request, result);
         const interruption = `worker ${result.pid} exited without saving a terminal result`;
         for (const stage of commandEntries()) {
           if (stage.state === "running") {
-            if (stage.processOwner) {
+            if (!plainPosix && stage.processOwner) {
               try {
                 const owned = readJson(stage.processOwner.ledger);
                 if (owned.nonce !== stage.processOwner.nonce) throw new Error("process owner ledger nonce mismatch");

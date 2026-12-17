@@ -356,52 +356,25 @@ pub(crate) fn handle_codex_app_server_item_started(
     item: &Value,
     recorder: &mut impl TurnRecorder,
 ) -> Result<()> {
-    observe_codex_native_item_start(item, recorder)?;
-    record_codex_item_start(item, recorder)
-}
-
-pub(crate) fn observe_codex_native_item_start(
-    item: &Value,
-    recorder: &mut impl TurnRecorder,
-) -> Result<()> {
+    let id = item.get("id").and_then(Value::as_str);
     match item.get("type").and_then(Value::as_str) {
-        Some("agentMessage" | "userMessage" | "reasoning" | "plan") => Ok(()),
-        kind => recorder.native_tool_start(
-            item.get("id").and_then(Value::as_str),
-            kind == Some("commandExecution"),
-            item,
-        ),
-    }
-}
-
-pub(crate) fn record_codex_item_start(
-    item: &Value,
-    recorder: &mut impl TurnRecorder,
-) -> Result<()> {
-    match item.get("type").and_then(Value::as_str) {
-        Some("agentMessage") => {
-            recorder.finish_streaming_text()?;
-        }
+        Some("agentMessage") => recorder.finish_streaming_text(),
+        Some("userMessage" | "reasoning" | "plan") => Ok(()),
         Some("commandExecution") => {
-            if let Some(command) = item.get("command").and_then(Value::as_str) {
-                let key = item.get("id").and_then(Value::as_str).unwrap_or(command);
-                let cwd = item.get("cwd").and_then(Value::as_str);
-                recorder.command_started_in(key, command, Some(command), cwd)?;
-            }
+            let Some(command) = item.get("command").and_then(Value::as_str) else {
+                return recorder.native_tool_start(id, true, item);
+            };
+            let cwd = item.get("cwd").and_then(Value::as_str);
+            recorder.native_command_started(id, item, command, Some(command), cwd)
         }
         Some("webSearch") => {
-            let key = item
-                .get("id")
-                .and_then(Value::as_str)
-                .unwrap_or("webSearch");
+            recorder.native_tool_start(id, false, item)?;
             let command = describe_codex_app_server_web_search_command(item);
             // A search's description names no command line.
-            recorder.command_started_in(key, &command, None, None)?;
+            recorder.command_started_in(id.unwrap_or("webSearch"), &command, None, None)
         }
-        _ => {}
+        _ => recorder.native_tool_start(id, false, item),
     }
-
-    Ok(())
 }
 
 /// Formats a human-readable summary of the permission scopes Codex is

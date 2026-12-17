@@ -5,24 +5,21 @@
 use crate::engram::check::EngramCommandExit;
 use crate::runtime::GeminiToolInput;
 use crate::session::AcpAgent;
-use crate::turn::recorders::{SessionRecorder, TurnRecorder};
+use crate::turn::recorders::SessionRecorder;
 use crate::wire::CommandStatus;
 use anyhow::Result;
 use serde_json::Value;
 
-/// Refines any earlier ACP tool start and completes its command card without
-/// synthesizing a retroactive start when a terminal frame arrives first.
+/// Completes the card after the terminal description has been observed.
 pub(super) fn finish_acp_tool_call(
     recorder: &mut SessionRecorder,
     key: &str,
     command: &str,
     ran: Option<&str>,
-    cwd: Option<&str>,
     update: &Value,
     agent: AcpAgent,
     exit: EngramCommandExit,
 ) -> Result<()> {
-    recorder.command_described(key, acp_tool_command(update, agent), cwd)?;
     recorder.command_completed_with_reported_command(
         key,
         command,

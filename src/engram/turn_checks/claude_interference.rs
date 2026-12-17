@@ -141,6 +141,8 @@ pub(super) struct EngramHazardSessionIndex {
     pub(super) claude_work_sessions: BTreeSet<usize>,
     /// Ascending session indices with non-empty `engram.active_turn_checks`.
     pub(super) active_turn_check_sessions: BTreeSet<usize>,
+    /// Sessions with original launcher output still open, including detached starts.
+    pub(super) pending_launcher_sessions: BTreeSet<usize>,
     /// Ascending session indices with non-empty `engram.carried_checks`.
     pub(super) carried_check_sessions: BTreeSet<usize>,
     /// Ascending session indices that have `engram.running_codex_tests` or
@@ -171,6 +173,11 @@ impl EngramHazardSessionIndex {
             !record.engram.active_turn_checks.is_empty(),
         );
         Self::set_membership(
+            &mut self.pending_launcher_sessions,
+            index,
+            !record.pending_launcher_outputs.is_empty(),
+        );
+        Self::set_membership(
             &mut self.carried_check_sessions,
             index,
             !record.engram.carried_checks.is_empty(),
@@ -193,6 +200,7 @@ impl EngramHazardSessionIndex {
             stamp: sessions.stamp(),
             claude_work_sessions: BTreeSet::new(),
             active_turn_check_sessions: BTreeSet::new(),
+            pending_launcher_sessions: BTreeSet::new(),
             carried_check_sessions: BTreeSet::new(),
             active_writer_sessions: BTreeSet::new(),
             reconcilable_sessions: BTreeSet::new(),

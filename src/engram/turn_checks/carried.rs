@@ -460,7 +460,7 @@ pub(crate) fn engram_fence_carried_for_own_command(
         Some(ran) => engram_own_command_cause(ran),
         None => "this session ran a command there whose line TermAl was not told".to_owned(),
     };
-    engram_fence_carried_checks(record, worktrees, &cause);
+    engram_fence_carried_checks(record, worktrees, engram_path_key, &cause);
 }
 
 /// How a fence names the holder's command `ran` (`engram_command_name`).
@@ -1409,12 +1409,13 @@ pub(crate) fn engram_check_is_launcher_full(command: &EngramCheckCommand) -> boo
 pub(crate) fn engram_fence_carried_checks(
     record: &mut SessionRecord,
     worktrees: &[Option<String>],
+    path_key: fn(&FsPath) -> String,
     cause: &str,
 ) {
     for carried in &mut record.engram.carried_checks {
         if carried.fence.is_none()
             && !carried.ended()
-            && engram_worktrees_may_hold(worktrees, &engram_path_key(&carried.check.target.root))
+            && engram_worktrees_may_hold(worktrees, &path_key(&carried.check.target.root))
         {
             carried.fence = Some(cause.to_owned());
         }

@@ -73,12 +73,22 @@ pub(crate) fn test_run_request_is_committed_input(request: &Value) -> bool {
 /// The keys of `worktree`, read off the state lock; none when it no longer
 /// resolves or is not a worktree root with its own `.git` entry.
 pub(crate) fn test_run_worktree_keys(worktree: &FsPath) -> Option<TestRunWorktreeKeys> {
+    resolved_worktree_keys(worktree).map(|(keys, _)| keys)
+}
+
+// Registration also needs the native path before named-root normalization.
+pub(super) fn resolved_worktree_keys(
+    worktree: &FsPath,
+) -> Option<(TestRunWorktreeKeys, std::path::PathBuf)> {
     let canonical = fs::canonicalize(worktree).ok()?;
     let common = engram_source_root_common_dir(&canonical)?;
-    Some(TestRunWorktreeKeys {
-        root: engram_exact_path_key(&canonical),
-        common_dir: engram_exact_path_key(&common),
-    })
+    Some((
+        TestRunWorktreeKeys {
+            root: engram_exact_path_key(&canonical),
+            common_dir: engram_exact_path_key(&common),
+        },
+        canonical,
+    ))
 }
 
 /// The full binding of the claim that named `entry`, from its work's

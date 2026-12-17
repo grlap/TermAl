@@ -220,7 +220,7 @@ fn terminal_report_after_foreign_stage(label: &str, stage: ForeignStage) -> Valu
         ForeignStage::None => {}
         ForeignStage::Admitted => {
             turn.state
-                .admit_claude_frame(&turn.session_id, &provenance, true, &work)
+                .admit_claude_frame(&turn.session_id, &provenance, true, &work);
         }
         ForeignStage::Observed => {
             turn.state

@@ -1581,6 +1581,9 @@ impl TestRunWaitEvidence {
 /// grows with the number of run directories.
 #[derive(Clone, Debug)]
 pub(crate) struct TestRunResultsExtract {
+    /// A terminal failure can outlive the command owner while its child
+    /// continues writing. Keep this independent of the displayed verdict.
+    pub(crate) plain_worker_finished: bool,
     pub(crate) wait_evidence: TestRunWaitEvidence,
     /// Optional facts projected during this same bounded native results read.
     /// They carry no source/credit qualification or new measurement.
@@ -1605,8 +1608,67 @@ pub(crate) struct TestRunResultsExtract {
     pub(crate) started: Option<String>,
 }
 
+// A POSIX owner may start a child before the launcher records processOwner.
+// A failed command with no pid is therefore still a possible writer.
+fn focused_cleanup_confirmed(results: &Value) -> bool {
+    fn confirmed(entry: &Value) -> bool {
+        if let Some(cleanup) = entry.get("cleanup") {
+            return cleanup.get("state").and_then(Value::as_str) == Some("reaped");
+        }
+        entry.get("state").and_then(Value::as_str) == Some("unrun")
+            && entry.get("processOwner").is_none()
+            && entry.get("pid").is_none()
+            && entry.get("code").is_none()
+    }
+
+    let Some([stage]) = results
+        .get("stages")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+    else {
+        return false;
+    };
+    stage.get("name").and_then(Value::as_str) == Some("focused")
+        && results.get("reason").and_then(Value::as_str) != Some("cancellation_cleanup_unresolved")
+        && confirmed(stage)
+        && ["preflight", "toolchainProbes"].iter().all(|&field| {
+            results.get(field).is_none_or(|entries| {
+                entries
+                    .as_array()
+                    .is_some_and(|entries| entries.iter().all(confirmed))
+            })
+        })
+}
+
+// Older workers saved their first probe entry only after owner startup.
+// At interruption the stage can still be unrun and a probe entirely absent.
+// Check for orphan requests during disk parsing, never under the state lock.
+fn unrun_stage_has_no_orphans(run_dir: &FsPath, results: &Value) -> bool {
+    let mut probes = HashSet::new();
+    for field in ["preflight", "toolchainProbes"] {
+        if let Some(entries) = results.get(field).and_then(Value::as_array) {
+            for entry in entries {
+                if entry.pointer("/cleanup/state").and_then(Value::as_str) == Some("reaped")
+                    && let Some(name) = entry.get("name").and_then(Value::as_str)
+                {
+                    probes.insert(format!("preflight-{name}.log.owner-request.json"));
+                }
+            }
+        }
+    }
+    fs::read_dir(run_dir).is_ok_and(|mut files| {
+        files.all(|file| {
+            file.is_ok_and(|file| {
+                let name = file.file_name();
+                let name = name.to_string_lossy();
+                !name.ends_with(".log.owner-request.json") || probes.contains(name.as_ref())
+            })
+        })
+    })
+}
+
 impl TestRunResultsExtract {
-    pub(crate) fn new(results: &Value, digest: String) -> Self {
+    fn new(results: &Value, digest: String, plain_worker_finished: bool) -> Self {
         let text = |key: &str| {
             test_run_str(results, key)
                 .and_then(|text| test_run_within(text, TEST_RUN_TEXT_MAX_BYTES))
@@ -1620,11 +1682,13 @@ impl TestRunResultsExtract {
                 .filter_map(test_run_stage_summary)
                 .filter(|stage| test_run_valid_stage_name(&stage.name))
         };
+        let terminal_state = test_run_terminal_state(results);
         Self {
+            plain_worker_finished,
             wait_evidence: TestRunWaitEvidence::from_results(results),
             native_input: test_run_native_input(results),
             digest,
-            terminal_state: test_run_terminal_state(results),
+            terminal_state,
             current_stage: valid_stages()
                 .find(|stage| stage.state == TestRunStageState::Running)
                 .map(|stage| stage.name),
@@ -1725,6 +1789,9 @@ pub(crate) struct TestRunDisk {
     /// Precomputed discovery key (`test_run_path_key(&run_dir_display)`).
     pub(crate) run_dir_key: String,
     pub(crate) request_stamp: TestRunFileStamp,
+    /// False only when a failed request read kept a previous entry for
+    /// one rescan. A broken results file does not invalidate a fresh request.
+    pub(crate) request_read: bool,
     pub(crate) results_stamp: TestRunFileStamp,
     pub(crate) worktree: String,
     /// Precomputed discovery key (`test_run_path_key(&worktree)`).
@@ -1734,6 +1801,7 @@ pub(crate) struct TestRunDisk {
     pub(crate) command_truncated: bool,
     pub(crate) detached: Option<bool>,
     pub(crate) committed_input: bool,
+    pub(crate) plain_worker: bool,
     pub(crate) creator_pid: Option<u32>,
     pub(crate) owner: Option<String>,
     pub(crate) notify_to: Option<String>,
@@ -1757,6 +1825,27 @@ pub(crate) struct TestRunDisk {
     pub(crate) confirmed_unknown: Option<Option<u32>>,
 }
 
+pub(super) fn test_run_preset(request: &Value) -> TestRunPreset {
+    if request.get("full").and_then(Value::as_bool) == Some(true) {
+        TestRunPreset::Full
+    } else if request
+        .get("liveEngram")
+        .is_some_and(|live| !live.is_null())
+    {
+        TestRunPreset::Live
+    } else {
+        TestRunPreset::Focused
+    }
+}
+
+pub(super) fn plain_worker_terminal(run_dir: &FsPath, run_id: &str, results: &Value) -> bool {
+    results.get("runId").and_then(Value::as_str) == Some(run_id)
+        && test_run_results_are_terminal(results)
+        && focused_cleanup_confirmed(results)
+        && (results.pointer("/stages/0/state").and_then(Value::as_str) != Some("unrun")
+            || unrun_stage_has_no_orphans(run_dir, results))
+}
+
 impl TestRunDisk {
     /// The command shown in history is bounded. For a truncated display, compare
     /// against the full stage from the same immutable request before attaching.
@@ -1769,15 +1858,20 @@ impl TestRunDisk {
         else {
             return false;
         };
+        self.request_identity.is_some()
+            && test_run_registration_identity(&request).ok() == self.request_identity
+            && Self::focused_request_matches(&request, expected)
+    }
+
+    /// Compare the full, already read request without I/O or display truncation.
+    pub(crate) fn focused_request_matches(request: &Value, expected: &[String]) -> bool {
         let Some(stage) = request.pointer("/stages/0") else {
             return false;
         };
         let Some(args) = stage.get("args").and_then(Value::as_array) else {
             return false;
         };
-        self.request_identity.is_some()
-            && test_run_registration_identity(&request).ok() == self.request_identity
-            && stage.get("command").and_then(Value::as_str) == expected.first().map(String::as_str)
+        stage.get("command").and_then(Value::as_str) == expected.first().map(String::as_str)
             && args
                 .iter()
                 .map(Value::as_str)
@@ -1848,6 +1942,7 @@ impl TestRunDisk {
             TestRunJson::Missing | TestRunJson::Failed(_) | TestRunJson::Malformed(..) => {
                 return match grace {
                     Some(previous) => TestRunRead::Run(Self {
+                        request_read: false,
                         read_failures: 1,
                         results_malformed: false,
                         ..previous.clone()
@@ -1869,16 +1964,8 @@ impl TestRunDisk {
         let Some(run_id) = test_run_within(run_id, TEST_RUN_TEXT_MAX_BYTES) else {
             return TestRunRead::Unsupported;
         };
-        let preset = if request.get("full").and_then(Value::as_bool) == Some(true) {
-            TestRunPreset::Full
-        } else if request
-            .get("liveEngram")
-            .is_some_and(|live| !live.is_null())
-        {
-            TestRunPreset::Live
-        } else {
-            TestRunPreset::Focused
-        };
+        let preset = test_run_preset(&request);
+        let plain_worker = super::plain_writer::is_plain_worker(&request, preset);
         let (command, command_truncated) = if preset == TestRunPreset::Focused {
             let stage = request
                 .get("stages")
@@ -1929,7 +2016,9 @@ impl TestRunDisk {
                         parsed(run_dir, &digest);
                     }
                 });
-                (Some(TestRunResultsExtract::new(&results, digest)), stamp)
+                let finished = plain_worker && plain_worker_terminal(run_dir, &run_id, &results);
+                let extract = TestRunResultsExtract::new(&results, digest, finished);
+                (Some(extract), stamp)
             }
             // A run is created with both files, but a reader may still find
             // no results. Missing results are an answer only while no good
@@ -2010,6 +2099,7 @@ impl TestRunDisk {
             run_dir_display,
             run_dir_key,
             request_stamp,
+            request_read: true,
             results_stamp,
             worktree,
             worktree_key,
@@ -2018,6 +2108,7 @@ impl TestRunDisk {
             command_truncated,
             detached: request.get("detached").and_then(Value::as_bool),
             committed_input: request.get("input").and_then(Value::as_str) == Some("commit"),
+            plain_worker,
             creator_pid: test_run_pid(&request, "creatorPid"),
             owner,
             notify_to,

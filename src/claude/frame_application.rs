@@ -446,9 +446,10 @@ fn apply_claude_frame_plan_with_retry_scheduler(
     // runs; what it proves ended is settled after its effects.
     let nested_frame = plan.scope == ClaudeFrameScope::Nested;
     let work = claude_frame_work(message, nested_frame);
-    context
-        .state
-        .admit_claude_frame(&context.session_id, &provenance, nested_frame, &work);
+    let _command_starts =
+        context
+            .state
+            .admit_claude_frame(&context.session_id, &provenance, nested_frame, &work);
 
     // Session metadata the runtime reports; it touches no turn's state.
     if let Some(agent_commands) = claude_agent_commands(message) {

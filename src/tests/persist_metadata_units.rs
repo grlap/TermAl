@@ -2717,6 +2717,7 @@ fn stage2_c2_seed_registration(
         native_origin: None,
         causal_binding: None,
         typed_launch_admitted: false,
+        pending_plain_writer: Default::default(),
         native_completion: None,
         native_completion_refusal: None,
         source_owner: None,
