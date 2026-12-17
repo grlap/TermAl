@@ -16,7 +16,7 @@ use crate::persist::{
 };
 use crate::persist::{
     federation_meta_version, federation_persist_image, normalize_federation_persist_image,
-    read_federation_persist_image, verify_federation_image_marker, verify_federation_write,
+    read_federation_persist_image, verify_federation_image_marker,
 };
 use crate::state::{StateInner, normalize_local_user_facing_path};
 use anyhow::{Context, Result, anyhow};
@@ -235,7 +235,6 @@ fn persist_detected_federation_quarantine(
         false,
     )?;
     transaction.commit()?;
-    verify_federation_write(connection, &current)?;
     drop(guard);
     verify_persist_commit_integrity(path)?;
     inner.metadata_predecessor.store(

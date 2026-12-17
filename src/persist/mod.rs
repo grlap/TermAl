@@ -49,10 +49,12 @@ pub(crate) use federation::{
     validate_optional_federation_host_identity, write_federation_host_generation,
     write_federation_host_generation_values,
 };
+#[cfg(test)]
+pub(crate) use federation_image::{TEST_FEDERATION_IMAGE_READS, verify_federation_write};
 pub(crate) use federation_image::{
     federation_committed_image_matches, federation_meta_version, federation_persist_image,
     federation_persist_image_values, normalize_federation_persist_image,
-    read_federation_persist_image, verify_federation_image_marker, verify_federation_write,
+    read_federation_persist_image, verify_federation_image_marker,
 };
 pub(crate) use federation_reference_publication::{
     FederationReferencePublication, federation_reference_publication_busy,
@@ -2022,7 +2024,6 @@ fn persist_state_parts_via_connection(
         metadata.metadata_capture.adopt_own_committed(metadata);
     }
     persist_observe_metadata_commit();
-    verify_federation_write(connection, metadata).map_err(PersistCommitUnverified::annotate)?;
     drop(write_guard);
     // Keep post-commit redirection and owner-only permission verification
     // fatal. The chmod helper itself honors

@@ -1,4 +1,6 @@
-// Owns raw committed federation-image validation and exact writer readback.
+// Owns raw committed federation-image validation and async durability fence matching.
+// Exact writer readback (`verify_federation_write`) is test-only; production relies on
+// in-transaction validation and async fences (`federation_committed_image_matches`).
 // Does not own schema changes, transport or an independent rollback witness.
 // Split from persist_federation.rs to keep stored values separate from defaults.
 
@@ -10,6 +12,12 @@ use crate::persist::read_persisted_metadata_fields;
 use anyhow::{Result, anyhow};
 use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_FEDERATION_IMAGE_READS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
 
 pub(crate) fn federation_persist_image_values(
     federation: &FederationState,
@@ -25,6 +33,8 @@ pub(crate) fn federation_persist_image(metadata: &PersistedState) -> Value {
 pub(crate) fn read_federation_persist_image(
     connection: &rusqlite::Connection,
 ) -> Result<Option<Value>> {
+    #[cfg(test)]
+    TEST_FEDERATION_IMAGE_READS.with(|count| count.set(count.get() + 1));
     let Some(mut fields) =
         read_persisted_metadata_fields(connection, &["federation", "preferences"])?
     else {
@@ -83,6 +93,8 @@ pub(crate) fn normalize_federation_persist_image(raw: &Value) -> Result<Value> {
     Ok(json!({"domain":domain, "settings":settings}))
 }
 
+/// Test-only post-commit readback helper kept for existing metadata-unit assertions.
+#[cfg(test)]
 pub(crate) fn verify_federation_write(
     connection: &rusqlite::Connection,
     metadata: &PersistedState,

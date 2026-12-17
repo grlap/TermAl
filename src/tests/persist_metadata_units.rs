@@ -1059,6 +1059,7 @@ fn persist_delta_skips_federation_reads_and_omitted_metadata_work_on_unchanged_t
         let delta = fixture.collect();
         let observer = Arc::new(PersistObserver::default());
         let scope = observer.begin_at(std::time::Instant::now());
+        TEST_FEDERATION_IMAGE_READS.with(|count| count.set(0));
         TEST_METADATA_UNIT_QUERY_STATS.with(|cell| cell.set(TestMetadataUnitQueryStats::default()));
         TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.set(TestMetadataUnitWriteStats::default()));
         let changes_before = metadata_units_connection(&fixture).total_changes();
@@ -1066,6 +1067,11 @@ fn persist_delta_skips_federation_reads_and_omitted_metadata_work_on_unchanged_t
         let changes_delta = metadata_units_connection(&fixture).total_changes() - changes_before;
         let query_stats = TEST_METADATA_UNIT_QUERY_STATS.with(|cell| cell.get());
         let write_stats = TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.get());
+        assert_eq!(
+            TEST_FEDERATION_IMAGE_READS.with(|count| count.get()),
+            0,
+            "unchanged warm delta must skip federation image readback"
+        );
         scope.finish(true, &PersistTickTimings::default());
         let tick = observer.snapshot_at(std::time::Instant::now()).recent[0].clone();
 
@@ -1107,11 +1113,17 @@ fn persist_delta_skips_federation_reads_and_omitted_metadata_work_on_unchanged_t
             inner.preferences.default_codex_model = "gpt-5.4-test".into();
         }
         let pref_delta = fixture.collect();
+        TEST_FEDERATION_IMAGE_READS.with(|count| count.set(0));
         TEST_METADATA_UNIT_QUERY_STATS.with(|cell| cell.set(TestMetadataUnitQueryStats::default()));
         TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.set(TestMetadataUnitWriteStats::default()));
         fixture.write(&pref_delta).unwrap();
         let pref_query_stats = TEST_METADATA_UNIT_QUERY_STATS.with(|cell| cell.get());
         let pref_write_stats = TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.get());
+        assert_eq!(
+            TEST_FEDERATION_IMAGE_READS.with(|count| count.get()),
+            0,
+            "unrelated preference edit must hit federation cache without image readback"
+        );
         assert_eq!(pref_query_stats.fullscan_steps, 0);
         let pref_units = full
             .keys()
@@ -1291,6 +1303,493 @@ fn persist_federation_cache_fails_closed_on_payload_external_and_same_connection
             .federation_full_checks,
         1
     );
+}
+
+fn install_deferred_commit_fault(connection: &rusqlite::Connection) {
+    connection
+        .execute_batch(
+            "CREATE TABLE IF NOT EXISTS test_commit_fault_parent(id INTEGER PRIMARY KEY);
+             CREATE TABLE IF NOT EXISTS test_commit_fault_child(
+                 parent_id INTEGER REFERENCES test_commit_fault_parent(id) DEFERRABLE INITIALLY DEFERRED
+             );
+             CREATE TRIGGER test_fail_state_commit AFTER UPDATE ON meta
+             WHEN NEW.key = 'metadata_units_generation'
+             BEGIN
+                 INSERT INTO test_commit_fault_child(parent_id) VALUES(1);
+             END;",
+        )
+        .unwrap();
+}
+
+fn remove_deferred_commit_fault(connection: &rusqlite::Connection) {
+    connection
+        .execute_batch(
+            "DROP TRIGGER IF EXISTS test_fail_state_commit;
+             DROP TABLE IF EXISTS test_commit_fault_child;
+             DROP TABLE IF EXISTS test_commit_fault_parent;",
+        )
+        .unwrap();
+}
+
+#[test]
+fn federation_fast_path_rejects_summary_only_and_version_invalidation_and_serves_standalone() {
+    // 1. Compact metadata unit summaries alone never prove federation equality:
+    //    clearing cache.federation while cache.metadata_units stays warm forces
+    //    a full check, and metadata_generation / schema_version mismatches also
+    //    fail closed.
+    let mut fixture = FenceFixture::new();
+    let host_id = read_federation_host_identity(metadata_units_connection(&fixture)).unwrap();
+    {
+        let mut inner = fixture.inner.lock().unwrap();
+        inner.federation.local = Some(host_id);
+        inner.federation.version = 2;
+        inner.federation.store_binding = "C:/example/termal.sqlite".into();
+    }
+    fixture.write(&fixture.collect()).unwrap();
+
+    assert!(fixture.cache.metadata_units.is_some());
+    fixture.cache.federation = None;
+    fixture.inner.lock().unwrap().revision += 1;
+    let summary_only_delta = fixture.collect();
+    TEST_FEDERATION_IMAGE_READS.with(|count| count.set(0));
+    TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.set(TestMetadataUnitWriteStats::default()));
+    fixture.write(&summary_only_delta).unwrap();
+    let summary_only_stats = TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.get());
+    assert_eq!(summary_only_stats.federation_cache_hits, 0);
+    assert_eq!(summary_only_stats.federation_full_checks, 1);
+    assert_eq!(TEST_FEDERATION_IMAGE_READS.with(|count| count.get()), 1);
+
+    // metadata_generation invalidation misses cache and runs full check.
+    fixture
+        .cache
+        .federation
+        .as_mut()
+        .unwrap()
+        .metadata_generation -= 1;
+    fixture.inner.lock().unwrap().revision += 1;
+    let stale_gen_delta = fixture.collect();
+    TEST_FEDERATION_IMAGE_READS.with(|count| count.set(0));
+    TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.set(TestMetadataUnitWriteStats::default()));
+    fixture.write(&stale_gen_delta).unwrap();
+    let stale_gen_stats = TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.get());
+    assert_eq!(stale_gen_stats.federation_cache_hits, 0);
+    assert_eq!(stale_gen_stats.federation_full_checks, 1);
+    assert_eq!(TEST_FEDERATION_IMAGE_READS.with(|count| count.get()), 1);
+
+    // schema_version invalidation misses cache and runs full check.
+    fixture.cache.federation.as_mut().unwrap().schema_version -= 1;
+    fixture.inner.lock().unwrap().revision += 1;
+    let stale_schema_delta = fixture.collect();
+    TEST_FEDERATION_IMAGE_READS.with(|count| count.set(0));
+    TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.set(TestMetadataUnitWriteStats::default()));
+    fixture.write(&stale_schema_delta).unwrap();
+    let stale_schema_stats = TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.get());
+    assert_eq!(stale_schema_stats.federation_cache_hits, 0);
+    assert_eq!(stale_schema_stats.federation_full_checks, 1);
+    assert_eq!(TEST_FEDERATION_IMAGE_READS.with(|count| count.get()), 1);
+
+    // 2. Version-bumped preferences.federation write misses cache, persists
+    //    cleanly, and passes both PersistFenceTarget::Federation and
+    //    FederationBindingsFence (with negative stale-version check).
+    {
+        let mut inner = fixture.inner.lock().unwrap();
+        inner.federation.version = 3;
+        inner.preferences.federation.enabled = true;
+    }
+    let bumped_delta = fixture.collect();
+    TEST_FEDERATION_IMAGE_READS.with(|count| count.set(0));
+    TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.set(TestMetadataUnitWriteStats::default()));
+    fixture.write(&bumped_delta).unwrap();
+    let bumped_stats = TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.get());
+    assert_eq!(bumped_stats.federation_cache_hits, 0);
+    assert_eq!(bumped_stats.federation_full_checks, 1);
+    assert_eq!(TEST_FEDERATION_IMAGE_READS.with(|count| count.get()), 1);
+
+    let committed_image = federation_persist_image(&bumped_delta.metadata);
+    TEST_FEDERATION_IMAGE_READS.with(|count| count.set(0));
+    assert!(
+        PersistFenceTarget::Federation(committed_image.clone())
+            .is_already_durable(metadata_units_connection(&fixture))
+            .unwrap()
+    );
+    assert_eq!(TEST_FEDERATION_IMAGE_READS.with(|count| count.get()), 1);
+
+    let bindings_fence = crate::federation::entrypoints::FederationBindingsFence {
+        image: committed_image.clone(),
+        sessions: Vec::new(),
+    };
+    TEST_FEDERATION_IMAGE_READS.with(|count| count.set(0));
+    assert!(
+        bindings_fence
+            .is_already_durable(metadata_units_connection(&fixture))
+            .unwrap()
+    );
+    assert_eq!(TEST_FEDERATION_IMAGE_READS.with(|count| count.get()), 1);
+
+    let mut stale_image = committed_image;
+    stale_image["domain"]["version"] = json!(2);
+    assert!(
+        !crate::federation::entrypoints::FederationBindingsFence {
+            image: stale_image,
+            sessions: Vec::new(),
+        }
+        .is_already_durable(metadata_units_connection(&fixture))
+        .unwrap()
+    );
+
+    // 3. Standalone host (federation.local == None) hits warm federation cache
+    //    on unchanged ticks and unrelated preference edits with zero image reads.
+    let mut standalone = FenceFixture::new();
+    standalone.write(&standalone.collect()).unwrap();
+    standalone.inner.lock().unwrap().revision += 1;
+    let standalone_unchanged = standalone.collect();
+    TEST_FEDERATION_IMAGE_READS.with(|count| count.set(0));
+    TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.set(TestMetadataUnitWriteStats::default()));
+    standalone.write(&standalone_unchanged).unwrap();
+    let standalone_stats = TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.get());
+    assert_eq!(standalone_stats.federation_cache_hits, 1);
+    assert_eq!(standalone_stats.federation_full_checks, 0);
+    assert_eq!(TEST_FEDERATION_IMAGE_READS.with(|count| count.get()), 0);
+
+    standalone
+        .inner
+        .lock()
+        .unwrap()
+        .preferences
+        .default_codex_model = "gpt-5.4-standalone".into();
+    let standalone_pref = standalone.collect();
+    TEST_FEDERATION_IMAGE_READS.with(|count| count.set(0));
+    TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.set(TestMetadataUnitWriteStats::default()));
+    standalone.write(&standalone_pref).unwrap();
+    let standalone_pref_stats = TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.get());
+    assert_eq!(standalone_pref_stats.federation_cache_hits, 1);
+    assert_eq!(standalone_pref_stats.federation_full_checks, 0);
+    assert_eq!(TEST_FEDERATION_IMAGE_READS.with(|count| count.get()), 0);
+}
+
+#[test]
+fn full_state_writer_skips_post_commit_federation_readback_and_preserves_commit_and_integrity_faults()
+ {
+    let fixture = FenceFixture::new();
+    let path = fixture.root.database_path();
+    let host_id = read_federation_host_identity(metadata_units_connection(&fixture)).unwrap();
+
+    // 1. Cold full write at version 0 skips post-commit readback (0 image reads).
+    {
+        let mut inner = fixture.inner.lock().unwrap();
+        inner.federation.local = Some(host_id);
+        inner.federation.version = 0;
+        inner.federation.store_binding = "C:/moved/other-store.sqlite".into();
+        TEST_FEDERATION_IMAGE_READS.with(|count| count.set(0));
+        persist_locked_state_to_sqlite(&path, &inner).unwrap();
+    }
+    assert_eq!(TEST_FEDERATION_IMAGE_READS.with(|count| count.get()), 0);
+
+    // 2. Full write v0 -> v2 skips post-commit readback (0 image reads).
+    {
+        let mut inner = fixture.inner.lock().unwrap();
+        inner.federation.version = 2;
+        TEST_FEDERATION_IMAGE_READS.with(|count| count.set(0));
+        persist_locked_state_to_sqlite(&path, &inner).unwrap();
+    }
+    assert_eq!(TEST_FEDERATION_IMAGE_READS.with(|count| count.get()), 0);
+
+    // 3. Full write v2 -> v3 performs only the pre-commit check (1 image read),
+    //    never a second synchronous post-commit readback.
+    let v3_snapshot = {
+        let mut inner = fixture.inner.lock().unwrap();
+        inner.federation.version = 3;
+        TEST_FEDERATION_IMAGE_READS.with(|count| count.set(0));
+        persist_locked_state_to_sqlite(&path, &inner).unwrap();
+        PersistedState::from_inner(&inner)
+    };
+    assert_eq!(TEST_FEDERATION_IMAGE_READS.with(|count| count.get()), 1);
+
+    let fresh_conn = rusqlite::Connection::open(&path).unwrap();
+    let v3_image = federation_persist_image(&v3_snapshot);
+    TEST_FEDERATION_IMAGE_READS.with(|count| count.set(0));
+    assert!(
+        PersistFenceTarget::Federation(v3_image.clone())
+            .is_already_durable(&fresh_conn)
+            .unwrap()
+    );
+    assert_eq!(TEST_FEDERATION_IMAGE_READS.with(|count| count.get()), 1);
+    assert!(
+        crate::federation::entrypoints::FederationBindingsFence {
+            image: v3_image.clone(),
+            sessions: Vec::new(),
+        }
+        .is_already_durable(&fresh_conn)
+        .unwrap()
+    );
+
+    // 4. An actual SQLite COMMIT failure (deferred FK violation) returns
+    //    PersistCommitUnverified, performs only the single pre-commit read,
+    //    and leaves the prior durable v3 image intact on disk.
+    install_deferred_commit_fault(&fresh_conn);
+    let (failed_v4_image, commit_err) = {
+        let mut inner = fixture.inner.lock().unwrap();
+        inner.federation.version = 4;
+        TEST_FEDERATION_IMAGE_READS.with(|count| count.set(0));
+        let err = persist_locked_state_to_sqlite(&path, &inner).unwrap_err();
+        (
+            federation_persist_image(&PersistedState::from_inner(&inner)),
+            err,
+        )
+    };
+    remove_deferred_commit_fault(&fresh_conn);
+    assert_eq!(TEST_FEDERATION_IMAGE_READS.with(|count| count.get()), 1);
+    assert!(
+        commit_err.is::<PersistCommitUnverified>(),
+        "expected PersistCommitUnverified on COMMIT failure, got: {commit_err:#}"
+    );
+    assert!(
+        format!("{commit_err:#}").contains("failed to commit persisted state"),
+        "expected commit failure context, got: {commit_err:#}"
+    );
+    assert!(
+        PersistFenceTarget::Federation(v3_image)
+            .is_already_durable(&fresh_conn)
+            .unwrap(),
+        "failed COMMIT must preserve prior durable v3 image"
+    );
+    assert!(
+        !PersistFenceTarget::Federation(failed_v4_image)
+            .is_already_durable(&fresh_conn)
+            .unwrap(),
+        "failed COMMIT must not publish uncommitted v4 image"
+    );
+
+    // 5. Post-commit integrity failure still returns PersistCommitUnverified
+    //    with only the single pre-commit read, while keeping committed v4
+    //    durable for independent fences.
+    let (v4_snapshot, unverified_err) = {
+        let mut inner = fixture.inner.lock().unwrap();
+        inner.federation.version = 4;
+        TEST_FEDERATION_IMAGE_READS.with(|count| count.set(0));
+        METADATA_COMMIT_INTEGRITY_FAULT.with(|fault| fault.set(true));
+        let err = persist_locked_state_to_sqlite(&path, &inner).unwrap_err();
+        (PersistedState::from_inner(&inner), err)
+    };
+    assert_eq!(TEST_FEDERATION_IMAGE_READS.with(|count| count.get()), 1);
+    assert!(
+        unverified_err.is::<PersistCommitUnverified>(),
+        "expected PersistCommitUnverified, got: {unverified_err:#}"
+    );
+    assert!(
+        format!("{unverified_err:#}").contains("injected metadata post-commit integrity failure"),
+        "expected injected integrity error, got: {unverified_err:#}"
+    );
+    let v4_image = federation_persist_image(&v4_snapshot);
+    assert!(
+        PersistFenceTarget::Federation(v4_image.clone())
+            .is_already_durable(&fresh_conn)
+            .unwrap()
+    );
+    assert!(
+        crate::federation::entrypoints::FederationBindingsFence {
+            image: v4_image,
+            sessions: Vec::new(),
+        }
+        .is_already_durable(&fresh_conn)
+        .unwrap()
+    );
+}
+
+#[test]
+fn boot_quarantine_skips_post_commit_federation_readback_and_preserves_commit_and_integrity_faults()
+{
+    let mut fixture = FenceFixture::new();
+    let path = fixture.root.database_path();
+    let host_id = read_federation_host_identity(metadata_units_connection(&fixture)).unwrap();
+    let v4_snapshot = {
+        let mut inner = fixture.inner.lock().unwrap();
+        inner.federation.local = Some(host_id);
+        inner.federation.version = 4;
+        inner.federation.store_binding = "C:/moved/other-store.sqlite".into();
+        persist_locked_state_to_sqlite(&path, &inner).unwrap();
+        PersistedState::from_inner(&inner)
+    };
+    let v4_image = federation_persist_image(&v4_snapshot);
+    let mut expected_v5_snapshot = v4_snapshot.clone();
+    expected_v5_snapshot.federation.admission_quarantine =
+        Some(FederationQuarantineReason::StoreBindingChanged);
+    expected_v5_snapshot.federation.version = 5;
+    let expected_v5_image = federation_persist_image(&expected_v5_snapshot);
+
+    // Checkpoint the WAL so copied fixtures carry the exact committed v4 image.
+    fixture.cache.connection = None;
+    let fresh_conn = rusqlite::Connection::open(&path).unwrap();
+    fresh_conn
+        .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+        .unwrap();
+
+    let commit_fault_root = TestTempRoot::create("federation-quarantine-commit-fault");
+    let commit_fault_path = commit_fault_root.path().join("termal.sqlite");
+    fs::copy(&path, &commit_fault_path).unwrap();
+
+    let integrity_fault_root = TestTempRoot::create("federation-quarantine-integrity-fault");
+    let integrity_fault_path = integrity_fault_root.path().join("termal.sqlite");
+    fs::copy(&path, &integrity_fault_path).unwrap();
+
+    // 1. Normal boot quarantine skips synchronous post-commit
+    //    verify_federation_write: exactly 2 reads =
+    //    (1) bind_loaded_federation boot marker check +
+    //    (2) persist_detected_federation_quarantine pre-commit
+    //        write_federation_host_generation check; 0 post-commit readbacks.
+    TEST_FEDERATION_IMAGE_READS.with(|count| count.set(0));
+    let loaded = load_state(&path).unwrap().unwrap();
+    assert_eq!(
+        loaded.federation.admission_quarantine,
+        Some(FederationQuarantineReason::StoreBindingChanged)
+    );
+    assert_eq!(loaded.federation.version, 5);
+    assert_eq!(TEST_FEDERATION_IMAGE_READS.with(|count| count.get()), 2);
+    assert!(
+        PersistFenceTarget::Federation(expected_v5_image.clone())
+            .is_already_durable(&fresh_conn)
+            .unwrap()
+    );
+    assert!(
+        crate::federation::entrypoints::FederationBindingsFence {
+            image: expected_v5_image.clone(),
+            sessions: Vec::new(),
+        }
+        .is_already_durable(&fresh_conn)
+        .unwrap()
+    );
+
+    // 2. Actual SQLite COMMIT failure during quarantine propagates without
+    //    reclassification, performs only the 2 pre-commit reads, leaves
+    //    StateInner unpublished, and preserves the prior durable v4 image.
+    let mut commit_fault_inner = StateInner::new();
+    *commit_fault_inner.federation = (*v4_snapshot.federation).clone();
+    commit_fault_inner.preferences.federation = v4_snapshot.preferences.federation.clone();
+    let commit_pred_before = commit_fault_inner
+        .metadata_predecessor
+        .load(std::sync::atomic::Ordering::Acquire);
+    let commit_conn = rusqlite::Connection::open(&commit_fault_path).unwrap();
+    commit_conn
+        .execute_batch("PRAGMA foreign_keys = ON;")
+        .unwrap();
+    install_deferred_commit_fault(&commit_conn);
+    let mut commit_conn_opt = Some(commit_conn);
+    TEST_FEDERATION_IMAGE_READS.with(|count| count.set(0));
+    let quarantine_commit_err = prepare_federation_boot(
+        &mut commit_fault_inner,
+        &commit_fault_path,
+        &mut commit_conn_opt,
+    )
+    .unwrap_err();
+    assert_eq!(TEST_FEDERATION_IMAGE_READS.with(|count| count.get()), 2);
+    assert!(
+        !quarantine_commit_err.is::<PersistCommitUnverified>(),
+        "quarantine COMMIT failure must preserve existing error semantics: {quarantine_commit_err:#}"
+    );
+    assert!(
+        format!("{quarantine_commit_err:#}")
+            .to_ascii_lowercase()
+            .contains("foreign key"),
+        "expected deferred FK COMMIT failure, got: {quarantine_commit_err:#}"
+    );
+    assert!(commit_fault_inner.federation.admission_quarantine.is_none());
+    assert_eq!(commit_fault_inner.federation.version, 4);
+    assert_eq!(
+        commit_fault_inner
+            .metadata_predecessor
+            .load(std::sync::atomic::Ordering::Acquire),
+        commit_pred_before
+    );
+    assert!(!commit_fault_inner.federation_durable);
+    drop(commit_conn_opt);
+
+    let commit_fresh_conn = rusqlite::Connection::open(&commit_fault_path).unwrap();
+    assert!(
+        PersistFenceTarget::Federation(v4_image)
+            .is_already_durable(&commit_fresh_conn)
+            .unwrap(),
+        "failed quarantine COMMIT must preserve prior durable v4 image"
+    );
+    assert!(
+        !PersistFenceTarget::Federation(expected_v5_image.clone())
+            .is_already_durable(&commit_fresh_conn)
+            .unwrap(),
+        "failed quarantine COMMIT must not persist v5 quarantine"
+    );
+
+    // 3. Quarantine post-commit integrity failure remains fatal with its
+    //    existing error classification, performs only the 2 pre-commit reads,
+    //    and leaves StateInner unpublished — while SQLite ALREADY holds the
+    //    committed v5 quarantine BEFORE any subsequent recovery boot runs.
+    let mut integrity_inner = StateInner::new();
+    *integrity_inner.federation = (*v4_snapshot.federation).clone();
+    integrity_inner.preferences.federation = v4_snapshot.preferences.federation.clone();
+    let integrity_pred_before = integrity_inner
+        .metadata_predecessor
+        .load(std::sync::atomic::Ordering::Acquire);
+    let mut integrity_conn_opt = Some(rusqlite::Connection::open(&integrity_fault_path).unwrap());
+    TEST_FEDERATION_IMAGE_READS.with(|count| count.set(0));
+    METADATA_COMMIT_INTEGRITY_FAULT.with(|fault| fault.set(true));
+    let quarantine_integrity_err = prepare_federation_boot(
+        &mut integrity_inner,
+        &integrity_fault_path,
+        &mut integrity_conn_opt,
+    )
+    .unwrap_err();
+    // 2 reads: (1) bind_loaded_federation marker check + (2) pre-commit write_federation_host_generation.
+    assert_eq!(TEST_FEDERATION_IMAGE_READS.with(|count| count.get()), 2);
+    assert!(
+        !quarantine_integrity_err.is::<PersistCommitUnverified>(),
+        "quarantine integrity failure must preserve existing error semantics: {quarantine_integrity_err:#}"
+    );
+    assert!(
+        format!("{quarantine_integrity_err:#}")
+            .contains("injected metadata post-commit integrity failure"),
+        "expected injected integrity error, got: {quarantine_integrity_err:#}"
+    );
+    assert!(
+        integrity_inner.federation.admission_quarantine.is_none(),
+        "failed quarantine integrity check must not publish quarantined federation state"
+    );
+    assert_eq!(integrity_inner.federation.version, 4);
+    assert_eq!(
+        integrity_inner
+            .metadata_predecessor
+            .load(std::sync::atomic::Ordering::Acquire),
+        integrity_pred_before,
+        "failed quarantine integrity check must not advance metadata_predecessor"
+    );
+    assert!(!integrity_inner.federation_durable);
+    drop(integrity_conn_opt);
+
+    // Assert the committed v5 quarantine image directly via independent fences
+    // BEFORE invoking load_state so a second boot cannot mask an uncommitted first attempt.
+    let integrity_fresh_conn = rusqlite::Connection::open(&integrity_fault_path).unwrap();
+    assert!(
+        PersistFenceTarget::Federation(expected_v5_image.clone())
+            .is_already_durable(&integrity_fresh_conn)
+            .unwrap(),
+        "first quarantine attempt must already have committed v5 before integrity failure"
+    );
+    assert!(
+        crate::federation::entrypoints::FederationBindingsFence {
+            image: expected_v5_image,
+            sessions: Vec::new(),
+        }
+        .is_already_durable(&integrity_fresh_conn)
+        .unwrap()
+    );
+
+    // Subsequent boot observes the already-committed quarantine with only 1
+    // boot marker read (no second quarantine write).
+    TEST_FEDERATION_IMAGE_READS.with(|count| count.set(0));
+    let recovered = load_state(&integrity_fault_path).unwrap().unwrap();
+    assert_eq!(TEST_FEDERATION_IMAGE_READS.with(|count| count.get()), 1);
+    assert_eq!(
+        recovered.federation.admission_quarantine,
+        Some(FederationQuarantineReason::StoreBindingChanged)
+    );
+    assert_eq!(recovered.federation.version, 5);
 }
 
 fn sample_stage2_obligation(root: &FsPath, id: &str) -> EngramSessionObligation {
