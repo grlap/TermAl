@@ -1,0 +1,28 @@
+{
+  "id": "01a284de-12d2-7d02-ba8a-85c03d84ddc2",
+  "external_ref": null,
+  "title": "Extract sender fixture helpers and isolation test from src/tests/test_run_selected_provider.rs",
+  "outcome": "Keep src/tests/test_run_selected_provider.rs under the ~5,000-line test-file threshold by moving the sender fixture helpers and standalone isolation test into a sibling module.",
+  "acceptance": [
+    "Sender fixture helpers and the standalone local-sender Git isolation test are extracted from src/tests/test_run_selected_provider.rs into a sibling fixture/test module so src/tests/test_run_selected_provider.rs is back under the ~5,000-line test-file threshold.",
+    "All existing selected Codex provider and sender-isolation tests pass without behavior or coverage loss."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "cleanup",
+    "test-runs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

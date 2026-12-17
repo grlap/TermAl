@@ -18,12 +18,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Landed on origin/master as 35d964eba0c4702c1262eadfaf768d836b8ab4af (tree e685a1b1288fa26a0b8f4c5f2440fa8c0fab85c6, pushed 2026-12-17T16:05:40.9432757Z). Single-pass read-only Claude Bash checker now returns a structured denial reason formatted directly by src/claude/read_only_refusal.rs with claude_bash_command_is_read_only as a thin wrapper. Verified by qualifying landing FULL PASS 6/6 test-f4fe744a-70b3-4834-a6aa-c172d5fdeed7 on identical tree e685a1b1288fa26a0b8f4c5f2440fa8c0fab85c6, Central exact release PASS test-2c9ea63c-196f-4474-b884-5d084cc51a15 (target/release/termal.exe installed without restart, task-data fb3bbbde), independent R1 reviews (Codex session-1201 + Claude session-1202, 0 C/H/M; Lows tracked as P4s), and post-landing admission-only check test-4b640319-1ef9-4722-92c5-2692bc530653 (15/15 read_only_refusal_rules:: PASS, verification 2bc4a7b6583a4c6eac94727347c83e71). Note: termal_evaluate_acceptance returned 409 (no active evaluated run/contract on restored item); sealing with linked criteria evidence.",
+    "completed_at": "2026-12-17T16:27:39.778054470Z",
+    "actor": {
+      "actor_id": "dev/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }
