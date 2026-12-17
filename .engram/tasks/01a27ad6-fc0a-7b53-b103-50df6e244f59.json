@@ -1,0 +1,36 @@
+{
+  "id": "01a27ad6-fc0a-7b53-b103-50df6e244f59",
+  "external_ref": null,
+  "title": "WinB relay mailbox page returns 503 and blocks the original typed Engram FULL request",
+  "outcome": "Recover the original typed request page on its existing Central relay and explain the WinB page read 503 when link status remained connected.",
+  "acceptance": [
+    "Correlate the original page Read to a Central-home diagnostic, or document the unavailable evidence and keep the cause unknown. Keep the independent utilization 409 distinct.",
+    "Verify read-only recovery from the original participant using the same mailbox and cursor, with a receipt-backed acknowledgement only after handling the original request."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "cross-machine",
+    "federation",
+    "mailbox"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Independent WinB evaluation passed both criteria. The original participant recovered the original relay page and acknowledged through #138 with its unchanged receipt after handling. The Central Read 503 handlerDeadline matches in time and operation; without a client HTTP request ID the particular failure cause remains unknown. No tracked source was changed and no extra test was run.",
+    "completed_at": "2026-12-15T18:02:46.383939500Z",
+    "actor": {
+      "actor_id": "dev/codex",
+      "actor_kind": "agent"
+    }
+  }
+}

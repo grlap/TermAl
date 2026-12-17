@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Published the shared TermAl role clarification on origin/master. Independent acceptance passed all three criteria with the registered committed-input Lint on the exact source and confirmed byte parity with the Engram counterpart. Existing role authority, Coder choices and human-owner boundaries retained. No sync, installation or operational hold release.",
+    "completed_at": "2026-12-16T18:35:20.683806700Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }

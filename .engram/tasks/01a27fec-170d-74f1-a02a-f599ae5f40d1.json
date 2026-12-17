@@ -1,0 +1,38 @@
+{
+  "id": "01a27fec-170d-74f1-a02a-f599ae5f40d1",
+  "external_ref": null,
+  "title": "Pilot reading one pinned team role through an existing TermAl MCP client without a local skill copy",
+  "outcome": "Evaluate one explicitly selected portable role (Architect) in an existing TermAl Codex session via the existing TermAl MCP bridge. Establish what the client actually supports, with separate findings for MCP tools and native Skills extension support. No production activation, new server, permission changes, assignment changes or dependency on W2, sync or the role wording correction.",
+  "acceptance": [
+    "Record the existing client, project, provider and supported discovery/read capabilities. Start with an isolated consumer without team-roles on its skill paths or access to a producer checkout through the reader. Select the provider, package and immutable version explicitly for that project. No implicit selection by name.",
+    "For a tools-path PASS, demonstrate tools/list discovery and tools/call retrieval of Architect plus only required shared guidance from the selected version. Verify returned origin, version and role, including a repeat after the default changes. Exclude other roles, session data and local authority. No local fallback, prompt injection of the body or mailbox copy can satisfy this proof. If unavailable, identify the exact missing capability and smallest follow-up, report GAP and do not claim delivery.",
+    "Report native Skills extension discovery and reading separately with actual client evidence or a precise unsupported/unknown result. A tools read alone never establishes extension compatibility. Exercise local name collision, no selection, unavailable provider and wrong revision. Preserve local defaults without opt-in, allow only explicitly configured complete fallback with visible origin, and report a gap otherwise. No automatic activation or merging of versions."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "research",
+  "priority": 2,
+  "labels": [
+    "cross-project",
+    "mcp",
+    "pilot",
+    "team-roles"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Completed the isolated read-only capability pilot. The existing TermAl MCP bridge supplies tool discovery and invocation, but no project-scoped pinned Architect role discovery or read. Native Skills extension unsupported on this bridge; live Codex extension interoperability remains unknown. Independent acceptance of the GAP report passed all three criteria. No landing, server change, permission change or activation.",
+    "completed_at": "2026-12-16T17:46:58.871540200Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
+}

@@ -1,12 +1,11 @@
 {
   "id": "01a27d57-0d3e-7d12-819e-3f265eb36e96",
   "external_ref": null,
-  "title": "P0 CRITICAL: PersistMetadataUnitCache retains 27,320 raw JSON rows (64 MB+) permanently in RAM and testRun*/engram* history grows unboundedly (~450-500 MB RAM)",
-  "outcome": "PersistMetadataUnitCache drops permanent raw JSON string retention for unchanged historical metadata units, and settled historical testRun*/engram* metadata collections are cold-tiered out of resident StateInner RAM with on-demand SQLite lookup.",
+  "title": "P0 Critical: Remove unchanged value_json retention from PersistMetadataUnitCache",
+  "outcome": "Usunąć z PersistMetadataUnitCache trwałą kopię value_json niezmienionych jednostek przy zachowaniu kontraktu delty po C2.",
   "acceptance": [
-    "PersistMetadataUnitCache (src/persist/metadata_units/mod.rs) no longer retains full raw value_json strings for all unchanged historical state_metadata_units rows permanently in RAM; unchanged rows retain at most compact per-unit tracking metadata (kind, byte length, and compact in-memory fingerprint or stamp) while preserving exact diff detection, field_totals reporting, and fence verification semantics (reading exact row JSON from SQLite only on rare fallback/fence verification paths).",
-    "Historical settled entries in testRunRegistrations, testRunObservations, testRunCompacted, engramWorkNamingHistory, and engramSourceSightings are bounded/cold-tiered out of resident StateInner memory and derived candidate indexes (src/test_run/history_store.rs) while remaining durable in SQLite and transparently queryable on demand by key/work/run without altering verification, compaction, or naming-history semantics.",
-    "Deterministic unit tests verify (1) PersistMetadataUnitCache resident JSON bytes stay bounded to dirty/active writes rather than total historical state_metadata_units bytes, (2) resident StateInner counts for the historical test-run and Engram metadata collections stay bounded as settled history grows in SQLite, and (3) on-demand SQLite lookup and persistence round-trips preserve exact behavior."
+    "Po commit tylko zwarta informacja per jednostka (klucz, rodzaj, długość, znacznik), bez payloadu lub równoważnej kopii w indeksie. Pełny JSON przejściowo dla bieżącego zapisu lub sprawdzenia. Znacznik nie dowodzi równości. W razie niepewności porównać dokładnie z właściwym wierszem SQLite w tym samym spójnym stanie. Zachować Current/Revalidate, generację, semantykę pominięcia i usunięcia, field_totals, checkpoint i fence. Bez publikacji niezatwierdzonego cache po rollback. Bez rutynowego odczytu lub kodowania całej historii.",
+    "Deterministycznie policzyć zatrzymane bajty JSON po commit i odczyty dla niezmienionej delty. Wykazać dokładny round-trip insert/update/delete, zmianę równej długości przy identycznym znaczniku jeśli stosowany, rollback/revalidate, poprawność totals i keyed fence także po unieważnieniu indeksu. Bez testów czasu/obciążenia. Bez zmian retencji StateInner, schematu i API."
   ],
   "acceptance_bindings": [],
   "evaluation_mode": null,

@@ -1,0 +1,29 @@
+{
+  "id": "01a281dd-64c0-7a83-a760-e3944b40d218",
+  "external_ref": "split:w-3f265eb36e96:rev1:cold-history",
+  "title": "Cold-tier settled test-run and Engram history out of TermAl resident state",
+  "outcome": "Bound resident settled test-run and Engram history and derived indexes while retaining durable SQLite access on demand by key, work and run.",
+  "acceptance": [
+    "Bound resident settled testRunRegistrations, testRunObservations, testRunCompacted, engramWorkNamingHistory, engramSourceSightings and derived indexes. Keep SQLite durability, on-demand access by key, work and run, verification, compaction and naming-history behavior.",
+    "Use deterministic counts and exact lookups after eviction and reopening to demonstrate the resident bound and preservation of persistence, query results and history behavior."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "Critical",
+    "memory",
+    "performance"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

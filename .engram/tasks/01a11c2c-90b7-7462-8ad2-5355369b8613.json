@@ -2,9 +2,11 @@
   "id": "01a11c2c-90b7-7462-8ad2-5355369b8613",
   "external_ref": null,
   "title": "Codex sessions with approval policy \"never\" cannot call TermAl's or Engram's read-only MCP tools (\"requires approval, but approval policy is never\")",
-  "outcome": "A Codex session started with a read-only sandbox and approval policy \"never\" can still call read-only MCP tools (Engram reads, TermAl mailbox read, send and acknowledge) without an approval prompt, so a locked-down observer session needs no CLI workaround.",
+  "outcome": "Codex roots with approval policy never can recover and inspect their enrolled Engram project using a separate producer-enforced read-only endpoint under either read-only or workspace-write sandbox policy. Preserve existing TermAl mailbox behavior and existing approvals on the full Engram endpoint, other MCP servers, shell and workspace writes.",
   "acceptance": [
-    "In a Codex session with sandbox read-only and approval policy never, TermAl's read-only and mailbox MCP tools and Engram's read words succeed without an approval request, while any writing tool or sandbox-escaping command is still refused; a test covers the generated configuration for both cases."
+    "In a Codex root with sandbox read-only and approval policy never, existing TermAl read and mailbox tools retain their behavior. The managed Engram read-only endpoint serves the five approved read operations without approval prompts; writes through it and sandbox-escaping commands remain refused.",
+    "In a Codex root with sandbox workspace-write and approval policy never, the same distinct TermAl-managed, producer-enforced read-only Engram endpoint supports the five approved reads using the enrolled project and current identity, while ordinary workspace writes retain their existing policy. The unrestricted Engram server, other MCP servers, children, evaluators and shell approval behavior have no added exceptions.",
+    "At native start and resume, including proxied launch and a changed policy, the managed read descriptor admits next with peek true, ls, search, show and memories without context_generation. It refuses next without peek true, memories with context_generation, write and unknown operations. Missing support, disabled Engram or a name collision never falls back to the unrestricted server or transfers approvals. Deterministic checks cover both root modes and the unchanged unrestricted server rules, and a controlled real-client check confirms the read surface without changing Windows B."
   ],
   "acceptance_bindings": [],
   "evaluation_mode": null,

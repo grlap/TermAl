@@ -1,0 +1,29 @@
+{
+  "id": "01a27a90-501c-7fa0-9e78-77cb52053253",
+  "external_ref": null,
+  "title": "WinB FULL R4 fails before the pending-directory symlink fixture is installed",
+  "outcome": "Explain and address why the exact WinB FULL lost the pending-directory fixture before link setup while preserving original gate evidence.",
+  "acceptance": [
+    "Use the original WinB failure and scan observations or a controlled fixture to distinguish a test precondition from production pending-directory behavior.",
+    "Provide deterministic coverage of pending-directory discovery and the existing link rejection invariant, and verify the agreed correction on Windows."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "full-gate",
+    "test-runs",
+    "windows"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

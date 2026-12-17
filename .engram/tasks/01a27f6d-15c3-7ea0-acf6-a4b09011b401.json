@@ -1,0 +1,38 @@
+{
+  "id": "01a27f6d-15c3-7ea0-acf6-a4b09011b401",
+  "external_ref": null,
+  "title": "Align TermAl task-data publication with the canonical Engram content-blind sync rule",
+  "outcome": "Adopt the checked-in Engram engram-use instructions and align TermAl publication authority while retaining operational holds and structural checks.",
+  "acceptance": [
+    "After Engram checks in the canonical skill and authority wording, import the complete applicable skill and update TermAl landing authority and the Central task-data sync disclosure step. Authors keep private data out of tasks and memories. There is no content review or attestation at write, prepare, exchange or retry, and agents read only the actual conflicted ticket by ID, one at a time.",
+    "Preserve exact destination, branch, executor, profile, fast-forward, structural integrity, deletion safeguards and existing operational holds. Report status, counts and IDs without payloads. Keep AGENTS.md and CLAUDE.md consistent if either needs a changed authority reference.",
+    "Record the decision of the TermAl Architect on the exact frozen TermAl wording, tied to affected paths and commit/tree or complete source_id, under the Greg directive in Central session-25654/message-3344280. Record the verbatim directive and source, the exact wording and consequence sent to Greg, the independent review pair and Merger exact-package verification. Preserve the owner objection stop and verbatim evidence for any widening. No activation, live sync or publication ahead of the applicable approval conditions."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "Critical",
+    "cross-project",
+    "docs",
+    "task-sync"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Published canonical Engram-use Markdown and aligned TermAl authority and Central task-data safeguards at exact origin/master. Central effective skill and engram-sync rev4 verified. Independent evaluation passed all three rev2 criteria. Remaining remote readback and data holds are operational, with no sync or hold release in this package.",
+    "completed_at": "2026-12-16T17:33:36.982706700Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
+}
