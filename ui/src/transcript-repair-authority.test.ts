@@ -1,7 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { TranscriptRepairAuthority } from "./transcript-repair-authority";
 import { applyDeltaToSessions } from "./live-updates";
+import {
+  getComposerSessionSnapshotForTesting,
+  resetSessionStoreForTesting,
+} from "./session-store";
 import type { Session } from "./types";
+
+afterEach(resetSessionStoreForTesting);
 
 function session(id: string): Session {
   return { id, name: id, emoji: "AI", agent: "Codex", workdir: "C:/workspace",
@@ -202,4 +208,222 @@ describe("transcript repair authority", () => {
     expect(renamed[0].name).toBe("Renamed");
     expect(renamed[1]).toBe(resident[1]);
   });
+
+  it.each(["local", "remote"] as const)(
+    "clears a detached historical window and composer prompt history on an admitted empty projection (%s)",
+    (kind) => {
+      const userPrompt = {
+        id: "u1",
+        type: "text" as const,
+        author: "you" as const,
+        timestamp: "10:00",
+        text: "Discarded prompt",
+      };
+      const assistantReply = {
+        id: "a1",
+        type: "text" as const,
+        author: "assistant" as const,
+        timestamp: "10:01",
+        text: "Discarded reply",
+      };
+      const detached: Session = {
+        ...session("codex-1"),
+        ...(kind === "remote" ? { remoteId: "upstream" } : {}),
+        bodySeqEpoch: kind === "local" ? "local-instance" : undefined,
+        bodySeq: kind === "local" ? 0 : undefined,
+        sessionMutationStamp: 1,
+        messageCount: 4,
+        messageStartIndex: 0,
+        messagesLoaded: false,
+        hasOlderHistory: true,
+        hasNewerHistory: true,
+        messages: [userPrompt, assistantReply],
+        promptHistory: ["Discarded prompt"],
+      };
+      const owner = new TranscriptRepairAuthority(
+        {
+          publish: (next) => {
+            next();
+          },
+          drafts: () => ({}),
+          attachments: () => ({}),
+        },
+        [],
+      );
+      owner.setServerInstance("local-instance");
+      owner.commit([detached], "history");
+      owner.publish();
+      expect(getComposerSessionSnapshotForTesting("codex-1")?.promptHistory).toEqual([
+        "Discarded prompt",
+      ]);
+
+      // Empty rollback StateResponse summary updates messageCount to 0, then
+      // the follow-up targeted GET returns an admitted fully-loaded empty cut.
+      owner.adoptSummaries([
+        {
+          ...detached,
+          messageCount: 0,
+          queuePaused: false,
+          sessionMutationStamp: 2,
+        },
+      ]);
+      const adopted = owner.adoptTail(
+        {
+          ...detached,
+          bodySeq: kind === "local" ? 1 : undefined,
+          sessionMutationStamp: 2,
+          messageCount: 0,
+          messageStartIndex: 0,
+          messagesLoaded: true,
+          hasOlderHistory: false,
+          hasNewerHistory: false,
+          messages: [],
+          promptHistory: [],
+        },
+        {
+          outcome: "adopted",
+          requestContext: {
+            kind: "sessionTail",
+            revision: 2,
+            serverInstanceId: "local-instance",
+            sessionMutationStamp: 2,
+            messageCount: 0,
+          },
+        },
+      );
+      expect(adopted).not.toBeNull();
+      owner.publish();
+
+      const after = owner.sessionsRef.current[0];
+      expect(after.messages).toEqual([]);
+      expect(after.messageCount).toBe(0);
+      expect(after.messageStartIndex).toBe(0);
+      expect(after.messagesLoaded).toBe(true);
+      expect(after.hasOlderHistory).toBe(false);
+      expect(after.hasNewerHistory).toBe(false);
+      expect(after.promptHistory).toEqual([]);
+      expect(getComposerSessionSnapshotForTesting("codex-1")?.promptHistory).toEqual([]);
+      if (kind === "local") {
+        expect(owner.bodyCertificate("codex-1")?.appliedSeq).toBe(1);
+      }
+    },
+  );
+
+  it.each([
+    {
+      label: "partial outcome",
+      outcome: "partial" as const,
+      patch: {
+        messageCount: 0,
+        messagesLoaded: true,
+        hasOlderHistory: false,
+        hasNewerHistory: false,
+      },
+    },
+    {
+      label: "unloaded empty payload",
+      outcome: "adopted" as const,
+      patch: {
+        messageCount: 0,
+        messagesLoaded: false,
+        hasOlderHistory: false,
+        hasNewerHistory: false,
+      },
+    },
+    {
+      label: "non-zero messageCount",
+      outcome: "adopted" as const,
+      patch: {
+        messageCount: 2,
+        messagesLoaded: true,
+        hasOlderHistory: false,
+        hasNewerHistory: false,
+      },
+    },
+    {
+      label: "hasOlderHistory still true",
+      outcome: "adopted" as const,
+      patch: {
+        messageCount: 0,
+        messagesLoaded: true,
+        hasOlderHistory: true,
+        hasNewerHistory: false,
+      },
+    },
+    {
+      label: "hasNewerHistory still true",
+      outcome: "adopted" as const,
+      patch: {
+        messageCount: 0,
+        messagesLoaded: true,
+        hasOlderHistory: false,
+        hasNewerHistory: true,
+      },
+    },
+  ])(
+    "preserves a detached historical window when an empty tail response is $label",
+    ({ outcome, patch }) => {
+      const userPrompt = {
+        id: "u1",
+        type: "text" as const,
+        author: "you" as const,
+        timestamp: "10:00",
+        text: "Historical prompt",
+      };
+      const detached: Session = {
+        ...session("codex-2"),
+        bodySeqEpoch: "local-instance",
+        bodySeq: 0,
+        sessionMutationStamp: 1,
+        messageCount: 4,
+        messageStartIndex: 1,
+        messagesLoaded: false,
+        hasOlderHistory: true,
+        hasNewerHistory: true,
+        messages: [userPrompt],
+        promptHistory: ["Historical prompt"],
+      };
+      const owner = new TranscriptRepairAuthority(
+        {
+          publish: (next) => {
+            next();
+          },
+          drafts: () => ({}),
+          attachments: () => ({}),
+        },
+        [],
+      );
+      owner.setServerInstance("local-instance");
+      owner.commit([detached], "history");
+      owner.publish();
+
+      owner.adoptTail(
+        {
+          ...detached,
+          bodySeq: 1,
+          sessionMutationStamp: 2,
+          messageStartIndex: 0,
+          messages: [],
+          promptHistory: [],
+          ...patch,
+        },
+        {
+          outcome,
+          requestContext: {
+            kind: outcome === "partial" ? "partialTail" : "sessionTail",
+            revision: 2,
+            serverInstanceId: "local-instance",
+            sessionMutationStamp: 1,
+            messageCount: 4,
+          },
+        },
+      );
+      owner.publish();
+
+      const after = owner.sessionsRef.current[0];
+      expect(after.messages).toEqual([userPrompt]);
+      expect(after.hasNewerHistory).toBe(true);
+      expect(after.messagesLoaded).toBe(false);
+    },
+  );
 });

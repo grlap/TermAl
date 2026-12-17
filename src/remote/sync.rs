@@ -378,12 +378,16 @@ fn sync_remote_state_inner(
         let Some(remote_session) = remote_sessions_by_id.get(remote_session_id.as_str()) else {
             continue;
         };
-        // A focused tail can apply a newer classification before the broad
-        // snapshot watermark catches up. Keep that flag on an older cut.
-        let preserve_classification = inner
+        // A focused tail can apply a newer classification and transcript cut
+        // before the broad snapshot watermark catches up. Preserve both when
+        // applying an older summary so non-conflicting metadata (such as
+        // `preview`) still updates while an older rollback or stale transcript
+        // cut cannot unclassify the proxy or overwrite its newer transcript,
+        // prompt history, preview, or mutation stamp.
+        let preserve_newer_transcript = inner
             .remote_session_transcript_applied_revision(remote_id, &remote_session_id)
             .is_some_and(|revision| revision > remote_state.revision);
-        // The mirror always takes the remote summary. It is stamped only
+        // The mirror takes the remote summary. It is stamped only
         // when something a stamp consumer observes changed: a broad snapshot
         // carries every mirrored session, so stamping unchanged ones would
         // send them all to the next persist delta, each rewritten in full
@@ -394,18 +398,21 @@ fn sync_remote_state_inner(
             continue;
         };
         let before = RemoteProxyChangeView::capture(record);
-        let previous_classification = record.session.mirrored_delegation_child;
-        apply_remote_session_summary_to_record(
+        let had_prompt_history = !record.session.prompt_history.is_empty();
+        apply_remote_session_summary_to_record_inner(
             record,
             remote_id,
             local_project_id.map(LocalProjectId::into_inner),
             remote_session,
+            preserve_newer_transcript,
         );
-        if preserve_classification {
-            record.session.mirrored_delegation_child = previous_classification;
-        }
-        if before.differs_from(&RemoteProxyChangeView::capture(record)) {
-            inner.stamp_session_at_index(idx);
+        let prompt_history_changed = had_prompt_history && record.session.prompt_history.is_empty();
+        if prompt_history_changed || before.differs_from(&RemoteProxyChangeView::capture(record)) {
+            if let Some(stamp) = inner.stamp_session_at_index(idx)
+                && prompt_history_changed
+            {
+                inner.sessions[idx].prompt_history_mutation_stamp = stamp;
+            }
             mutated = true;
         }
     }
@@ -677,6 +684,13 @@ pub(crate) fn apply_remote_session_to_record(
                 usize::try_from(record.session.message_count).unwrap_or(usize::MAX);
             record.session.messages.clear();
             record.body_sequence.remote_applied = None;
+            if record.session.message_count == 0
+                && remote_session.prompt_history_redacted
+                && !record.session.prompt_history.is_empty()
+            {
+                record.session.prompt_history.clear();
+                record.prompt_history_mutation_stamp = record.mutation_stamp;
+            }
             record.session.messages_loaded = record.session.message_count == 0;
         }
     } else if remote_session.messages_loaded {
@@ -698,24 +712,48 @@ pub(crate) fn apply_remote_session_summary_to_record(
     local_project_id: Option<String>,
     remote_session: &StateSessionSummary,
 ) {
+    apply_remote_session_summary_to_record_inner(
+        record,
+        remote_id,
+        local_project_id,
+        remote_session,
+        false,
+    );
+}
+
+fn apply_remote_session_summary_to_record_inner(
+    record: &mut SessionRecord,
+    remote_id: &str,
+    local_project_id: Option<String>,
+    remote_session: &StateSessionSummary,
+    preserve_newer_transcript: bool,
+) {
     let local_session_id = record.session.id.clone();
     // Moved, not copied: `record.session` is replaced just below, and the
     // transcript is restored or cleared before this function returns. The
     // caller holds StateInner throughout, so no reader sees it taken.
     let previous_messages = std::mem::take(&mut record.session.messages);
     let previous_message_start_index = record.message_start_index;
+    let previous_message_count = record.session.message_count;
     let previous_messages_loaded = record.session.messages_loaded;
     let previous_prompt_history = record.session.prompt_history.clone();
     let previous_pending_prompts = record.session.pending_prompts.clone();
     let previous_remote_mutation_stamp = record.session.session_mutation_stamp;
+    let previous_session_body_seq = record.session.body_seq;
+    let previous_session_body_seq_epoch = record.session.body_seq_epoch.clone();
     let previous_body_seq = record.body_sequence.remote_applied;
     let previous_epoch = record.body_sequence.remote_epoch.clone();
+    let previous_classification = record.session.mirrored_delegation_child;
+    let previous_preview = record.session.preview.clone();
     record.session = localize_remote_session_summary(
         remote_id,
         &local_session_id,
         local_project_id,
         remote_session,
     );
+    if preserve_newer_transcript {
+        record.session.mirrored_delegation_child = previous_classification;
+    }
     record.mirrored_mailbox_participant_id = remote_session.mailbox_participant_id.clone();
     record.body_sequence.remote_applied = record.session.body_seq;
     record.body_sequence.remote_epoch = record.session.body_seq_epoch.clone();
@@ -738,15 +776,37 @@ pub(crate) fn apply_remote_session_summary_to_record(
             || (previous_body_seq == record.session.body_seq
                 && previous_epoch == record.session.body_seq_epoch))
     {
-        record.body_sequence.remote_applied = record.session.body_seq.and(previous_body_seq);
+        if preserve_newer_transcript && record.session.body_seq.is_none() {
+            record.session.body_seq = previous_session_body_seq;
+            record.session.body_seq_epoch = previous_session_body_seq_epoch;
+            record.body_sequence.remote_applied = previous_body_seq;
+            record.body_sequence.remote_epoch = previous_epoch;
+        } else {
+            record.body_sequence.remote_applied = record.session.body_seq.and(previous_body_seq);
+        }
         record.message_start_index = previous_message_start_index;
         record.session.messages = previous_messages;
         record.session.messages_loaded = previous_messages_loaded;
+    } else if preserve_newer_transcript {
+        record.message_start_index = previous_message_start_index;
+        record.session.message_count = previous_message_count;
+        record.session.messages = previous_messages;
+        record.session.messages_loaded = previous_messages_loaded;
+        record.session.body_seq = previous_session_body_seq;
+        record.session.body_seq_epoch = previous_session_body_seq_epoch;
+        record.body_sequence.remote_applied = previous_body_seq;
+        record.body_sequence.remote_epoch = previous_epoch;
+        record.session.session_mutation_stamp = previous_remote_mutation_stamp;
+        record.session.preview = previous_preview;
     } else {
         record.message_start_index =
             usize::try_from(record.session.message_count).unwrap_or(usize::MAX);
         record.session.messages.clear();
         record.body_sequence.remote_applied = None;
+        if record.session.message_count == 0 && !record.session.prompt_history.is_empty() {
+            record.session.prompt_history.clear();
+            record.prompt_history_mutation_stamp = record.mutation_stamp;
+        }
         record.session.messages_loaded = record.session.message_count == 0;
     }
     finish_remote_session_record_refresh(record);

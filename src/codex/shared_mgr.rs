@@ -351,6 +351,7 @@ impl AppState {
         })?;
 
         Ok(CodexThreadActionContext {
+            active_turn_generation: record.active_turn_generation,
             approval_policy: record
                 .session
                 .approval_policy

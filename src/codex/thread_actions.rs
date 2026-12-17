@@ -45,8 +45,8 @@ use crate::codex::delegation_release::{
 };
 use crate::codex::shared_profile::SharedCodexProfile;
 use crate::messages::{
-    codex_thread_messages_from_json, push_session_markdown_note_on_record,
-    replace_session_messages_on_record,
+    CodexThreadHistory, codex_thread_history_from_json, codex_thread_messages_from_json,
+    push_session_markdown_note_on_record, replace_session_messages_on_record,
 };
 use crate::prompt_queue::session_has_runnable_queued_prompt;
 use crate::runtime::{CodexResponseError, codex_fast_service_tier};
@@ -709,19 +709,29 @@ impl AppState {
     /// `num_turns` counts how many trailing turns to drop; zero is
     /// rejected as a bad request. sends `thread/rollback` with the
     /// thread id and turn count; codex truncates the server-side thread
-    /// and returns the updated `thread` payload. termal rebuilds the
-    /// local message list from the returned turns and replaces the
-    /// session's transcript, then forces the session status back to
-    /// `Idle` so the user can submit the next prompt (which reattaches
-    /// to the shortened thread via `thread/resume`; see `src/turns.rs`).
+    /// and returns the updated `thread` payload with `turns` populated.
+    /// termal rebuilds the local message list from the returned turns and
+    /// replaces the session's transcript (clearing it when `turns` is an
+    /// explicit empty array confirming zero remaining turns and the local
+    /// session has not changed since rollback admission), then forces the
+    /// session status back to `Idle` so the user can submit the next
+    /// prompt (which reattaches to the shortened thread via `thread/resume`;
+    /// see `src/turns.rs`).
     ///
-    /// if codex returns no turn history, the local transcript is left
-    /// in place and a markdown note is appended warning that the local
-    /// transcript may no longer exactly match the live codex thread.
+    /// if `turns` is an explicit empty array but the local session
+    /// changed while `thread/rollback` was in flight (new turn generation,
+    /// thread change, active/stopping/approval status, or runnable queued
+    /// prompt), termal leaves the newer local record untouched and returns
+    /// a 409 conflict instructing the caller to refresh before another
+    /// operation.
     ///
-    /// the live-idle-thread guard rejects rollbacks from a session that
-    /// is running, awaiting approval, or has queued prompts, so the
-    /// truncation cannot race an in-flight turn.
+    /// if codex omits `turns` or returns unprojectable turn history, the
+    /// local transcript is left in place with its timestamps intact and a
+    /// markdown note is appended warning that the local transcript may no
+    /// longer exactly match the live codex thread.
+    ///
+    /// the live-idle-thread guard rejects rollbacks at admission time when a
+    /// session is running, awaiting approval, or has queued prompts.
     pub(crate) fn rollback_codex_thread(
         &self,
         session_id: &str,
@@ -755,32 +765,58 @@ impl AppState {
             .map(make_preview);
 
         let mut inner = self.inner.lock().expect("state mutex poisoned");
-        let rollback_messages = codex_thread_messages_from_json(&mut inner, rollback_thread);
+        let rollback_history = codex_thread_history_from_json(&mut inner, rollback_thread);
         let index = inner
             .find_session_index(session_id)
             .ok_or_else(|| ApiError::not_found("session not found"))?;
-        if let Some(rollback_messages) = rollback_messages {
-            replace_session_messages_on_record(
-                inner
-                    .session_mut_by_index(index)
-                    .expect("session index should be valid"),
-                rollback_messages,
-                rollback_preview,
-            );
-        } else {
-            let turn_label = if num_turns == 1 { "turn" } else { "turns" };
-            let note_message_id = inner.next_message_id();
-            push_session_markdown_note_on_record(
-                inner
-                    .session_mut_by_index(index)
-                    .expect("session index should be valid"),
-                note_message_id,
-                "Rolled back Codex thread",
-                format!(
-                    "Rolled back the live Codex thread `{}` by {} {}.\n\nCodex did not return the updated thread history for this rollback, so TermAl kept the earlier local transcript above. It may not exactly match the live Codex thread after this point.",
-                    context.thread_id, num_turns, turn_label
-                ),
-            );
+        match rollback_history {
+            CodexThreadHistory::Messages(rollback_messages) => {
+                replace_session_messages_on_record(
+                    inner
+                        .session_mut_by_index(index)
+                        .expect("session index should be valid"),
+                    rollback_messages,
+                    rollback_preview,
+                );
+            }
+            CodexThreadHistory::Empty => {
+                let record = &inner.sessions[index];
+                if record.external_session_id.as_deref() != Some(&context.thread_id)
+                    || record.active_turn_generation != context.active_turn_generation
+                    || record.runtime_stop_in_progress
+                    || matches!(
+                        record.session.status,
+                        SessionStatus::Active | SessionStatus::Approval | SessionStatus::Stopping
+                    )
+                    || session_has_runnable_queued_prompt(record)
+                {
+                    return Err(ApiError::conflict(
+                        "Codex thread rollback returned an empty history, but the local session changed while rollback was in flight; refresh the session before another operation",
+                    ));
+                }
+                replace_session_messages_on_record(
+                    inner
+                        .session_mut_by_index(index)
+                        .expect("session index should be valid"),
+                    Vec::new(),
+                    None,
+                );
+            }
+            CodexThreadHistory::Unavailable => {
+                let turn_label = if num_turns == 1 { "turn" } else { "turns" };
+                let note_message_id = inner.next_message_id();
+                push_session_markdown_note_on_record(
+                    inner
+                        .session_mut_by_index(index)
+                        .expect("session index should be valid"),
+                    note_message_id,
+                    "Rolled back Codex thread",
+                    format!(
+                        "Rolled back the live Codex thread `{}` by {} {}.\n\nCodex did not return the updated thread history for this rollback, so TermAl kept the earlier local transcript above. It may not exactly match the live Codex thread after this point.",
+                        context.thread_id, num_turns, turn_label
+                    ),
+                );
+            }
         }
         inner
             .session_mut_by_index(index)

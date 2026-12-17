@@ -3825,13 +3825,119 @@ async fn codex_thread_action_routes_update_session_state() {
     ));
 }
 
-// Pins `POST /api/sessions/{id}/codex/thread/rollback` — asserts that
-// when Codex returns no `turns`, the handler still replies 200 OK with
-// a `StateResponse`, preserves the existing local history, and appends
-// a `Markdown` notice explaining the missing thread payload. Guards
-// against the fallback branch regressing into a 500 or silent data loss.
+// Pins `POST /api/sessions/{id}/codex/thread/rollback` — asserts that when
+// Codex returns missing, malformed, or unprojectable non-empty `turns`, the
+// handler still replies 200 OK with a `StateResponse`, preserves the existing
+// local history and its original timestamps, and appends the `Markdown` notice
+// explaining the missing thread payload. Each distinct unavailable payload runs
+// once.
 #[tokio::test]
 async fn codex_thread_rollback_route_falls_back_when_history_is_unavailable() {
+    for (label, thread_payload) in [
+        ("missing-turns", json!({ "preview": "Fallback preview" })),
+        (
+            "malformed-turn-missing-items",
+            json!({ "turns": [{ "status": "completed" }] }),
+        ),
+        (
+            "unprojectable-nonempty-turns",
+            json!({ "turns": [{ "items": [] }] }),
+        ),
+    ] {
+        let state = test_app_state();
+        let _files = HttpRouteTestFiles::capture(&state);
+        let session_id = test_session_id(&state, Agent::Codex);
+        state
+            .set_external_session_id(&session_id, "thread-live".to_owned())
+            .unwrap();
+        let original_timestamp = "09:42:17";
+        state
+            .push_message(
+                &session_id,
+                Message::Text {
+                    attachments: Vec::new(),
+                    id: state.allocate_message_id(),
+                    timestamp: original_timestamp.to_owned(),
+                    author: Author::Assistant,
+                    text: format!("local history {label}"),
+                    expanded_text: None,
+                    source: None,
+                },
+            )
+            .unwrap();
+        let (runtime, input_rx, _process) =
+            test_shared_codex_runtime(&format!("shared-codex-route-rollback-{label}"));
+        install_single_wire_codex_fixture(&state, Some(runtime));
+
+        let payload = thread_payload.clone();
+        std::thread::spawn(move || {
+            let command = recv_within_guard(&input_rx, "Codex rollback command should arrive")
+                .expect("Codex rollback command should arrive");
+            match command {
+                CodexRuntimeCommand::JsonRpcRequest {
+                    method,
+                    params,
+                    response_tx,
+                    ..
+                } => {
+                    assert_eq!(method, "thread/rollback");
+                    assert_eq!(params["threadId"], "thread-live");
+                    assert_eq!(params["numTurns"], 1);
+                    let _ = response_tx.send(Ok(json!({ "thread": payload })));
+                }
+                _ => panic!("expected shared Codex JSON-RPC request"),
+            }
+        });
+
+        let app = app_router(state.clone());
+        let (status, response): (StatusCode, StateResponse) = request_json(
+            &app,
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/sessions/{session_id}/codex/thread/rollback"))
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"numTurns":1}"#))
+                .unwrap(),
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::OK, "case {label}");
+        let session = response
+            .sessions
+            .iter()
+            .find(|session| session.id == session_id)
+            .expect("updated session should be present");
+        assert_eq!(session.message_count, 2, "case {label}");
+        let hydrated = state
+            .get_session(&session_id)
+            .expect("rolled back fallback session should hydrate")
+            .session;
+        assert!(
+            matches!(
+                hydrated.messages.first(),
+                Some(Message::Text { text, timestamp, .. })
+                    if text == &format!("local history {label}") && timestamp == original_timestamp
+            ),
+            "case {label}: local transcript and original timestamp must be preserved"
+        );
+        assert!(
+            matches!(
+                hydrated.messages.last(),
+                Some(Message::Markdown { title, markdown, .. })
+                    if title == "Rolled back Codex thread"
+                        && markdown.contains("Codex did not return the updated thread history")
+            ),
+            "case {label}: fallback notice must be appended"
+        );
+    }
+}
+
+// Pins `POST /api/sessions/{id}/codex/thread/rollback` when Codex confirms zero
+// remaining turns with an explicit empty `turns: []` array — asserts the
+// discarded transcript, prompt history, and stale preview are cleared both in
+// the response and after reloading persisted state from SQLite.
+#[tokio::test]
+async fn codex_thread_rollback_route_clears_transcript_and_persists_empty_reload_on_empty_turns() {
     let state = test_app_state();
     let _files = HttpRouteTestFiles::capture(&state);
     let session_id = test_session_id(&state, Agent::Codex);
@@ -3844,16 +3950,30 @@ async fn codex_thread_rollback_route_falls_back_when_history_is_unavailable() {
             Message::Text {
                 attachments: Vec::new(),
                 id: state.allocate_message_id(),
-                timestamp: stamp_now(),
+                timestamp: "10:00:01".to_owned(),
+                author: Author::You,
+                text: "discarded prompt".to_owned(),
+                expanded_text: None,
+                source: None,
+            },
+        )
+        .unwrap();
+    state
+        .push_message(
+            &session_id,
+            Message::Text {
+                attachments: Vec::new(),
+                id: state.allocate_message_id(),
+                timestamp: "10:00:02".to_owned(),
                 author: Author::Assistant,
-                text: "local history".to_owned(),
+                text: "discarded reply".to_owned(),
                 expanded_text: None,
                 source: None,
             },
         )
         .unwrap();
     let (runtime, input_rx, _process) =
-        test_shared_codex_runtime("shared-codex-route-rollback-fallback");
+        test_shared_codex_runtime("shared-codex-route-rollback-empty-turns");
     install_single_wire_codex_fixture(&state, Some(runtime));
 
     std::thread::spawn(move || {
@@ -3871,7 +3991,9 @@ async fn codex_thread_rollback_route_falls_back_when_history_is_unavailable() {
                 assert_eq!(params["numTurns"], 1);
                 let _ = response_tx.send(Ok(json!({
                     "thread": {
-                        "preview": "Fallback preview"
+                        "id": "thread-live",
+                        "preview": "discarded prompt",
+                        "turns": []
                     }
                 })));
             }
@@ -3897,21 +4019,996 @@ async fn codex_thread_rollback_route_falls_back_when_history_is_unavailable() {
         .iter()
         .find(|session| session.id == session_id)
         .expect("updated session should be present");
-    assert_eq!(session.message_count, 2);
-    let session = state
+    assert_eq!(session.message_count, 0);
+    assert_eq!(session.preview, "Ready for a prompt.");
+    assert_eq!(session.status, SessionStatus::Idle);
+
+    let hydrated = state
         .get_session(&session_id)
-        .expect("rolled back fallback session should hydrate")
+        .expect("rolled back empty session should hydrate")
         .session;
-    assert!(matches!(
-        session.messages.first(),
-        Some(Message::Text { text, .. }) if text == "local history"
-    ));
-    assert!(matches!(
-        session.messages.last(),
-        Some(Message::Markdown { title, markdown, .. })
-            if title == "Rolled back Codex thread"
-                && markdown.contains("Codex did not return the updated thread history")
-    ));
+    assert!(hydrated.messages.is_empty());
+    assert!(hydrated.prompt_history.is_empty());
+    assert_eq!(hydrated.message_count, 0);
+    assert_eq!(hydrated.preview, "Ready for a prompt.");
+
+    let workdir = state.default_workdir.clone();
+    let persistence_path = state.persistence_path.as_ref().clone();
+    let orchestrator_templates_path = state.orchestrator_templates_path.as_ref().clone();
+    state.shutdown_persist_blocking();
+
+    let reloaded = AppState::new_with_paths(workdir, persistence_path, orchestrator_templates_path)
+        .expect("reloaded state should boot from persisted SQLite");
+    let reloaded_session = reloaded
+        .get_session(&session_id)
+        .expect("reloaded empty session should exist")
+        .session;
+    assert!(
+        reloaded_session.messages.is_empty(),
+        "discarded messages must not reappear after reload"
+    );
+    assert!(reloaded_session.prompt_history.is_empty());
+    assert_eq!(reloaded_session.message_count, 0);
+    assert_eq!(reloaded_session.preview, "Ready for a prompt.");
+    reloaded.shutdown_persist_blocking();
+}
+
+// Pins the narrow empty-turns rollback guard against a late `turns: []` reply:
+// when a newer real prompt starts while `thread/rollback` is in flight, a late
+// `turns: []` reply returns 409 Conflict without erasing the newer prompt,
+// prompt history, assistant reply, or status — both while the newer turn is
+// still `Active` and after it has already returned to `Idle` — and reload from
+// SQLite preserves the newer transcript intact.
+#[tokio::test]
+async fn codex_thread_rollback_route_preserves_newer_prompt_when_empty_reply_arrives_late() {
+    for (label, finish_turn_before_reply) in [("active-turn", false), ("returned-to-idle", true)] {
+        let state = test_app_state();
+        let _files = HttpRouteTestFiles::capture(&state);
+        let session_id = test_session_id(&state, Agent::Codex);
+        state
+            .set_external_session_id(&session_id, "thread-live".to_owned())
+            .unwrap();
+        state
+            .push_message(
+                &session_id,
+                Message::Text {
+                    attachments: Vec::new(),
+                    id: state.allocate_message_id(),
+                    timestamp: "10:00:01".to_owned(),
+                    author: Author::You,
+                    text: "older prompt".to_owned(),
+                    expanded_text: None,
+                    source: None,
+                },
+            )
+            .unwrap();
+        let (runtime, input_rx, _process) =
+            test_shared_codex_runtime(&format!("shared-codex-route-rollback-late-empty-{label}"));
+        install_single_wire_codex_fixture(&state, Some(runtime));
+
+        let (rollback_in_flight_tx, rollback_in_flight_rx) = mpsc::channel();
+        let (prompt_dispatched_tx, prompt_dispatched_rx) = mpsc::channel();
+        let (release_rollback_tx, release_rollback_rx) = mpsc::channel();
+
+        let runtime_thread = std::thread::spawn(move || {
+            let first = recv_within_guard(&input_rx, "Codex rollback command should arrive")
+                .expect("Codex rollback command should arrive");
+            let rollback_response_tx = match first {
+                CodexRuntimeCommand::JsonRpcRequest {
+                    method,
+                    params,
+                    response_tx,
+                    ..
+                } => {
+                    assert_eq!(method, "thread/rollback");
+                    assert_eq!(params["threadId"], "thread-live");
+                    assert_eq!(params["numTurns"], 1);
+                    rollback_in_flight_tx
+                        .send(())
+                        .expect("rollback in-flight signal should send");
+                    response_tx
+                }
+                _ => panic!("expected shared Codex JSON-RPC rollback request"),
+            };
+
+            let second = recv_within_guard(&input_rx, "concurrent prompt should reach Codex")
+                .expect("concurrent prompt should reach Codex");
+            match second {
+                CodexRuntimeCommand::Prompt { command, .. } => {
+                    prompt_dispatched_tx
+                        .send(command.prompt)
+                        .expect("dispatched prompt signal should send");
+                }
+                _ => panic!("expected Codex prompt while rollback is in flight"),
+            }
+
+            recv_within_guard(
+                &release_rollback_rx,
+                "rollback release signal should arrive",
+            )
+            .expect("rollback release signal should arrive");
+            let _ = rollback_response_tx.send(Ok(json!({
+                "thread": {
+                    "id": "thread-live",
+                    "preview": "older prompt",
+                    "turns": []
+                }
+            })));
+        });
+
+        let app = app_router(state.clone());
+        let rollback_app = app.clone();
+        let rollback_session_id = session_id.clone();
+        let rollback_task = tokio::spawn(async move {
+            request_json::<Value>(
+                &rollback_app,
+                Request::builder()
+                    .method("POST")
+                    .uri(format!(
+                        "/api/sessions/{rollback_session_id}/codex/thread/rollback"
+                    ))
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"numTurns":1}"#))
+                    .unwrap(),
+            )
+            .await
+        });
+
+        tokio::task::spawn_blocking(move || {
+            recv_within_guard(
+                &rollback_in_flight_rx,
+                "rollback should enter RPC before concurrent prompt",
+            )
+            .expect("rollback should enter RPC before concurrent prompt");
+        })
+        .await
+        .expect("rollback in-flight waiter should join cleanly");
+
+        let newer_prompt_text = format!("newer prompt {label}");
+        let (send_status, _): (StatusCode, StateResponse) = request_json(
+            &app,
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/sessions/{session_id}/messages"))
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "text": newer_prompt_text }).to_string()))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(send_status, StatusCode::ACCEPTED, "case {label}");
+
+        let dispatched_prompt = tokio::task::spawn_blocking(move || {
+            recv_within_guard(
+                &prompt_dispatched_rx,
+                "newer prompt should reach Codex runtime",
+            )
+            .expect("newer prompt should reach Codex runtime")
+        })
+        .await
+        .expect("dispatched prompt waiter should join cleanly");
+        assert_eq!(dispatched_prompt, newer_prompt_text, "case {label}");
+
+        if finish_turn_before_reply {
+            state
+                .push_message(
+                    &session_id,
+                    Message::Text {
+                        attachments: Vec::new(),
+                        id: state.allocate_message_id(),
+                        timestamp: "10:00:05".to_owned(),
+                        author: Author::Assistant,
+                        text: format!("newer reply {label}"),
+                        expanded_text: None,
+                        source: None,
+                    },
+                )
+                .unwrap();
+            let runtime_token = {
+                let inner = state.inner.lock().expect("state mutex poisoned");
+                let index = inner
+                    .find_session_index(&session_id)
+                    .expect("session should exist");
+                inner.sessions[index]
+                    .runtime
+                    .runtime_token()
+                    .expect("active Codex turn should have a runtime token")
+            };
+            state
+                .finish_turn_ok_if_runtime_matches(&session_id, &runtime_token)
+                .expect("newer turn should complete cleanly");
+            assert_eq!(
+                state
+                    .get_session(&session_id)
+                    .expect("completed session should hydrate")
+                    .session
+                    .status,
+                SessionStatus::Idle,
+                "case {label}: session should be back to Idle before late rollback reply"
+            );
+        }
+
+        release_rollback_tx
+            .send(())
+            .expect("rollback release should send");
+        let (rollback_status, rollback_error) = rollback_task
+            .await
+            .expect("rollback route task should join cleanly");
+        runtime_thread
+            .join()
+            .expect("fake Codex runtime thread should finish cleanly");
+
+        let hydrated = state
+            .get_session(&session_id)
+            .expect("session should hydrate after late empty rollback")
+            .session;
+        assert_eq!(
+            rollback_status,
+            StatusCode::CONFLICT,
+            "case {label}: status={rollback_status} messages={} status_after={:?}",
+            hydrated.messages.len(),
+            hydrated.status
+        );
+        let error_message = rollback_error
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        assert!(
+            error_message.contains("changed") && error_message.contains("refresh"),
+            "case {label}: conflict error should explain stale session and refresh: {error_message}"
+        );
+
+        let expected_status = if finish_turn_before_reply {
+            SessionStatus::Idle
+        } else {
+            SessionStatus::Active
+        };
+        assert_eq!(hydrated.status, expected_status, "case {label}");
+        assert!(
+            hydrated.messages.iter().any(|message| matches!(
+                message,
+                Message::Text { author: Author::You, text, .. } if text == &newer_prompt_text
+            )),
+            "case {label}: newer prompt must remain in transcript"
+        );
+        if finish_turn_before_reply {
+            assert!(
+                hydrated.messages.iter().any(|message| matches!(
+                    message,
+                    Message::Text { author: Author::Assistant, text, .. }
+                        if text == &format!("newer reply {label}")
+                )),
+                "case {label}: newer assistant reply must remain in transcript"
+            );
+        }
+        assert!(
+            !hydrated.messages.iter().any(|message| matches!(
+                message,
+                Message::Markdown { title, .. } if title == "Rolled back Codex thread"
+            )),
+            "case {label}: stale empty rollback must not append a missing-history notice"
+        );
+        assert!(
+            hydrated
+                .prompt_history
+                .iter()
+                .any(|entry| entry == &newer_prompt_text),
+            "case {label}: newer prompt must remain in prompt_history"
+        );
+
+        let workdir = state.default_workdir.clone();
+        let persistence_path = state.persistence_path.as_ref().clone();
+        let orchestrator_templates_path = state.orchestrator_templates_path.as_ref().clone();
+        state.shutdown_persist_blocking();
+
+        let reloaded =
+            AppState::new_with_paths(workdir, persistence_path, orchestrator_templates_path)
+                .expect("reloaded state should boot from persisted SQLite");
+        let reloaded_session = reloaded
+            .get_session(&session_id)
+            .expect("reloaded session should exist")
+            .session;
+        assert!(
+            reloaded_session.messages.iter().any(|message| matches!(
+                message,
+                Message::Text { author: Author::You, text, .. } if text == &newer_prompt_text
+            )),
+            "case {label}: newer prompt must survive SQLite reload"
+        );
+        if finish_turn_before_reply {
+            assert!(
+                reloaded_session.messages.iter().any(|message| matches!(
+                    message,
+                    Message::Text { author: Author::Assistant, text, .. }
+                        if text == &format!("newer reply {label}")
+                )),
+                "case {label}: newer assistant reply must survive SQLite reload"
+            );
+        }
+        assert!(
+            reloaded_session
+                .prompt_history
+                .iter()
+                .any(|entry| entry == &newer_prompt_text),
+            "case {label}: newer prompt_history must survive SQLite reload"
+        );
+        reloaded.shutdown_persist_blocking();
+    }
+}
+
+// Pins `POST /api/sessions/{id}/codex/thread/rollback` through a remote proxy:
+// after the owner confirms zero remaining turns and returns a transcript-free
+// `StateResponse` summary with `messageCount: 0`, the proxy clears cached
+// prompt history so subsequent targeted `GET /api/sessions/{id}` and SQLite
+// reload do not resurrect discarded prompts.
+#[tokio::test]
+async fn remote_proxy_codex_rollback_to_empty_clears_cached_prompt_history_across_get_and_reload() {
+    let state = test_app_state();
+    let remote = RemoteConfig {
+        id: "ssh-rollback".to_owned(),
+        name: "SSH Rollback".to_owned(),
+        transport: RemoteTransport::Ssh,
+        host: Some("rollback.example".to_owned()),
+        port: Some(22),
+        user: Some("greg".to_owned()),
+        enabled: true,
+    };
+    {
+        let mut inner = state.inner.lock().expect("state mutex poisoned");
+        inner.preferences.remotes.push(remote.clone());
+        state.commit_locked(&mut inner).unwrap();
+    }
+    let _local_project_id = create_test_remote_project(
+        &state,
+        &remote,
+        "/remote/repo",
+        "Remote Rollback Project",
+        "remote-project-1",
+    );
+
+    let mut initial_state = sample_remote_orchestrator_state(
+        "remote-project-1",
+        "/remote/repo",
+        1,
+        OrchestratorInstanceStatus::Running,
+    );
+    let mut hydrated_remote_session = initial_state
+        .sessions
+        .iter()
+        .find(|session| session.id == "remote-session-1")
+        .expect("sample remote session should exist")
+        .clone();
+    hydrated_remote_session.agent = Agent::Codex;
+    hydrated_remote_session.claude_approval_mode = None;
+    hydrated_remote_session.claude_effort = None;
+    hydrated_remote_session.approval_policy = Some(default_codex_approval_policy());
+    hydrated_remote_session.reasoning_effort = Some(default_codex_reasoning_effort());
+    hydrated_remote_session.sandbox_mode = Some(default_codex_sandbox_mode());
+    hydrated_remote_session.status = SessionStatus::Idle;
+    hydrated_remote_session.messages = vec![
+        Message::Text {
+            attachments: Vec::new(),
+            id: "remote-msg-1".to_owned(),
+            timestamp: "10:00:01".to_owned(),
+            author: Author::You,
+            text: "Discarded remote prompt".to_owned(),
+            expanded_text: None,
+            source: None,
+        },
+        Message::Text {
+            attachments: Vec::new(),
+            id: "remote-msg-2".to_owned(),
+            timestamp: "10:00:02".to_owned(),
+            author: Author::Assistant,
+            text: "Discarded remote reply".to_owned(),
+            expanded_text: None,
+            source: None,
+        },
+    ]
+    .into();
+    hydrated_remote_session.message_count = 2;
+    hydrated_remote_session.messages_loaded = true;
+    hydrated_remote_session.prompt_history = vec!["Discarded remote prompt".to_owned()];
+    hydrated_remote_session.prompt_history_redacted = false;
+    hydrated_remote_session.preview = "Discarded remote reply".to_owned();
+    hydrated_remote_session.session_mutation_stamp = Some(10);
+    for session in &mut initial_state.sessions {
+        if session.id == "remote-session-1" {
+            *session = hydrated_remote_session.clone();
+        }
+    }
+    state
+        .apply_remote_state_snapshot(&remote.id, initial_state.clone().into_state_response())
+        .expect("initial remote snapshot should apply");
+    crate::tests::remote::materialize_remote_proxy_session_transcript_for_test(
+        &state,
+        &remote,
+        &hydrated_remote_session,
+    );
+    let proxy_session_id = {
+        let inner = state.inner.lock().expect("state mutex poisoned");
+        inner
+            .sessions
+            .iter()
+            .find(|record| record.remote_session_id.as_deref() == Some("remote-session-1"))
+            .expect("remote proxy session should exist")
+            .session
+            .id
+            .clone()
+    };
+
+    // Baseline: before rollback, targeted GET serves the hydrated prompt history.
+    let app = app_router(state.clone());
+    let (before_status, before_body) = request_json(
+        &app,
+        Request::builder()
+            .method("GET")
+            .uri(format!("/api/sessions/{proxy_session_id}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(before_status, StatusCode::OK);
+    let before_session: SessionResponse =
+        serde_json::from_value(before_body).expect("baseline session response should decode");
+    assert_eq!(
+        before_session.session.prompt_history,
+        vec!["Discarded remote prompt".to_owned()]
+    );
+    assert!(!before_session.session.prompt_history_redacted);
+
+    // Owner post-rollback summary: zero remaining turns, transcript-free StateResponse.
+    let mut rolled_back_state = initial_state;
+    rolled_back_state.revision += 1;
+    for session in &mut rolled_back_state.sessions {
+        if session.id == "remote-session-1" {
+            session.messages = MessageSequence::default();
+            session.message_count = 0;
+            session.messages_loaded = true;
+            session.prompt_history.clear();
+            session.preview = "Ready for a prompt.".to_owned();
+            session.session_mutation_stamp = Some(11);
+        }
+    }
+    let rollback_summary_response =
+        serde_json::to_value(rolled_back_state.into_state_response()).unwrap();
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listener should bind");
+    let port = listener.local_addr().unwrap().port();
+    let captured_requests = Arc::new(Mutex::new(Vec::new()));
+    let captured_for_server = Arc::clone(&captured_requests);
+    let server = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let mut stream = accept_test_connection(&listener, "remote rollback listener");
+            let request = read_test_http_request(&mut stream);
+            captured_for_server
+                .lock()
+                .expect("captured requests mutex poisoned")
+                .push((request.request_line.clone(), request.body));
+            let body = if request.request_line.starts_with("GET /api/health ") {
+                json!({"ok": true, "serverInstanceId": "remote-rollback-instance"})
+            } else {
+                assert_eq!(
+                    request.request_line,
+                    "POST /api/sessions/remote-session-1/codex/thread/rollback HTTP/1.1"
+                );
+                rollback_summary_response.clone()
+            };
+            write_test_http_response(
+                &mut stream,
+                StatusCode::OK,
+                "application/json",
+                &body.to_string(),
+            );
+        }
+    });
+    insert_test_remote_connection(
+        &state,
+        &remote,
+        port,
+        TestRemoteBridgeOwnership::RequestOnly,
+    );
+
+    let pre_rollback_watermark = state
+        .inner
+        .lock()
+        .expect("state mutex poisoned")
+        .last_mutation_stamp;
+
+    let (rollback_status, _) = request_json::<Value>(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!(
+                "/api/sessions/{proxy_session_id}/codex/thread/rollback"
+            ))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({ "numTurns": 1 }).to_string()))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(rollback_status, StatusCode::OK);
+    join_test_server(server);
+
+    {
+        let requests = captured_requests
+            .lock()
+            .expect("captured requests mutex poisoned");
+        assert_eq!(requests.len(), 2, "one health check and one rollback POST");
+        let sent_body: Value =
+            serde_json::from_str(&requests[1].1).expect("rollback body should decode");
+        assert_eq!(sent_body["numTurns"], 1);
+    }
+
+    // Verify the incremental persistence delta carries the cleared prompt history
+    // (not only synchronous full-state persistence).
+    let delta = collect_persist_delta_from_shared_state(&state.inner, pre_rollback_watermark);
+    let changed_proxy = delta
+        .changed_sessions
+        .iter()
+        .find(|record| record.session.id == proxy_session_id)
+        .expect("empty rollback must select proxy session in persist delta");
+    assert!(
+        changed_proxy.persist_prompt_history,
+        "empty rollback must stamp prompt_history for incremental delta persistence"
+    );
+    assert!(changed_proxy.session.prompt_history.is_empty());
+
+    // Targeted GET must serve empty prompt history and empty messages without
+    // returning discarded composer prompts.
+    let (after_status, after_body) = request_json(
+        &app,
+        Request::builder()
+            .method("GET")
+            .uri(format!("/api/sessions/{proxy_session_id}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(after_status, StatusCode::OK);
+    let after_session: SessionResponse =
+        serde_json::from_value(after_body).expect("post-rollback session response should decode");
+    assert_eq!(after_session.session.message_count, 0);
+    assert!(after_session.session.messages.is_empty());
+    assert!(after_session.session.messages_loaded);
+    assert!(after_session.session.prompt_history.is_empty());
+    assert!(!after_session.session.prompt_history_redacted);
+    assert_eq!(after_session.session.preview, "Ready for a prompt.");
+
+    // SQLite reload must also preserve the cleared prompt history.
+    state.shutdown_persist_blocking();
+    let reloaded = load_state(state.persistence_path.as_path())
+        .expect("persisted SQLite state should load")
+        .expect("persisted SQLite state should exist");
+    let reloaded_record = reloaded
+        .sessions
+        .iter()
+        .find(|record| record.session.id == proxy_session_id)
+        .expect("reloaded remote proxy session should exist");
+    assert_eq!(reloaded_record.session.message_count, 0);
+    assert!(reloaded_record.session.messages.is_empty());
+    assert!(
+        reloaded_record.session.prompt_history.is_empty(),
+        "reloaded remote proxy must not resurrect discarded prompt history"
+    );
+
+    // Also cover the redacted-session fallback branch of `apply_remote_session_to_record`.
+    let mut redacted_session = hydrated_remote_session.clone();
+    redacted_session.messages = MessageSequence::default();
+    redacted_session.message_count = 0;
+    redacted_session.messages_loaded = false;
+    redacted_session.prompt_history.clear();
+    redacted_session.prompt_history_redacted = true;
+    redacted_session.session_mutation_stamp = Some(12);
+    {
+        let mut inner = state.inner.lock().expect("state mutex poisoned");
+        let index = inner
+            .find_session_index(&proxy_session_id)
+            .expect("proxy session should exist");
+        let record = inner.session_mut_by_index(index).unwrap();
+        record.session.messages = hydrated_remote_session.messages.clone();
+        record.session.message_count = 2;
+        record.session.messages_loaded = true;
+        record.session.prompt_history = vec!["Stale redacted prompt".to_owned()];
+        record.session.session_mutation_stamp = Some(10);
+        apply_remote_session_to_record(record, &remote.id, None, &redacted_session);
+        assert!(record.session.messages.is_empty());
+        assert!(record.session.messages_loaded);
+        assert!(record.session.prompt_history.is_empty());
+        assert_eq!(record.prompt_history_mutation_stamp, record.mutation_stamp);
+    }
+}
+
+// Pins that a delayed older-revision empty rollback summary (rev 2) cannot
+// overwrite a newer prompt hydrated through targeted GET (rev 3) whose
+// per-session transcript watermark is already ahead of the summary.
+#[tokio::test]
+async fn delayed_remote_empty_rollback_summary_does_not_overwrite_newer_targeted_hydration() {
+    let state = test_app_state();
+    let remote = RemoteConfig {
+        id: "ssh-rollback-stale".to_owned(),
+        name: "SSH Rollback Stale".to_owned(),
+        transport: RemoteTransport::Ssh,
+        host: Some("rollback-stale.example".to_owned()),
+        port: Some(22),
+        user: Some("greg".to_owned()),
+        enabled: true,
+    };
+    {
+        let mut inner = state.inner.lock().expect("state mutex poisoned");
+        inner.preferences.remotes.push(remote.clone());
+        state.commit_locked(&mut inner).unwrap();
+    }
+    let _local_project_id = create_test_remote_project(
+        &state,
+        &remote,
+        "/remote/repo",
+        "Remote Stale Rollback Project",
+        "remote-project-1",
+    );
+
+    let mut rev1_state = sample_remote_orchestrator_state(
+        "remote-project-1",
+        "/remote/repo",
+        1,
+        OrchestratorInstanceStatus::Running,
+    );
+    let mut base_session = rev1_state
+        .sessions
+        .iter()
+        .find(|session| session.id == "remote-session-1")
+        .expect("sample remote session should exist")
+        .clone();
+    base_session.agent = Agent::Codex;
+    base_session.claude_approval_mode = None;
+    base_session.claude_effort = None;
+    base_session.approval_policy = Some(default_codex_approval_policy());
+    base_session.reasoning_effort = Some(default_codex_reasoning_effort());
+    base_session.sandbox_mode = Some(default_codex_sandbox_mode());
+    base_session.status = SessionStatus::Idle;
+    base_session.messages = MessageSequence::default();
+    base_session.message_count = 2;
+    base_session.messages_loaded = false;
+    base_session.prompt_history.clear();
+    base_session.session_mutation_stamp = Some(10);
+    for session in &mut rev1_state.sessions {
+        if session.id == "remote-session-1" {
+            *session = base_session.clone();
+        }
+    }
+    state
+        .apply_remote_state_snapshot(&remote.id, rev1_state.clone().into_state_response())
+        .expect("rev 1 remote snapshot should apply");
+    let proxy_session_id = {
+        let inner = state.inner.lock().expect("state mutex poisoned");
+        inner
+            .sessions
+            .iter()
+            .find(|record| record.remote_session_id.as_deref() == Some("remote-session-1"))
+            .expect("remote proxy session should exist")
+            .session
+            .id
+            .clone()
+    };
+
+    // Targeted GET hydrates a newer prompt at owner revision 3, advancing the
+    // per-session transcript watermark to 3 while remote_applied_revisions stays at 1.
+    let mut rev3_session = base_session;
+    rev3_session.messages = vec![
+        Message::Text {
+            attachments: Vec::new(),
+            id: "remote-msg-new-1".to_owned(),
+            timestamp: "10:01:01".to_owned(),
+            author: Author::You,
+            text: "Newer hydrated prompt".to_owned(),
+            expanded_text: None,
+            source: None,
+        },
+        Message::Text {
+            attachments: Vec::new(),
+            id: "remote-msg-new-2".to_owned(),
+            timestamp: "10:01:02".to_owned(),
+            author: Author::Assistant,
+            text: "Newer hydrated reply".to_owned(),
+            expanded_text: None,
+            source: None,
+        },
+    ]
+    .into();
+    rev3_session.message_count = 2;
+    rev3_session.messages_loaded = true;
+    rev3_session.prompt_history = vec!["Newer hydrated prompt".to_owned()];
+    rev3_session.prompt_history_redacted = false;
+    rev3_session.preview = "Newer hydrated reply".to_owned();
+    rev3_session.session_mutation_stamp = Some(12);
+
+    // Delayed empty rollback response from owner revision 2 (< rev 3).
+    let mut rev2_empty_state = rev1_state;
+    rev2_empty_state.revision = 2;
+    for session in &mut rev2_empty_state.sessions {
+        if session.id == "remote-session-1" {
+            session.messages = MessageSequence::default();
+            session.message_count = 0;
+            session.messages_loaded = true;
+            session.prompt_history.clear();
+            session.preview = "Ready for a prompt.".to_owned();
+            session.session_mutation_stamp = Some(11);
+        }
+    }
+    let rev3_tail_body = serde_json::to_value(SessionResponse {
+        revision: 3,
+        session: rev3_session,
+        server_instance_id: "remote-stale-instance".to_owned(),
+    })
+    .unwrap();
+    let rev2_rollback_body = serde_json::to_value(rev2_empty_state.into_state_response()).unwrap();
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listener should bind");
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        // Handle health probes plus the rev 3 targeted tail GET and delayed rev 2 rollback POST.
+        loop {
+            let mut stream = accept_test_connection(&listener, "stale rollback listener");
+            let request = read_test_http_request(&mut stream);
+            let (body, done) = if request.request_line.starts_with("GET /api/health ") {
+                (
+                    json!({"ok": true, "serverInstanceId": "remote-stale-instance"}),
+                    false,
+                )
+            } else if request
+                .request_line
+                .starts_with("GET /api/sessions/remote-session-1")
+            {
+                (rev3_tail_body.clone(), false)
+            } else {
+                assert_eq!(
+                    request.request_line,
+                    "POST /api/sessions/remote-session-1/codex/thread/rollback HTTP/1.1"
+                );
+                (rev2_rollback_body.clone(), true)
+            };
+            write_test_http_response(
+                &mut stream,
+                StatusCode::OK,
+                "application/json",
+                &body.to_string(),
+            );
+            if done {
+                break;
+            }
+        }
+    });
+    insert_test_remote_connection(
+        &state,
+        &remote,
+        port,
+        TestRemoteBridgeOwnership::RequestOnly,
+    );
+
+    let app = app_router(state.clone());
+    let (tail_status, tail_body) = request_json(
+        &app,
+        Request::builder()
+            .method("GET")
+            .uri(format!("/api/sessions/{proxy_session_id}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(tail_status, StatusCode::OK);
+    let hydrated: SessionResponse =
+        serde_json::from_value(tail_body).expect("rev 3 session response should decode");
+    assert_eq!(
+        hydrated.session.prompt_history,
+        vec!["Newer hydrated prompt".to_owned()]
+    );
+    assert_eq!(hydrated.session.message_count, 2);
+
+    // Delayed rev 2 empty rollback summary arrives after rev 3 hydration.
+    let (rollback_status, _) = request_json::<Value>(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!(
+                "/api/sessions/{proxy_session_id}/codex/thread/rollback"
+            ))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({ "numTurns": 1 }).to_string()))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(rollback_status, StatusCode::OK);
+    join_test_server(server);
+
+    // Newer rev 3 transcript and prompt history must remain intact across GET and reload.
+    let (after_status, after_body) = request_json(
+        &app,
+        Request::builder()
+            .method("GET")
+            .uri(format!("/api/sessions/{proxy_session_id}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(after_status, StatusCode::OK);
+    let after: SessionResponse =
+        serde_json::from_value(after_body).expect("post-stale-rollback response should decode");
+    assert_eq!(after.session.message_count, 2);
+    assert_eq!(after.session.messages.len(), 2);
+    assert!(after.session.messages_loaded);
+    assert_eq!(
+        after.session.prompt_history,
+        vec!["Newer hydrated prompt".to_owned()]
+    );
+    assert_eq!(after.session.preview, "Newer hydrated reply");
+
+    state.shutdown_persist_blocking();
+    let reloaded = load_state(state.persistence_path.as_path())
+        .expect("persisted SQLite state should load")
+        .expect("persisted SQLite state should exist");
+    let reloaded_record = reloaded
+        .sessions
+        .iter()
+        .find(|record| record.session.id == proxy_session_id)
+        .expect("reloaded remote proxy session should exist");
+    assert_eq!(reloaded_record.session.message_count, 2);
+    assert_eq!(
+        reloaded_record.session.prompt_history,
+        vec!["Newer hydrated prompt".to_owned()]
+    );
+}
+
+// Pins that after a newer targeted hydration confirms an empty rollback (rev 4),
+// a delayed older snapshot (rev 2) with a stale pre-rollback transcript cut
+// cannot resurrect discarded count/preview/stamp or unclassify the proxy, while
+// a later still-older snapshot (rev 3) whose transcript cut matches still
+// applies non-conflicting summary metadata (`preview`) and preserves
+// classification.
+#[test]
+fn delayed_remote_summary_preserves_newer_empty_rollback_and_applies_matching_metadata() {
+    let state = test_app_state();
+    let remote = RemoteConfig {
+        id: "ssh-rollback-reverse-stale".to_owned(),
+        name: "SSH Rollback Reverse Stale".to_owned(),
+        transport: RemoteTransport::Ssh,
+        host: Some("rollback-reverse.example".to_owned()),
+        port: Some(22),
+        user: Some("greg".to_owned()),
+        enabled: true,
+    };
+    {
+        let mut inner = state.inner.lock().expect("state mutex poisoned");
+        inner.preferences.remotes.push(remote.clone());
+        state.commit_locked(&mut inner).unwrap();
+    }
+    let _local_project_id = create_test_remote_project(
+        &state,
+        &remote,
+        "/remote/repo",
+        "Remote Reverse Stale Rollback Project",
+        "remote-project-1",
+    );
+
+    let mut rev1_state = sample_remote_orchestrator_state(
+        "remote-project-1",
+        "/remote/repo",
+        1,
+        OrchestratorInstanceStatus::Running,
+    );
+    let mut base_session = rev1_state
+        .sessions
+        .iter()
+        .find(|session| session.id == "remote-session-1")
+        .expect("sample remote session should exist")
+        .clone();
+    base_session.agent = Agent::Codex;
+    base_session.messages = MessageSequence::default();
+    base_session.message_count = 2;
+    base_session.messages_loaded = false;
+    base_session.preview = "Initial pre-rollback reply".to_owned();
+    base_session.session_mutation_stamp = Some(10);
+    for session in &mut rev1_state.sessions {
+        if session.id == "remote-session-1" {
+            *session = base_session.clone();
+        }
+    }
+    state
+        .apply_remote_state_snapshot(&remote.id, rev1_state.clone().into_state_response())
+        .expect("rev 1 remote snapshot should apply");
+    let proxy_session_id = {
+        let inner = state.inner.lock().expect("state mutex poisoned");
+        inner
+            .find_remote_session_index(&remote.id, "remote-session-1")
+            .map(|index| inner.sessions[index].session.id.clone())
+            .expect("remote proxy session should exist")
+    };
+
+    // Hydrate a newer confirmed empty rollback at owner revision 4 with
+    // delegation-child classification.
+    let mut rev4_cleared = base_session.clone();
+    rev4_cleared.messages = MessageSequence::default();
+    rev4_cleared.message_count = 0;
+    rev4_cleared.messages_loaded = true;
+    rev4_cleared.prompt_history.clear();
+    rev4_cleared.preview = "Ready for a prompt.".to_owned();
+    rev4_cleared.session_mutation_stamp = Some(13);
+    rev4_cleared.parent_delegation_id = Some("owner-delegation".to_owned());
+    let (port, _, server) = super::remote::spawn_remote_session_response_server(SessionResponse {
+        revision: 4,
+        server_instance_id: "remote-reverse-stale-instance".to_owned(),
+        session: rev4_cleared,
+    });
+    insert_test_remote_connection(
+        &state,
+        &remote,
+        port,
+        TestRemoteBridgeOwnership::RequestOnly,
+    );
+    state
+        .get_session(&proxy_session_id)
+        .expect("rev 4 empty rollback hydration should succeed");
+    join_test_server(server);
+
+    // Delayed rev 2 snapshot with stale pre-rollback count/stamp must not
+    // resurrect discarded state or unclassify the proxy.
+    let mut rev2_stale = rev1_state.clone();
+    rev2_stale.revision = 2;
+    for session in &mut rev2_stale.sessions {
+        if session.id == "remote-session-1" {
+            session.message_count = 2;
+            session.messages_loaded = false;
+            session.preview = "Stale pre-rollback reply".to_owned();
+            session.session_mutation_stamp = Some(12);
+            session.parent_delegation_id = None;
+        }
+    }
+    state
+        .apply_remote_state_snapshot(&remote.id, rev2_stale.into_state_response())
+        .expect("rev 2 stale snapshot should apply cleanly");
+    {
+        let inner = state.inner.lock().expect("state mutex poisoned");
+        let index = inner
+            .find_session_index(&proxy_session_id)
+            .expect("proxy session should exist");
+        let record = &inner.sessions[index];
+        assert_eq!(record.session.message_count, 0);
+        assert!(record.session.messages.is_empty());
+        assert!(record.session.messages_loaded);
+        assert!(record.session.prompt_history.is_empty());
+        assert_eq!(record.session.preview, "Ready for a prompt.");
+        assert_eq!(record.session.session_mutation_stamp, Some(13));
+        assert!(record.session.mirrored_delegation_child);
+    }
+
+    // Delayed rev 3 snapshot (< rev 4) whose transcript cut matches rev 4 still
+    // updates non-conflicting summary metadata (`preview`) while keeping
+    // classification.
+    let mut rev3_matching_cut = rev1_state;
+    rev3_matching_cut.revision = 3;
+    for session in &mut rev3_matching_cut.sessions {
+        if session.id == "remote-session-1" {
+            session.message_count = 0;
+            session.messages_loaded = true;
+            session.preview = "Late matching summary".to_owned();
+            session.session_mutation_stamp = Some(13);
+            session.parent_delegation_id = None;
+        }
+    }
+    state
+        .apply_remote_state_snapshot(&remote.id, rev3_matching_cut.into_state_response())
+        .expect("rev 3 matching-cut snapshot should apply cleanly");
+    let published = state.summary_snapshot();
+    let row = published
+        .sessions
+        .iter()
+        .find(|row| row.id == proxy_session_id)
+        .expect("published proxy summary should exist");
+    assert_eq!(row.preview, "Late matching summary");
+    assert_eq!(row.message_count, 0);
+    assert!(
+        published
+            .mirrored_delegation_child_ids
+            .contains(&proxy_session_id)
+    );
 }
 
 // Pins `POST /api/sessions/{id}/codex/thread/fork` — asserts 201 Created

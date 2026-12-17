@@ -232,14 +232,28 @@ export class TranscriptRepairAuthority {
     const current = this.sessions.find(session => session.id === raw.id);
     if (!current) return null;
     const targeted = decodeTargetedSessionProjection(raw, current);
-    if (this.isEligibleLocalRead(raw) && current.hasNewerHistory !== true) {
+    const isAdmittedEmptyReplacement =
+      options?.outcome === "adopted" &&
+      targeted.messagesLoaded === true &&
+      targeted.messageCount === 0 &&
+      targeted.messages.length === 0 &&
+      targeted.hasOlderHistory !== true &&
+      targeted.hasNewerHistory !== true;
+    if (
+      this.isEligibleLocalRead(raw) &&
+      (current.hasNewerHistory !== true || isAdmittedEmptyReplacement)
+    ) {
       const read = this.replayTail(targeted);
       if (!read) return null;
       return this.commit(this.sessions.map(session => session.id === raw.id ? read : session), "delta");
     }
     if (!options) return null;
-    // Excluded sessions retain master's adoption, including detached windows.
-    const preserve = current.hasNewerHistory === true && current.messages.length > 0;
+    // Excluded sessions retain master's adoption, including detached windows,
+    // except an admitted complete empty projection which replaces the window.
+    const preserve =
+      current.hasNewerHistory === true &&
+      current.messages.length > 0 &&
+      !isAdmittedEmptyReplacement;
     const incoming = new Map(targeted.messages.map(message => [message.id, message]));
     const hydrated = { ...targeted, messages: preserve
       ? current.messages.map(message => incoming.get(message.id) ?? message) : targeted.messages,

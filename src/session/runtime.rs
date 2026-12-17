@@ -48,6 +48,7 @@ use std::time::Duration;
 
 /// Represents Codex thread action context.
 pub(crate) struct CodexThreadActionContext {
+    pub(crate) active_turn_generation: u64,
     pub(crate) approval_policy: CodexApprovalPolicy,
     pub(crate) fast_mode: bool,
     pub(crate) model: String,

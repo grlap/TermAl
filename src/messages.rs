@@ -802,17 +802,57 @@ pub(crate) fn replace_session_messages_on_record(
         .unwrap_or_else(|| "Ready for a prompt.".to_owned());
 }
 
+/// Result of projecting a Codex app-server `thread` payload's `turns` array
+/// into TermAl transcript messages.
+#[derive(Debug)]
+pub(crate) enum CodexThreadHistory {
+    /// `thread.turns` is explicitly an empty array (`[]`), confirming zero
+    /// remaining turns on responses whose contract populates `turns` (such as
+    /// `thread/rollback`).
+    Empty,
+    /// `thread.turns` is a non-empty array that projected into at least one
+    /// TermAl message.
+    Messages(Vec<Message>),
+    /// `thread.turns` is missing, non-array, contains a turn without an
+    /// `items` array, or is non-empty yet produced no projectable messages.
+    Unavailable,
+}
+
+/// Projects a Codex app-server `thread` payload into `CodexThreadHistory`,
+/// distinguishing an explicit empty `turns` array from missing or unprojectable
+/// history.
+pub(crate) fn codex_thread_history_from_json(
+    inner: &mut StateInner,
+    thread: &Value,
+) -> CodexThreadHistory {
+    let Some(turns) = thread.get("turns").and_then(Value::as_array) else {
+        return CodexThreadHistory::Unavailable;
+    };
+    if turns.is_empty() {
+        return CodexThreadHistory::Empty;
+    }
+    let mut messages = Vec::new();
+    for turn in turns {
+        if append_codex_thread_turn_messages(inner, turn, &mut messages).is_none() {
+            return CodexThreadHistory::Unavailable;
+        }
+    }
+    if messages.is_empty() {
+        CodexThreadHistory::Unavailable
+    } else {
+        CodexThreadHistory::Messages(messages)
+    }
+}
+
 /// Handles Codex thread messages from JSON.
 pub(crate) fn codex_thread_messages_from_json(
     inner: &mut StateInner,
     thread: &Value,
 ) -> Option<Vec<Message>> {
-    let turns = thread.get("turns").and_then(Value::as_array)?;
-    let mut messages = Vec::new();
-    for turn in turns {
-        append_codex_thread_turn_messages(inner, turn, &mut messages)?;
+    match codex_thread_history_from_json(inner, thread) {
+        CodexThreadHistory::Messages(messages) => Some(messages),
+        CodexThreadHistory::Empty | CodexThreadHistory::Unavailable => None,
     }
-    (!messages.is_empty()).then_some(messages)
 }
 
 /// Appends Codex thread turn messages.
