@@ -1,0 +1,41 @@
+{
+  "id": "01a284f2-5286-7de0-861e-3fa4633e58ef",
+  "external_ref": null,
+  "title": "Named-root continuation fixture silently drops a failed persist tick and can wait indefinitely",
+  "outcome": "Surface unexpected persistence failure to the waiting fixture with the original error and stop waiting for progress that cannot occur.",
+  "acceptance": [
+    "Controlled policy write failure after ACK with no next delta reaches the waiting test as a diagnostic failure even with repeated observer phases. No sleep or timing assertions.",
+    "Normal settlement and intentional fence failure and hold scenarios retain their behavior without changing production or loosening the deadlock guard."
+  ],
+  "acceptance_bindings": [
+    {
+      "criterion": 1,
+      "requirement": {
+        "check_kind": "test"
+      }
+    },
+    {
+      "criterion": 2,
+      "requirement": {
+        "check_kind": "test"
+      }
+    }
+  ],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "persistence",
+    "test-infra"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

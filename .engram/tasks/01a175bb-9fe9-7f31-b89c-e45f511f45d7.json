@@ -24,7 +24,7 @@
   ],
   "evaluation_mode": null,
   "kind": "bug",
-  "priority": 2,
+  "priority": 0,
   "labels": [
     "launcher",
     "resource",
