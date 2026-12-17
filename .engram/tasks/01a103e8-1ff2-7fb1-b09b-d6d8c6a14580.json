@@ -4,7 +4,9 @@
   "title": "Explain and correct late delivery of already-settled test-run wait resumes",
   "outcome": "A queued settled-run wait result reaches the parent's first FIFO-head eligible turn boundary without an unrelated wake; preserved incident artifacts distinguish runtime, Stop and admission ownership from registration and queueing.",
   "acceptance": [
-    "Explain and correct late delivery of already-settled test-run wait resumes is done"
+    "Reconstruct the retained incident from original run and wait evidence. Distinguish result settlement, registration, durable enqueue, queue position, runtime ownership, Stop and admission, provider handoff and actual start. Mark missing observations unknown. Delivery after unrelated mail alone proves no missed opportunity.",
+    "With controlled production queue events, follow one already settled test result by wait, milestone and prompt identity. At the first authorized dispatch boundary where it is the eligible head, attempt delivery without another unrelated wake. On successful admission prove exactly one actual turn start for that milestone, both directly and after a permitted intervening mailbox turn finishes. No duplicate on repeated release.",
+    "Demonstrate that a protected predecessor, Stop or pause prevents unauthorized dispatch, and provider refusal is not a start. Preserve the original result and existing retry or explicit Resume rules. Ambiguous handoff stays unknown without replay. Reuse W2 evidence where applicable. No elapsed-time assertions, polling, production rerun or repeat registration."
   ],
   "acceptance_bindings": [],
   "evaluation_mode": null,

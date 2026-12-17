@@ -18,12 +18,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a284e3-4b8f-7753-b634-29adc3f1d31b",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Coder guidance can reuse a complete, current optional reference already delivered in one context. Explicit full reads, role isolation, startup and recovery remain mandatory where applicable.",
+    "completed_at": "2026-12-17T21:38:41.612352386Z",
+    "actor": {
+      "actor_id": "dev/codex",
+      "actor_kind": "agent"
+    }
+  }
 }
