@@ -1,0 +1,28 @@
+{
+  "id": "01a285a4-1c32-7c00-8853-aa26a1d6e3dc",
+  "external_ref": null,
+  "title": "Release parked persistence writer on drop in delegation_review_results crash regressions",
+  "outcome": "Connected-worker crash regressions in delegation_review_results.rs unblock parked persistence writers on unwind before BootState joins.",
+  "acceptance": [
+    "Both connected-worker crash regressions in src/tests/delegation_review_results.rs release their parked persistence writer via a drop guard dropped before BootState joins, while retaining explicit release after crash-image capture.",
+    "Focused delegation_review_results tests pass cleanly."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "review-low",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -17,12 +17,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Isolated the selected Codex sender fixture in `src/tests/test_run_selected_provider.rs` (`create_local_native_sender` runs `git init --quiet`, `assert_local_native_sender_git_isolation` verifies own Git common dir and single-run/empty-compaction refresh, and `local_native_sender_fixture_isolates_git_common_dir_from_enclosing_repo` directly proves isolation against a synthetic enclosing repo); landed on `origin/master` `ecd37fbf15180267ef181409f46d22da1ef3f944` after Windows FULL PASS `test-530499e5-2547-45b3-a333-99bfcfcdc835`.",
+    "completed_at": "2026-12-17T20:41:30.319238006Z",
+    "actor": {
+      "actor_id": "dev/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }
