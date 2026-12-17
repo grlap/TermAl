@@ -1,0 +1,27 @@
+{
+  "id": "01a283fc-8579-7b60-a779-c8d364fc3bcf",
+  "external_ref": null,
+  "title": "Classify Bash |& stderr pipeline distinctly from background & in read-only refusals",
+  "outcome": "Classify Bash `|&` distinctly from a background `&` in `claude_bash_background_separator_denial` and format its refusal as a refused stderr pipeline rather than a background job while keeping it denied. Provenance: deferred Codex R1 Low #2 (`src/claude/turn_processing.rs:1627`, `session-1201`, `delegation-31952de0-3ee7-4f86-94e8-d3f98f350658` on `4cf95d288b4a6631cac73f61d79412e2ed3efb34`).",
+  "acceptance": [
+    "Read-only Claude Bash refuses `|&` (Bash stdout+stderr pipeline) and names the stderr pipeline operator rather than calling it a background `&` job, with focused regression coverage."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "delegations",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

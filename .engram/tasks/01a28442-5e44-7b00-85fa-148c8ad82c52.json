@@ -1,0 +1,28 @@
+{
+  "id": "01a28442-5e44-7b00-85fa-148c8ad82c52",
+  "external_ref": null,
+  "title": "Extract reported-start plumbing from turn_checks/lifecycle.rs into reported_starts.rs helpers",
+  "outcome": "Reported-start plumbing in src/engram/turn_checks/lifecycle.rs lives behind focused helper APIs in src/engram/turn_checks/reported_starts.rs to reduce lifecycle.rs size toward the ~3,000-line module threshold.",
+  "acceptance": [
+    "Reported-start attribution, placement, reinstatement, and finish observation plumbing in src/engram/turn_checks/lifecycle.rs is extracted behind helper APIs in src/engram/turn_checks/reported_starts.rs without changing fencing or check-credit behavior."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 4,
+  "labels": [
+    "architecture",
+    "engram-host",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

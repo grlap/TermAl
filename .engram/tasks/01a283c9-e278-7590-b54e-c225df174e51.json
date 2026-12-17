@@ -1,0 +1,29 @@
+{
+  "id": "01a283c9-e278-7590-b54e-c225df174e51",
+  "external_ref": null,
+  "title": "Extract deferred-queue and compaction helpers from src/codex/launcher_output.rs into a submodule",
+  "outcome": "Split deferred-queue retention, compaction, capped JSON probing, and locator parsing out of `src/codex/launcher_output.rs` into a dedicated submodule to keep the module within TermAl's size guidelines without changing runtime behavior.",
+  "acceptance": [
+    "Deferred-queue retention, capped JSON frame-size probing, launcher-output compaction, and reply-locator parsing are extracted from `src/codex/launcher_output.rs` into focused submodule(s) under `src/codex/launcher_output/` (or adjacent module) with zero behavior change.",
+    "Targeted Codex launcher-output and ordinary-reuse regression tests pass without regressions."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 4,
+  "labels": [
+    "codex",
+    "refactor",
+    "review-followup"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

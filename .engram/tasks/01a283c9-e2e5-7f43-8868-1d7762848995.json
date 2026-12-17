@@ -1,0 +1,29 @@
+{
+  "id": "01a283c9-e2e5-7f43-8868-1d7762848995",
+  "external_ref": null,
+  "title": "Split src/tests/engram_reported_ordinary_reuse.rs into focused sibling test modules",
+  "outcome": "Split `src/tests/engram_reported_ordinary_reuse.rs` into focused sibling test modules to keep test files within TermAl's size guidelines without losing regression coverage.",
+  "acceptance": [
+    "`src/tests/engram_reported_ordinary_reuse.rs` is split cleanly across focused sibling test modules (e.g., moving the async closed-queue/start-reply and large-aggregate/selected-limit tests into a sibling module registered alongside `ordinary_reuse` in `src/tests/engram_reported_ends.rs`) so each test file stays well under the ~5,000-line threshold.",
+    "All ordinary-reuse tests continue to compile and pass without loss of coverage."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 4,
+  "labels": [
+    "codex",
+    "review-followup",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

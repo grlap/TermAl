@@ -1,0 +1,29 @@
+{
+  "id": "01a283ac-40cf-7aa1-a02d-2e577d0caa4e",
+  "external_ref": null,
+  "title": "Preserve bounded result-line evidence for oversized deferred non-launcher Codex completions",
+  "outcome": "Preserve bounded check-summary evidence for oversized (>256 KiB) deferred non-launcher ordinary Codex completions on reused item IDs so replay matches direct delivery without unbounded allocations or false credit.",
+  "acceptance": [
+    "When a deferred non-launcher ordinary reused-item Codex completion exceeds 256 KiB during a provisional or post-close handshake window, bounded program-aware compaction (or an explicit accepted fail-closed contract) preserves verifiable passing-test summary lines within bounded memory without allocating a full copy, fabricating tokens, or expanding cargo inventory unboundedly.",
+    "Regression coverage verifies parity with direct delivery for oversized non-launcher ordinary completions and confirms incomplete evidence still fails closed to Unknown without false Passed credit or stranded Running observations."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 4,
+  "labels": [
+    "codex",
+    "review-followup",
+    "test-runs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

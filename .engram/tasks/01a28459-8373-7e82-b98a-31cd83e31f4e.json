@@ -1,0 +1,28 @@
+{
+  "id": "01a28459-8373-7e82-b98a-31cd83e31f4e",
+  "external_ref": null,
+  "title": "Mark open active turn checks on uncovered late write-placement worktrees after live-key loss",
+  "outcome": "Late write-placement reconciliation after live-key loss achieves active-turn-check overlap parity with live command descriptions for uncovered worktrees.",
+  "acceptance": [
+    "Late post-live-key write placement in src/engram/turn_checks/lifecycle.rs also marks overlap on open active turn checks in uncovered worktrees (matching live description parity for both peer open checks and own checks)."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 4,
+  "labels": [
+    "carried-checks",
+    "engram-host",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,28 @@
+{
+  "id": "01a28441-bb75-76b3-b48a-cd7c5b1cd85d",
+  "external_ref": null,
+  "title": "Assert exact injected panic payloads in SQLite writer-admission unwind tests",
+  "outcome": "SQLite writer-admission panic regressions verify the exact injected panic payload after catch_unwind so an unexpected readiness assertion failure cannot pass as the expected callback unwind.",
+  "acceptance": [
+    "Each catch_unwind assertion in src/persist/sqlite_writer_admission_tests.rs checks the specific injected callback panic payload rather than accepting any unwind."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 4,
+  "labels": [
+    "persistence",
+    "review-low",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

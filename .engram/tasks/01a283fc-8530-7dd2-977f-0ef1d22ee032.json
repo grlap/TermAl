@@ -1,0 +1,28 @@
+{
+  "id": "01a283fc-8530-7dd2-977f-0ef1d22ee032",
+  "external_ref": null,
+  "title": "Propagate expanded-body denial reason in read-only Claude Bash literal for-loop refusals",
+  "outcome": "Preserve the deciding body denial reason when a read-only Claude Bash literal for-loop fails on an expanded body command (such as `for f in other; do cd $f; git status; done` hitting the line-wide Git directory guard), while keeping the generic loop message for invalid loop syntax or expansion. Provenance: deferred Codex R1 Low #1 (`src/claude/turn_processing.rs:1107`, `session-1201`, `delegation-31952de0-3ee7-4f86-94e8-d3f98f350658` on `4cf95d288b4a6631cac73f61d79412e2ed3efb34`).",
+  "acceptance": [
+    "When a literal for-loop fails inside its expanded body, the read-only Claude Bash refusal propagates the expanded body denial reason (for example the workspace cd/git guard) instead of always returning the generic loop message telling the child to run each body command alone.",
+    "Invalid literal-loop header/syntax/expansion still returns the loop syntax refusal, with focused tests covering both cases."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "delegations",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

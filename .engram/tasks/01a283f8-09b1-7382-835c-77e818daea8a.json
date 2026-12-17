@@ -1,0 +1,28 @@
+{
+  "id": "01a283f8-09b1-7382-835c-77e818daea8a",
+  "external_ref": null,
+  "title": "Split src/tests/persist_cold_history.rs into focused submodules with shared fixtures",
+  "outcome": "src/tests/persist_cold_history.rs is split mechanically into focused submodules with shared fixtures, keeping all existing coverage and test discovery intact.",
+  "acceptance": [
+    "Split src/tests/persist_cold_history.rs into focused submodules (e.g., index/query plans, resident pins/LRU, off-lock streaming/retry, and rebuild/reopen restore) with shared sample fixtures in a common helper module, keeping each submodule below the test-file size threshold without changing runtime behavior.",
+    "Preserve all existing test coverage, assertions, and test discovery under the persist_cold_history module path with passing focused verification."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "cold-history",
+    "refactor"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

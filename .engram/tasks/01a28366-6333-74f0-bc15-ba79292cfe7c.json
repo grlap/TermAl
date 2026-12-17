@@ -1,0 +1,28 @@
+{
+  "id": "01a28366-6333-74f0-bc15-ba79292cfe7c",
+  "external_ref": null,
+  "title": "Extract pure-ordinary reused-item classifier from src/codex/reused_terminal.rs into a sibling module",
+  "outcome": "Extract the self-contained pure-ordinary reused-item classifier (`CodexEventTurnFence`, `codex_unknown_tagged_turn_must_refuse`, ordinary earlier/current resolvers, and cwd/collision-retained helpers) from `src/codex/reused_terminal.rs` (2913 lines in `573ba187`) into a sibling module (e.g. `src/codex/reused_terminal/ordinary.rs`) to keep the module well below the ~3,000-line Rust threshold.",
+  "acceptance": [
+    "The pure-ordinary Codex reused-item classifier and its helpers are extracted from `src/codex/reused_terminal.rs` into a dedicated sibling module without changing runtime behavior.",
+    "Existing Codex reused-item ordinary and selected regression tests pass without behavior regressions."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 4,
+  "labels": [
+    "codex",
+    "review-followup"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,25 @@
+{
+  "id": "01a283b5-6ea1-7841-9f95-7622d4711d8f",
+  "external_ref": null,
+  "title": "Avoid unrelated receipt scans when dismissing legacy queue history without a receipt",
+  "outcome": "Dismiss a legacy history-only row by key. Preserve its ambiguous status and sequence ordering after restore without revisiting unrelated receipts.",
+  "acceptance": [
+    "Use maintained last_delivery_sequence consistently for legacy conversion, including after load, pruning and insertion. Preserve wire compatibility and delivery history semantics.",
+    "Inspect the sync_pending_prompts fallback and use keyed maintenance for this removal. Test the public operation with controlled receipt-work counts separate from required visible output and no time or load assertions."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,29 @@
+{
+  "id": "01a2839b-08e8-73e2-af61-fd1800fe853a",
+  "external_ref": null,
+  "title": "Preserve open ACP reported starts across 512-entry history eviction in a single runtime",
+  "outcome": "Reduce avoidable fail-closed fencing in long-lived single-runtime ACP sessions after 512 explicit-ID command starts by prioritizing eviction of settled/ambiguous reported-start entries before live open starts, while preserving strict fail-closed protection when an open start is actually evicted. Provenance: deferred Claude R13 Low #1 (`src/engram/turn_checks/reported_starts.rs:170`, `session-1164`, `delegation-1ce03e4e-138e-409a-9dcb-6cb8a9936556`, `review-result-cb2108f0e217b2e1e953e4a914bb3a4324c23a38671ae9217c6db3fbbe58b2ff` on `03f31ecca31267af3baacc7a766c6e237e1a60e4`, Architect `#22` / Central note `85351fda75d046ee9c1446308d4df8e4`).",
+  "acceptance": [
+    "Within a single ACP runtime that crosses the 512-entry retained reported-start history cap, evicting already-settled or ambiguous entries first (or an equivalent bounded retention strategy preserving fail-closed ambiguity protection) keeps active/open explicit-ID starts eligible for late-completion matching without loosening same-runtime collision safety.",
+    "Focused tests verify that settled entries are evicted before open explicit-ID starts within the same ACP runtime, while true open-start overflow still fails closed as UnreportedCommand."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "acp",
+    "carried-checks",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
