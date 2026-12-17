@@ -1104,7 +1104,6 @@ impl AppState {
                     if let Err(err) = &result {
                         eprintln!("[termal] background persist failed: {err:#}");
                     }
-                    timings.log_if_slow();
                     retry_state.cold_transcript_recheck_at = cold_transcript_recheck_at;
                     let should_exit = retry_state.finish_fenced_tick(
                         &result,

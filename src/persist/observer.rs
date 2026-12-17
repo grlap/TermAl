@@ -383,9 +383,43 @@ pub(crate) struct PersistObservedActive {
     pub(crate) tick: PersistObservedTick,
 }
 
+/// The tick counter is local to a writer. Allocate the instance once, even
+/// when several writers run in one process or start at the same wall time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PersistTickId {
+    writer_instance: uuid::Uuid,
+    tick_number: u64,
+}
+
+impl Default for PersistTickId {
+    fn default() -> Self {
+        Self {
+            writer_instance: uuid::Uuid::new_v4(),
+            tick_number: 0,
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static TICK_ID_FORMATS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+impl std::fmt::Display for PersistTickId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        #[cfg(test)]
+        TICK_ID_FORMATS.set(TICK_ID_FORMATS.get() + 1);
+        write!(
+            f,
+            "writer_instance={} tick_number={}",
+            self.writer_instance, self.tick_number
+        )
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct PersistObserverState {
-    next_tick: u64,
+    sequence: PersistTickId,
     pub(crate) completed_ticks: u64,
     pub(crate) failed_ticks: u64,
     pub(crate) rejected_session_writes: u64,
@@ -512,6 +546,11 @@ pub(crate) struct PersistObserverCurrent {
 }
 
 impl PersistObserver {
+    #[cfg(test)]
+    pub(crate) fn tick_id_format_count() -> usize {
+        TICK_ID_FORMATS.get()
+    }
+
     pub(crate) fn attach_state_inner(&self, inner: &mut StateInner) {
         inner
             .test_run_observations
@@ -549,20 +588,21 @@ impl PersistObserver {
         started_at: chrono::DateTime<chrono::Utc>,
     ) -> PersistObservationScope {
         let started_at = started_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-        self.with_state(|state| {
-            state.next_tick = state.next_tick.saturating_add(1);
+        let id = self.with_state(|state| {
+            state.sequence.tick_number = state.sequence.tick_number.saturating_add(1);
             state.active = Some(PersistObservedActive {
                 started: now,
                 phase_started: now,
                 phase: "drain",
                 tick: PersistObservedTick {
-                    tick: state.next_tick,
+                    tick: state.sequence.tick_number,
                     started_at,
                     ..Default::default()
                 },
             });
+            state.sequence
         });
-        let previous = PERSIST_OBSERVATION.with(|slot| slot.replace(Some(Arc::clone(self))));
+        let previous = PERSIST_OBSERVATION.with(|slot| slot.replace(Some((Arc::clone(self), id))));
         PersistObservationScope {
             observer: Arc::clone(self),
             previous,
@@ -607,10 +647,22 @@ impl PersistObserver {
         timings: &PersistTickTimings,
         now: std::time::Instant,
     ) {
-        self.with_state(|state| {
-            let Some(mut active) = state.active.take() else {
-                return;
-            };
+        if let Some(line) = self.complete_tick(success, timings, now) {
+            eprintln!("{line}");
+        }
+    }
+
+    /// Return the bounded diagnostic after fence resolution and outside
+    /// the observer lock. Fast ticks need neither a copy nor formatting.
+    pub(super) fn complete_tick(
+        &self,
+        success: bool,
+        timings: &PersistTickTimings,
+        now: std::time::Instant,
+    ) -> Option<String> {
+        let slow = timings.is_slow();
+        let slow_tick = self.with_state(|state| {
+            let mut active = state.active.take()?;
             active.tick.success = success;
             active.tick.loop_wall_us =
                 persist_observed_us(now.saturating_duration_since(active.started));
@@ -653,8 +705,11 @@ impl PersistObserver {
             if let Some(sink) = self.test_tick_sink.lock().unwrap().as_ref() {
                 let _ = sink.send((now, active.tick.clone()));
             }
+            let slow_tick = slow.then(|| (state.sequence, active.tick.statements.clone()));
             state.recent.push_back(active.tick);
+            slow_tick
         });
+        slow_tick.map(|(id, statements)| timings.slow_log_line(id, &statements))
     }
 
     /// Totals plus the payload and slowest tick since the previous call,
@@ -693,13 +748,19 @@ impl PersistObserver {
     }
 }
 
+type WriterObservation = (Arc<PersistObserver>, PersistTickId);
+
 thread_local! {
-    pub(crate) static PERSIST_OBSERVATION: std::cell::RefCell<Option<Arc<PersistObserver>>> = const { std::cell::RefCell::new(None) };
+    pub(crate) static PERSIST_OBSERVATION: std::cell::RefCell<Option<WriterObservation>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(super) fn current_persist_tick() -> Option<PersistTickId> {
+    PERSIST_OBSERVATION.with(|slot| slot.borrow().as_ref().map(|(_, id)| *id))
 }
 
 pub(crate) fn persist_observe(work: impl FnOnce(&PersistObserver)) {
     PERSIST_OBSERVATION.with(|slot| {
-        if let Some(observer) = slot.borrow().as_ref() {
+        if let Some((observer, _)) = slot.borrow().as_ref() {
             work(observer);
         }
     });
@@ -715,7 +776,7 @@ pub(crate) fn persist_observe_session_rejections(rejected: &[PersistSessionRejec
 
 pub(crate) struct PersistObservationScope {
     pub(crate) observer: Arc<PersistObserver>,
-    pub(crate) previous: Option<Arc<PersistObserver>>,
+    previous: Option<WriterObservation>,
     pub(crate) finished: bool,
 }
 
@@ -750,7 +811,11 @@ pub(crate) fn persist_collect_locked<R>(
     inner: &StateMutex<StateInner>,
     work: impl FnOnce(&mut StateInner) -> R,
 ) -> R {
-    let observer = PERSIST_OBSERVATION.with(|slot| slot.borrow().clone());
+    let observer = PERSIST_OBSERVATION.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map(|(observer, _)| Arc::clone(observer))
+    });
     let Some(observer) = observer else {
         return work(&mut inner.lock().expect("state mutex poisoned"));
     };

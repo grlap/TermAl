@@ -67,8 +67,9 @@ pub(crate) use federation_reference_publication::{
     read_federation_reference_publication,
 };
 pub(crate) use fence::{
-    PersistFence, PersistFenceBatch, PersistFenceError, PersistFenceResult, PersistFenceTarget,
-    PersistFenceWaiter, PersistSessionWriteStamp, persist_delta_with_fences_timed,
+    PersistFence, PersistFenceBatch, PersistFenceError, PersistFenceProgress, PersistFenceResult,
+    PersistFenceTarget, PersistFenceWaiter, PersistSessionWriteStamp,
+    persist_delta_with_fences_timed,
 };
 #[cfg(test)]
 pub(crate) use fence::{

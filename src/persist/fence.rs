@@ -5,7 +5,9 @@ persist/mod.rs. This is a new boundary, not a moved implementation. It does not 
 delegation admission, provider delivery, SQL schema, or HTTP response policy.
 */
 
-use super::observer::{PersistAttempt, PersistOperation, persist_observe_attempt};
+use super::observer::{
+    PersistAttempt, PersistOperation, PersistTickId, current_persist_tick, persist_observe_attempt,
+};
 use crate::acceptance::AcceptanceRetiredCheckReceipt;
 use crate::declared_run::DeclaredRunReservation;
 use crate::engram::host_adapter::EngramBudgetClock;
@@ -771,7 +773,7 @@ pub(crate) enum PersistFencePhase {
     Queued,
     /// Taken by the writer; its next tick has not started.
     Accepted,
-    /// Inside a tick: collecting, serializing or committing.
+    /// Inside a tick, from collection through fence acknowledgement.
     InTick,
     /// A tick committed without this fence's content.
     WrittenUnmatched,
@@ -795,8 +797,9 @@ pub(crate) struct PersistFenceProgress {
     pub(crate) phase: PersistFencePhase,
     /// When the tick now holding the fence started, on the real clock.
     tick_started: Option<std::time::Instant>,
+    tick_id: Option<PersistTickId>,
     /// Phase timings of the last tick that finished with the fence.
-    pub(crate) last_tick: Option<PersistTickTimings>,
+    pub(crate) last_tick: Option<(Option<PersistTickId>, PersistTickTimings)>,
 }
 
 impl PersistFenceProgress {
@@ -804,16 +807,33 @@ impl PersistFenceProgress {
     /// The tick's age is real time, as the writer runs on it, even where the
     /// fence's own deadline runs on a scripted budget clock.
     pub(crate) fn describe(&self) -> String {
+        self.describe_at(std::time::Instant::now(), true)
+    }
+
+    /// A registration can still fail after acknowledgement. Use the time
+    /// of the fence observation even when rendering at the end of the request.
+    pub(crate) fn describe_at(
+        &self,
+        observed_at: std::time::Instant,
+        include_identity: bool,
+    ) -> String {
         let mut text = self.phase.label().to_owned();
         if let (PersistFencePhase::InTick, Some(started)) = (self.phase, self.tick_started) {
-            text.push_str(&format!(" for {} ms", started.elapsed().as_millis()));
+            let age = observed_at.saturating_duration_since(started);
+            text.push_str(&format!(" for {} ms", age.as_millis()));
         }
-        if let Some(last) = &self.last_tick {
+        if include_identity && let Some(id) = self.tick_id {
+            text.push_str(&format!(" ({id})"));
+        }
+        if let Some((id, last)) = &self.last_tick {
             text.push_str(&format!(
                 "; last tick {} ms: {}",
                 last.total().as_millis(),
                 last.summary()
             ));
+            if include_identity && let Some(id) = id {
+                text.push_str(&format!(" ({id})"));
+            }
         }
         text
     }
@@ -917,6 +937,7 @@ impl PersistFence {
             progress: Mutex::new(PersistFenceProgress {
                 phase: PersistFencePhase::Queued,
                 tick_started: None,
+                tick_id: None,
                 last_tick: None,
             }),
         });
@@ -1007,11 +1028,6 @@ impl PersistFence {
     ) {
         self.finish(result);
         self.observe_acknowledgement(readback_error);
-    }
-
-    fn mark_acknowledgement_unmatched(&self) {
-        self.completion.progress().phase = PersistFencePhase::WrittenUnmatched;
-        self.observe_acknowledgement(None);
     }
 
     fn observe_acknowledgement(&self, readback_error: Option<&anyhow::Error>) {
@@ -1173,21 +1189,32 @@ impl PersistFenceBatch {
     /// within the same tick keeps the first start, so collection counts.
     pub(crate) fn mark_in_tick(&self) {
         let started = std::time::Instant::now();
+        let tick_id = current_persist_tick();
         for fence in &self.pending {
             let mut progress = fence.completion.progress();
-            if progress.phase != PersistFencePhase::InTick {
+            if progress.phase != PersistFencePhase::InTick || progress.tick_id != tick_id {
                 progress.phase = PersistFencePhase::InTick;
                 progress.tick_started = Some(started);
+                progress.tick_id = tick_id;
             }
         }
     }
 
-    /// A tick finished: the fences it left pending keep its timings.
-    fn record_tick(&self, timings: &PersistTickTimings) {
+    /// Until all proofs finish, a deadline still sees the current tick.
+    /// Publish the next phase and the completed attempt in one snapshot.
+    /// Only retryable failures leave fences pending after a failed write.
+    fn record_tick(&self, result: &Result<Vec<String>>, timings: Option<&PersistTickTimings>) {
+        let phase = if result.is_ok() {
+            PersistFencePhase::WrittenUnmatched
+        } else {
+            PersistFencePhase::Accepted
+        };
         for fence in &self.pending {
             let mut progress = fence.completion.progress();
+            progress.phase = phase;
             progress.tick_started = None;
-            progress.last_tick = Some(timings.clone());
+            let id = progress.tick_id.take();
+            progress.last_tick = timings.map(|timings| (id, timings.clone()));
         }
     }
 
@@ -1243,6 +1270,7 @@ impl PersistFenceBatch {
         connection: Option<&rusqlite::Connection>,
     ) {
         self.finish_write_with_rows(delta, result, connection, None, None);
+        self.record_tick(result, None);
     }
 
     fn finish_write_with_rows(
@@ -1261,9 +1289,6 @@ impl PersistFenceBatch {
                 // or collects a coherent cut from the same watermark. Retain
                 // the original completions and deadlines for that tick; no
                 // failed transaction can acknowledge their content.
-                for fence in &self.pending {
-                    fence.completion.progress().phase = PersistFencePhase::Accepted;
-                }
                 return;
             }
             self.fail(PersistFenceError::WriteFailed(format!("{error:#}")));
@@ -1309,7 +1334,7 @@ impl PersistFenceBatch {
                         fence.finish_acknowledgement(Err(PersistFenceError::Superseded), None)
                     }
                     Ok(false) => {
-                        fence.mark_acknowledgement_unmatched();
+                        fence.observe_acknowledgement(None);
                         return true;
                     }
                     Err(error) => fence.finish_acknowledgement(
@@ -1381,7 +1406,7 @@ pub(crate) fn persist_delta_with_fences_timed(
         cache.metadata_units.as_ref(),
     );
     timings.acknowledge = acknowledge_started.elapsed();
-    fences.record_tick(timings);
+    fences.record_tick(&result, Some(timings));
     result
 }
 
@@ -1418,11 +1443,150 @@ pub(crate) fn engram_observation_persisted_content(record: &PersistedSessionReco
 
 #[cfg(test)]
 mod observer_tests {
-    use super::{EngramBudgetClock, PersistFence, PersistFenceError, PersistFenceTarget};
-    use crate::persist::PersistTickTimings;
-    use crate::persist::observer::PersistObserver;
+    use super::{
+        EngramBudgetClock, PersistCheckpointMirrorLedgerMismatch, PersistFence, PersistFenceBatch,
+        PersistFenceError, PersistFencePhase, PersistFenceTarget, PersistRequest,
+        PersistTranscriptPredecessorChanged, current_persist_tick,
+    };
+    use crate::persist::observer::{PersistObservedMetric, PersistObserver};
+    use crate::persist::{PERSIST_SLOW_TICK_LOG_THRESHOLD, PersistTickTimings};
     use std::sync::Arc;
     use std::time::Duration;
+
+    #[test]
+    fn fence_and_slow_log_identify_the_writer_and_each_pickup() {
+        let clock = EngramBudgetClock::scripted();
+        let now = clock.now();
+        let pending = || {
+            let (fence, waiter) = PersistFence::new_with_clock(
+                PersistFenceTarget::TestRunCardsEpoch("private-epoch".into()),
+                now + Duration::from_secs(1),
+                clock.clone(),
+            );
+            let mut batch = PersistFenceBatch::default();
+            batch.accept(PersistRequest::Fence(Box::new(fence)));
+            (batch, waiter)
+        };
+        let (mut batch, waiter) = pending();
+        let state = crate::tests::test_app_state();
+        let delta = crate::state::collect_persist_delta_from_shared_state(&state.inner, 0);
+        let (other_batch, other_waiter) = pending();
+        let writer = Arc::new(PersistObserver::default());
+        let other = Arc::new(PersistObserver::default());
+        let wall = chrono::DateTime::UNIX_EPOCH;
+        let slow = PersistTickTimings {
+            statements: PERSIST_SLOW_TICK_LOG_THRESHOLD,
+            ..Default::default()
+        };
+        assert!(!waiter.progress().describe().contains("writer_instance="));
+        let mut scope = writer.begin_at_wall(now, wall);
+        batch.mark_in_tick();
+        let first = current_persist_tick().unwrap().to_string();
+        assert!(first.starts_with("writer_instance=") && first.ends_with(" tick_number=1"));
+        assert!(waiter.progress().describe().contains(&first));
+        {
+            let mut other_scope = other.begin_at_wall(now, wall);
+            other_batch.mark_in_tick();
+            let second_writer = current_persist_tick().unwrap().to_string();
+            assert!(second_writer.ends_with(" tick_number=1"));
+            assert_ne!(first, second_writer);
+            assert!(other_waiter.progress().describe().contains(&second_writer));
+            other.update(|tick| {
+                tick.statements.sqlite.cache_hits = PersistObservedMetric::Measured { value: 0 }
+            });
+            let line = other.complete_tick(false, &slow, now).unwrap();
+            other_scope.finished = true;
+            assert!(line.contains(&second_writer) && !line.contains(&first));
+            assert!(line.contains("groups=unavailable") && !line.contains("sessions="));
+            assert!(line.contains("cache_hits=0 cache_misses=unavailable"));
+        }
+        // The writer marks once before collection and again before SQL.
+        batch.mark_in_tick();
+        let committed = Ok(Vec::new());
+        batch.finish_write_with_rows(&delta, &committed, None, None, None);
+        assert_eq!(waiter.progress().phase, PersistFencePhase::InTick);
+        batch.record_tick(&committed, Some(&slow));
+        assert_eq!(waiter.progress().phase, PersistFencePhase::WrittenUnmatched);
+        let previous = waiter.progress().describe();
+        assert!(
+            previous
+                .split_once("; last tick ")
+                .unwrap()
+                .1
+                .contains(&first)
+        );
+        writer.update(|tick| {
+            tick.statements.measured = true;
+            tick.statements.sessions.statements = 3;
+            tick.statements.sessions.fullscan_steps = 4;
+            tick.statements.sessions.elapsed_us = 55;
+        });
+        let line = writer.complete_tick(true, &slow, now).unwrap();
+        scope.finished = true;
+        drop(scope);
+        assert!(line.contains(&first) && line.contains("sessions=55/3/4"));
+        assert!(line.contains("transcript_rows=0/0/0"));
+        assert!(!line.contains("private-epoch") && !previous.contains("private-epoch"));
+
+        let mut prior_id = first.clone();
+        for (number, error, timings) in [
+            (
+                2,
+                anyhow::Error::new(PersistCheckpointMirrorLedgerMismatch),
+                slow,
+            ),
+            (
+                3,
+                anyhow::Error::new(PersistTranscriptPredecessorChanged),
+                PersistTickTimings::default(),
+            ),
+        ] {
+            let mut retry = writer.begin_at_wall(now, wall);
+            batch.mark_in_tick();
+            let next = current_persist_tick().unwrap().to_string();
+            assert_eq!(
+                next,
+                first.replace("tick_number=1", &format!("tick_number={number}"))
+            );
+            let check_in_tick = || {
+                let during = waiter.progress();
+                assert_eq!(during.phase, PersistFencePhase::InTick);
+                let before = PersistObserver::tick_id_format_count();
+                let ack = during.describe_at(now, false);
+                assert_eq!(PersistObserver::tick_id_format_count(), before);
+                assert!(ack.starts_with("in a writer tick for "));
+                assert!(ack.contains("; last tick ") && ack.contains("commit "));
+                assert!(!ack.contains("writer_instance=") && !ack.contains("tick_number="));
+                let progress = during.describe();
+                assert_eq!(PersistObserver::tick_id_format_count(), before + 2);
+                let (active, last) = progress.split_once("; last tick ").unwrap();
+                assert!(active.contains(&next) && !active.contains(&prior_id));
+                assert!(last.contains(&prior_id) && !last.contains(&next));
+            };
+            check_in_tick();
+            let refused = Err(error);
+            batch.finish_write_with_rows(&delta, &refused, None, None, None);
+            // Snapshot the precise gap between a refused cut and publishing
+            // the completed tick. A concurrent deadline reads this same view.
+            check_in_tick();
+            batch.record_tick(&refused, Some(&timings));
+            let progress = waiter.progress().describe();
+            let (waiting, last) = progress.split_once("; last tick ").unwrap();
+            assert_eq!(waiting, "accepted, awaiting a writer tick");
+            assert!(last.contains(&next) && !progress.contains(&prior_id));
+            let line = writer.complete_tick(false, &timings, now);
+            retry.finished = true;
+            if number == 2 {
+                let line = line.unwrap();
+                assert!(line.contains(&next) && line.contains("groups=unavailable"));
+            } else {
+                assert!(line.is_none());
+            }
+            prior_id = next;
+        }
+        assert_eq!(writer.snapshot_at(now).recent[2].tick, 3);
+        assert_eq!(other.snapshot_at(now).recent[0].tick, 1);
+    }
 
     #[test]
     fn persist_observer_counts_deadline_from_settled_fence() {
@@ -1467,7 +1631,7 @@ mod observer_tests {
                 clock.advance(budget);
                 assert_eq!(waiter.wait(), Err(PersistFenceError::Deadline));
             }
-            fence.mark_acknowledgement_unmatched();
+            fence.observe_acknowledgement(None);
             let result = waiter_settles.then_some(Err(PersistFenceError::Deadline));
             assert_eq!(fence.completion.poll_at(clock.now()), result);
             scope.finish(true, &PersistTickTimings::default());

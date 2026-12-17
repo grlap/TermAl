@@ -9,6 +9,8 @@ quotes. Does not own the writer loop (state/app_boot.rs), the SQL (persist/mod.r
 fence resolution (persist/fence.rs). New file.
 */
 
+use super::observer::{PersistObservedMetric, PersistObservedStatements, PersistTickId};
+use std::fmt::Write;
 use std::time::Duration;
 
 /// A tick at least this slow writes one log line; faster ticks write none.
@@ -56,14 +58,53 @@ impl PersistTickTimings {
         )
     }
 
-    pub(crate) fn log_if_slow(&self) {
-        let total = self.total();
-        if total >= PERSIST_SLOW_TICK_LOG_THRESHOLD {
-            eprintln!(
-                "[termal] slow persist tick ({} ms): {}",
-                total.as_millis(),
-                self.summary()
-            );
+    pub(super) fn is_slow(&self) -> bool {
+        self.total() >= PERSIST_SLOW_TICK_LOG_THRESHOLD
+    }
+
+    pub(super) fn slow_log_line(
+        &self,
+        id: PersistTickId,
+        sample: &PersistObservedStatements,
+    ) -> String {
+        let mut line = format!(
+            "[termal] slow persist tick ({} ms): {} ({id})",
+            self.total().as_millis(),
+            self.summary()
+        );
+        if sample.measured {
+            line.push_str(" groups(us/statements/fullscan_steps)");
+            for (name, group) in [
+                ("metadata_units", &sample.metadata_units),
+                ("sessions", &sample.sessions),
+                ("transcript_rows", &sample.transcript_rows),
+                ("delegations", &sample.delegations),
+                ("other", &sample.other),
+            ] {
+                let _ = write!(
+                    line,
+                    " {name}={}/{}/{}",
+                    group.elapsed_us, group.statements, group.fullscan_steps
+                );
+            }
+        } else {
+            line.push_str(" groups=unavailable");
         }
+        // Cache counters may be available even without statement tracing.
+        for (name, counter) in [
+            ("cache_hits", &sample.sqlite.cache_hits),
+            ("cache_misses", &sample.sqlite.cache_misses),
+            ("cache_writes", &sample.sqlite.cache_writes),
+            ("fullscan_steps", &sample.sqlite.fullscan_steps),
+        ] {
+            let _ = write!(line, " {name}=");
+            match counter {
+                PersistObservedMetric::Unavailable => line.push_str("unavailable"),
+                PersistObservedMetric::Measured { value } => {
+                    let _ = write!(line, "{value}");
+                }
+            }
+        }
+        line
     }
 }

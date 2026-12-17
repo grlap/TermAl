@@ -642,6 +642,7 @@ fn register_with_request_changed_at_fence(
 ) {
     let mut fixture = FenceFixture::new();
     let mut state = fixture.app_state();
+    let clock = state.select_test_scripted_engram_budget_clock();
     let root = fixture.root.path().join(label);
     fs::create_dir_all(&root).unwrap();
     run_git_test_command(&root, &["init", "--quiet"]);
@@ -687,8 +688,15 @@ fn register_with_request_changed_at_fence(
         let delta = fixture.collect();
         change(&mut request);
         fs::write(directory.join("request.json"), request.to_string()).unwrap();
+        let writer = Arc::new(PersistObserver::default());
+        let tick = writer.begin_at(std::time::Instant::now());
         fixture.write(&delta).unwrap();
+        tick.finish(true, &PersistTickTimings::default());
     }));
+    if written.is_err() {
+        // Unblock the caller if the fixture failed before releasing its fence.
+        clock.advance(TEST_RUN_REGISTRATION_DURABILITY_BUDGET);
+    }
     let result = worker.join().unwrap();
     if let Err(panic) = written {
         std::panic::resume_unwind(panic);
@@ -707,6 +715,9 @@ fn assert_refused_at_recheck(
         panic!("changed request must not receive a durable ACK");
     };
     assert_eq!(error.status, StatusCode::CONFLICT);
+    assert!(error.message.contains("writerProgress=in a writer tick"));
+    assert!(error.message.contains("writer_instance="));
+    assert!(error.message.contains("tick_number=1)"));
     assert!(
         error
             .message

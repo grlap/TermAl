@@ -172,6 +172,7 @@ fn monitoring_interruption_waits_for_its_exact_durable_row_without_reconciling_o
 fn registration_ack_waits_for_the_actual_background_sqlite_commit() {
     let mut fixture = FenceFixture::new();
     let mut state = fixture.app_state();
+    state.select_test_scripted_engram_budget_clock();
     let root = fixture.root.path().join("project");
     fs::create_dir_all(&root).unwrap();
     run_git_test_command(&root, &["init", "--quiet"]);
@@ -204,9 +205,10 @@ fn registration_ack_waits_for_the_actual_background_sqlite_commit() {
             TEST_TEST_RUN_REGISTRATION_FENCE_SENT.with(|slot| {
                 *slot.borrow_mut() = Some(Box::new(move || ready_tx.send(()).unwrap()));
             });
-            reply_tx
-                .send(state.register_test_run(&session, request))
-                .unwrap();
+            let before = PersistObserver::tick_id_format_count();
+            let result = state.register_test_run(&session, request);
+            assert_eq!(PersistObserver::tick_id_format_count(), before);
+            reply_tx.send(result).unwrap();
         })
     };
     ready_rx.recv_timeout(phase_sync::DEADLOCK_GUARD).unwrap();
@@ -237,7 +239,10 @@ fn registration_ack_waits_for_the_actual_background_sqlite_commit() {
         matches!(reply_rx.try_recv(), Err(mpsc::TryRecvError::Empty)),
         "collection is not a durable ACK"
     );
+    let writer = Arc::new(PersistObserver::default());
+    let tick = writer.begin_at(std::time::Instant::now());
     fixture.write(&delta).unwrap();
+    tick.finish(true, &PersistTickTimings::default());
     let ack = reply_rx
         .recv_timeout(phase_sync::DEADLOCK_GUARD)
         .unwrap()
@@ -277,6 +282,12 @@ async fn registration_fence_failures_report_the_actual_phase_and_writer_progress
             "in a writer tick",
         ),
         (
+            "in-tick-deadline",
+            PersistFenceError::Deadline,
+            "deadline",
+            "in a writer tick",
+        ),
+        (
             "shutdown",
             PersistFenceError::Shutdown,
             "worker_shutdown",
@@ -291,6 +302,8 @@ async fn registration_fence_failures_report_the_actual_phase_and_writer_progress
     ] {
         let mut fixture = FenceFixture::new();
         let mut state = fixture.app_state();
+        // Only the fixture may expire the budget after the writer picks up the fence.
+        let clock = state.select_test_scripted_engram_budget_clock();
         let root = fixture.root.path().join("registration-diagnostic-project");
         fs::create_dir_all(&root).unwrap();
         run_git_test_command(&root, &["init", "--quiet"]);
@@ -346,16 +359,24 @@ async fn registration_fence_failures_report_the_actual_phase_and_writer_progress
         ));
         let deadline = matches!(&fault, PersistFenceError::Deadline);
         let exact_fence_error = format!("{fault:?}");
+        let in_tick = matches!(phase, "in-tick" | "in-tick-deadline");
         if phase == "queued" {
             // Leave this exact fence unaccepted, as when an earlier tick owns
             // the writer. Resolve the boundary, not a wall-clock sleep.
             fence.finish(Err(fault));
         } else {
             fixture.batch.accept(PersistRequest::Fence(fence));
-            if phase == "in-tick" {
+            let _tick = in_tick.then(|| {
+                let writer = Arc::new(PersistObserver::default());
+                let tick = writer.begin_at(std::time::Instant::now());
                 fixture.batch.mark_in_tick();
+                tick
+            });
+            if deadline {
+                clock.advance(TEST_RUN_REGISTRATION_DURABILITY_BUDGET);
+            } else {
+                fixture.batch.pending[0].finish(Err(fault));
             }
-            fixture.batch.pending[0].finish(Err(fault));
         }
         let Err(error) = reply_rx.recv_timeout(phase_sync::DEADLOCK_GUARD).unwrap() else {
             panic!("a failed fence cannot acknowledge a registration");
@@ -404,6 +425,8 @@ async fn registration_fence_failures_report_the_actual_phase_and_writer_progress
             message.contains(&format!("writerProgress={progress}")),
             "{message}"
         );
+        assert_eq!(message.contains("writer_instance="), in_tick, "{message}");
+        assert_eq!(message.contains("tick_number=1"), in_tick, "{message}");
         assert!(
             message.contains("elapsedMs=") && message.contains("phaseElapsedMs="),
             "{message}"

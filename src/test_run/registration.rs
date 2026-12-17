@@ -30,7 +30,7 @@ use crate::persist::{
     PersistCommitUnverified, SQLITE_BUSY_TIMEOUT,
     open_sqlite_state_read_connection_with_busy_timeout,
 };
-use crate::persist::{PersistFence, PersistFenceError, PersistFenceTarget};
+use crate::persist::{PersistFence, PersistFenceError, PersistFenceProgress, PersistFenceTarget};
 use crate::state::sse_broadcast::PersistDispatch;
 use crate::state::{
     AppState, PersistRequest, StateInner, StateLockBlock, StateLockObserver, StateLockSpan,
@@ -495,6 +495,11 @@ fn pending_test_run_registration(expected: &TestRunRegistration) -> ApiError {
     .at_durability_boundary(DurabilityPendingOperation::TestRunRegistration)
 }
 
+enum RegistrationWriterProgress {
+    Label(&'static str),
+    Fence(PersistFenceProgress, std::time::Instant),
+}
+
 pub(crate) struct TestRunRegistrationDiagnostics {
     pub(crate) started: std::time::Instant,
     pub(crate) phase_started: std::time::Instant,
@@ -502,7 +507,7 @@ pub(crate) struct TestRunRegistrationDiagnostics {
     pub(crate) category: Option<&'static str>,
     pub(crate) cause: Option<String>,
     pub(crate) fence_error: Option<String>,
-    writer_progress: Option<String>,
+    writer_progress: RegistrationWriterProgress,
     pub(crate) attempt_id: String,
     pub(crate) operation_id: String,
     attempt_ordinal: String,
@@ -532,7 +537,7 @@ impl TestRunRegistrationDiagnostics {
             category: None,
             cause: None,
             fence_error: None,
-            writer_progress: None,
+            writer_progress: RegistrationWriterProgress::Label("not_waiting"),
             attempt_id: Uuid::new_v4().to_string(),
             operation_id: "unavailable".to_owned(),
             attempt_ordinal: "unavailable".to_owned(),
@@ -609,6 +614,16 @@ impl TestRunRegistrationDiagnostics {
     }
 
     pub(crate) fn fields(&self, run_id: &str, category: &str, status: u16) -> String {
+        // A durable ACK can be followed by a failed request recheck. Only
+        // format tick identities for the final error, never for a 201.
+        let description;
+        let writer_progress = match &self.writer_progress {
+            RegistrationWriterProgress::Label(label) => *label,
+            RegistrationWriterProgress::Fence(progress, observed_at) => {
+                description = progress.describe_at(*observed_at, status >= 400);
+                description.as_str()
+            }
+        };
         let lock_timings = match self.lock_timings.try_lock() {
             Ok(timings) => timings,
             Err(_) => {
@@ -651,7 +666,7 @@ impl TestRunRegistrationDiagnostics {
             phase_elapsed.as_millis(),
             waited.as_millis(),
             held.as_millis(),
-            self.writer_progress.as_deref().unwrap_or("not_waiting"),
+            writer_progress,
             test_run_truncate(self.fence_error.as_deref().unwrap_or("none"), 256)
                 .replace(['\r', '\n'], " "),
             self.attempt_id,
@@ -1672,7 +1687,8 @@ impl AppState {
                         .persist_internal_locked_with_dispatch(&inner)
                         .map_err(|error| {
                             diagnostics.cause = Some(format!("{error:#}"));
-                            diagnostics.writer_progress = None;
+                            diagnostics.writer_progress =
+                                RegistrationWriterProgress::Label("not_waiting");
                             if error.is::<PersistCommitUnverified>() {
                                 diagnostics.category = Some("persist_commit_unverified");
                                 return ApiError::internal(
@@ -1852,19 +1868,16 @@ impl AppState {
         deadline: std::time::Instant,
         diagnostics: &mut TestRunRegistrationDiagnostics,
     ) -> Result<(), ApiError> {
-        diagnostics.writer_progress = Some(
-            match write {
-                RegistrationWrite::Dispatched(PersistDispatch::BackgroundQueued) => {
-                    "background Delta queued"
-                }
-                RegistrationWrite::Dispatched(PersistDispatch::Synchronous) => {
-                    "synchronous write confirmed"
-                }
-                RegistrationWrite::ExistingAdmission => "confirming existing admission",
-                RegistrationWrite::RetainedPair => "retained original pair confirmed",
+        diagnostics.writer_progress = RegistrationWriterProgress::Label(match write {
+            RegistrationWrite::Dispatched(PersistDispatch::BackgroundQueued) => {
+                "background Delta queued"
             }
-            .to_owned(),
-        );
+            RegistrationWrite::Dispatched(PersistDispatch::Synchronous) => {
+                "synchronous write confirmed"
+            }
+            RegistrationWrite::ExistingAdmission => "confirming existing admission",
+            RegistrationWrite::RetainedPair => "retained original pair confirmed",
+        });
         if matches!(
             write,
             RegistrationWrite::Dispatched(PersistDispatch::BackgroundQueued)
@@ -1907,10 +1920,11 @@ impl AppState {
                 }
             });
             diagnostics.enter("durability_wait");
-            match waiter.wait_until(deadline) {
-                Some(Ok(())) => {
-                    diagnostics.writer_progress = Some(waiter.progress().describe());
-                }
+            let result = waiter.wait_until(deadline);
+            diagnostics.writer_progress =
+                RegistrationWriterProgress::Fence(waiter.progress(), std::time::Instant::now());
+            match result {
+                Some(Ok(())) => {}
                 Some(Err(error)) => {
                     diagnostics.category = Some(match &error {
                         PersistFenceError::Deadline => "deadline",
@@ -1922,7 +1936,6 @@ impl AppState {
                     let error_detail = format!("{error:?}");
                     diagnostics.cause = Some(error_detail.clone());
                     diagnostics.fence_error = Some(error_detail);
-                    diagnostics.writer_progress = Some(waiter.progress().describe());
                     if matches!(write, RegistrationWrite::ExistingAdmission)
                         && matches!(
                             error,
@@ -1946,7 +1959,6 @@ impl AppState {
                 }
                 None => {
                     diagnostics.category = Some("unresolved");
-                    diagnostics.writer_progress = Some(waiter.progress().describe());
                     return Err(ApiError::internal(
                         "test run registration durability is unresolved",
                     ));
@@ -1984,7 +1996,7 @@ impl AppState {
             diagnostics.category = None;
             diagnostics.cause = None;
             diagnostics.writer_progress =
-                Some("existing admission confirmed by readback".to_owned());
+                RegistrationWriterProgress::Label("existing admission confirmed by readback");
         }
         Ok(durable)
     }
