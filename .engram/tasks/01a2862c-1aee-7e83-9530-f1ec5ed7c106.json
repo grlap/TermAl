@@ -1,0 +1,30 @@
+{
+  "id": "01a2862c-1aee-7e83-9530-f1ec5ed7c106",
+  "external_ref": null,
+  "title": "Diagnose and correct SQLITE_BUSY during claim_switch_naming persistence in the named-root continuation fixture",
+  "outcome": "Identify the actual failing SQLite operation and contention during named-root claim switch. Correct the proven cause in its owning layer while preserving ordered settlement, error reporting and the original failure evidence.",
+  "acceptance": [
+    "Locate the failing stage and connection or conflicting access in the isolated TermAl state store with existing evidence or a controlled interleaving. Compare base and W2 candidate reachability. Distinguish a fixture defect, a production defect and an environmental cause. A later pass alone does not establish attribution.",
+    "Demonstrate the correction at the proven boundary and retain the original claim-switch FIFO, single sighting, no loop and controlled write refusal checks. No timeout inflation, sleep, stress, retry-until-green, swallowed error or weakened guard. If evidence instead identifies an existing owning repair, link its exact outcome and verification without duplicating it."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "coordination",
+    "named-root",
+    "persistence",
+    "sqlite"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

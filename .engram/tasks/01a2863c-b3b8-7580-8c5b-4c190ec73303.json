@@ -1,0 +1,43 @@
+{
+  "id": "01a2863c-b3b8-7580-8c5b-4c190ec73303",
+  "external_ref": null,
+  "title": "Separate claim-switch FIFO and one-shot continuation checks from the live SQLite fixture",
+  "outcome": "Make the A to B continuation regression deterministic at the existing TermAl decision and queue boundaries. Keep the integration proof that depends on the real writer and restore. Preserve the original failure as a separate diagnosis.",
+  "acceptance": [
+    "Exercise the production claim switch and queue decisions without a live SQLite writer in the logic cases. Refuse premature evaluation, open B in the bound worktree, preserve the older prompt first, coalesce both same-turn and intervening-turn retries into one settlement, and reject looping for the consumed B binding and generation. Admit evaluation for B only after its matching sighting.",
+    "Preserve integration proof of the actual closing observation for B and durable ordering, post-ACK write refusal reaching waiters, and recovery without replay. Reuse the existing crash/reload and refusal cases. Map the old assertions to surviving checks and show that the logic cases avoid database setup. Retain distinct coverage with explicit synchronization and no retry-until-green, sleeps or swallowed errors."
+  ],
+  "acceptance_bindings": [
+    {
+      "criterion": 1,
+      "requirement": {
+        "check_kind": "test"
+      }
+    },
+    {
+      "criterion": 2,
+      "requirement": {
+        "check_kind": "test"
+      }
+    }
+  ],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "coordination",
+    "greg-directed",
+    "named-root",
+    "test-maintenance"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
