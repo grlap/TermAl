@@ -5,6 +5,12 @@
 use crate::engram::session_obligations::EngramSessionObligationLedger;
 use crate::persist::PersistMetadataUnitObservation;
 use crate::persist::PersistedState;
+use crate::persist::cold_history::extract::ColdHistoryField;
+use crate::persist::cold_history::sqlite_index::{
+    ColdHistoryIndexStatus, ColdHistoryIndexUpsertOutcome, cold_history_index_status,
+    delete_cold_history_index_entry_in_tx, invalidate_cold_history_index_in_tx,
+    upsert_cold_history_index_entry_in_tx, write_cold_history_index_generation,
+};
 #[cfg(test)]
 use crate::persist::prepare_sqlite_obligation_reader_floor;
 use crate::persist::sqlite_obligations::{
@@ -203,6 +209,15 @@ pub(crate) enum PersistCollectionDirtyCursor {
     Vec { epoch: DirtyIndexEpoch, len: usize },
 }
 
+/// Predecessor-bound truncation authorization for a `Vec` metadata patch.
+/// Prevents an older capture from truncating newer durable ordinals or a
+/// same-length replacement committed at a later metadata generation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PersistMetadataVecTruncate {
+    pub(crate) expected_predecessor_generation: u64,
+    pub(crate) expected_old_len: usize,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum PersistMetadataCollectionPatch {
     Map {
@@ -212,6 +227,7 @@ pub(crate) enum PersistMetadataCollectionPatch {
     Vec {
         total_len: usize,
         indices: Vec<usize>,
+        truncate_tail: Option<PersistMetadataVecTruncate>,
     },
 }
 
@@ -488,6 +504,7 @@ pub(crate) struct PersistMetadataUnitCache {
     pub(crate) changed_checkpoint_owners: BTreeSet<String>,
     pub(crate) fence_index: Option<PersistFenceMetadataIndex>,
     pub(crate) fence_metadata_version: Option<PersistFenceMetadataVersion>,
+    pub(crate) cold_history_index_synced: bool,
 }
 
 pub(crate) struct PersistMetadataWriteResult {
@@ -688,6 +705,7 @@ pub(crate) fn write_metadata_units_with_patches(
         previous_checkpoint_index,
         mut fence_index,
         has_validated_checkpoint_ledger,
+        mut cold_history_index_synced,
     ) = match cached {
         Some(PersistMetadataWriteCache::Current(cache)) if cache.generation == generation => (
             cache.units,
@@ -696,6 +714,7 @@ pub(crate) fn write_metadata_units_with_patches(
             cache.checkpoint_index,
             cache.fence_index,
             true,
+            cache.cold_history_index_synced,
         ),
         cached => {
             let loaded = read_metadata_units_unchecked(connection)?;
@@ -748,6 +767,12 @@ pub(crate) fn write_metadata_units_with_patches(
             };
             let totals = compute_metadata_unit_field_totals(&loaded);
             let summaries = summarize_metadata_units(&loaded);
+            let cold_history_index_synced = matches!(
+                cold_history_index_status(connection)?,
+                ColdHistoryIndexStatus::Current {
+                    generation: indexed_generation
+                } if indexed_generation == generation
+            );
             (
                 summaries,
                 Some(loaded),
@@ -755,6 +780,7 @@ pub(crate) fn write_metadata_units_with_patches(
                 checkpoint_index,
                 fence_index,
                 has_validated_checkpoint_ledger,
+                cold_history_index_synced,
             )
         }
     };
@@ -956,9 +982,25 @@ pub(crate) fn write_metadata_units_with_patches(
                     return Err(fail_stale());
                 }
             }
-            PersistMetadataCollectionPatch::Vec { total_len, indices } => {
+            PersistMetadataCollectionPatch::Vec {
+                total_len,
+                indices,
+                truncate_tail,
+            } => {
+                let truncate_valid = match truncate_tail {
+                    None => *total_len >= old_len,
+                    Some(trunc) => {
+                        trunc.expected_predecessor_generation == generation
+                            && trunc.expected_old_len == old_len
+                            && *total_len < old_len
+                            && (*total_len..old_len).all(|ordinal| {
+                                previous_units
+                                    .contains_key(&(field_owned.clone(), format!("/{ordinal:020}")))
+                            })
+                    }
+                };
                 if prev_desc.kind != PersistMetadataUnitKind::Array
-                    || *total_len < old_len
+                    || !truncate_valid
                     || desired.get(&(field_owned.clone(), String::new()))
                         != Some(&("array".to_owned(), total_len.to_string()))
                 {
@@ -966,7 +1008,9 @@ pub(crate) fn write_metadata_units_with_patches(
                 }
                 if !indices.windows(2).all(|window| window[0] < window[1])
                     || indices.iter().any(|&index| index >= *total_len)
-                    || (old_len..*total_len).any(|index| indices.binary_search(&index).is_err())
+                    || (*total_len > old_len
+                        && (old_len..*total_len)
+                            .any(|index| indices.binary_search(&index).is_err()))
                 {
                     return Err(fail_stale());
                 }
@@ -1040,19 +1084,43 @@ pub(crate) fn write_metadata_units_with_patches(
             .get(&field_owned)
             .copied()
             .unwrap_or_default();
-        if let PersistMetadataCollectionPatch::Map { removed_keys, .. } = patch {
-            for key in removed_keys {
-                let unit_key = (field_owned.clone(), format!("/{key}"));
-                #[cfg(test)]
-                record_test_metadata_write_stat(|stats| stats.entries_compared += 1);
-                if let Some(prev_summary) = previous_units.get(&unit_key) {
-                    totals.units = totals.units.saturating_sub(1);
-                    totals.encoded_bytes = totals
-                        .encoded_bytes
-                        .saturating_sub(prev_summary.encoded_bytes);
-                    to_delete.push(unit_key);
+        match patch {
+            PersistMetadataCollectionPatch::Map { removed_keys, .. } => {
+                for key in removed_keys {
+                    let unit_key = (field_owned.clone(), format!("/{key}"));
+                    #[cfg(test)]
+                    record_test_metadata_write_stat(|stats| stats.entries_compared += 1);
+                    if let Some(prev_summary) = previous_units.get(&unit_key) {
+                        totals.units = totals.units.saturating_sub(1);
+                        totals.encoded_bytes = totals
+                            .encoded_bytes
+                            .saturating_sub(prev_summary.encoded_bytes);
+                        to_delete.push(unit_key);
+                    }
                 }
             }
+            PersistMetadataCollectionPatch::Vec {
+                total_len,
+                truncate_tail: Some(trunc),
+                ..
+            } => {
+                for ordinal in *total_len..trunc.expected_old_len {
+                    let unit_key = (field_owned.clone(), format!("/{ordinal:020}"));
+                    #[cfg(test)]
+                    record_test_metadata_write_stat(|stats| stats.entries_compared += 1);
+                    if let Some(prev_summary) = previous_units.get(&unit_key) {
+                        totals.units = totals.units.saturating_sub(1);
+                        totals.encoded_bytes = totals
+                            .encoded_bytes
+                            .saturating_sub(prev_summary.encoded_bytes);
+                        to_delete.push(unit_key);
+                    }
+                }
+            }
+            PersistMetadataCollectionPatch::Vec {
+                truncate_tail: None,
+                ..
+            } => {}
         }
         for ((des_field, des_key), des_val) in desired
             .range((field_owned.clone(), String::new())..)
@@ -1230,6 +1298,11 @@ pub(crate) fn write_metadata_units_with_patches(
                 None
             };
             delete_stmt.execute(rusqlite::params![&key.0, &key.1])?;
+            if cold_history_index_synced
+                && let Some(cold_field) = ColdHistoryField::from_str(&key.0)
+            {
+                delete_cold_history_index_entry_in_tx(connection, cold_field, &key.1)?;
+            }
             previous_units.remove(&key);
             if let Some(previous) = previous_fence_value
                 && fence_index
@@ -1279,6 +1352,21 @@ pub(crate) fn write_metadata_units_with_patches(
                 None
             };
             upsert_stmt.execute(rusqlite::params![&key.0, &key.1, &value.0, &value.1])?;
+            if cold_history_index_synced
+                && let Some(cold_field) = ColdHistoryField::from_str(&key.0)
+                && !key.1.is_empty()
+                && let ColdHistoryIndexUpsertOutcome::Unindexable(reason) =
+                    upsert_cold_history_index_entry_in_tx(
+                        connection, cold_field, &key.1, &value.0, &value.1,
+                    )?
+            {
+                eprintln!(
+                    "persist> invalidating cold-history derived index on unindexable unit `{}` `{}`: {reason}",
+                    key.0, key.1
+                );
+                invalidate_cold_history_index_in_tx(connection)?;
+                cold_history_index_synced = false;
+            }
             if update_fence_index && let Some(index) = &mut fence_index {
                 let updated = previous_fence_value
                     .as_ref()
@@ -1301,6 +1389,9 @@ pub(crate) fn write_metadata_units_with_patches(
             ON CONFLICT(key) DO UPDATE SET value=excluded.value",
             [next.to_string()],
         )?;
+        if cold_history_index_synced {
+            write_cold_history_index_generation(connection, next)?;
+        }
         next
     } else {
         generation
@@ -1315,6 +1406,7 @@ pub(crate) fn write_metadata_units_with_patches(
             changed_checkpoint_owners,
             fence_index,
             fence_metadata_version: None,
+            cold_history_index_synced,
         },
         committed_obligation_units,
     })

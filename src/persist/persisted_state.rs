@@ -479,6 +479,7 @@ impl PersistedState {
                         PersistMetadataCollectionPatch::Vec {
                             total_len: collection.len(),
                             indices: dirty_indices,
+                            truncate_tail: None,
                         },
                     );
                     upserted.into()

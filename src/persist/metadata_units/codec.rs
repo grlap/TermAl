@@ -212,8 +212,11 @@ pub(crate) fn project_metadata_units_with_patches(
                 }
                 #[cfg(test)]
                 TEST_METADATA_SERIALIZED_FIELDS.with(|fields| fields.borrow_mut().push($name));
-                if let Some(patch @ PersistMetadataCollectionPatch::Vec { total_len, indices }) =
-                    metadata.metadata_collection_patch($name)
+                if let Some(
+                    patch @ PersistMetadataCollectionPatch::Vec {
+                        total_len, indices, ..
+                    },
+                ) = metadata.metadata_collection_patch($name)
                 {
                     if indices.len() != ($value).len() {
                         return Err(anyhow!("patched vec metadata `{}` length mismatch", $name));

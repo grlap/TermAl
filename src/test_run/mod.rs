@@ -136,7 +136,12 @@ pub(crate) use self::disk::{
 pub(crate) use self::evidence::TestRunEvidenceAssociation;
 pub(crate) use self::exact_query::{test_run_exact_query, test_run_registered_disk_matches};
 pub(crate) use self::history_store::{
-    DirtyKeyEpoch, TestRunCompactedStore, TestRunObservationStore, TestRunRegistrationStore,
+    DirtyKeyEpoch, TestRunCheckBucket, TestRunCompactedMembership, TestRunCompactedStore,
+    TestRunLifecycleKey, TestRunObservationMembership, TestRunObservationStore,
+    TestRunRegistrationMembership, TestRunRegistrationStore, TestRunRuntimeToolBucket,
+    for_each_compacted_index_membership, for_each_observation_index_membership,
+    for_each_registration_index_membership, observation_is_monitored, observation_is_terminal,
+    registration_has_pending_plain_writer, registration_needs_native_terminal_retention,
 };
 pub(crate) use self::index::{
     TEST_RUN_TERMINAL_RUNS_PER_PROJECT, TestRunDetail, TestRunDetailResponse, TestRunDiagnostics,
@@ -221,8 +226,7 @@ pub(crate) use self::waits::{
 pub(crate) use self::history_probe::*;
 #[cfg(test)]
 pub(crate) use self::history_store::{
-    SkipContractGuardForTiming, TEST_HISTORY_INDEX_MAINTENANCE, TestRunLifecycleKey,
-    contract_guard_skipped,
+    SkipContractGuardForTiming, TEST_HISTORY_INDEX_MAINTENANCE, contract_guard_skipped,
 };
 #[cfg(test)]
 pub(crate) use self::{

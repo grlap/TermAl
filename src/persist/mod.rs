@@ -27,6 +27,7 @@ module, so no visibility changes are required.
 
 // The eight children below were top-level files of src/: persisted_state.rs
 // under its own name and the others as persist_<child>.rs.
+pub(crate) mod cold_history;
 mod federation;
 mod federation_image;
 mod federation_reference_publication;

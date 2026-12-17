@@ -265,7 +265,13 @@ fn add_member<K: Ord>(map: &mut BTreeMap<K, BTreeSet<String>>, bucket: K, key: &
     map.entry(bucket).or_default().insert(key.to_owned());
 }
 
-fn remove_member<K: Ord>(map: &mut BTreeMap<K, BTreeSet<String>>, bucket: &K, key: &str) {
+fn remove_member<K: Ord + ?Sized, Q: Ord>(
+    map: &mut BTreeMap<Q, BTreeSet<String>>,
+    bucket: &K,
+    key: &str,
+) where
+    Q: std::borrow::Borrow<K>,
+{
     if let Some(members) = map.get_mut(bucket) {
         members.remove(key);
         if members.is_empty() {
@@ -730,6 +736,26 @@ impl TestRunLifecycleKey {
             &association.binding.claim_id,
         )
     }
+
+    pub(crate) fn store(&self) -> &EngramAuthorityStoreKey {
+        &self.store
+    }
+
+    pub(crate) fn root_execution_id(&self) -> &str {
+        &self.root_execution_id
+    }
+
+    pub(crate) fn work_id(&self) -> &str {
+        &self.work_id
+    }
+
+    pub(crate) fn run_id(&self) -> &str {
+        &self.run_id
+    }
+
+    pub(crate) fn claim_id(&self) -> &str {
+        &self.claim_id
+    }
 }
 
 /// The bucket a reported check's association scan narrows to: owner,
@@ -771,11 +797,71 @@ pub(crate) struct TestRunObservationIndex {
     monitored: BTreeSet<String>,
 }
 
-fn observation_is_terminal(row: &TestRunCommandObservation) -> bool {
+pub(crate) fn observation_is_terminal(row: &TestRunCommandObservation) -> bool {
     matches!(
         row.summary.state,
         TestRunState::Passed | TestRunState::Failed
     ) && row.summary.ended_at.is_some()
+}
+
+pub(crate) fn observation_is_monitored(row: &TestRunCommandObservation) -> bool {
+    row.awaiting_runtime_report() || row.has_unconfirmed_launch()
+}
+
+/// Shared derived-index membership definition for one observation row, consumed
+/// identically by the in-memory candidate index and the disk-only SQLite index.
+pub(crate) enum TestRunObservationMembership<'a> {
+    Lifecycle(TestRunLifecycleKey),
+    Producer(&'a str),
+    Check(TestRunCheckBucket),
+    RuntimeTool(TestRunRuntimeToolBucket),
+    SummaryRun(&'a str),
+    ArtifactRun(&'a str),
+    TerminalByProject(Option<&'a str>),
+    TerminalArtifactRun(&'a str),
+    UnfinishedArtifactRun(&'a str),
+}
+
+pub(crate) fn for_each_observation_index_membership<'a>(
+    row: &'a TestRunCommandObservation,
+    mut visit: impl FnMut(TestRunObservationMembership<'a>),
+) {
+    for association in &row.evidence {
+        visit(TestRunObservationMembership::Lifecycle(
+            TestRunLifecycleKey::of(association),
+        ));
+        visit(TestRunObservationMembership::Producer(
+            association.producer_observation_id.as_str(),
+        ));
+    }
+    visit(TestRunObservationMembership::Check(check_bucket(row)));
+    visit(TestRunObservationMembership::RuntimeTool(
+        runtime_tool_bucket(row),
+    ));
+    visit(TestRunObservationMembership::SummaryRun(
+        row.summary.run_id.as_str(),
+    ));
+    let terminal = observation_is_terminal(row);
+    if terminal {
+        visit(TestRunObservationMembership::TerminalByProject(
+            row.summary.project_id.as_deref(),
+        ));
+    }
+    if let Some(artifact) = &row.artifact {
+        visit(TestRunObservationMembership::ArtifactRun(
+            artifact.run_id.as_str(),
+        ));
+        if row.summary.ended_at.is_none() {
+            visit(TestRunObservationMembership::UnfinishedArtifactRun(
+                artifact.run_id.as_str(),
+            ));
+        }
+        if terminal {
+            visit(TestRunObservationMembership::TerminalArtifactRun(
+                artifact.run_id.as_str(),
+            ));
+        }
+    }
 }
 
 impl RowIndex<TestRunCommandObservation> for TestRunObservationIndex {
@@ -786,80 +872,78 @@ impl RowIndex<TestRunCommandObservation> for TestRunObservationIndex {
     }
 
     fn add(&mut self, key: &str, row: &TestRunCommandObservation) {
-        for association in &row.evidence {
-            add_member(
-                &mut self.lifecycle,
-                TestRunLifecycleKey::of(association),
-                key,
-            );
-            add_member(
-                &mut self.producer,
-                association.producer_observation_id.clone(),
-                key,
-            );
-        }
-        add_member(&mut self.check, check_bucket(row), key);
-        add_member(&mut self.runtime_tool, runtime_tool_bucket(row), key);
-        add_member(&mut self.summary_run, row.summary.run_id.clone(), key);
-        let terminal = observation_is_terminal(row);
-        if terminal {
-            add_member(
-                &mut self.terminal_by_project,
-                row.summary.project_id.clone(),
-                key,
-            );
-        }
-        if let Some(artifact) = &row.artifact {
-            add_member(&mut self.artifact_run, artifact.run_id.clone(), key);
-            if row.summary.ended_at.is_none() {
+        for_each_observation_index_membership(row, |membership| match membership {
+            TestRunObservationMembership::Lifecycle(lifecycle) => {
+                add_member(&mut self.lifecycle, lifecycle, key);
+            }
+            TestRunObservationMembership::Producer(producer) => {
+                add_member(&mut self.producer, producer.to_owned(), key);
+            }
+            TestRunObservationMembership::Check(bucket) => {
+                add_member(&mut self.check, bucket, key);
+            }
+            TestRunObservationMembership::RuntimeTool(bucket) => {
+                add_member(&mut self.runtime_tool, bucket, key);
+            }
+            TestRunObservationMembership::SummaryRun(run_id) => {
+                add_member(&mut self.summary_run, run_id.to_owned(), key);
+            }
+            TestRunObservationMembership::ArtifactRun(run_id) => {
+                add_member(&mut self.artifact_run, run_id.to_owned(), key);
+            }
+            TestRunObservationMembership::TerminalByProject(project_id) => {
                 add_member(
-                    &mut self.unfinished_artifact_run,
-                    artifact.run_id.clone(),
+                    &mut self.terminal_by_project,
+                    project_id.map(str::to_owned),
                     key,
                 );
             }
-            if terminal {
-                add_member(
-                    &mut self.terminal_artifact_run,
-                    artifact.run_id.clone(),
-                    key,
-                );
+            TestRunObservationMembership::TerminalArtifactRun(run_id) => {
+                add_member(&mut self.terminal_artifact_run, run_id.to_owned(), key);
             }
-        }
-        if row.awaiting_runtime_report() || row.has_unconfirmed_launch() {
+            TestRunObservationMembership::UnfinishedArtifactRun(run_id) => {
+                add_member(&mut self.unfinished_artifact_run, run_id.to_owned(), key);
+            }
+        });
+        if observation_is_monitored(row) {
             self.monitored.insert(key.to_owned());
         }
     }
 
     fn remove(&mut self, key: &str, row: &TestRunCommandObservation) {
-        for association in &row.evidence {
-            remove_member(
-                &mut self.lifecycle,
-                &TestRunLifecycleKey::of(association),
-                key,
-            );
-            remove_member(
-                &mut self.producer,
-                &association.producer_observation_id,
-                key,
-            );
-        }
-        remove_member(&mut self.check, &check_bucket(row), key);
-        remove_member(&mut self.runtime_tool, &runtime_tool_bucket(row), key);
-        remove_member(&mut self.summary_run, &row.summary.run_id, key);
-        let terminal = observation_is_terminal(row);
-        if terminal {
-            remove_member(&mut self.terminal_by_project, &row.summary.project_id, key);
-        }
-        if let Some(artifact) = &row.artifact {
-            remove_member(&mut self.artifact_run, &artifact.run_id, key);
-            if row.summary.ended_at.is_none() {
-                remove_member(&mut self.unfinished_artifact_run, &artifact.run_id, key);
+        for_each_observation_index_membership(row, |membership| match membership {
+            TestRunObservationMembership::Lifecycle(lifecycle) => {
+                remove_member(&mut self.lifecycle, &lifecycle, key);
             }
-            if terminal {
-                remove_member(&mut self.terminal_artifact_run, &artifact.run_id, key);
+            TestRunObservationMembership::Producer(producer) => {
+                remove_member(&mut self.producer, producer, key);
             }
-        }
+            TestRunObservationMembership::Check(bucket) => {
+                remove_member(&mut self.check, &bucket, key);
+            }
+            TestRunObservationMembership::RuntimeTool(bucket) => {
+                remove_member(&mut self.runtime_tool, &bucket, key);
+            }
+            TestRunObservationMembership::SummaryRun(run_id) => {
+                remove_member(&mut self.summary_run, run_id, key);
+            }
+            TestRunObservationMembership::ArtifactRun(run_id) => {
+                remove_member(&mut self.artifact_run, run_id, key);
+            }
+            TestRunObservationMembership::TerminalByProject(project_id) => {
+                remove_member(
+                    &mut self.terminal_by_project,
+                    &project_id.map(str::to_owned),
+                    key,
+                );
+            }
+            TestRunObservationMembership::TerminalArtifactRun(run_id) => {
+                remove_member(&mut self.terminal_artifact_run, run_id, key);
+            }
+            TestRunObservationMembership::UnfinishedArtifactRun(run_id) => {
+                remove_member(&mut self.unfinished_artifact_run, run_id, key);
+            }
+        });
         self.monitored.remove(key);
     }
 }
@@ -929,71 +1013,108 @@ pub(crate) struct TestRunCompactedIndex {
     execution: BTreeMap<String, BTreeSet<String>>,
 }
 
+/// Shared derived-index membership definition for one compacted proof row,
+/// consumed identically by the in-memory candidate index and the disk-only
+/// SQLite index.
+pub(crate) enum TestRunCompactedMembership<'a> {
+    Causal(TestRunCausalKey),
+    CausalExecution(&'a str),
+    Lifecycle(TestRunLifecycleKey),
+    RuntimeTool(TestRunRuntimeToolBucket),
+    ArtifactRun(&'a str),
+    Execution(&'a str),
+    SummaryRun(&'a str),
+}
+
+pub(crate) fn for_each_compacted_index_membership<'a>(
+    row: &'a TestRunCompacted,
+    mut visit: impl FnMut(TestRunCompactedMembership<'a>),
+) {
+    if let Some(causal) = row.registration.as_ref().and_then(test_run_causal_key) {
+        visit(TestRunCompactedMembership::Causal(causal));
+    }
+    if let Some(exec_id) = row
+        .registration
+        .as_ref()
+        .and_then(|reg| reg.causal_binding.as_ref())
+        .map(|binding| binding.execution_id())
+    {
+        visit(TestRunCompactedMembership::CausalExecution(exec_id));
+    }
+    for observation in &row.observations {
+        for association in &observation.evidence {
+            visit(TestRunCompactedMembership::Lifecycle(
+                TestRunLifecycleKey::of(association),
+            ));
+        }
+        visit(TestRunCompactedMembership::RuntimeTool(
+            runtime_tool_bucket(observation),
+        ));
+        if let Some(artifact) = &observation.artifact {
+            visit(TestRunCompactedMembership::ArtifactRun(
+                artifact.run_id.as_str(),
+            ));
+        }
+        visit(TestRunCompactedMembership::Execution(
+            observation.execution_id.as_str(),
+        ));
+    }
+    visit(TestRunCompactedMembership::SummaryRun(
+        row.summary.run_id.as_str(),
+    ));
+}
+
 impl RowIndex<TestRunCompacted> for TestRunCompactedIndex {
     fn add(&mut self, key: &str, row: &TestRunCompacted) {
-        if let Some(causal) = row.registration.as_ref().and_then(test_run_causal_key) {
-            add_member(&mut self.causal, causal, key);
-        }
-        if let Some(exec_id) = row
-            .registration
-            .as_ref()
-            .and_then(|reg| reg.causal_binding.as_ref())
-            .map(|binding| binding.execution_id().to_owned())
-        {
-            add_member(&mut self.causal_execution, exec_id, key);
-        }
-        for observation in &row.observations {
-            for association in &observation.evidence {
-                add_member(
-                    &mut self.lifecycle,
-                    TestRunLifecycleKey::of(association),
-                    key,
-                );
+        for_each_compacted_index_membership(row, |membership| match membership {
+            TestRunCompactedMembership::Causal(causal) => {
+                add_member(&mut self.causal, causal, key);
             }
-            add_member(
-                &mut self.runtime_tool,
-                runtime_tool_bucket(observation),
-                key,
-            );
-            if let Some(artifact) = &observation.artifact {
-                add_member(&mut self.artifact_run, artifact.run_id.clone(), key);
+            TestRunCompactedMembership::CausalExecution(exec_id) => {
+                add_member(&mut self.causal_execution, exec_id.to_owned(), key);
             }
-            add_member(&mut self.execution, observation.execution_id.clone(), key);
-        }
-        add_member(&mut self.summary_run, row.summary.run_id.clone(), key);
+            TestRunCompactedMembership::Lifecycle(lifecycle) => {
+                add_member(&mut self.lifecycle, lifecycle, key);
+            }
+            TestRunCompactedMembership::RuntimeTool(bucket) => {
+                add_member(&mut self.runtime_tool, bucket, key);
+            }
+            TestRunCompactedMembership::ArtifactRun(run_id) => {
+                add_member(&mut self.artifact_run, run_id.to_owned(), key);
+            }
+            TestRunCompactedMembership::Execution(exec_id) => {
+                add_member(&mut self.execution, exec_id.to_owned(), key);
+            }
+            TestRunCompactedMembership::SummaryRun(run_id) => {
+                add_member(&mut self.summary_run, run_id.to_owned(), key);
+            }
+        });
     }
 
     fn remove(&mut self, key: &str, row: &TestRunCompacted) {
-        if let Some(causal) = row.registration.as_ref().and_then(test_run_causal_key) {
-            remove_member(&mut self.causal, &causal, key);
-        }
-        if let Some(exec_id) = row
-            .registration
-            .as_ref()
-            .and_then(|reg| reg.causal_binding.as_ref())
-            .map(|binding| binding.execution_id().to_owned())
-        {
-            remove_member(&mut self.causal_execution, &exec_id, key);
-        }
-        for observation in &row.observations {
-            for association in &observation.evidence {
-                remove_member(
-                    &mut self.lifecycle,
-                    &TestRunLifecycleKey::of(association),
-                    key,
-                );
+        for_each_compacted_index_membership(row, |membership| match membership {
+            TestRunCompactedMembership::Causal(causal) => {
+                remove_member(&mut self.causal, &causal, key);
             }
-            remove_member(
-                &mut self.runtime_tool,
-                &runtime_tool_bucket(observation),
-                key,
-            );
-            if let Some(artifact) = &observation.artifact {
-                remove_member(&mut self.artifact_run, &artifact.run_id, key);
+            TestRunCompactedMembership::CausalExecution(exec_id) => {
+                remove_member(&mut self.causal_execution, exec_id, key);
             }
-            remove_member(&mut self.execution, &observation.execution_id, key);
-        }
-        remove_member(&mut self.summary_run, &row.summary.run_id, key);
+            TestRunCompactedMembership::Lifecycle(lifecycle) => {
+                remove_member(&mut self.lifecycle, &lifecycle, key);
+            }
+            TestRunCompactedMembership::RuntimeTool(bucket) => {
+                remove_member(&mut self.runtime_tool, &bucket, key);
+            }
+            TestRunCompactedMembership::ArtifactRun(run_id) => {
+                remove_member(&mut self.artifact_run, run_id, key);
+            }
+            TestRunCompactedMembership::Execution(exec_id) => {
+                remove_member(&mut self.execution, exec_id, key);
+            }
+            TestRunCompactedMembership::SummaryRun(run_id) => {
+                remove_member(&mut self.summary_run, run_id, key);
+            }
+        });
     }
 }
 
@@ -1035,30 +1156,62 @@ pub(crate) struct TestRunRegistrationIndex {
     pending_verification_run: BTreeSet<String>,
 }
 
-fn needs_native_terminal_retention(row: &TestRunRegistration) -> bool {
+pub(crate) fn registration_needs_native_terminal_retention(row: &TestRunRegistration) -> bool {
     // A run without native origin still needs its first diagnostic. Once
     // diagnosed, it cannot gain original origin from a later observation.
     row.native_completion.is_none()
         && (row.native_origin.is_some() || row.native_completion_refusal.is_none())
 }
 
+pub(crate) fn registration_has_pending_plain_writer(row: &TestRunRegistration) -> bool {
+    row.pending_plain_writer.root().is_some()
+}
+
+/// Shared derived-index membership definition for one registration row,
+/// consumed identically by the in-memory candidate index and the disk-only
+/// SQLite index.
+pub(crate) enum TestRunRegistrationMembership<'a> {
+    PlainWriter(&'a str),
+    Causal(TestRunCausalKey),
+    CausalExecution(&'a str),
+    Run(&'a str),
+}
+
+pub(crate) fn for_each_registration_index_membership<'a>(
+    row: &'a TestRunRegistration,
+    mut visit: impl FnMut(TestRunRegistrationMembership<'a>),
+) {
+    if let Some(root) = row.pending_plain_writer.root() {
+        visit(TestRunRegistrationMembership::PlainWriter(root.as_str()));
+    }
+    if let Some(causal) = test_run_causal_key(row) {
+        visit(TestRunRegistrationMembership::Causal(causal));
+    }
+    if let Some(binding) = &row.causal_binding {
+        visit(TestRunRegistrationMembership::CausalExecution(
+            binding.execution_id(),
+        ));
+    }
+    visit(TestRunRegistrationMembership::Run(row.run_id.as_str()));
+}
+
 impl RowIndex<TestRunRegistration> for TestRunRegistrationIndex {
     fn add(&mut self, key: &str, row: &TestRunRegistration) {
-        if let Some(root) = row.pending_plain_writer.root() {
-            add_member(&mut self.plain_writers, root.clone(), key);
-        }
-        if let Some(causal) = test_run_causal_key(row) {
-            add_member(&mut self.causal, causal, key);
-        }
-        if let Some(binding) = &row.causal_binding {
-            add_member(
-                &mut self.causal_execution,
-                binding.execution_id().to_owned(),
-                key,
-            );
-        }
-        add_member(&mut self.run, row.run_id.clone(), key);
-        if needs_native_terminal_retention(row) {
+        for_each_registration_index_membership(row, |membership| match membership {
+            TestRunRegistrationMembership::PlainWriter(root) => {
+                add_member(&mut self.plain_writers, root.to_owned(), key);
+            }
+            TestRunRegistrationMembership::Causal(causal) => {
+                add_member(&mut self.causal, causal, key);
+            }
+            TestRunRegistrationMembership::CausalExecution(exec_id) => {
+                add_member(&mut self.causal_execution, exec_id.to_owned(), key);
+            }
+            TestRunRegistrationMembership::Run(run_id) => {
+                add_member(&mut self.run, run_id.to_owned(), key);
+            }
+        });
+        if registration_needs_native_terminal_retention(row) {
             self.pending_native_run.insert(key.to_owned());
         }
         if engram_verification_record_tick_eligible(row) {
@@ -1066,21 +1219,21 @@ impl RowIndex<TestRunRegistration> for TestRunRegistrationIndex {
         }
     }
     fn remove(&mut self, key: &str, row: &TestRunRegistration) {
-        if let Some(root) = row.pending_plain_writer.root() {
-            remove_member(&mut self.plain_writers, root, key);
-        }
-        if let Some(causal) = test_run_causal_key(row) {
-            remove_member(&mut self.causal, &causal, key);
-        }
-        if let Some(binding) = &row.causal_binding {
-            remove_member(
-                &mut self.causal_execution,
-                &binding.execution_id().to_owned(),
-                key,
-            );
-        }
-        remove_member(&mut self.run, &row.run_id, key);
-        if needs_native_terminal_retention(row) {
+        for_each_registration_index_membership(row, |membership| match membership {
+            TestRunRegistrationMembership::PlainWriter(root) => {
+                remove_member(&mut self.plain_writers, root, key);
+            }
+            TestRunRegistrationMembership::Causal(causal) => {
+                remove_member(&mut self.causal, &causal, key);
+            }
+            TestRunRegistrationMembership::CausalExecution(exec_id) => {
+                remove_member(&mut self.causal_execution, exec_id, key);
+            }
+            TestRunRegistrationMembership::Run(run_id) => {
+                remove_member(&mut self.run, run_id, key);
+            }
+        });
+        if registration_needs_native_terminal_retention(row) {
             self.pending_native_run.remove(key);
         }
         if engram_verification_record_tick_eligible(row) {
