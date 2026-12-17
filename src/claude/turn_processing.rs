@@ -568,6 +568,53 @@ pub(crate) const CLAUDE_READ_ONLY_TRACKER_DENIAL: &str = "TermAl denied this tra
      other than the ones that read takes. Every other tracker call writes and belongs to the \
      parent session.";
 
+/// Why the read-only Claude permission gate denied a tool request.
+/// Produced directly by the same pass that decides whether the request is
+/// allowed, and formatted into user-facing refusal text by `read_only_refusal`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ClaudeReadOnlyToolDenial {
+    Tracker,
+    BashMissingCommand,
+    Bash(ClaudeBashDenialReason),
+    PowerShell,
+    FileEdit,
+    DisallowedTool(String),
+}
+
+/// Structured reason the read-only Bash checker denied a command, returned by
+/// the same pass that decides so refusal wording cannot drift from the gate.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ClaudeBashDenialReason {
+    FdRedirection,
+    BackgroundSeparator,
+    ForLoop,
+    SemicolonOrLineBreak,
+    Redirection,
+    CommandSubstitution,
+    UnsupportedShellSyntax,
+    QuotedSeparatorOutsidePatternReader,
+    CdAwayFromWorkspaceOnGitLine,
+    InvalidCdOnGitLine,
+    EmptyCommand,
+    EmptySegment,
+    InvalidCd,
+    Git(ClaudeGitDenialReason),
+    DisallowedCommandArguments(String),
+    DisallowedCommand(String),
+}
+
+/// Structured reason the read-only Git checker denied a `git` command.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ClaudeGitDenialReason {
+    Help,
+    LeadingOption(String),
+    MissingSubcommand,
+    RemoteNotListing,
+    BranchNotListing,
+    DisallowedSubcommandOption(String),
+    DisallowedSubcommand(String),
+}
+
 /// The answer to one permission request of a read-only Claude child.
 /// `tracker_reads` is the host's admission for the session (see
 /// [`ClaudeHostAdmission`]); a tracker tool is judged by the tracker's list of
@@ -579,30 +626,37 @@ fn read_only_claude_permission_decision(
     bash_tool_shell: ClaudeBashToolShell,
 ) -> ClaudePermissionDecision {
     let tracker_word = engram_mcp_tool_word(&request.tool_name);
-    let allowed = match tracker_word {
-        Some(word) => tracker_reads && engram_mcp_tool_call_only_reads(word, &request.tool_input),
-        None => claude_tool_permission_request_is_read_only(&request, cwd, bash_tool_shell),
+    let check = match tracker_word {
+        Some(word) => {
+            if tracker_reads && engram_mcp_tool_call_only_reads(word, &request.tool_input) {
+                Ok(())
+            } else {
+                Err(ClaudeReadOnlyToolDenial::Tracker)
+            }
+        }
+        None => claude_tool_permission_request_check_read_only(&request, cwd, bash_tool_shell),
     };
-    if allowed {
-        return ClaudePermissionDecision::Allow {
+    match check {
+        Ok(()) => ClaudePermissionDecision::Allow {
             request_id: request.request_id,
             updated_input: request.tool_input,
-        };
-    }
-
-    let message = if tracker_word.is_some() && tracker_reads {
-        CLAUDE_READ_ONLY_TRACKER_DENIAL.to_owned()
-    } else {
-        read_only_claude_denial(&request, cwd, tracker_word.is_some())
-    };
-    ClaudePermissionDecision::Deny {
-        request_id: request.request_id,
-        message,
+        },
+        Err(denial) => {
+            let message = if tracker_word.is_some() && tracker_reads {
+                CLAUDE_READ_ONLY_TRACKER_DENIAL.to_owned()
+            } else {
+                read_only_claude_denial(&denial, cwd)
+            };
+            ClaudePermissionDecision::Deny {
+                request_id: request.request_id,
+                message,
+            }
+        }
     }
 }
 
 pub(crate) use claude_read_only_tool_permission::{
-    ClaudeBashExecutor, claude_tool_permission_request_is_read_only,
+    ClaudeBashExecutor, claude_tool_permission_request_check_read_only,
 };
 
 /// The read-only Claude permission adapter, in a module of its own so that
@@ -621,18 +675,18 @@ mod claude_read_only_tool_permission {
     // Read-only Claude reviewer children need unattended review commands, but the
     // parser is intentionally conservative: unsupported shell syntax denies by
     // default, and only simple stderr-to-dev-null redirection is tolerated.
-    pub(crate) fn claude_tool_permission_request_is_read_only(
+    pub(crate) fn claude_tool_permission_request_check_read_only(
         request: &ClaudeToolPermissionRequest,
         cwd: &str,
         bash_tool_shell: ClaudeBashToolShell,
-    ) -> bool {
+    ) -> std::result::Result<(), ClaudeReadOnlyToolDenial> {
         match request.tool_name.as_str() {
             // ToolSearch only discovers definitions; executing the discovered tool
             // gets its own permission request (and control-plane authority check).
-            "Read" | "LS" | "Glob" | "Grep" | "ToolSearch" => true,
+            "Read" | "LS" | "Glob" | "Grep" | "ToolSearch" => Ok(()),
             // Loading skill instructions is not a workspace write. Any tools the
             // skill subsequently requests still pass through this permission gate.
-            "Skill" => true,
+            "Skill" => Ok(()),
             // The Windows PowerShell tool is DENIED for read-only reviewers. It carries
             // its command in the same `command` field, so an earlier revision routed it
             // through the Bash reader below. That reader implements BASH grammar, and
@@ -661,7 +715,7 @@ mod claude_read_only_tool_permission {
             // Bash on Windows), and this arm never cleared anything beyond `git …`
             // anyway. Restoring PowerShell needs its OWN fail-closed checker, not a
             // re-route through this one.
-            "PowerShell" => false,
+            "PowerShell" => Err(ClaudeReadOnlyToolDenial::PowerShell),
             // Claude Code's Bash tool runs bash (Git Bash on Windows), so this arm
             // alone may keep a quoted `|` or `&` inside its argument. TermAl does
             // not choose that shell; the guarantee is Claude Code's. A runtime
@@ -674,16 +728,17 @@ mod claude_read_only_tool_permission {
                     }
                     ClaudeBashToolShell::Unproven => ClaudeBashQuotedSeparators::Refused,
                 };
-                request
-                    .tool_input
-                    .get("command")
-                    .and_then(Value::as_str)
-                    .is_some_and(|command| {
-                        claude_bash_command_is_read_only_with(command, cwd, separators)
-                    })
+                let Some(command) = request.tool_input.get("command").and_then(Value::as_str)
+                else {
+                    return Err(ClaudeReadOnlyToolDenial::BashMissingCommand);
+                };
+                claude_bash_command_check_with(command, cwd, separators)
+                    .map_err(ClaudeReadOnlyToolDenial::Bash)
             }
-            "Write" | "Edit" | "MultiEdit" | "NotebookEdit" => false,
-            _ => false,
+            "Write" | "Edit" | "MultiEdit" | "NotebookEdit" => {
+                Err(ClaudeReadOnlyToolDenial::FileEdit)
+            }
+            tool => Err(ClaudeReadOnlyToolDenial::DisallowedTool(tool.to_owned())),
         }
     }
 }
@@ -767,41 +822,49 @@ enum ClaudeBashQuotedSeparators {
 /// quoted separator is refused. Every caller but the Claude Bash permission
 /// adapter uses this.
 pub(crate) fn claude_bash_command_is_read_only(command: &str, cwd: &str) -> bool {
-    claude_bash_command_is_read_only_with(command, cwd, ClaudeBashQuotedSeparators::Refused)
+    claude_bash_command_read_only_check(command, cwd).is_ok()
 }
 
-fn claude_bash_command_is_read_only_with(
+pub(crate) fn claude_bash_command_read_only_check(
+    command: &str,
+    cwd: &str,
+) -> std::result::Result<(), ClaudeBashDenialReason> {
+    claude_bash_command_check_with(command, cwd, ClaudeBashQuotedSeparators::Refused)
+}
+
+fn claude_bash_command_check_with(
     command: &str,
     cwd: &str,
     separators: ClaudeBashQuotedSeparators,
-) -> bool {
-    claude_bash_command_is_read_only_with_git_policy(command, cwd, separators, true)
+) -> std::result::Result<(), ClaudeBashDenialReason> {
+    claude_bash_command_check_with_git_policy(command, cwd, separators, true)
 }
 
 /// Writable command observations have no enforced no-fetch environment. Keep
 /// their carried-check exemptions separate from guarded reviewer permissions.
 pub(crate) fn claude_bash_command_preserves_carried_checks(command: &str, cwd: &str) -> bool {
-    claude_bash_command_is_read_only_with_git_policy(
+    claude_bash_command_check_with_git_policy(
         command,
         cwd,
         ClaudeBashQuotedSeparators::Refused,
         false,
     )
+    .is_ok()
 }
 
-fn claude_bash_command_is_read_only_with_git_policy(
+fn claude_bash_command_check_with_git_policy(
     command: &str,
     cwd: &str,
     separators: ClaudeBashQuotedSeparators,
     allow_object_queries: bool,
-) -> bool {
+) -> std::result::Result<(), ClaudeBashDenialReason> {
     // Detect background separators on the ORIGINAL command, before the
     // `2>/dev/null` strip below. On input like `echo x \2>/dev/null& touch y`, a
     // text replace would delete `2>/dev/null` and leave `\&`, making the real
     // background `&` look escaped to the (escape-aware) separator gate. Bash
     // escapes the `2`, not the `&`. The strip below also refuses that shape.
-    if claude_bash_command_has_background_separator(command) {
-        return false;
+    if let Some(reason) = claude_bash_background_separator_denial(command) {
+        return Err(reason);
     }
 
     // Reviewers commonly inspect the same reader-owned path for a short list of
@@ -810,26 +873,29 @@ fn claude_bash_command_is_read_only_with_git_policy(
     // is deliberately not a general Bash interpreter: dynamic loop values,
     // nested control flow, unknown variables, and trailing commands fail closed.
     if command.trim_start().starts_with("for ") {
-        return claude_bash_literal_for_loop_is_read_only(
+        return if claude_bash_literal_for_loop_is_read_only(
             command,
             cwd,
             separators,
             allow_object_queries,
-        );
+        ) {
+            Ok(())
+        } else {
+            Err(ClaudeBashDenialReason::ForLoop)
+        };
     }
 
     let Some(normalized) = claude_bash_strip_stderr_discard(command) else {
-        return false;
+        return Err(ClaudeBashDenialReason::Redirection);
     };
-    if normalized.contains('\n')
-        || normalized.contains('\r')
-        || normalized.contains(';')
-        || normalized.contains('>')
-        || normalized.contains('<')
-        || normalized.contains('`')
-        || normalized.contains("$(")
-    {
-        return false;
+    if normalized.contains(['\n', '\r', ';']) {
+        return Err(ClaudeBashDenialReason::SemicolonOrLineBreak);
+    }
+    if normalized.contains(['>', '<']) {
+        return Err(ClaudeBashDenialReason::Redirection);
+    }
+    if normalized.contains('`') || normalized.contains("$(") {
+        return Err(ClaudeBashDenialReason::CommandSubstitution);
     }
 
     let segments = match separators {
@@ -851,13 +917,10 @@ fn claude_bash_command_is_read_only_with_git_policy(
         // `\|re|` address), so any other segment holding one is refused.
         ClaudeBashQuotedSeparators::KeptForBash(_) => {
             let Some(segments) = claude_bash_top_level_segments(&normalized) else {
-                return false;
+                return Err(ClaudeBashDenialReason::UnsupportedShellSyntax);
             };
-            if !segments
-                .iter()
-                .all(|segment| claude_bash_segment_may_hold_quoted_separator(segment))
-            {
-                return false;
+            for segment in &segments {
+                claude_bash_segment_check_quoted_separator(segment)?;
             }
             segments
         }
@@ -887,17 +950,29 @@ fn claude_bash_command_is_read_only_with_git_policy(
             // `'cd'` / `"cd"` / `c\d`, which the tokenizer (like bash) de-quotes
             // and executes. Raw matching here skipped the guard for a quoted cd
             // while the approval pass below de-quoted and accepted it.
-            let is_cd = claude_bash_segment_tokens(segment)
-                .is_some_and(|tokens| tokens.first().is_some_and(|token| token == "cd"));
-            if is_cd && !claude_cd_segment_targets_cwd(segment, cwd) {
-                return false;
+            let Some(tokens) = claude_bash_segment_tokens(segment) else {
+                continue;
+            };
+            if tokens.first().is_some_and(|token| token == "cd")
+                && !claude_cd_segment_targets_cwd(segment, cwd)
+            {
+                return Err(if tokens.len() == 2 {
+                    ClaudeBashDenialReason::CdAwayFromWorkspaceOnGitLine
+                } else {
+                    ClaudeBashDenialReason::InvalidCdOnGitLine
+                });
             }
         }
     }
 
+    let multiple_segments = segments.len() > 1;
     for segment in segments {
         if segment.is_empty() {
-            return false;
+            return Err(if multiple_segments {
+                ClaudeBashDenialReason::EmptySegment
+            } else {
+                ClaudeBashDenialReason::EmptyCommand
+            });
         }
         if segment == "true" || segment == ":" {
             continue;
@@ -912,58 +987,59 @@ fn claude_bash_command_is_read_only_with_git_policy(
         // primitive. `runs_git` already follows this rule; the `cd`/`pwd` heads
         // must do the same.
         let Some(tokens) = claude_bash_segment_command_words(segment) else {
-            return false;
+            return Err(ClaudeBashDenialReason::UnsupportedShellSyntax);
         };
         let tokens = tokens.iter().map(String::as_str).collect::<Vec<_>>();
 
         // `pwd` and `cd <target>` are inert on their own; a `cd` that could
         // retarget git was already vetted against `cwd` by the guard above. Bare
-        // `cd` (HOME) and malformed `cd a b` fall through and fail closed.
+        // `cd` (HOME) and malformed `cd a b` fail closed.
         if matches!(tokens.as_slice(), ["pwd"] | ["cd", _]) {
             continue;
         }
+        if tokens.first() == Some(&"cd") {
+            return Err(ClaudeBashDenialReason::InvalidCd);
+        }
 
         if !allow_object_queries && tokens.first() == Some(&"git") {
-            let Some(index) = claude_git_subcommand_index(&tokens) else {
-                return false;
-            };
-            if matches!(
-                tokens.get(index).copied(),
-                Some(
-                    "cat-file"
-                        | "ls-tree"
-                        | "rev-list"
-                        | "show-ref"
-                        | "for-each-ref"
-                        | "merge-base"
-                )
-            ) {
-                return false;
+            let index =
+                claude_git_leading_options_check(&tokens).map_err(ClaudeBashDenialReason::Git)?;
+            if let Some(
+                subcommand @ ("cat-file" | "ls-tree" | "rev-list" | "show-ref" | "for-each-ref"
+                | "merge-base"),
+            ) = tokens.get(index).copied()
+            {
+                return Err(ClaudeBashDenialReason::Git(
+                    ClaudeGitDenialReason::DisallowedSubcommand(subcommand.to_owned()),
+                ));
             }
         }
-        let reads = if allow_object_queries {
-            claude_bash_tokens_are_read_only(&tokens, Some(cwd))
+        if allow_object_queries {
+            claude_bash_tokens_check(&tokens, Some(cwd))?;
         } else {
-            claude_bash_tokens_preserve_carried_checks(&tokens)
-        };
-        if !reads {
-            return false;
+            claude_bash_tokens_preserve_carried_checks(&tokens)?;
         }
     }
 
-    true
+    Ok(())
 }
 
 /// Whether one command of a writable session's line only reads. This is not a
 /// permission: a digest program writes nothing, so a session that ran one has
 /// not touched the source its carried checks ran on, though the read-only
 /// gate refuses that program to a delegation.
-fn claude_bash_tokens_preserve_carried_checks(tokens: &[&str]) -> bool {
+fn claude_bash_tokens_preserve_carried_checks(
+    tokens: &[&str],
+) -> std::result::Result<(), ClaudeBashDenialReason> {
     match tokens.first().copied() {
-        Some(command) if CLAUDE_DIGEST_READER_COMMANDS.contains(&command) => true,
-        Some("git") => claude_git_tokens_only_read(tokens, true),
-        Some("sed") => claude_sed_tokens_preserve_carried_checks(tokens),
-        _ => claude_bash_tokens_are_read_only(tokens, None),
+        Some(command) if CLAUDE_DIGEST_READER_COMMANDS.contains(&command) => Ok(()),
+        Some("git") => {
+            claude_git_tokens_only_read(tokens, true).map_err(ClaudeBashDenialReason::Git)
+        }
+        Some("sed") => claude_sed_tokens_preserve_carried_checks(tokens)
+            .then_some(())
+            .ok_or_else(|| ClaudeBashDenialReason::DisallowedCommandArguments("sed".to_owned())),
+        _ => claude_bash_tokens_check(tokens, None),
     }
 }
 
@@ -1028,12 +1104,13 @@ fn claude_bash_literal_for_loop_is_read_only(
             // Validate the body as one shell sequence, not isolated commands.
             // Directory changes persist between `;` clauses and iterations, so
             // separate checks would miss `cd other; git status` retargeting Git.
-            claude_bash_command_is_read_only_with_git_policy(
+            claude_bash_command_check_with_git_policy(
                 &commands.join(" && "),
                 cwd,
                 separators,
                 allow_object_queries,
             )
+            .is_ok()
         })
     })
 }
@@ -1088,40 +1165,49 @@ fn claude_bash_top_level_semicolon_clauses(command: &str) -> Option<Vec<String>>
     Some(clauses)
 }
 
-/// Whether a segment from `claude_bash_top_level_segments` may hold the `|`
-/// or `&` it holds, which can only be inside quotes there: it holds none, or
+/// Checks whether a segment from `claude_bash_top_level_segments` may hold any
+/// `|` or `&` it holds, which can only be inside quotes there: it holds none, or
 /// its command, as the tokenizer reads it, is a pattern reader
-/// (`claude_bash_tokens_read_patterns`). A necessary condition only: the
-/// segment's own checks still decide whether it reads only.
-fn claude_bash_segment_may_hold_quoted_separator(segment: &str) -> bool {
+/// (`claude_bash_tokens_check_quoted_separator_reader`). A necessary condition
+/// only: the segment's own checks still decide whether it reads only.
+fn claude_bash_segment_check_quoted_separator(
+    segment: &str,
+) -> std::result::Result<(), ClaudeBashDenialReason> {
     if !segment.contains(['|', '&']) {
-        return true;
+        return Ok(());
     }
-    claude_bash_segment_tokens(segment).is_some_and(|tokens| {
-        claude_bash_tokens_read_patterns(&tokens.iter().map(String::as_str).collect::<Vec<_>>())
-    })
+    let Some(tokens) = claude_bash_segment_tokens(segment) else {
+        return Err(ClaudeBashDenialReason::UnsupportedShellSyntax);
+    };
+    let words = tokens.iter().map(String::as_str).collect::<Vec<_>>();
+    claude_bash_tokens_check_quoted_separator_reader(&words)
 }
 
-/// Whether `tokens` run a pattern reader whose words may hold a `|` or `&`:
-/// `grep`, `rg`, `git grep`, or `git log` whose every word holding one is the
-/// pattern of a `--grep` option (`claude_git_log_separators_are_grep_patterns`).
+/// Checks whether `tokens` run a pattern reader whose words may hold a `|` or
+/// `&`: `grep`, `rg`, `git grep`, or `git log` whose every word holding one is
+/// the pattern of a `--grep` option (`claude_git_log_separators_are_grep_patterns`).
 /// Judged from the command word and from git's subcommand, found past the
-/// leading options git's own check accepts (`claude_git_subcommand_index`),
+/// leading options git's own check accepts (`claude_git_leading_options_check`),
 /// never from a substring. It admits no command the per-command checks do not.
-fn claude_bash_tokens_read_patterns(tokens: &[&str]) -> bool {
+fn claude_bash_tokens_check_quoted_separator_reader(
+    tokens: &[&str],
+) -> std::result::Result<(), ClaudeBashDenialReason> {
     match tokens {
-        ["grep" | "rg", ..] => true,
+        ["grep" | "rg", ..] => Ok(()),
         ["git", ..] => {
-            let Some(index) = claude_git_subcommand_index(tokens) else {
-                return false;
-            };
+            let index =
+                claude_git_leading_options_check(tokens).map_err(ClaudeBashDenialReason::Git)?;
             match tokens.get(index).copied() {
-                Some("grep") => true,
-                Some("log") => claude_git_log_separators_are_grep_patterns(&tokens[index + 1..]),
-                _ => false,
+                Some("grep") => Ok(()),
+                Some("log")
+                    if claude_git_log_separators_are_grep_patterns(&tokens[index + 1..]) =>
+                {
+                    Ok(())
+                }
+                _ => Err(ClaudeBashDenialReason::QuotedSeparatorOutsidePatternReader),
             }
         }
-        _ => false,
+        _ => Err(ClaudeBashDenialReason::QuotedSeparatorOutsidePatternReader),
     }
 }
 
@@ -1192,6 +1278,14 @@ fn claude_git_log_separators_are_grep_patterns(arguments: &[&str]) -> bool {
 /// The index in `tokens` (`git` first) of git's subcommand, past the leading
 /// options git's own check accepts; `None` for any other leading option.
 pub(crate) fn claude_git_subcommand_index(tokens: &[&str]) -> Option<usize> {
+    claude_git_leading_options_check(tokens).ok()
+}
+
+/// Walks leading `git` options before the subcommand, returning the subcommand
+/// index or the structured denial reason for the first refused leading option.
+fn claude_git_leading_options_check(
+    tokens: &[&str],
+) -> std::result::Result<usize, ClaudeGitDenialReason> {
     let mut index = 1;
     while let Some(option) = tokens.get(index).copied() {
         match option {
@@ -1201,10 +1295,16 @@ pub(crate) fn claude_git_subcommand_index(tokens: &[&str]) -> Option<usize> {
             // First non-option token is the subcommand.
             _ if !option.starts_with('-') => break,
             // Any other leading option is unknown -> fail closed.
-            _ => return None,
+            _ => {
+                let name = option.split('=').next().unwrap_or(option);
+                if name == "-h" || claude_git_long_option_abbreviates(name, "--help") {
+                    return Err(ClaudeGitDenialReason::Help);
+                }
+                return Err(ClaudeGitDenialReason::LeadingOption(name.to_owned()));
+            }
         }
     }
-    Some(index)
+    Ok(index)
 }
 
 /// The pipeline and list segments of `command`, split at each `|`, `||` and
@@ -1416,7 +1516,7 @@ fn claude_expand_bash_loop_variable(command: &str, variable: &str, value: &str) 
 /// surface over what is already allowed. `cwd` is expected pre-normalized by the
 /// caller (see `spawn_claude_runtime_with_environment` in `spawn.rs`), and the target is
 /// normalized here the same way.
-pub(crate) fn claude_cd_segment_targets_cwd(segment: &str, cwd: &str) -> bool {
+fn claude_cd_segment_targets_cwd(segment: &str, cwd: &str) -> bool {
     let Some(tokens) = claude_bash_segment_tokens(segment) else {
         return false;
     };
@@ -1481,13 +1581,14 @@ pub(crate) fn claude_local_dir_match_key(path: &str, style: ClaudeLocalPathStyle
 /// `cd <other-repo> && 'git' status` skip the cd-guard while the approval still runs git
 /// against the other repo. A segment that fails to tokenize is not treated as
 /// git here; the per-segment loop denies it regardless, so the command still fails closed.
-pub(crate) fn claude_segment_invokes_git(segment: &str) -> bool {
+fn claude_segment_invokes_git(segment: &str) -> bool {
     claude_bash_segment_tokens(segment)
         .is_some_and(|tokens| tokens.first().map(String::as_str) == Some("git"))
 }
 
-pub(crate) fn claude_bash_command_has_background_separator(command: &str) -> bool {
+fn claude_bash_background_separator_denial(command: &str) -> Option<ClaudeBashDenialReason> {
     let mut quote: Option<char> = None;
+    let mut prev: Option<char> = None;
     let mut characters = command.chars().peekable();
 
     while let Some(character) = characters.next() {
@@ -1496,11 +1597,13 @@ pub(crate) fn claude_bash_command_has_background_separator(command: &str) -> boo
             // `\"` / `\\` must not be mistaken for the closing quote.
             if active_quote == '"' && character == '\\' {
                 characters.next();
+                prev = None;
                 continue;
             }
             if character == active_quote {
                 quote = None;
             }
+            prev = None;
             continue;
         }
 
@@ -1511,20 +1614,29 @@ pub(crate) fn claude_bash_command_has_background_separator(command: &str) -> boo
             // quote hides a trailing `& <command>` from the read-only check.
             '\\' => {
                 characters.next();
+                prev = None;
             }
-            '\'' | '"' => quote = Some(character),
+            '\'' | '"' => {
+                quote = Some(character);
+                prev = None;
+            }
             '&' => {
                 if characters.peek() == Some(&'&') {
                     characters.next();
+                    prev = None;
+                } else if matches!(prev, Some('>' | '<')) || characters.peek() == Some(&'>') {
+                    // `2>&1`, `>&2`, `<&3` and `&>` hold an `&` the background
+                    // scan sees; the child wrote a redirection, so name that.
+                    return Some(ClaudeBashDenialReason::FdRedirection);
                 } else {
-                    return true;
+                    return Some(ClaudeBashDenialReason::BackgroundSeparator);
                 }
             }
-            _ => {}
+            other => prev = Some(other),
         }
     }
 
-    false
+    None
 }
 
 /// Pure readers: they consume stdin/files and write only to stdout. No digest
@@ -1533,7 +1645,7 @@ pub(crate) fn claude_bash_command_has_background_separator(command: &str) -> boo
 /// supplies, and one that hashes files or diff output spends its turn on
 /// proof nobody admits. `cmp` compares two files and has no option that
 /// writes a file.
-pub(crate) const CLAUDE_READ_ONLY_BASH_COMMANDS: &[&str] = &[
+const CLAUDE_READ_ONLY_BASH_COMMANDS: &[&str] = &[
     "cat", "cmp", "echo", "grep", "head", "ls", "nl", "pwd", "tail", "wc",
 ];
 
@@ -1543,48 +1655,40 @@ pub(crate) const CLAUDE_READ_ONLY_BASH_COMMANDS: &[&str] = &[
 const CLAUDE_DIGEST_READER_COMMANDS: &[&str] =
     &["cksum", "md5sum", "sha1sum", "sha256sum", "sha512sum"];
 
-/// Commands allowed only with the arguments their own checks below accept.
-pub(crate) const CLAUDE_OPTION_CHECKED_BASH_COMMANDS: &[&str] =
-    &["date", "rg", "find", "sed", "git", "engram"];
-
-pub(crate) fn claude_bash_tokens_are_read_only(
+fn claude_bash_tokens_check(
     tokens: &[&str],
     engram_review_root: Option<&str>,
-) -> bool {
+) -> std::result::Result<(), ClaudeBashDenialReason> {
     let Some(command) = tokens.first().copied() else {
-        return false;
+        return Err(ClaudeBashDenialReason::EmptyCommand);
     };
 
     if CLAUDE_READ_ONLY_BASH_COMMANDS.contains(&command) {
-        return true;
+        return Ok(());
     }
 
-    if command == "date" {
-        return claude_date_tokens_are_read_only(tokens);
+    match command {
+        "date" => claude_date_tokens_are_read_only(tokens)
+            .then_some(())
+            .ok_or_else(|| ClaudeBashDenialReason::DisallowedCommandArguments(command.to_owned())),
+        "rg" => claude_rg_tokens_are_read_only(tokens)
+            .then_some(())
+            .ok_or_else(|| ClaudeBashDenialReason::DisallowedCommandArguments(command.to_owned())),
+        "find" => claude_find_tokens_are_read_only(tokens)
+            .then_some(())
+            .ok_or_else(|| ClaudeBashDenialReason::DisallowedCommandArguments(command.to_owned())),
+        "sed" => claude_sed_tokens_are_read_only(tokens)
+            .then_some(())
+            .ok_or_else(|| ClaudeBashDenialReason::DisallowedCommandArguments(command.to_owned())),
+        "git" => claude_git_tokens_only_read(tokens, false).map_err(ClaudeBashDenialReason::Git),
+        "engram" => engram_review_root
+            .is_some_and(|cwd| claude_engram_source_is_read_only(tokens, cwd))
+            .then_some(())
+            .ok_or_else(|| ClaudeBashDenialReason::DisallowedCommandArguments(command.to_owned())),
+        _ => Err(ClaudeBashDenialReason::DisallowedCommand(
+            command.to_owned(),
+        )),
     }
-
-    if command == "rg" {
-        return claude_rg_tokens_are_read_only(tokens);
-    }
-
-    if command == "find" {
-        return claude_find_tokens_are_read_only(tokens);
-    }
-
-    if command == "sed" {
-        return claude_sed_tokens_are_read_only(tokens);
-    }
-
-    if command == "git" {
-        return claude_git_tokens_are_read_only(tokens);
-    }
-
-    if command == "engram" {
-        return engram_review_root
-            .is_some_and(|cwd| claude_engram_source_is_read_only(tokens, cwd));
-    }
-
-    false
 }
 
 fn claude_engram_source_is_read_only(tokens: &[&str], cwd: &str) -> bool {
@@ -1602,7 +1706,7 @@ fn claude_engram_source_is_read_only(tokens: &[&str], cwd: &str) -> bool {
     root.is_dir() && root.starts_with(review_root)
 }
 
-pub(crate) fn claude_bash_segment_tokens(segment: &str) -> Option<Vec<String>> {
+fn claude_bash_segment_tokens(segment: &str) -> Option<Vec<String>> {
     claude_bash_segment_words(segment, false)
 }
 
@@ -1610,7 +1714,7 @@ pub(crate) fn claude_bash_segment_tokens(segment: &str) -> Option<Vec<String>> {
 /// and for `sed` its empty quoted arguments too. Bash passes `''` on as an
 /// argument, and where it stands decides which word `sed` takes as its
 /// script. Every other check reads its words without them, as before.
-pub(crate) fn claude_bash_segment_command_words(segment: &str) -> Option<Vec<String>> {
+fn claude_bash_segment_command_words(segment: &str) -> Option<Vec<String>> {
     let mut words = claude_bash_segment_words(segment, true)?;
     if words.first().map(String::as_str) != Some("sed") {
         words.retain(|word| !word.is_empty());
@@ -2041,14 +2145,13 @@ fn claude_sed_expression_option(token: &str) -> Option<&str> {
     (!plain.starts_with('-') && plain.chars().all(claude_sed_plain_letter)).then_some(script)
 }
 
-pub(crate) fn claude_git_tokens_are_read_only(tokens: &[&str]) -> bool {
-    claude_git_tokens_only_read(tokens, false)
-}
-
 /// The git check behind the gate and behind the carried-check reading.
 /// `patch_id_reads` admits `git patch-id`, which the gate refuses as a digest
 /// and which writes nothing.
-fn claude_git_tokens_only_read(tokens: &[&str], patch_id_reads: bool) -> bool {
+fn claude_git_tokens_only_read(
+    tokens: &[&str],
+    patch_id_reads: bool,
+) -> std::result::Result<(), ClaudeGitDenialReason> {
     // Skip a conservative allow-list of leading git global options (e.g.
     // `git --no-pager log`) before reading the subcommand. Unknown leading
     // options fail closed, so this never widens the allowed subcommand set.
@@ -2070,9 +2173,7 @@ fn claude_git_tokens_only_read(tokens: &[&str], patch_id_reads: bool) -> bool {
     // Re-enabling `-C` requires TermAl to neutralize those sinks in the
     // reviewer child's git environment; the checker only approves the agent's
     // verbatim command and cannot do it here.
-    let Some(index) = claude_git_subcommand_index(tokens) else {
-        return false;
-    };
+    let index = claude_git_leading_options_check(tokens)?;
 
     // Rebuild `[git, subcommand, args...]` so the downstream helpers, which use
     // `.skip(2)`, keep their positional assumptions. A value-taking option with
@@ -2082,7 +2183,7 @@ fn claude_git_tokens_only_read(tokens: &[&str], patch_id_reads: bool) -> bool {
         .collect();
 
     let Some(subcommand) = normalized.get(1).copied() else {
-        return false;
+        return Err(ClaudeGitDenialReason::MissingSubcommand);
     };
 
     // `--help` / `-h` dispatch through `git help`, which launches a configured
@@ -2094,7 +2195,7 @@ fn claude_git_tokens_only_read(tokens: &[&str], patch_id_reads: bool) -> bool {
         .skip(2)
         .any(|token| *token == "-h" || claude_git_long_option_abbreviates(token, "--help"))
     {
-        return false;
+        return Err(ClaudeGitDenialReason::Help);
     }
 
     match subcommand {
@@ -2102,67 +2203,95 @@ fn claude_git_tokens_only_read(tokens: &[&str], patch_id_reads: bool) -> bool {
         // <path>`, which writes/truncates an arbitrary file; route every listing
         // subcommand through the same output/exec-sink denial as diff/log/show.
         "diff" | "log" | "show" | "blame" | "describe" | "ls-files" | "rev-parse" | "shortlog"
-        | "status" => claude_git_output_tokens_are_read_only(&normalized),
-        "patch-id" if patch_id_reads => claude_git_output_tokens_are_read_only(&normalized),
-        "cat-file" => claude_git_cat_file_is_inspection(&normalized[2..]),
-        "merge-base" => claude_git_merge_base_is_query(&normalized[2..]),
-        "ls-tree" | "show-ref" => claude_git_output_tokens_are_read_only(&normalized),
-        "for-each-ref" => {
-            claude_git_output_tokens_are_read_only(&normalized)
-                && claude_git_for_each_ref_is_query(&normalized[2..])
-        }
-        "rev-list" => {
-            claude_git_output_tokens_are_read_only(&normalized)
-                && claude_git_rev_list_formats_are_data(&normalized[2..])
-                && !normalized.iter().skip(2).any(|token| {
-                    // Stdin can carry revision pseudo-options past argv
-                    // inspection, including the configured alternate-ref command.
-                    ["--alternate-refs", "--stdin", "--show-signature"]
-                        .iter()
-                        .any(|option| claude_git_long_option_abbreviates(token, option))
-                })
-        }
+        | "status" | "ls-tree" | "show-ref" => claude_git_output_tokens_are_read_only(&normalized)
+            .then_some(())
+            .ok_or_else(|| {
+                ClaudeGitDenialReason::DisallowedSubcommandOption(subcommand.to_owned())
+            }),
+        "patch-id" if patch_id_reads => claude_git_output_tokens_are_read_only(&normalized)
+            .then_some(())
+            .ok_or_else(|| {
+                ClaudeGitDenialReason::DisallowedSubcommandOption(subcommand.to_owned())
+            }),
+        "cat-file" => claude_git_cat_file_is_inspection(&normalized[2..])
+            .then_some(())
+            .ok_or_else(|| {
+                ClaudeGitDenialReason::DisallowedSubcommandOption(subcommand.to_owned())
+            }),
+        "merge-base" => claude_git_merge_base_is_query(&normalized[2..])
+            .then_some(())
+            .ok_or_else(|| {
+                ClaudeGitDenialReason::DisallowedSubcommandOption(subcommand.to_owned())
+            }),
+        "for-each-ref" => (claude_git_output_tokens_are_read_only(&normalized)
+            && claude_git_for_each_ref_is_query(&normalized[2..]))
+        .then_some(())
+        .ok_or_else(|| ClaudeGitDenialReason::DisallowedSubcommandOption(subcommand.to_owned())),
+        "rev-list" => (claude_git_output_tokens_are_read_only(&normalized)
+            && claude_git_rev_list_formats_are_data(&normalized[2..])
+            && !normalized.iter().skip(2).any(|token| {
+                // Stdin can carry revision pseudo-options past argv
+                // inspection, including the configured alternate-ref command.
+                ["--alternate-refs", "--stdin", "--show-signature"]
+                    .iter()
+                    .any(|option| claude_git_long_option_abbreviates(token, option))
+            }))
+        .then_some(())
+        .ok_or_else(|| ClaudeGitDenialReason::DisallowedSubcommandOption(subcommand.to_owned())),
         // `git hash-object` is deliberately NOT allowed: it applies gitattributes clean
         // filters (`filter.<name>.clean = <cmd>`) unless `--no-filters`, so hashing a
         // tracked file in the repo under review can execute a repo-defined command — an
         // exec sink the diff/log/show arm already blocks. Nothing needs it, or
         // `git patch-id`, which is refused with it: an input is identified by
         // the `source_id` the host supplies, not by a digest a child computes.
-        "grep" => claude_git_grep_tokens_are_read_only(&normalized),
+        "grep" => claude_git_grep_tokens_are_read_only(&normalized)
+            .then_some(())
+            .ok_or_else(|| {
+                ClaudeGitDenialReason::DisallowedSubcommandOption(subcommand.to_owned())
+            }),
         // Only the listing form of `remote`; `add`/`remove`/`set-url`/`prune`
         // and friends are non-flag tokens and fail this check.
         "remote" => normalized
             .iter()
             .skip(2)
-            .all(|token| matches!(*token, "-v" | "--verbose")),
+            .all(|token| matches!(*token, "-v" | "--verbose"))
+            .then_some(())
+            .ok_or(ClaudeGitDenialReason::RemoteNotListing),
         // A read-only `git branch` is only ever a listing. A deny-list cannot be
         // sound here: git parses clustered short options (`-quorigin/main` is
         // `-q -u origin/main`, which sets the upstream) and expands unambiguous
         // long-option abbreviations (`--uns` -> `--unset-upstream`, `--edi` ->
         // `--edit-description`). Allow an exact listing-only set instead, so any
         // cluster, abbreviation, branch name, or unknown option fails closed.
-        "branch" => normalized.iter().skip(2).all(|token| {
-            matches!(
-                *token,
-                "-a" | "--all"
-                    | "-r"
-                    | "--remotes"
-                    | "-v"
-                    | "-vv"
-                    | "--verbose"
-                    | "-l"
-                    | "--list"
-                    | "--show-current"
-                    | "--no-color"
-            ) || token.starts_with("--sort=")
-                || token.starts_with("--format=")
-                || token.starts_with("--contains=")
-                || token.starts_with("--no-contains=")
-                || token.starts_with("--merged=")
-                || token.starts_with("--no-merged=")
-                || token.starts_with("--points-at=")
-        }),
-        _ => false,
+        "branch" => normalized
+            .iter()
+            .skip(2)
+            .all(|token| {
+                matches!(
+                    *token,
+                    "-a" | "--all"
+                        | "-r"
+                        | "--remotes"
+                        | "-v"
+                        | "-vv"
+                        | "--verbose"
+                        | "-l"
+                        | "--list"
+                        | "--show-current"
+                        | "--no-color"
+                ) || token.starts_with("--sort=")
+                    || token.starts_with("--format=")
+                    || token.starts_with("--contains=")
+                    || token.starts_with("--no-contains=")
+                    || token.starts_with("--merged=")
+                    || token.starts_with("--no-merged=")
+                    || token.starts_with("--points-at=")
+            })
+            .then_some(())
+            .ok_or(ClaudeGitDenialReason::BranchNotListing),
+        _ => Err(ClaudeGitDenialReason::DisallowedSubcommand(
+            subcommand.to_owned(),
+        )),
     }
 }
 

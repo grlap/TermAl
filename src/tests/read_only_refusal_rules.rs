@@ -244,63 +244,171 @@ fn a_refusal_names_the_rule_the_check_applied_first_on_a_mixed_line() {
     }
 }
 
-// The refusal's command lists mirror the checker's dispatch. Each listed git
-// subcommand and option-checked command has a form the checker allows, so a
-// refusal that calls it "allowed, but" is true, and git subcommands outside
-// the list are refused by the checker and named as such.
+// Each allowed git subcommand and option-checked command passes in its allowed
+// form and names itself as "allowed, but" (or listing-only) when an option or
+// argument is refused; git subcommands outside the allow-list are refused and
+// named as disallowed.
 #[test]
 fn the_refusals_command_lists_match_what_the_checker_allows() {
     let git_forms = [
-        ("diff", "git diff --stat"),
-        ("log", "git log -1 --oneline"),
-        ("show", "git show --stat HEAD"),
-        ("blame", "git blame src/main.rs"),
-        ("describe", "git describe --tags"),
-        ("ls-files", "git ls-files"),
-        ("rev-parse", "git rev-parse HEAD"),
-        ("shortlog", "git shortlog -s"),
-        ("status", "git status --short"),
-        ("grep", "git grep -n refusal"),
-        ("remote", "git remote -v"),
-        ("branch", "git branch --show-current"),
-        ("cat-file", "git cat-file -t HEAD"),
-        ("merge-base", "git merge-base HEAD main"),
-        ("ls-tree", "git ls-tree HEAD"),
-        ("rev-list", "git rev-list HEAD"),
-        ("show-ref", "git show-ref"),
-        ("for-each-ref", "git for-each-ref"),
+        (
+            "diff",
+            "git diff --stat",
+            "git diff --output=out.patch",
+            "`git diff` is allowed, but",
+        ),
+        (
+            "log",
+            "git log -1 --oneline",
+            "git log --output=out.log",
+            "`git log` is allowed, but",
+        ),
+        (
+            "show",
+            "git show --stat HEAD",
+            "git show --ext-diff HEAD",
+            "`git show` is allowed, but",
+        ),
+        (
+            "blame",
+            "git blame src/main.rs",
+            "git blame --textconv src/main.rs",
+            "`git blame` is allowed, but",
+        ),
+        (
+            "describe",
+            "git describe --tags",
+            "git describe --output=out",
+            "`git describe` is allowed, but",
+        ),
+        (
+            "ls-files",
+            "git ls-files",
+            "git ls-files --output=out",
+            "`git ls-files` is allowed, but",
+        ),
+        (
+            "rev-parse",
+            "git rev-parse HEAD",
+            "git rev-parse --output=out HEAD",
+            "`git rev-parse` is allowed, but",
+        ),
+        (
+            "shortlog",
+            "git shortlog -s",
+            "git shortlog --output=out",
+            "`git shortlog` is allowed, but",
+        ),
+        (
+            "status",
+            "git status --short",
+            "git status --output=out",
+            "`git status` is allowed, but",
+        ),
+        (
+            "grep",
+            "git grep -n refusal",
+            "git grep -Ocat refusal",
+            "`git grep` is allowed, but",
+        ),
+        (
+            "remote",
+            "git remote -v",
+            "git remote add origin https://example.com/x.git",
+            "only as a listing",
+        ),
+        (
+            "branch",
+            "git branch --show-current",
+            "git branch new-branch",
+            "only as a listing",
+        ),
+        (
+            "cat-file",
+            "git cat-file -t HEAD",
+            "git cat-file --batch",
+            "`git cat-file` is allowed, but",
+        ),
+        (
+            "merge-base",
+            "git merge-base HEAD main",
+            "git merge-base --all --is-ancestor HEAD main",
+            "`git merge-base` is allowed, but",
+        ),
+        (
+            "ls-tree",
+            "git ls-tree HEAD",
+            "git ls-tree --output=out HEAD",
+            "`git ls-tree` is allowed, but",
+        ),
+        (
+            "rev-list",
+            "git rev-list HEAD",
+            "git rev-list --stdin HEAD",
+            "`git rev-list` is allowed, but",
+        ),
+        (
+            "show-ref",
+            "git show-ref",
+            "git show-ref --output=out",
+            "`git show-ref` is allowed, but",
+        ),
+        (
+            "for-each-ref",
+            "git for-each-ref",
+            "git for-each-ref --unknown",
+            "`git for-each-ref` is allowed, but",
+        ),
     ];
-    assert_eq!(
-        git_forms.iter().map(|(sub, _)| *sub).collect::<Vec<_>>(),
-        CLAUDE_READ_ONLY_GIT_SUBCOMMANDS
-    );
-    for (_, command) in git_forms {
+    for (_, allowed, denied, expected_rule) in git_forms {
         assert!(
-            claude_bash_command_is_read_only(command, WORKSPACE),
-            "{command}"
+            claude_bash_command_is_read_only(allowed, WORKSPACE),
+            "{allowed}"
         );
+        assert!(
+            !claude_bash_command_is_read_only(denied, WORKSPACE),
+            "{denied}"
+        );
+        let refusal = bash_refusal(denied);
+        assert_refusal_shape(&refusal, denied);
+        assert!(refusal.contains(expected_rule), "{denied}: {refusal}");
     }
     let review_root = env!("CARGO_MANIFEST_DIR");
     let engram_source = format!("engram source --root '{review_root}' --json");
     let option_checked = [
-        ("date", "date +%Y"),
-        ("rg", "rg -n refusal src"),
-        ("find", "find src -name x.rs"),
-        ("sed", "sed -n 1p src/main.rs"),
-        ("git", "git status"),
-        ("engram", engram_source.as_str()),
+        ("date", "date +%Y", "date -s 2026-01-01"),
+        ("rg", "rg -n refusal src", "rg --pre=cat refusal src"),
+        ("find", "find src -name x.rs", "find src -delete"),
+        (
+            "sed",
+            "sed -n 1p src/main.rs",
+            "sed -i 's/a/b/' src/main.rs",
+        ),
+        ("engram", engram_source.as_str(), "engram work done w-1"),
     ];
-    assert_eq!(
-        option_checked
-            .iter()
-            .map(|(head, _)| *head)
-            .collect::<Vec<_>>(),
-        CLAUDE_OPTION_CHECKED_BASH_COMMANDS
-    );
-    for (_, command) in option_checked {
+    for (head, allowed, denied) in option_checked {
         assert!(
-            claude_bash_command_is_read_only(command, review_root),
-            "{command}"
+            claude_bash_command_is_read_only(allowed, review_root),
+            "{allowed}"
+        );
+        assert!(
+            !claude_bash_command_is_read_only(denied, review_root),
+            "{denied}"
+        );
+        let refusal = read_only_answer(
+            "Bash",
+            json!({ "command": denied }),
+            ClaudeApprovalMode::ReadOnlyAutoApprove,
+            true,
+            review_root,
+        )
+        .expect_err(denied);
+        assert_refusal_shape(&refusal, denied);
+        assert!(
+            refusal.contains(&format!(
+                "`{head}` is allowed, but one of its arguments is refused."
+            )),
+            "{denied}: {refusal}"
         );
     }
     for subcommand in [
@@ -345,6 +453,179 @@ fn the_refusals_command_lists_match_what_the_checker_allows() {
             "{command}: {refusal}"
         );
     }
+}
+
+// The refusal comes from the same pass that decides permission, so Bash-mode
+// quoted-separator handling, stderr-discard stripping, and shell-mode
+// differences report the exact rule that caused the denial.
+#[test]
+fn refusal_reason_matches_the_exact_checker_pass_for_bash_and_unproven_shells() {
+    let refusal_for_shell = |command: &str, shell: ClaudeBashToolShell| -> String {
+        let action = classify_claude_control_request(
+            &json!({"type":"control_request", "request_id":"refusal-pass",
+                "request":{"subtype":"can_use_tool", "tool_name":"Bash",
+                    "input":{"command": command}}}),
+            &mut ClaudeTurnState::default(),
+            ClaudeApprovalMode::ReadOnlyAutoApprove,
+            true,
+            WORKSPACE,
+            ClaudeHostAdmission {
+                bash_tool_shell: shell,
+                ..ClaudeHostAdmission::default()
+            },
+        )
+        .unwrap()
+        .expect("the request reaches the host's gate");
+        match action {
+            ClaudeControlRequestAction::Respond(ClaudePermissionDecision::Deny {
+                message, ..
+            }) => message,
+            _ => panic!("expected denial for {command} ({shell:?}), got non-deny action"),
+        }
+    };
+
+    // On ClaudeCodeDefault, `grep 'a|b' file` is kept intact as an allowed
+    // pattern reader, so the real denial is `cargo test`, not unbalanced quotes.
+    let bash_mode = refusal_for_shell(
+        "grep 'a|b' file && cargo test",
+        ClaudeBashToolShell::ClaudeCodeDefault,
+    );
+    assert_refusal_shape(&bash_mode, "bash-mode grep alternation + cargo");
+    assert!(
+        bash_mode.contains("`cargo` is not one of the read-only commands"),
+        "{bash_mode}"
+    );
+
+    // On Unproven, the strict splitter breaks `'a|b'` at `|` before reaching
+    // `cargo test`, so the refusal reports the shell-syntax rule it actually hit.
+    let unproven_mode = refusal_for_shell(
+        "grep 'a|b' file && cargo test",
+        ClaudeBashToolShell::Unproven,
+    );
+    assert_refusal_shape(&unproven_mode, "unproven-mode grep alternation + cargo");
+    assert!(
+        unproven_mode.contains("this shell syntax is refused"),
+        "{unproven_mode}"
+    );
+
+    // On ClaudeCodeDefault, a quoted separator outside a pattern reader names
+    // the pattern-reader rule instead of blaming unbalanced quotes, while a
+    // glob or refused git leading option on a pattern reader still names its
+    // own rule.
+    for command in [
+        "cat 'a|b'",
+        "sed -n '/a|b/p' f",
+        r#"git log --format="%H|%s""#,
+    ] {
+        let refusal = refusal_for_shell(command, ClaudeBashToolShell::ClaudeCodeDefault);
+        assert_refusal_shape(&refusal, command);
+        assert!(
+            refusal.contains("a quoted `|` or `&` is allowed only in"),
+            "{command}: {refusal}"
+        );
+    }
+    let glob_refusal =
+        refusal_for_shell("git grep 'a|b' *", ClaudeBashToolShell::ClaudeCodeDefault);
+    assert_refusal_shape(&glob_refusal, "git grep alternation with glob");
+    assert!(
+        glob_refusal.contains("this shell syntax is refused"),
+        "{glob_refusal}"
+    );
+    let git_opt_refusal = refusal_for_shell(
+        "git -C /work/other grep 'a|b'",
+        ClaudeBashToolShell::ClaudeCodeDefault,
+    );
+    assert_refusal_shape(&git_opt_refusal, "git -C grep alternation");
+    assert!(
+        git_opt_refusal.contains("git's `-C` option"),
+        "{git_opt_refusal}"
+    );
+
+    // A `2>/dev/null` that is not a standalone word fails stderr-discard
+    // stripping and reports redirection directly rather than a generic fallback.
+    for command in [r"echo x\2>/dev/null", "echo x 2>/dev/nullfoo"] {
+        let refusal = refusal_for_shell(command, ClaudeBashToolShell::ClaudeCodeDefault);
+        assert_refusal_shape(&refusal, command);
+        assert!(
+            refusal.contains("redirection is refused"),
+            "{command}: {refusal}"
+        );
+        assert_eq!(
+            claude_bash_command_read_only_check(command, WORKSPACE),
+            Err(ClaudeBashDenialReason::Redirection),
+            "{command}"
+        );
+    }
+
+    // A quoted `2>&1` later on the line does not misclassify an earlier real
+    // background `&` as an fd redirection.
+    let bg_refusal = refusal_for_shell(
+        r#"git status & echo "2>&1""#,
+        ClaudeBashToolShell::ClaudeCodeDefault,
+    );
+    assert_refusal_shape(&bg_refusal, "real background ampersand before quoted 2>&1");
+    assert!(
+        bg_refusal.contains("a background `&` is refused"),
+        "{bg_refusal}"
+    );
+
+    // Empty command vs empty segment and non-git invalid `cd` each report their
+    // structured reason, and `claude_bash_command_is_read_only` wraps the check.
+    for (command, expected_reason, expected_rule) in [
+        (
+            "",
+            ClaudeBashDenialReason::EmptyCommand,
+            "an empty command is refused",
+        ),
+        (
+            "   ",
+            ClaudeBashDenialReason::EmptyCommand,
+            "an empty command is refused",
+        ),
+        (
+            "''",
+            ClaudeBashDenialReason::EmptyCommand,
+            "an empty command is refused",
+        ),
+        (
+            "git status &&  && git log",
+            ClaudeBashDenialReason::EmptySegment,
+            "an empty command between `&&`, `||` or `|` is refused",
+        ),
+        (
+            "cd",
+            ClaudeBashDenialReason::InvalidCd,
+            "a bare `cd`, or a `cd` with more than one argument, is refused.",
+        ),
+        (
+            "cd a b",
+            ClaudeBashDenialReason::InvalidCd,
+            "a bare `cd`, or a `cd` with more than one argument, is refused.",
+        ),
+    ] {
+        assert_eq!(
+            claude_bash_command_read_only_check(command, WORKSPACE),
+            Err(expected_reason.clone()),
+            "{command}"
+        );
+        assert!(!claude_bash_command_is_read_only(command, WORKSPACE));
+        let refusal = bash_refusal(command);
+        assert_eq!(
+            refusal,
+            read_only_claude_denial(&ClaudeReadOnlyToolDenial::Bash(expected_reason), WORKSPACE),
+            "{command}"
+        );
+        assert_refusal_shape(&refusal, command);
+        assert!(refusal.contains(expected_rule), "{command}: {refusal}");
+    }
+    assert_eq!(
+        claude_bash_command_read_only_check("git status --short", WORKSPACE),
+        Ok(())
+    );
+    assert!(claude_bash_command_is_read_only(
+        "git status --short",
+        WORKSPACE
+    ));
 }
 
 // Text from the request comes back on one bounded line, with no control,
