@@ -19,12 +19,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Completed the requested exact DL560 POSIX run on add02394d: native test-32cb0969-a30f-472a-a56a-fe3fd208b6ed PASS / exit 0, 3 passed, 0 failed, 0 ignored, matching clean source_id and settled verification bbec6cc859584a1ab1f328ce4d1b5e8b. Delivered to Gemini 26662 in report #3 and acknowledged by the author in #4. Author-ref deletion corroborated and the released target removed. Coordinator #122 retains the exact checkout and original in the still-open sweep w-a0803adfb50c until custody disposition, recorded in fe2ca1b9f1c74ce9b5ea23e60e49945d.",
+    "completed_at": "2026-12-17T22:52:01.742256001Z",
+    "actor": {
+      "actor_id": "dev/codex",
+      "actor_kind": "agent"
+    }
+  }
 }

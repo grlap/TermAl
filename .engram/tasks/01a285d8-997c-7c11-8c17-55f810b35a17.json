@@ -23,12 +23,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a15102-d358-7642-acdd-1fcaa9b93d12",
   "child_requirement": "optional",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Scope A landed on origin/master ca3a66ec65a1e78dc7fce44019587fff5aa5326b (tree 7fbd3fd76c9570af15edd685d7f09b71b69f2af8), verified by Central FULL test-6cbcfd47-7df2-4068-9d4d-e313588abe24 (6/6 PASS), release install test-5450f66b-879a-449f-82cc-a7651d21f0d0 (PASS), and DL560 landed-commit admission-only focused run test-e170f7d7-06c8-4201-b20a-2b2ab05f5eec (1/1 PASS, record 995fca8b7c074d0da9b1f32f938e8d16). Original 0fa98e8a failure and parent w-1fcaa9b93d12 (Scopes B/C) preserved open.",
+    "completed_at": "2026-12-17T22:53:57.449826328Z",
+    "actor": {
+      "actor_id": "dev/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }
