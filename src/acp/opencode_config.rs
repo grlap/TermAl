@@ -605,7 +605,7 @@ impl Drop for OpenCodeConfigNotificationSubscription {
     fn drop(&mut self) {
         self.runtime_state
             .lock()
-            .expect("ACP runtime state mutex poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .opencode_config_notification_tx = None;
     }
 }
@@ -1254,5 +1254,41 @@ pub(crate) fn record_opencode_config_notification(
         .is_some_and(|sender| sender.send(notification).is_err())
     {
         runtime.opencode_config_notification_tx = None;
+    }
+}
+
+#[cfg(test)]
+mod drop_recovery_tests {
+    use super::*;
+
+    #[test]
+    fn opencode_config_subscription_drop_recovers_poisoned_mutex() {
+        let runtime_state = Arc::new(Mutex::new(AcpRuntimeState::default()));
+        let subscription = subscribe_to_opencode_config_notifications(&runtime_state);
+        assert!(
+            runtime_state
+                .lock()
+                .unwrap()
+                .opencode_config_notification_tx
+                .is_some()
+        );
+        let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = runtime_state.lock().unwrap();
+            panic!("poison ACP runtime state");
+        }));
+        assert!(poisoned.is_err());
+
+        let unwind = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _subscription = subscription;
+            panic!("outer unwind");
+        }));
+        assert!(unwind.is_err());
+        assert!(
+            runtime_state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .opencode_config_notification_tx
+                .is_none()
+        );
     }
 }

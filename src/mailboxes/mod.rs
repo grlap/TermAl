@@ -500,7 +500,7 @@ impl Drop for MailboxDispatchFinalizationGuard {
             .dispatch_finalization
             .state
             .lock()
-            .expect("mailbox dispatch finalization mutex poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.pending_message_ids.remove(&self.message_id);
         self.dispatch_finalization.changed.notify_all();
     }

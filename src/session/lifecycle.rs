@@ -198,7 +198,7 @@ impl Drop for TestStopFenceGateControl {
         let _ = self.release_tx.send(());
         TEST_STOP_FENCE_GATES
             .lock()
-            .expect("test Stop fence gate mutex poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&self.key);
     }
 }

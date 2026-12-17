@@ -199,7 +199,7 @@ impl Drop for EngramRuntimeObservationWake<'_> {
             .lifetime
             .worker_wakes
             .lock()
-            .expect("observation wakes poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         // A replacement can register after this worker clears the running flag.
         if wakes
             .get(self.session_id)
@@ -216,8 +216,8 @@ impl Drop for EngramRuntimeObservationInstall {
             .lifetime
             .installs
             .lock()
-            .expect("observation install counter poisoned");
-        *count -= 1;
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *count = count.saturating_sub(1);
         if *count == 0 {
             self.lifetime.drained.notify_all();
         }
@@ -1520,5 +1520,41 @@ impl AppState {
                 eprintln!("engram> named-root continuation boot wake failed: {error}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod drop_recovery_tests {
+    use super::*;
+
+    #[test]
+    fn engram_runtime_observation_wake_drop_recovers_poisoned_mutex() {
+        let lifetime = EngramRuntimeObservationLifetime::default();
+        let wake = lifetime.register_worker("session-target");
+        assert!(
+            lifetime
+                .worker_wakes
+                .lock()
+                .unwrap()
+                .contains_key("session-target")
+        );
+        let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = lifetime.worker_wakes.lock().unwrap();
+            panic!("poison observation wakes mutex");
+        }));
+        assert!(poisoned.is_err());
+
+        let unwind = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _wake = wake;
+            panic!("outer unwind");
+        }));
+        assert!(unwind.is_err());
+        assert!(
+            !lifetime
+                .worker_wakes
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .contains_key("session-target")
+        );
     }
 }

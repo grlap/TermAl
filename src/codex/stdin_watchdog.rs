@@ -81,7 +81,7 @@ impl Drop for SharedCodexStdinActivityGuard<'_> {
         *self
             .activity
             .lock()
-            .expect("shared Codex stdin activity mutex poisoned") = None;
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     }
 }
 
@@ -274,4 +274,38 @@ pub(crate) fn spawn_shared_codex_stdin_watchdog(
         })
         .context("failed to spawn shared Codex stdin watchdog")?;
     Ok(())
+}
+
+#[cfg(test)]
+mod drop_recovery_tests {
+    use super::*;
+
+    #[test]
+    fn shared_codex_stdin_activity_guard_drop_recovers_poisoned_mutex() {
+        let activity: SharedCodexStdinActivityState = Arc::new(Mutex::new(None));
+        let guard = SharedCodexStdinActivityGuard::new(
+            &activity,
+            "write",
+            "test-context".to_owned(),
+            SharedCodexStdinBudget::Ordinary,
+        );
+        assert!(activity.lock().unwrap().is_some());
+        let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = activity.lock().unwrap();
+            panic!("poison Codex stdin activity mutex");
+        }));
+        assert!(poisoned.is_err());
+
+        let unwind = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = guard;
+            panic!("outer unwind");
+        }));
+        assert!(unwind.is_err());
+        assert!(
+            activity
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_none()
+        );
+    }
 }

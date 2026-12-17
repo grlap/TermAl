@@ -1384,9 +1384,15 @@ impl Drop for LaunchFailureScope {
         TEST_RUNTIME_LAUNCH_HOOK.with(|hook| hook.borrow_mut().take());
         let registry = failed_runtime_launches();
         await_launch_cleanup_attempts(&registry);
-        let entries = registry.lock().unwrap().clone();
+        let entries = registry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
         for entry in entries {
-            let owner = entry.owner.lock().unwrap();
+            let owner = entry
+                .owner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(FailedRuntimeLaunch::Attached(owner)) = owner.as_ref()
                 && let Some(tree) = &owner.tree
             {
@@ -1398,7 +1404,10 @@ impl Drop for LaunchFailureScope {
         let _ = retry_failed_runtime_launch_cleanup();
         await_launch_cleanup_attempts(&registry);
         assert!(
-            registry.lock().unwrap().is_empty(),
+            registry
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_empty(),
             "unwind cleanup retains no unresolved fixture owner"
         );
         TEST_RUNTIME_LAUNCH_OWNERS.with(|owners| owners.borrow_mut().take());
@@ -1409,10 +1418,16 @@ impl Drop for LaunchFailureScope {
 fn await_launch_cleanup_attempts(registry: &FailedRuntimeLaunchRegistry) {
     let guard = phase_sync::PollGuard::new();
     loop {
-        let entries = registry.lock().unwrap().clone();
+        let entries = registry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
         if !entries.iter().any(|entry| {
             matches!(
-                *entry.phase.lock().unwrap(),
+                *entry
+                    .phase
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
                 FailedLaunchPhase::InProgress(_)
             )
         }) {
@@ -3223,4 +3238,48 @@ fn delegation_process_cleanup_raw_launch_entry_stays_visible_off_lock() {
     await_launch_cleanup_attempts(&registry);
     assert!(registry.lock().unwrap().is_empty());
     assert_launch_handle_exited(&handle);
+}
+
+#[test]
+fn runtime_launch_guard_drop_recovers_poisoned_cleanup_mutex() {
+    let temp = TestTempRoot::create("runtime-launch-guard-poisoned-cleanup");
+    let _scope = LaunchFailureScope::new();
+    let mut command = launch_fixture_command(temp.path());
+    let child = spawn_dedicated_runtime(&mut command, "poisoned cleanup fixture")
+        .expect("spawn suspended dedicated runtime");
+    let tree = Arc::clone(&child.tree);
+    let process = Arc::clone(&child.process);
+    let registry = failed_runtime_launches();
+
+    let poison_tree = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _guard = tree.cleanup.lock().unwrap();
+        panic!("poison runtime process-tree cleanup mutex");
+    }));
+    assert!(poison_tree.is_err());
+    let poison_registry = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _guard = registry.lock().unwrap();
+        panic!("poison failed launch registry mutex");
+    }));
+    assert!(poison_registry.is_err());
+
+    let unwind = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _child = child;
+        panic!("outer unwind while armed RuntimeLaunchGuard is live");
+    }));
+    assert!(unwind.is_err());
+
+    await_launch_cleanup_attempts(&registry);
+    assert!(
+        registry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_empty(),
+        "confirmed launch cleanup should retire from the poisoned registry"
+    );
+    assert!(tree.is_confirmed());
+    assert!(retry_failed_runtime_launch_cleanup().is_ok());
+    assert!(
+        process.try_wait().expect("inspect child exit").is_some(),
+        "abandoned suspended child should have exited"
+    );
 }

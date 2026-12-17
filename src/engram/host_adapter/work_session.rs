@@ -1647,7 +1647,7 @@ impl EngramProcessTree {
         let mut terminated = self
             .terminated
             .lock()
-            .expect("Engram process-tree mutex poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if terminated.is_some() {
             return Ok(());
         }
@@ -1662,7 +1662,7 @@ impl EngramProcessTree {
         match *self
             .terminated
             .lock()
-            .expect("Engram process-tree mutex poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
         {
             None => false,
             Some(TerminalGroupSignal::Delivered) => true,

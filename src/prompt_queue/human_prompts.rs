@@ -92,7 +92,7 @@ impl Drop for TestHumanDrainHookOwner {
     fn drop(&mut self) {
         TEST_HUMAN_DRAIN_CAPTURE_HOOKS
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&self.0);
     }
 }

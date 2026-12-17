@@ -836,7 +836,10 @@ impl PersistFenceCompletion {
 
     /// True only when this call recorded a successful acknowledgement.
     fn resolve_at(&self, result: PersistFenceResult, now: std::time::Instant) -> bool {
-        let mut slot = self.result.lock().expect("persist fence mutex poisoned");
+        let mut slot = self
+            .result
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if slot.is_none() {
             let resolved = if now >= self.deadline {
                 Err(PersistFenceError::Deadline)
@@ -852,7 +855,10 @@ impl PersistFenceCompletion {
     }
 
     pub(crate) fn poll_at(&self, now: std::time::Instant) -> Option<PersistFenceResult> {
-        let mut slot = self.result.lock().expect("persist fence mutex poisoned");
+        let mut slot = self
+            .result
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if slot.is_none() && now >= self.deadline {
             *slot = Some(Err(PersistFenceError::Deadline));
             self.changed.notify_all();
@@ -986,8 +992,8 @@ impl PersistFence {
                 .completion
                 .result
                 .lock()
-                .ok()
-                .and_then(|slot| slot.clone());
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone();
             if let Some(settled) = settled {
                 hook(settled);
             }
@@ -1013,7 +1019,7 @@ impl PersistFence {
             .completion
             .result
             .lock()
-            .expect("persist fence mutex poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_ref()
         {
             Some(Ok(())) => PersistAttempt::Succeeded,

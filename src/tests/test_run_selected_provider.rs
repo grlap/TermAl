@@ -1388,10 +1388,13 @@ async fn selected_codex_single_host_covers_absolute_full_focused_and_nonterminal
         ),
     ] {
         let state = test_app_state_with_native_federation(&format!("selected-single-{label}"));
-        let sender = create_local_native_sender(&state, &format!("sender-{label}"));
+        let sender_name = format!("sender-{label}");
+        let sender = create_local_native_sender(&state, &sender_name);
+        assert_local_native_sender_git_isolation(&state, &sender, &sender_name);
         let key = format!("single-host-{label}");
         let state_for_send = state.clone();
-        selected_codex_completion_without_terminal_output(
+        let state_for_check = state.clone();
+        let run_id = selected_codex_completion_without_terminal_output(
             state,
             mode,
             form,
@@ -1421,6 +1424,22 @@ async fn selected_codex_single_host_covers_absolute_full_focused_and_nonterminal
             },
         )
         .await;
+        let summaries = state_for_check.test_run_summaries(None);
+        assert_eq!(
+            summaries.len(),
+            1,
+            "fixture refresh must not discover neighboring host runs: {summaries:?}"
+        );
+        assert_eq!(summaries[0].run_id, run_id);
+        assert!(
+            state_for_check
+                .inner
+                .lock()
+                .unwrap()
+                .test_run_compacted
+                .is_empty(),
+            "fixture refresh must not retain neighboring host runs"
+        );
     }
 
     // A nonterminal `item/completed` snapshot with `status: "inProgress"` must
@@ -1443,6 +1462,7 @@ async fn selected_codex_single_host_covers_absolute_full_focused_and_nonterminal
     };
     let runner = running_owner(&fixture, "selected-in-progress-runner");
     let sender = create_local_native_sender(&state, "selected-in-progress-sender");
+    assert_local_native_sender_git_isolation(&state, &sender, "selected-in-progress-sender");
     let (codex_handle, _provider_input) = test_codex_runtime_handle("selected-in-progress");
     let (runtime_id, turn_generation, shared_runtime, _shared_input) = {
         let mut inner = state.inner.lock().unwrap();
@@ -1606,6 +1626,7 @@ fn test_app_state_with_native_federation(_label: &str) -> AppState {
 fn create_local_native_sender(state: &AppState, name: &str) -> String {
     let root = state.test_temp_root.as_ref().unwrap().path().join(name);
     fs::create_dir_all(&root).unwrap();
+    run_git_test_command(&root, &["init", "--quiet"]);
     let project_id = create_test_project(state, &root, name);
     let fixture = RunFixture {
         state: state.clone(),
@@ -1613,6 +1634,102 @@ fn create_local_native_sender(state: &AppState, name: &str) -> String {
         project_id,
     };
     owner(&fixture)
+}
+
+fn assert_local_native_sender_git_isolation(state: &AppState, sender_session_id: &str, name: &str) {
+    let expected_root = state.test_temp_root.as_ref().unwrap().path().join(name);
+    let project_root = {
+        let inner = state.inner.lock().unwrap();
+        let index = inner.find_session_index(sender_session_id).unwrap();
+        let project_id = inner.sessions[index]
+            .session
+            .project_id
+            .as_deref()
+            .expect("sender session must belong to a project");
+        PathBuf::from(
+            inner
+                .projects
+                .iter()
+                .find(|project| project.id == project_id)
+                .expect("sender project must exist")
+                .root_path
+                .as_str(),
+        )
+    };
+    assert_eq!(
+        fs::canonicalize(&project_root).unwrap(),
+        fs::canonicalize(&expected_root).unwrap(),
+    );
+    let expected_common = fs::canonicalize(expected_root.join(".git")).unwrap();
+    let actual_common = test_runs_git_common_dir(&project_root)
+        .map(|path| fs::canonicalize(path).unwrap())
+        .expect("sender fixture must resolve a Git common directory");
+    assert_eq!(
+        actual_common, expected_common,
+        "sender fixture must resolve its own Git common directory"
+    );
+    if let Some(enclosing_common) =
+        test_runs_git_common_dir(FsPath::new(env!("CARGO_MANIFEST_DIR")))
+    {
+        assert_ne!(
+            actual_common,
+            fs::canonicalize(enclosing_common).unwrap(),
+            "sender fixture must not inherit the enclosing checkout's Git common directory"
+        );
+    }
+}
+
+#[test]
+fn local_native_sender_fixture_isolates_git_common_dir_from_enclosing_repo() {
+    let _repo_scope = TestTempRootDirectoryScope::repository_local();
+    let enclosing = TestTempRoot::create("sel-host");
+    run_git_test_command(enclosing.path(), &["init", "--quiet"]);
+    let enclosing_runs = enclosing.path().join(".git").join("review-runs");
+    let host_run_id = format!("test-{}", Uuid::new_v4());
+    let mut host_request = full_request(enclosing.path(), &test_run_timestamp());
+    host_request["owner"] = json!("neighbor-host-session");
+    host_request["creatorPid"] = json!(std::process::id());
+    host_request["detached"] = json!(false);
+    let mut host_results = passed_results();
+    host_results["runId"] = json!(host_run_id);
+    host_results["ended"] = json!(test_run_timestamp());
+    write_run(
+        &enclosing_runs,
+        &host_run_id,
+        host_request,
+        Some(host_results),
+    );
+
+    let nested_tmp = enclosing.path().join(".tmp");
+    let _nested_scope = TestTempRootDirectoryScope::within(nested_tmp);
+    let state = test_app_state_with_native_federation("sel-isolated");
+    let sender_name = "sender";
+    let sender = create_local_native_sender(&state, sender_name);
+    assert_local_native_sender_git_isolation(&state, &sender, sender_name);
+    let sender_root = state
+        .test_temp_root
+        .as_ref()
+        .unwrap()
+        .path()
+        .join(sender_name);
+    let sender_common = test_runs_git_common_dir(&sender_root)
+        .map(|path| fs::canonicalize(path).unwrap())
+        .expect("sender fixture must resolve its own Git common directory");
+    let enclosing_common = fs::canonicalize(enclosing.path().join(".git")).unwrap();
+    assert_ne!(
+        sender_common, enclosing_common,
+        "sender fixture must not resolve the enclosing repository's Git common directory"
+    );
+
+    state.refresh_test_runs_with(&|_, _| false, &|_, _| {});
+    assert!(
+        state.test_run_summaries(None).is_empty(),
+        "sender fixture refresh must not discover a neighboring enclosing review-runs directory"
+    );
+    assert!(
+        state.inner.lock().unwrap().test_run_compacted.is_empty(),
+        "sender fixture refresh must not retain neighboring enclosing runs"
+    );
 }
 
 fn advance_selected_codex_turn(

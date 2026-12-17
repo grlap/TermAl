@@ -327,8 +327,17 @@ impl PreparedLaunch {
 }
 impl Drop for PreparedLaunch {
     fn drop(&mut self) {
-        let had_job = self.job.get_mut().unwrap().take().is_some();
-        if self.thread.get_mut().unwrap().is_some()
+        let had_job = self
+            .job
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+            .is_some();
+        if self
+            .thread
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some()
             && !self
                 .capture_cleanup_owned
                 .load(std::sync::atomic::Ordering::Acquire)

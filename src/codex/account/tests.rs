@@ -245,7 +245,7 @@ impl Drop for Fixture {
     fn drop(&mut self) {
         TEST_CODEX_APP_SERVER_FIXTURES
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&self.state.default_workdir);
         // An account wait that ran out its deadlock guard fails the test even
         // if a later step recovered. A test already failing keeps its own
@@ -1231,4 +1231,44 @@ fn codex_account_tells_a_refused_kill_that_ran_out_from_other_stop_failures() {
         "forced kill failure"
     ))));
     assert!(!operation::stop_ran_out_guard(&Ok(())));
+}
+
+#[test]
+fn codex_launch_admission_drop_recovers_poisoned_mutex() {
+    let control = Arc::new(CodexAccountControl::default());
+    control.admission.lock().unwrap().launches = 1;
+    let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _guard = control.admission.lock().unwrap();
+        panic!("poison Codex account admission mutex");
+    }));
+    assert!(poisoned.is_err());
+
+    let unwind = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _admission = CodexLaunchAdmission(Arc::clone(&control));
+        panic!("outer unwind");
+    }));
+    assert!(unwind.is_err());
+    assert_eq!(
+        control
+            .admission
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .launches,
+        0
+    );
+
+    // Dropping again when a poisoned counter is already zero saturates cleanly.
+    let second_unwind = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _admission = CodexLaunchAdmission(Arc::clone(&control));
+        panic!("second outer unwind");
+    }));
+    assert!(second_unwind.is_err());
+    assert_eq!(
+        control
+            .admission
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .launches,
+        0
+    );
 }

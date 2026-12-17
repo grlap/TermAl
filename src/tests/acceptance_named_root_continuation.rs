@@ -2,6 +2,9 @@
 //! continuation when acceptance evaluation needs a later turn (or closing
 //! sighting settlement) in a newly named source root.
 use super::*;
+use std::sync::OnceLock;
+
+const POLICY_WRITE_REFUSAL: &str = "fixture refused the closing policy write";
 
 fn uuid_control_work_binding(seed: u128, revision: i64) -> EngramControlWorkBinding {
     let base: u128 = 0x01a0_b6c5_4b4f_7b41_9e32_1000_0000_0000;
@@ -18,18 +21,22 @@ fn uuid_control_work_binding(seed: u128, revision: i64) -> EngramControlWorkBind
 struct ContinuationPersistControl {
     fail_durability: AtomicBool,
     fail_write_ahead: AtomicBool,
+    policy_write_refusal_gate: Mutex<Option<mpsc::Receiver<()>>>,
+    write_failure: OnceLock<anyhow::Error>,
     hold_after_write_ahead: AtomicBool,
     write_ahead_persisted: AtomicBool,
     held_delta_tx: Mutex<Option<mpsc::Sender<()>>>,
 }
 
 impl ContinuationPersistControl {
-    fn attach(state: &mut AppState) -> Arc<Self> {
+    fn attach(state: &mut AppState, progress: mpsc::Sender<()>) -> Arc<Self> {
         let (tx, rx) = mpsc::channel::<PersistRequest>();
         state.persist_tx = tx;
         let control = Arc::new(Self {
             fail_durability: AtomicBool::new(false),
             fail_write_ahead: AtomicBool::new(false),
+            policy_write_refusal_gate: Mutex::new(None),
+            write_failure: OnceLock::new(),
             hold_after_write_ahead: AtomicBool::new(false),
             write_ahead_persisted: AtomicBool::new(false),
             held_delta_tx: Mutex::new(None),
@@ -89,21 +96,48 @@ impl ContinuationPersistControl {
                         )
                     });
                     let delta = collect_persist_delta_from_shared_state(&inner, watermark);
-                    let mut timings = PersistTickTimings::default();
-                    let result = persist_delta_with_fences_timed(
-                        &mut cache,
-                        &path,
-                        &delta,
-                        &mut fences,
-                        &mut timings,
-                    );
-                    if result.is_ok() {
-                        watermark = delta.watermark;
-                        if saw_write_ahead {
-                            worker_control
-                                .write_ahead_persisted
-                                .store(true, Ordering::SeqCst);
+                    let policy_refusal_gate = {
+                        let mut gate = worker_control.policy_write_refusal_gate.lock().unwrap();
+                        if gate.is_some()
+                            && delta.changed_sessions.iter().any(|row| {
+                                row.engram_unadmitted_closing_jobs
+                                    .iter()
+                                    .any(|job| job.policy.is_some())
+                            })
+                        {
+                            gate.take()
+                        } else {
+                            None
                         }
+                    };
+                    let result = if let Some(gate) = policy_refusal_gate {
+                        receive(&gate, "waiter ready for the policy write refusal");
+                        crate::persist::persist_delta_with_fences_using(&delta, &mut fences, || {
+                            Err(anyhow!(POLICY_WRITE_REFUSAL))
+                        })
+                    } else {
+                        persist_delta_with_fences_timed(
+                            &mut cache,
+                            &path,
+                            &delta,
+                            &mut fences,
+                            &mut PersistTickTimings::default(),
+                        )
+                    };
+                    if let Err(error) = result {
+                        fences.fail(PersistFenceError::WriteFailed(format!("{error:#}")));
+                        worker_control
+                            .write_failure
+                            .set(error)
+                            .expect("first write failure");
+                        let _ = progress.send(());
+                        break;
+                    }
+                    watermark = delta.watermark;
+                    if saw_write_ahead {
+                        worker_control
+                            .write_ahead_persisted
+                            .store(true, Ordering::SeqCst);
                     }
                 }
             })
@@ -126,7 +160,7 @@ struct ContinuationFixture {
     binding: EngramControlWorkBinding,
     work_ref: String,
     project_id: String,
-    worker_phases: Mutex<mpsc::Receiver<&'static str>>,
+    worker_progress: Mutex<mpsc::Receiver<()>>,
     durability_settled_rx: Mutex<Option<mpsc::Receiver<()>>>,
     persist_control: Arc<ContinuationPersistControl>,
 }
@@ -152,7 +186,9 @@ impl Drop for ContinuationFixture {
 impl ContinuationFixture {
     fn new(label: &str) -> Self {
         let mut turn = EOCheckedTurn::idle(label, true);
-        let persist_control = ContinuationPersistControl::attach(&mut turn.state);
+        let (progress_tx, progress_rx) = mpsc::channel();
+        let persist_control =
+            ContinuationPersistControl::attach(&mut turn.state, progress_tx.clone());
         let binding = uuid_control_work_binding(1, 1);
         turn.record_mut(|record| {
             record.engram.work_binding = Some(binding.clone());
@@ -185,23 +221,22 @@ impl ContinuationFixture {
             });
             project_id
         };
-        // Explicit worker phase channel: synchronizes tests on real worker
-        // transitions without any polling or sleep.
-        let (phase_tx, phase_rx) = mpsc::channel();
+        // Both workers can wake an observation wait. The first write failure
+        // remains available even when more observation phases are queued.
         *turn
             .state
             .runtime_observation_lifetime
             .install_hook
             .lock()
-            .unwrap() = Some(Arc::new(move |phase: &'static str| {
-            let _ = phase_tx.send(phase);
+            .unwrap() = Some(Arc::new(move |_| {
+            let _ = progress_tx.send(());
         }));
         let fixture = Self {
             turn,
             binding,
             work_ref: "w-cont-task".to_owned(),
             project_id,
-            worker_phases: Mutex::new(phase_rx),
+            worker_progress: Mutex::new(progress_rx),
             durability_settled_rx: Mutex::new(None),
             persist_control,
         };
@@ -543,9 +578,8 @@ impl ContinuationFixture {
     }
 
     fn wait_for_turn_report_settled(&self, turn_ref: &str) -> Vec<Value> {
-        let rx = self.worker_phases.lock().unwrap();
-        loop {
-            if let Some(requests) = self.turn.record(|record| {
+        self.wait_for_worker("turn report settlement", || {
+            self.turn.record(|record| {
                 if engram_turn_observation_delivery_pending(record, turn_ref) {
                     return None;
                 }
@@ -564,19 +598,15 @@ impl ContinuationFixture {
                         })
                         .unwrap_or_default(),
                 )
-            }) {
-                return requests;
-            }
-            rx.recv_timeout(DEADLOCK_GUARD)
-                .expect("observation worker phase event before turn report settled");
-        }
+            })
+        })
+        .unwrap_or_else(|error| panic!("persisting turn report {turn_ref} failed: {error:#}"))
     }
 
     fn wait_for_idle_worker(&self) {
-        let rx = self.worker_phases.lock().unwrap();
-        loop {
-            let idle = self.turn.record(|record| {
-                !record.engram.unadmitted_worker_running
+        self.wait_for_worker("observation worker becoming idle", || {
+            self.turn.record(|record| {
+                (!record.engram.unadmitted_worker_running
                     && record
                         .engram
                         .unadmitted_closing_jobs
@@ -586,13 +616,31 @@ impl ContinuationFixture {
                         .engram
                         .unadmitted_reports
                         .iter()
-                        .all(EngramRuntimeObservationReport::is_settled)
-            });
-            if idle {
-                return;
+                        .all(EngramRuntimeObservationReport::is_settled))
+                .then_some(())
+            })
+        })
+        .unwrap_or_else(|error| panic!("persisting observation worker state failed: {error:#}"));
+    }
+
+    fn wait_for_worker<T>(
+        &self,
+        phase: &str,
+        mut ready: impl FnMut() -> Option<T>,
+    ) -> Result<T, &anyhow::Error> {
+        let rx = self.worker_progress.lock().unwrap();
+        loop {
+            if let Some(error) = self.persist_control.write_failure.get() {
+                return Err(error);
             }
-            rx.recv_timeout(DEADLOCK_GUARD)
-                .expect("observation worker phase event before worker became idle");
+            if let Some(value) = ready() {
+                return self
+                    .persist_control
+                    .write_failure
+                    .get()
+                    .map_or(Ok(value), Err);
+            }
+            receive(&rx, phase);
         }
     }
 
@@ -604,6 +652,70 @@ impl ContinuationFixture {
             .filter(|recorded| recorded.request["operation"] == "named_root_sighting_read")
             .count()
     }
+}
+
+#[test]
+fn a_closing_policy_write_failure_reaches_observation_waiters_after_ack() {
+    let fixture = ContinuationFixture::new("closing-policy-write-failure");
+    let observer = &fixture.turn.state.runtime_observation_lifetime;
+    let observer_progress = observer.install_hook.lock().unwrap().take().unwrap();
+    fixture.turn.begin("Name a root before closing this turn.");
+    let worktree = fixture.add_clean_worktree("wt-policy-write-failure");
+    let named = fixture.name_root(&fixture.binding.work_id, Some(&worktree));
+    let prompt_id = fixture.turn.record(|record| {
+        record
+            .engram
+            .named_root_continuations
+            .iter()
+            .find(|(_, continuation)| continuation.generation == named.generation)
+            .map(|(id, _)| id.clone())
+            .expect("naming queued a continuation for the new root")
+    });
+    fixture.wait_for_queued_durability_settled();
+    fixture.turn.record(|record| {
+        assert!(
+            record
+                .queued_prompt_durability_holds
+                .get(&prompt_id)
+                .is_some_and(|hold| hold.acknowledged),
+            "the named continuation must still be queued with its ACK"
+        );
+    });
+    // Discard any progress queued during construction. With the observer
+    // disconnected, only the writer can wake the wait below.
+    fixture
+        .worker_progress
+        .lock()
+        .unwrap()
+        .try_iter()
+        .for_each(drop);
+    let (release_policy_write, policy_gate) = mpsc::channel();
+    *fixture
+        .persist_control
+        .policy_write_refusal_gate
+        .lock()
+        .unwrap() = Some(policy_gate);
+    fixture.turn.end();
+
+    let mut release_policy_write = Some(release_policy_write);
+    let error = fixture
+        .wait_for_worker("closing policy write refusal", || {
+            // The waiter has already checked that no write error is set.
+            if let Some(release) = release_policy_write.take() {
+                release.send(()).expect("release the policy write gate");
+            }
+            None::<()>
+        })
+        .expect_err("the refused policy write must wake the waiter without another delta");
+    assert_eq!(error.to_string(), POLICY_WRITE_REFUSAL);
+
+    *observer.install_hook.lock().unwrap() = Some(observer_progress);
+    observer.observe("retry_inspected");
+    observer.observe("claimed");
+    let repeated = fixture
+        .wait_for_worker("later observation progress", || Some(()))
+        .expect_err("observer phases cannot clear a failed persist tick");
+    assert!(std::ptr::eq(error, repeated));
 }
 
 #[test]

@@ -174,10 +174,18 @@ impl RuntimeProcessTree {
     ) -> Result<()> {
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         let attempt = {
-            let mut cleanup = self.cleanup.lock().expect("runtime cleanup mutex poisoned");
+            let mut cleanup = self
+                .cleanup
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let RuntimeCleanupPhase::InProgress(joined) = cleanup.phase {
                 #[cfg(test)]
-                if let Some(sender) = self.cleanup_join_receipt.lock().unwrap().take() {
+                if let Some(sender) = self
+                    .cleanup_join_receipt
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take()
+                {
                     let _ = sender.send(());
                 }
                 #[cfg(test)]
@@ -195,7 +203,7 @@ impl RuntimeProcessTree {
                     cleanup = self
                         .completion
                         .wait_timeout(cleanup, remaining)
-                        .expect("runtime cleanup mutex poisoned")
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .0;
                 }
                 return match &cleanup.phase {
@@ -222,7 +230,11 @@ impl RuntimeProcessTree {
         // run outside its mutex. Root exit is never the descendant proof.
         let result = (|| {
             #[cfg(test)]
-            let gate = self.cleanup_gate.lock().unwrap().take();
+            let gate = self
+                .cleanup_gate
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take();
             #[cfg(test)]
             if let Some(gate) = gate {
                 let _ = gate.claimed_tx.send(());
@@ -241,7 +253,10 @@ impl RuntimeProcessTree {
             }
             Ok(())
         })();
-        let mut cleanup = self.cleanup.lock().expect("runtime cleanup mutex poisoned");
+        let mut cleanup = self
+            .cleanup
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if matches!(cleanup.phase, RuntimeCleanupPhase::InProgress(current) if current == attempt) {
             cleanup.phase = match &result {
                 Ok(()) => RuntimeCleanupPhase::Confirmed,
@@ -259,7 +274,7 @@ impl RuntimeProcessTree {
         match &self
             .cleanup
             .lock()
-            .expect("runtime cleanup mutex poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .phase
         {
             RuntimeCleanupPhase::InProgress(_) => {
@@ -278,7 +293,7 @@ impl RuntimeProcessTree {
         matches!(
             self.cleanup
                 .lock()
-                .expect("runtime cleanup mutex poisoned")
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .phase,
             RuntimeCleanupPhase::Live
         )
@@ -288,7 +303,7 @@ impl RuntimeProcessTree {
         matches!(
             self.cleanup
                 .lock()
-                .expect("runtime cleanup mutex poisoned")
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .phase,
             RuntimeCleanupPhase::InProgress(_)
         )
@@ -298,7 +313,7 @@ impl RuntimeProcessTree {
         matches!(
             self.cleanup
                 .lock()
-                .expect("runtime cleanup mutex poisoned")
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .phase,
             RuntimeCleanupPhase::Confirmed
         )
@@ -603,7 +618,7 @@ pub(crate) fn retry_failed_runtime_launch_cleanup() -> Result<()> {
     let registry = failed_runtime_launches();
     let entries = registry
         .lock()
-        .expect("launch cleanup mutex poisoned")
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone();
     if entries.is_empty() {
         return Ok(());
@@ -623,7 +638,7 @@ fn retain_failed_runtime_launch(owner: FailedRuntimeLaunch) {
     });
     registry
         .lock()
-        .expect("launch cleanup mutex poisoned")
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .push(entry.clone());
     schedule_runtime_launch_cleanup(&registry, &entry);
 }
@@ -634,7 +649,10 @@ pub(crate) fn schedule_runtime_launch_cleanup(
     entry: &Arc<FailedRuntimeLaunchEntry>,
 ) {
     let attempt = {
-        let mut phase = entry.phase.lock().expect("launch attempt mutex poisoned");
+        let mut phase = entry
+            .phase
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if matches!(
             *phase,
             FailedLaunchPhase::InProgress(_) | FailedLaunchPhase::Confirmed
@@ -654,12 +672,23 @@ pub(crate) fn schedule_runtime_launch_cleanup(
         .name("runtime-launch-cleanup".to_owned())
         .spawn(move || {
             // The in-flight entry stays visible while this worker owns its handles.
-            let mut owner = worker_entry
+            let Some(mut owner) = worker_entry
                 .owner
                 .lock()
-                .expect("launch owner mutex poisoned")
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .take()
-                .expect("retained launch owner");
+            else {
+                let mut phase = worker_entry
+                    .phase
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if matches!(*phase, FailedLaunchPhase::InProgress(current) if current == attempt) {
+                    *phase = FailedLaunchPhase::Unconfirmed(
+                        "retained runtime launch owner unavailable".to_owned(),
+                    );
+                }
+                return;
+            };
             let result: Result<()> =
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match &mut owner {
                     FailedRuntimeLaunch::Raw(child) => (|| {
@@ -686,12 +715,12 @@ pub(crate) fn schedule_runtime_launch_cleanup(
                 *worker_entry
                     .owner
                     .lock()
-                    .expect("launch owner mutex poisoned") = Some(owner);
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(owner);
             }
             let mut phase = worker_entry
                 .phase
                 .lock()
-                .expect("launch attempt mutex poisoned");
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if !matches!(*phase, FailedLaunchPhase::InProgress(current) if current == attempt) {
                 return;
             }
@@ -700,7 +729,7 @@ pub(crate) fn schedule_runtime_launch_cleanup(
                     *phase = FailedLaunchPhase::Confirmed;
                     worker_registry
                         .lock()
-                        .expect("launch cleanup mutex poisoned")
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .retain(|candidate| !Arc::ptr_eq(candidate, &worker_entry));
                 }
                 Err(error) => {
@@ -711,7 +740,10 @@ pub(crate) fn schedule_runtime_launch_cleanup(
         });
     if let Err(error) = spawned {
         // No worker took the owner. Thread creation failure cannot lose handles.
-        let mut phase = entry.phase.lock().expect("launch attempt mutex poisoned");
+        let mut phase = entry
+            .phase
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if matches!(*phase, FailedLaunchPhase::InProgress(current) if current == attempt) {
             *phase =
                 FailedLaunchPhase::Unconfirmed(format!("failed starting cleanup worker: {error}"));

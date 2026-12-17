@@ -65,7 +65,7 @@ pub(crate) fn abort_shared_codex_thread_setup(
 ) -> CodexThreadSetupAbort {
     let mut sessions = sessions
         .lock()
-        .expect("shared Codex session mutex poisoned");
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let Some(session_state) = sessions.get_mut(session_id) else {
         return CodexThreadSetupAbort::NotCurrent;
     };

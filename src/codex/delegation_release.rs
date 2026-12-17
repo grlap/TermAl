@@ -261,7 +261,10 @@ impl CodexDelegationRelease {
     }
 
     pub(crate) fn finish(&self, outcome: CodexReleaseOutcome) {
-        *self.outcome.lock().expect("Codex release mutex poisoned") = Some(outcome);
+        *self
+            .outcome
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(outcome);
         self.ready.notify_all();
     }
 

@@ -223,7 +223,7 @@ impl StateBroadcastMailbox {
         let mut pending = self
             .pending
             .lock()
-            .expect("state broadcast mailbox mutex poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         debug_assert!(!pending.stopped);
         if pending.work.back().is_some_and(is_snapshot_work) {
             let keep_native = snapshot_is_native_relevant(pending.work.back().unwrap());
@@ -244,7 +244,7 @@ impl StateBroadcastMailbox {
         let mut pending = self
             .pending
             .lock()
-            .expect("state broadcast mailbox mutex poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         pending.enqueue(StateBroadcastWork::Delta(event));
         self.work_available.notify_one();
     }
@@ -253,7 +253,7 @@ impl StateBroadcastMailbox {
         let mut pending = self
             .pending
             .lock()
-            .expect("state broadcast mailbox mutex poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         pending.enqueue(StateBroadcastWork::LocalUiDelta(event));
         self.work_available.notify_one();
     }
@@ -262,7 +262,7 @@ impl StateBroadcastMailbox {
         let mut pending = self
             .pending
             .lock()
-            .expect("state broadcast mailbox mutex poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         loop {
             // The consumer holds no StateInner guard: dispose of retired work
             // here, after the mailbox is released.
@@ -283,13 +283,13 @@ impl StateBroadcastMailbox {
                 pending = self
                     .pending
                     .lock()
-                    .expect("state broadcast mailbox mutex poisoned");
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 continue;
             }
             pending = self
                 .work_available
                 .wait(pending)
-                .expect("state broadcast mailbox mutex poisoned");
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
         }
     }
 

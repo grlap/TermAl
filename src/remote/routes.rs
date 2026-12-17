@@ -116,7 +116,7 @@ impl Drop for RemoteDeltaHydrationInFlightGuard {
     fn drop(&mut self) {
         self.in_flight
             .lock()
-            .expect("remote delta hydration mutex poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&self.key);
     }
 }
@@ -1833,5 +1833,45 @@ impl AppState {
             )));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod drop_recovery_tests {
+    use super::*;
+
+    #[test]
+    fn remote_delta_hydration_guard_drop_recovers_poisoned_mutex() {
+        let target = RemoteDeltaHydrationKey {
+            remote_id: "remote-a".to_owned(),
+            remote_session_id: "session-1".to_owned(),
+            authority_generation: 1,
+        };
+        let other = RemoteDeltaHydrationKey {
+            remote_id: "remote-a".to_owned(),
+            remote_session_id: "session-2".to_owned(),
+            authority_generation: 1,
+        };
+        let in_flight = Arc::new(Mutex::new(HashSet::from([target.clone(), other.clone()])));
+        let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = in_flight.lock().unwrap();
+            panic!("poison remote delta hydration mutex");
+        }));
+        assert!(poisoned.is_err());
+
+        let unwind = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = RemoteDeltaHydrationInFlightGuard {
+                in_flight: Arc::clone(&in_flight),
+                key: target.clone(),
+            };
+            panic!("outer unwind");
+        }));
+        assert!(unwind.is_err());
+
+        let remaining = in_flight
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert!(!remaining.contains(&target));
+        assert!(remaining.contains(&other));
     }
 }

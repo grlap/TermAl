@@ -93,6 +93,7 @@ mod delegation_worker_handoff;
 mod delegation_worktree_location;
 mod delegation_worktree_owner;
 mod delegations;
+mod drop_poisoned_mutex;
 mod session_restart_recovery;
 mod session_role_discovery_and_injection;
 mod source_capture;

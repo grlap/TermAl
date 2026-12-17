@@ -531,7 +531,7 @@ impl Drop for AcceptanceSourceFileLease {
     fn drop(&mut self) {
         self.file
             .get_mut()
-            .expect("evaluation source file mutex poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take();
         if self.terminal.load(Ordering::Acquire) {
             if let Err(error) = fs::remove_file(&self.path) {

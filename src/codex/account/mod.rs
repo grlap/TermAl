@@ -125,11 +125,12 @@ pub(crate) struct CodexLaunchAdmission(Arc<CodexAccountControl>);
 
 impl Drop for CodexLaunchAdmission {
     fn drop(&mut self) {
-        self.0
+        let mut admission = self
+            .0
             .admission
             .lock()
-            .expect("Codex account mutex")
-            .launches -= 1;
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        admission.launches = admission.launches.saturating_sub(1);
     }
 }
 

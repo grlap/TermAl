@@ -1278,3 +1278,37 @@ fn native_windows_launch_store_powershell_policy_is_explicit() {
         member.assert_ended();
     }
 }
+
+#[test]
+fn prepared_launch_drop_recovers_poisoned_mutex() {
+    for poison_job in [true, false] {
+        let directory = scratch();
+        let marker = directory.join(format!("unused-{poison_job}.json"));
+        let mut spec = node_spec("root-independent");
+        spec.arg(&marker);
+        let launch = prepare(&spec).expect("prepare unresumed launch");
+        let process = launch.process();
+
+        let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            if poison_job {
+                let _guard = launch.job.lock().unwrap();
+                panic!("poison launch job mutex");
+            } else {
+                let _guard = launch.thread.lock().unwrap();
+                panic!("poison launch thread mutex");
+            }
+        }));
+        assert!(poisoned.is_err());
+
+        let unwind = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _launch = launch;
+            panic!("outer unwind while unresumed launch is live");
+        }));
+        assert!(unwind.is_err());
+
+        assert!(
+            process.try_wait().expect("inspect child exit").is_some(),
+            "unresumed child should be terminated and waited when PreparedLaunch drops after poison"
+        );
+    }
+}

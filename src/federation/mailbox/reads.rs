@@ -126,7 +126,10 @@ pub(crate) struct FederationMailboxReadFlight<'a> {
 
 impl Drop for FederationMailboxReadFlight<'_> {
     fn drop(&mut self) {
-        let mut intents = self.intents.lock().expect("mailbox read intents poisoned");
+        let mut intents = self
+            .intents
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(intent) = intents
             .get_mut(&self.slot)
             .filter(|intent| intent.owner == self.owner)

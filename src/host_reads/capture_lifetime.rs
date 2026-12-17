@@ -117,7 +117,13 @@ pub(crate) fn check_capture_cancellation_at(now: std::time::Instant) -> Result<(
 /// Only the host's stop, not the capture's deadline: for a wait whose own
 /// deadline already carries the capture's.
 pub(crate) fn check_capture_stopped() -> Result<()> {
-    if current_capture_cancellation().is_some_and(|cancel| cancel.state.lock().unwrap().stopped) {
+    if current_capture_cancellation().is_some_and(|cancel| {
+        cancel
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .stopped
+    }) {
         return Err(io::Error::new(
             io::ErrorKind::Interrupted,
             "capture cancelled by host shutdown",
@@ -155,7 +161,12 @@ pub(crate) struct CaptureChildRegistration {
 }
 impl Drop for CaptureChildRegistration {
     fn drop(&mut self) {
-        self.cancel.state.lock().unwrap().children.remove(&self.id);
+        self.cancel
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .children
+            .remove(&self.id);
     }
 }
 
@@ -167,7 +178,10 @@ pub(crate) fn register_capture_child(
     let cancel = current_capture_cancellation()?;
     let kill: Arc<dyn Fn() + Send + Sync> = Arc::new(kill);
     let (id, stopped) = {
-        let mut state = cancel.state.lock().unwrap();
+        let mut state = cancel
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.next += 1;
         let id = state.next;
         state.children.insert(id, kill.clone());
@@ -183,11 +197,21 @@ impl CaptureCancellation {
     pub(crate) fn cleanup_pending(&self) -> bool {
         #[cfg(unix)]
         {
-            !self.state.lock().unwrap().pending_reads.is_empty()
+            !self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .pending_reads
+                .is_empty()
         }
         #[cfg(windows)]
         {
-            !self.state.lock().unwrap().pending_jobs.is_empty()
+            !self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .pending_jobs
+                .is_empty()
         }
         #[cfg(not(any(unix, windows)))]
         {
@@ -201,7 +225,7 @@ impl CaptureCancellation {
         if self
             .state
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .pending_jobs
             .insert(id, job.clone())
             .is_some()
@@ -215,16 +239,26 @@ impl CaptureCancellation {
         if let Err(error) = std::thread::Builder::new()
             .name("termal-capture-job-drain".into())
             .spawn(move || {
-                let (owner, cancel, job) = draining.lock().unwrap().take().unwrap();
+                let (owner, cancel, job) = draining
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take()
+                    .unwrap();
                 match job.finish(None) {
                     Ok(true) => {
                         {
-                            let mut state = cancel.state.lock().unwrap();
+                            let mut state = cancel
+                                .state
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
                             state.pending_jobs.remove(&id);
                             cancel.cleanup_changed.notify_all();
                         }
                         if let Some(owner) = &owner {
-                            let _state = owner.state.lock().unwrap();
+                            let _state = owner
+                                .state
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
                             owner.changed.notify_all();
                         }
                     }
@@ -244,7 +278,7 @@ impl CaptureCancellation {
     pub(crate) fn retain_read(&self, process: Arc<SharedChild>) {
         self.state
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .pending_reads
             .insert(Arc::as_ptr(&process) as usize, process);
     }
@@ -252,13 +286,19 @@ impl CaptureCancellation {
     #[cfg(unix)]
     pub(crate) fn complete_read(&self, process: &Arc<SharedChild>) {
         {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             state.pending_reads.remove(&(Arc::as_ptr(process) as usize));
             self.cleanup_changed.notify_all();
         }
         if let Some(owner) = self.owner.upgrade() {
             // Pair with the registry lock used by shutdown's predicate/wait.
-            let _state = owner.state.lock().unwrap();
+            let _state = owner
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             owner.changed.notify_all();
         }
     }
@@ -266,16 +306,28 @@ impl CaptureCancellation {
     fn wait_for_cleanup(&self) {
         #[cfg(unix)]
         {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             while !state.pending_reads.is_empty() {
-                state = self.cleanup_changed.wait(state).unwrap();
+                state = self
+                    .cleanup_changed
+                    .wait(state)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
             }
         }
         #[cfg(windows)]
         {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             while !state.pending_jobs.is_empty() {
-                state = self.cleanup_changed.wait(state).unwrap();
+                state = self
+                    .cleanup_changed
+                    .wait(state)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
             }
         }
         #[cfg(not(any(unix, windows)))]
@@ -284,7 +336,10 @@ impl CaptureCancellation {
 
     pub(crate) fn stop(&self) {
         let children = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             state.stopped = true;
             state.children.values().cloned().collect::<Vec<_>>()
         };
@@ -332,7 +387,10 @@ impl CaptureLifetime {
         deadline: Option<std::time::Instant>,
         run: impl FnOnce() + Send + 'static,
     ) -> io::Result<()> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.stopping {
             return Err(io::Error::new(
                 io::ErrorKind::Interrupted,
@@ -362,7 +420,11 @@ impl CaptureLifetime {
         let worker_cancel = cancel.clone();
         let worker_done = done.clone();
         #[cfg(test)]
-        let before_capture = self.before_capture.lock().unwrap().clone();
+        let before_capture = self
+            .before_capture
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
         let spawned = std::thread::Builder::new()
             .name(name.to_owned())
             .spawn(move || {
@@ -379,7 +441,10 @@ impl CaptureLifetime {
                 // All capture resources and the TLS scope have dropped before the
                 // completion publication. The registry mutex is never needed by
                 // a joining thread: Condvar::wait_timeout releases it.
-                let _state = owner.state.lock().unwrap();
+                let _state = owner
+                    .state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 worker_done.store(true, std::sync::atomic::Ordering::Release);
                 owner.changed.notify_all();
                 drop(_state);
@@ -407,7 +472,10 @@ impl CaptureLifetime {
 
     pub(crate) fn stop(&self) {
         let workers = {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             state.stopping = true;
             state
                 .workers
@@ -426,7 +494,10 @@ impl CaptureLifetime {
     pub(crate) fn stop_and_join(self: &Arc<Self>) -> bool {
         self.stop();
         let backstop = std::time::Instant::now() + SOURCE_READ_TIMEOUT;
-        let mut state = self.state.lock().unwrap();
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         loop {
             // A different waiter may have transferred all handles to a drainer
             // while this waiter released the mutex in the condvar wait.
@@ -467,7 +538,15 @@ impl CaptureLifetime {
                 let children: usize = state
                     .workers
                     .iter()
-                    .map(|worker| worker.cancel.state.lock().unwrap().children.len())
+                    .map(|worker| {
+                        worker
+                            .cancel
+                            .state
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .children
+                            .len()
+                    })
                     .sum();
                 if !state.pending_logged {
                     eprintln!("capture_cleanup_pending workers={count} children={children}");
@@ -487,7 +566,11 @@ impl CaptureLifetime {
                 if let Err(error) = std::thread::Builder::new()
                     .name("termal-capture-drain".to_owned())
                     .spawn(move || {
-                        let (owner, workers) = draining.lock().unwrap().take().unwrap();
+                        let (owner, workers) = draining
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .take()
+                            .unwrap();
                         for worker in workers {
                             let _ = worker.thread.join();
                             worker.cancel.wait_for_cleanup();
@@ -502,10 +585,19 @@ impl CaptureLifetime {
                 return false;
             }
             #[cfg(test)]
-            if let Some(hook) = self.before_shutdown_wait.lock().unwrap().clone() {
+            if let Some(hook) = self
+                .before_shutdown_wait
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone()
+            {
                 hook();
             }
-            state = self.changed.wait_timeout(state, remaining).unwrap().0;
+            state = self
+                .changed
+                .wait_timeout(state, remaining)
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0;
         }
         let workers = std::mem::take(&mut state.workers);
         drop(state);
@@ -513,5 +605,163 @@ impl CaptureLifetime {
             let _ = worker.thread.join();
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod drop_recovery_tests {
+    use super::*;
+
+    #[test]
+    fn capture_child_registration_drop_recovers_poisoned_mutex() {
+        let cancel = Arc::new(CaptureCancellation {
+            deadline: None,
+            state: Mutex::new(CaptureCancellationState::default()),
+            cleanup_changed: std::sync::Condvar::new(),
+            #[cfg(any(unix, windows))]
+            owner: std::sync::Weak::new(),
+        });
+        {
+            let mut state = cancel.state.lock().unwrap();
+            state.children.insert(1, Arc::new(|| {}));
+            state.children.insert(2, Arc::new(|| {}));
+        }
+        let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = cancel.state.lock().unwrap();
+            panic!("poison capture cancellation mutex");
+        }));
+        assert!(poisoned.is_err());
+
+        let unwind = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _registration = CaptureChildRegistration {
+                cancel: Arc::clone(&cancel),
+                id: 1,
+            };
+            panic!("outer unwind");
+        }));
+        assert!(unwind.is_err());
+
+        let state = cancel
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert!(!state.children.contains_key(&1));
+        assert!(state.children.contains_key(&2));
+    }
+
+    #[test]
+    fn capture_lifetime_spawn_observer_drop_recovers_poisoned_mutexes() {
+        let lifetime = Arc::new(CaptureLifetime::default());
+        let retained_cancel = Arc::new(CaptureCancellation {
+            deadline: None,
+            state: Mutex::new(CaptureCancellationState::default()),
+            cleanup_changed: std::sync::Condvar::new(),
+            #[cfg(any(unix, windows))]
+            owner: Arc::downgrade(&lifetime),
+        });
+        #[cfg(unix)]
+        let retained_child = {
+            let mut command = std::process::Command::new("sh");
+            command.args(["-c", "exit 0"]);
+            let child = Arc::new(SharedChild::spawn(&mut command).expect("spawn dummy child"));
+            let _ = child.wait();
+            retained_cancel.retain_read(Arc::clone(&child));
+            child
+        };
+        let finished_thread = std::thread::spawn(|| {});
+        while !finished_thread.is_finished() {
+            std::thread::yield_now();
+        }
+        lifetime
+            .state
+            .lock()
+            .unwrap()
+            .workers
+            .push(CaptureWorkerHandle {
+                thread: finished_thread,
+                cancel: Arc::clone(&retained_cancel),
+                done: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            });
+
+        let poison_cancel = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = retained_cancel.state.lock().unwrap();
+            panic!("poison worker cancellation mutex");
+        }));
+        assert!(poison_cancel.is_err());
+        let poison_registry = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = lifetime.state.lock().unwrap();
+            panic!("poison capture lifetime mutex");
+        }));
+        assert!(poison_registry.is_err());
+
+        let (ran_tx, ran_rx) = std::sync::mpsc::channel();
+        struct ObserverWakeOnDrop {
+            lifetime: Arc<CaptureLifetime>,
+            ran_tx: Option<std::sync::mpsc::Sender<()>>,
+        }
+        impl Drop for ObserverWakeOnDrop {
+            fn drop(&mut self) {
+                if let Some(ran_tx) = self.ran_tx.take() {
+                    self.lifetime
+                        .spawn_observer("test-poisoned-observer", move || {
+                            let _ = ran_tx.send(());
+                        })
+                        .expect("spawn_observer should recover poisoned locks");
+                }
+            }
+        }
+
+        let unwind = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = ObserverWakeOnDrop {
+                lifetime: Arc::clone(&lifetime),
+                ran_tx: Some(ran_tx),
+            };
+            panic!("outer unwind");
+        }));
+        assert!(unwind.is_err());
+        ran_rx
+            .recv_timeout(crate::TEST_PHASE_DEADLOCK_GUARD)
+            .expect("observer spawned during unwind should run");
+
+        #[cfg(unix)]
+        {
+            // Retained cleanup custody must not be swept while cleanup_pending is true.
+            assert!(retained_cancel.cleanup_pending());
+            let worker_count = lifetime
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .workers
+                .len();
+            assert_eq!(worker_count, 2);
+            retained_cancel.complete_read(&retained_child);
+            assert!(!retained_cancel.cleanup_pending());
+        }
+        // Synchronize with the spawned worker's recorded completion under the
+        // shared deadlock guard so stop_and_join never relies on the production
+        // shutdown backstop.
+        let deadlock_deadline = std::time::Instant::now() + crate::TEST_PHASE_DEADLOCK_GUARD;
+        let mut state = lifetime
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        while state
+            .workers
+            .iter()
+            .any(|worker| !worker.done.load(std::sync::atomic::Ordering::Acquire))
+        {
+            let remaining = deadlock_deadline.saturating_duration_since(std::time::Instant::now());
+            assert!(
+                !remaining.is_zero(),
+                "observer spawned during unwind did not record completion within deadlock guard"
+            );
+            state = lifetime
+                .changed
+                .wait_timeout(state, remaining)
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0;
+        }
+        drop(state);
+        assert!(lifetime.stop_and_join());
     }
 }

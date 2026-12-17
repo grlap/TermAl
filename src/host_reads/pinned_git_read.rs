@@ -69,7 +69,11 @@ impl SourceReadTimings {
 
 impl Drop for SourceReadTimingGuard {
     fn drop(&mut self) {
-        let mut state = self.timings.0.lock().expect("source timing mutex poisoned");
+        let mut state = self
+            .timings
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some((sequence, name, started)) = state.active {
             if sequence != self.sequence {
                 return;

@@ -2285,3 +2285,34 @@ fn an_unanswered_mailbox_home_reads_as_current_status_unavailable() {
             .is_some()
     );
 }
+
+#[test]
+fn mailbox_dispatch_finalization_guard_drop_recovers_poisoned_mutex() {
+    let dispatch_finalization = Arc::new(MailboxDispatchFinalization::default());
+    {
+        let mut state = dispatch_finalization.state.lock().unwrap();
+        state.pending_message_ids.insert("msg-target".to_owned());
+        state.pending_message_ids.insert("msg-other".to_owned());
+    }
+    let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _guard = dispatch_finalization.state.lock().unwrap();
+        panic!("poison dispatch finalization mutex");
+    }));
+    assert!(poisoned.is_err());
+
+    let unwind = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _guard = MailboxDispatchFinalizationGuard {
+            dispatch_finalization: Arc::clone(&dispatch_finalization),
+            message_id: "msg-target".to_owned(),
+        };
+        panic!("outer unwind");
+    }));
+    assert!(unwind.is_err());
+
+    let state = dispatch_finalization
+        .state
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert!(!state.pending_message_ids.contains("msg-target"));
+    assert!(state.pending_message_ids.contains("msg-other"));
+}

@@ -898,3 +898,85 @@ fn federation_sender_window_tick(context: &FederationSecurityContext, now: std::
         context.retire_unknown(counter, "unsettled", now);
     }
 }
+
+#[cfg(test)]
+mod drop_recovery_tests {
+    use super::*;
+    use crate::engram::host_adapter::EngramBudgetClock;
+
+    #[test]
+    fn federation_counter_guard_drop_recovers_poisoned_mutexes() {
+        let context = FederationSecurityContext::derive(
+            1,
+            "inc-1".to_owned(),
+            b"transcript".to_vec(),
+            b"pair-secret",
+            &[1_u8; 32],
+            &[2_u8; 32],
+        )
+        .expect("derive security context");
+        let clock = FederationControlClock::scripted();
+        let now = clock.now();
+        let counter = 1_u64;
+        context
+            .sender
+            .lock()
+            .unwrap()
+            .outstanding
+            .insert(counter, FederationSenderDeadline::new(now, "health"));
+        assert!(
+            context
+                .sender
+                .lock()
+                .unwrap()
+                .outstanding
+                .contains_key(&counter)
+        );
+
+        let poison_sender = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = context.sender.lock().unwrap();
+            panic!("poison sender mutex");
+        }));
+        assert!(poison_sender.is_err());
+        let poison_events = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = context.sender_events.lock().unwrap();
+            panic!("poison sender_events mutex");
+        }));
+        assert!(poison_events.is_err());
+        let EngramBudgetClock::Scripted(scripted) = &clock.clock else {
+            panic!("expected scripted clock");
+        };
+        let poison_clock = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = scripted.now.lock().unwrap();
+            panic!("poison clock mutex");
+        }));
+        assert!(poison_clock.is_err());
+
+        let unwind = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = FederationCounterGuard {
+                context: &context,
+                clock: &clock,
+                counter: Some(counter),
+            };
+            panic!("outer unwind");
+        }));
+        assert!(unwind.is_err());
+
+        assert!(
+            !context
+                .sender
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .outstanding
+                .contains_key(&counter)
+        );
+        let events = context
+            .sender_events
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].kind, "retiredUnknown");
+        assert_eq!(events[0].counter, counter);
+        assert_eq!(events[0].reason, "dropped");
+    }
+}

@@ -35,7 +35,10 @@ impl EngramBudgetClock {
         match self {
             Self::Real => std::time::Instant::now(),
             #[cfg(test)]
-            Self::Scripted(clock) => *clock.now.lock().expect("budget clock mutex poisoned"),
+            Self::Scripted(clock) => *clock
+                .now
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
         }
     }
 

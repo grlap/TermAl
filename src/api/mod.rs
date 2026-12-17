@@ -963,7 +963,7 @@ impl Drop for RemoteLifecycleActionGuard {
         let mut in_flight = self
             .in_flight
             .lock()
-            .expect("remote lifecycle action mutex poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         in_flight.remove(&self.remote_id);
     }
 }

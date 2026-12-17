@@ -206,7 +206,7 @@ impl FederationSecurityContext {
         let Some(entry) = self
             .sender
             .lock()
-            .expect("sender window poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .outstanding
             .remove(&counter)
         else {
@@ -243,7 +243,7 @@ impl FederationSecurityContext {
         #[cfg(test)]
         self.sender_events
             .lock()
-            .expect("sender events poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(FederationSenderEvent {
                 kind,
                 operation,

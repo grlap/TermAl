@@ -679,7 +679,7 @@ impl AppState {
         let mut pending = mailbox
             .pending
             .lock()
-            .expect("broadcast mailbox mutex poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if pending.closing
             && pending.work.is_empty()
             && !pending.ui_lagged
@@ -751,7 +751,10 @@ impl StateBroadcastWorker {
 
     pub(crate) fn shutdown(&self) {
         // Serialize joiners: returning means the final drain has finished.
-        let mut handle = self.handle.lock().expect("broadcast worker mutex poisoned");
+        let mut handle = self
+            .handle
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.mailbox.begin_shutdown();
         if let Some(handle) = handle.take() {
             if let Err(error) = handle.join() {
@@ -773,14 +776,14 @@ impl StateBroadcastMailbox {
     pub(crate) fn is_stopped(&self) -> bool {
         self.pending
             .lock()
-            .expect("state broadcast mailbox mutex poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .stopped
     }
 
     pub(crate) fn begin_shutdown(&self) {
         self.pending
             .lock()
-            .expect("state broadcast mailbox mutex poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .closing = true;
         self.work_available.notify_all();
     }
