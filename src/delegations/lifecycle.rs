@@ -22,8 +22,7 @@ use crate::delegations::{
     RemovedSessionDelegationReconciliation,
 };
 use crate::messages::{
-    cancel_pending_interaction_messages, global_message_index, push_message_on_record,
-    session_message_count,
+    cancel_pending_interaction_messages, global_message_index, session_message_count,
 };
 use crate::prompt_queue::{
     QUEUE_REMOVAL_UNSENT_REASON, discard_deferred_stop_callbacks, handing_off_head,
@@ -35,8 +34,8 @@ use crate::session::{
 use crate::state::StateInner;
 use crate::turns::stamp_now;
 use crate::wire::{
-    Author, DelegationFinding, DelegationMode, DelegationResult, DelegationStatus, Message,
-    ParallelAgentStatus, SessionStatus,
+    DelegationFinding, DelegationMode, DelegationResult, DelegationStatus, ParallelAgentStatus,
+    SessionStatus,
 };
 use std::sync::Arc;
 
@@ -84,7 +83,7 @@ pub(crate) fn detach_terminal_delegation_child_runtime_locked(
         DelegationStatus::Completed | DelegationStatus::Failed
     ) && delegation.result.is_some();
     let terminal = delegation.clone();
-    let mut detached = detach_delegation_child_runtime_locked(inner, &child_session_id, None);
+    let mut detached = detach_delegation_child_runtime_locked(inner, &child_session_id);
     if release_eligible {
         if let Some(KillableRuntime::Codex(handle)) = &detached.runtime {
             if let Some(shared) = &handle.shared_session {
@@ -674,9 +673,7 @@ fn remove_delegation_child_session_locked(
 pub(crate) fn detach_delegation_child_runtime_locked(
     inner: &mut StateInner,
     child_session_id: &str,
-    halted_marker_text: Option<&str>,
 ) -> DetachedDelegationChildRuntime {
-    let halted_marker = halted_marker_text.map(|text| (inner.next_message_id(), text.to_owned()));
     let Some(child_index) = inner.find_session_index(child_session_id) else {
         return DetachedDelegationChildRuntime::default();
     };
@@ -709,28 +706,12 @@ pub(crate) fn detach_delegation_child_runtime_locked(
     sync_pending_prompts(child);
     clear_all_pending_requests(child);
     let changed_message_indices = cancel_pending_interaction_messages(&mut child.session.messages);
-    let created_marker = halted_marker.map(|(message_id, text)| {
-        let message = Message::Text {
-            attachments: Vec::new(),
-            id: message_id,
-            timestamp: stamp_now(),
-            author: Author::Assistant,
-            text,
-            expanded_text: None,
-            source: None,
-        };
-        if let Some(preview) = message.preview_text() {
-            child.session.preview = preview;
-        }
-        let message_index = push_message_on_record(child, message.clone());
-        (message_index, message)
-    });
     let session_id = child.session.id.clone();
     let message_count = session_message_count(child);
     let preview = child.session.preview.clone();
     let status = child.session.status;
     let session_mutation_stamp = child.mutation_stamp;
-    let mut transcript_deltas = changed_message_indices
+    let transcript_deltas = changed_message_indices
         .into_iter()
         .filter_map(|message_index| {
             let message = child.session.messages.get(message_index)?.clone();
@@ -748,20 +729,6 @@ pub(crate) fn detach_delegation_child_runtime_locked(
             })
         })
         .collect::<Vec<_>>();
-    if let Some((message_index, message)) = created_marker {
-        let session_seq = child.next_body_delta_seq(message.id());
-        transcript_deltas.push(DelegationChildTranscriptDelta::MessageCreated {
-            session_id,
-            message_id: message.id().to_owned(),
-            message_index: global_message_index(child, message_index),
-            message_count,
-            message,
-            preview,
-            status,
-            session_mutation_stamp,
-            session_seq,
-        });
-    }
     DetachedDelegationChildRuntime {
         codex_release: None,
         codex_compensation_session: None,

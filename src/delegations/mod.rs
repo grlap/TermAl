@@ -227,17 +227,6 @@ pub(crate) enum ParentDelegationCardDelta {
 
 #[derive(Clone, Debug)]
 pub(crate) enum DelegationChildTranscriptDelta {
-    MessageCreated {
-        session_id: String,
-        message_id: String,
-        message_index: usize,
-        message_count: u32,
-        message: Message,
-        preview: String,
-        status: SessionStatus,
-        session_mutation_stamp: u64,
-        session_seq: u64,
-    },
     MessageUpdated {
         session_id: String,
         message_id: String,

@@ -649,3 +649,179 @@ fn body_sequence_loaded_proxy_summary_omits_an_incomplete_saved_pair() {
         assert!(json.get("bodySeq").is_none() && json.get("bodySeqEpoch").is_none());
     }
 }
+
+#[test]
+fn delegation_terminal_detach_update_deltas_match_message_count_at_their_own_sequence() {
+    let state = test_app_state();
+    let parent_session_id = test_session_id(&state, Agent::Codex);
+    let created = state
+        .create_read_only_delegation(
+            &parent_session_id,
+            CreateDelegationRequest {
+                prompt: "Review with pending interactions.".to_owned(),
+                title: Some("Halted Review".to_owned()),
+                cwd: None,
+                agent: Some(Agent::Codex),
+                model: None,
+                mode: Some(DelegationMode::Reviewer),
+                write_policy: Some(DelegationWritePolicy::ReadOnly),
+            },
+        )
+        .expect("delegation should be created");
+    let child_id = created.delegation.child_session_id.clone();
+
+    state
+        .push_message(
+            &child_id,
+            Message::Approval {
+                id: "approval-1".to_owned(),
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                title: "Approve command".to_owned(),
+                command: "echo hi".to_owned(),
+                command_language: None,
+                detail: "Waiting".to_owned(),
+                decision: ApprovalDecision::Pending,
+                supported_decisions: None,
+            },
+        )
+        .unwrap();
+    state
+        .push_message(
+            &child_id,
+            Message::UserInputRequest {
+                id: "input-1".to_owned(),
+                timestamp: stamp_now(),
+                author: Author::Assistant,
+                title: "Choose option".to_owned(),
+                detail: "Waiting for input".to_owned(),
+                questions: Vec::new(),
+                state: InteractionRequestState::Pending,
+                declinable: false,
+                submitted_answers: None,
+            },
+        )
+        .unwrap();
+
+    let (pre_cancel_count, pre_cancel_preview, approval_index, input_index) = {
+        let inner = state.inner.lock().unwrap();
+        let index = inner.find_session_index(&child_id).unwrap();
+        let record = &inner.sessions[index];
+        let approval_idx = record
+            .session
+            .messages
+            .iter()
+            .position(|message| message.id() == "approval-1")
+            .unwrap();
+        let input_idx = record
+            .session
+            .messages
+            .iter()
+            .position(|message| message.id() == "input-1")
+            .unwrap();
+        (
+            session_message_count(record),
+            record.session.preview.clone(),
+            global_message_index(record, approval_idx),
+            global_message_index(record, input_idx),
+        )
+    };
+    let pre_cancel_seq = sequence(&state, &child_id);
+
+    let mut receiver = state.subscribe_delta_events();
+    let response = state
+        .cancel_delegation(&parent_session_id, &created.delegation.id)
+        .expect("delegation cancel should succeed");
+    assert_eq!(response.delegation.status, DelegationStatus::Failed);
+
+    let mut child_deltas = Vec::new();
+    while let Ok(payload) = receiver.try_recv() {
+        let delta: Value = serde_json::from_str(&payload).unwrap();
+        if delta.get("sessionId").and_then(Value::as_str) == Some(child_id.as_str()) {
+            child_deltas.push(delta);
+        }
+    }
+
+    assert_eq!(child_deltas.len(), 2);
+    assert_eq!(child_deltas[0]["type"], "messageUpdated");
+    assert_eq!(child_deltas[0]["messageId"], "approval-1");
+    assert_eq!(child_deltas[0]["messageIndex"], approval_index);
+    assert_eq!(child_deltas[0]["messageCount"], pre_cancel_count);
+    assert_eq!(child_deltas[0]["preview"], pre_cancel_preview);
+    assert_eq!(child_deltas[0]["sessionSeq"], pre_cancel_seq + 1);
+    assert_eq!(child_deltas[0]["bodySeqEpoch"], state.server_instance_id);
+    assert_eq!(child_deltas[0]["message"]["decision"], "rejected");
+
+    assert_eq!(child_deltas[1]["type"], "messageUpdated");
+    assert_eq!(child_deltas[1]["messageId"], "input-1");
+    assert_eq!(child_deltas[1]["messageIndex"], input_index);
+    assert_eq!(child_deltas[1]["messageCount"], pre_cancel_count);
+    assert_eq!(child_deltas[1]["preview"], pre_cancel_preview);
+    assert_eq!(child_deltas[1]["sessionSeq"], pre_cancel_seq + 2);
+    assert_eq!(child_deltas[1]["bodySeqEpoch"], state.server_instance_id);
+    assert_eq!(child_deltas[1]["message"]["state"], "canceled");
+
+    assert_eq!(sequence(&state, &child_id), pre_cancel_seq + 2);
+    let _ = fs::remove_file(state.persistence_path.as_path());
+}
+
+#[test]
+fn delegation_detach_update_deltas_preserve_cold_history_global_offset_and_count() {
+    let state = test_app_state();
+    let cold_id = test_session_id(&state, Agent::Codex);
+    let total_before_halt = SESSION_IN_MEMORY_MESSAGE_LIMIT + 1;
+    let approval_global_index = total_before_halt - 1;
+    let pre_halt_preview = {
+        let mut inner = state.inner.lock().unwrap();
+        let index = inner.find_session_index(&cold_id).unwrap();
+        let record = inner.session_mut_by_index(index).unwrap();
+        record.session.status = SessionStatus::Idle;
+        let mut messages = (0..approval_global_index)
+            .map(|n| text_message(&format!("cold-{n}"), "Retained history"))
+            .collect::<Vec<_>>();
+        messages.push(Message::Approval {
+            id: "cold-approval".to_owned(),
+            timestamp: stamp_now(),
+            author: Author::Assistant,
+            title: "Approve cold command".to_owned(),
+            command: "echo cold".to_owned(),
+            command_language: None,
+            detail: "Waiting".to_owned(),
+            decision: ApprovalDecision::Pending,
+            supported_decisions: None,
+        });
+        replace_session_messages_on_record(record, messages, None);
+        record.session.preview = "Approve cold command".to_owned();
+        state.commit_locked(&mut inner).unwrap();
+        let watermark = inner.last_mutation_stamp;
+        inner.trim_persisted_session_tails(watermark, std::slice::from_ref(&cold_id));
+        let record = &inner.sessions[index];
+        assert_eq!(record.message_start_index, 1);
+        assert_eq!(session_message_count(record), total_before_halt as u32);
+        record.session.preview.clone()
+    };
+    let pre_halt_seq = sequence(&state, &cold_id);
+
+    let mut receiver = state.subscribe_delta_events();
+    {
+        let mut inner = state.inner.lock().unwrap();
+        let detached = detach_delegation_child_runtime_locked(&mut inner, &cold_id);
+        let revision = state.commit_session_locked(&mut inner, &cold_id).unwrap();
+        for delta in detached.transcript_deltas {
+            state.publish_delegation_child_transcript_delta(&inner, revision, delta);
+        }
+    }
+
+    let cold_update = next_delta(&mut receiver);
+    assert_eq!(cold_update["type"], "messageUpdated");
+    assert_eq!(cold_update["messageId"], "cold-approval");
+    assert_eq!(cold_update["messageIndex"], approval_global_index);
+    assert_eq!(cold_update["messageCount"], total_before_halt);
+    assert_eq!(cold_update["preview"], pre_halt_preview);
+    assert_eq!(cold_update["sessionSeq"], pre_halt_seq + 1);
+    assert_eq!(cold_update["bodySeqEpoch"], state.server_instance_id);
+    assert_eq!(cold_update["message"]["decision"], "rejected");
+    assert!(receiver.try_recv().is_err());
+    assert_eq!(sequence(&state, &cold_id), pre_halt_seq + 1);
+    let _ = fs::remove_file(state.persistence_path.as_path());
+}

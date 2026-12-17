@@ -36,7 +36,7 @@ impl AppState {
                 return Ok(());
             };
             let detached_child =
-                detach_delegation_child_runtime_locked(&mut inner, child_session_id, None);
+                detach_delegation_child_runtime_locked(&mut inner, child_session_id);
             let wait_refresh = refresh_delegation_waits_locked(&mut inner);
             let revision = self.commit_locked(&mut inner).map_err(|err| {
                 ApiError::internal(format!("failed to persist delegation failure: {err:#}"))

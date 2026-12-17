@@ -2293,7 +2293,7 @@ fn remove_without_delivery_owner(fixture: &Fixture, _id: &str) {
 
 fn remove_by_child_detach(fixture: &Fixture, _id: &str) {
     let mut inner = fixture.state.inner.lock().unwrap();
-    detach_delegation_child_runtime_locked(&mut inner, &fixture.session, None);
+    detach_delegation_child_runtime_locked(&mut inner, &fixture.session);
     fixture.state.commit_locked(&mut inner).unwrap();
 }
 

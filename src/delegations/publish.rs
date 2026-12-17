@@ -167,33 +167,6 @@ impl AppState {
         delta: DelegationChildTranscriptDelta,
     ) {
         match delta {
-            DelegationChildTranscriptDelta::MessageCreated {
-                session_id,
-                message_id,
-                message_index,
-                message_count,
-                message,
-                preview,
-                status,
-                session_mutation_stamp,
-                session_seq,
-            } => self.publish_delta_locked(
-                &inner,
-                DeltaEvent::MessageCreated {
-                    revision,
-                    session_id,
-                    message_id,
-                    message_index,
-                    message_count,
-                    message,
-                    preview,
-                    status,
-                    session_queue: None,
-                    session_mutation_stamp: Some(session_mutation_stamp),
-                    session_seq: Some(session_seq),
-                    body_seq_epoch: Some(self.server_instance_id.clone()),
-                },
-            ),
             DelegationChildTranscriptDelta::MessageUpdated {
                 session_id,
                 message_id,
