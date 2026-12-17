@@ -44,7 +44,26 @@ impl MailboxStore {
             .delegation_review_recovery_guard
             .lock()
             .expect("delegation review recovery guard mutex poisoned");
-        self.append_with_delivery_policy_inner(input, None, None, || Ok(()), |_, _| Ok(()), true)
+        let result = self.append_with_delivery_policy_inner(
+            input,
+            None,
+            None,
+            || Ok(()),
+            |_, _| Ok(()),
+            true,
+        );
+        #[cfg(test)]
+        if let Some(hook) = self
+            .before_review_result_generation_bump
+            .lock()
+            .expect("before_review_result_generation_bump mutex poisoned")
+            .take()
+        {
+            hook();
+        }
+        self.delegation_review_result_generation
+            .fetch_add(1, Ordering::AcqRel);
+        result
     }
 
     pub(crate) fn read_idempotent_message(

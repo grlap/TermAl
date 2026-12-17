@@ -75,6 +75,7 @@ impl MailboxStore {
             write_admission_timeout,
             dispatch_finalization: Arc::new(MailboxDispatchFinalization::default()),
             delegation_review_recovery_guard: Mutex::new(()),
+            delegation_review_result_generation: AtomicU64::new(0),
             executor_reservations: Mutex::new(FederationExecutorReservationCache::default()),
             relay_live_queued: Mutex::new(HashSet::new()),
             relay_home_wake_refusals: MailboxRelayHomeWakeRefusals::default(),
@@ -85,6 +86,10 @@ impl MailboxStore {
             before_relay_association_authorize: Mutex::new(None),
             #[cfg(test)]
             before_relay_read_association: Mutex::new(None),
+            #[cfg(test)]
+            before_review_result_generation_bump: Mutex::new(None),
+            #[cfg(test)]
+            before_review_recovery_probe_guard: Mutex::new(None),
             #[cfg(test)]
             internal_writer_waiters: Mutex::new(0),
             #[cfg(test)]
@@ -106,6 +111,7 @@ impl MailboxStore {
             write_admission_timeout: MAILBOX_WRITER_ADMISSION_TIMEOUT,
             dispatch_finalization: Arc::new(MailboxDispatchFinalization::default()),
             delegation_review_recovery_guard: Mutex::new(()),
+            delegation_review_result_generation: AtomicU64::new(0),
             executor_reservations: Mutex::new(FederationExecutorReservationCache::default()),
             relay_live_queued: Mutex::new(HashSet::new()),
             relay_home_wake_refusals: MailboxRelayHomeWakeRefusals::default(),
@@ -113,6 +119,8 @@ impl MailboxStore {
             before_native_wake: Mutex::new(None),
             before_relay_association_authorize: Mutex::new(None),
             before_relay_read_association: Mutex::new(None),
+            before_review_result_generation_bump: Mutex::new(None),
+            before_review_recovery_probe_guard: Mutex::new(None),
             internal_writer_waiters: Mutex::new(0),
             internal_writer_waiter_changed: Condvar::new(),
         }

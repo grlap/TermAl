@@ -230,13 +230,17 @@ impl AppState {
 
     /// Records one recovery probe only if the delegation still represents the
     /// attempt observed before coordination-store I/O. Rearm increments the
-    /// attempt, so a stale miss or quarantine can never suppress the next turn.
-    pub(crate) fn record_delegation_review_recovery_probe(
+    /// attempt, and negative misses are bound to `MailboxStore`'s review-result
+    /// append generation observed under `delegation_review_recovery_guard`, so
+    /// neither a stale miss nor an earlier process's probe can suppress reading
+    /// a durably appended envelope.
+    pub(crate) fn record_delegation_review_recovery_probe_at_generation(
         &self,
         child_session_id: &str,
         delegation_id: &str,
         parent_session_id: &str,
         submission_attempt: u32,
+        observed_generation: u64,
         recovery_error: Option<String>,
     ) -> std::result::Result<(), ApiError> {
         let mut inner = self.inner.lock().expect("state mutex poisoned");
@@ -257,15 +261,29 @@ impl AppState {
         {
             return Ok(());
         }
+        if recovery_error.is_none()
+            && self.mailbox_store.delegation_review_result_generation() != observed_generation
+        {
+            // Another review result append ran after our negative mailbox read;
+            // drop the stale miss so the next recovery call rechecks the store.
+            return Ok(());
+        }
         if delegation.review_result_recovery_probe_attempt == Some(submission_attempt)
             && delegation.review_result_recovery_error == recovery_error
         {
+            if recovery_error.is_none() {
+                inner.delegation_review_recovery_probe_generations.insert(
+                    delegation_id.to_owned(),
+                    (submission_attempt, observed_generation),
+                );
+            }
             return Ok(());
         }
 
         let diagnostic_note = recovery_error.as_ref().map(|reason| {
             format!("Durable structured review result was quarantined during recovery: {reason}")
         });
+        let is_negative_probe = recovery_error.is_none();
         let record = &mut inner.delegations[delegation_index];
         record.review_result_recovery_probe_attempt = Some(submission_attempt);
         record.review_result_recovery_error = recovery_error;
@@ -273,6 +291,16 @@ impl AppState {
             if result.status == DelegationStatus::Failed && !result.notes.contains(&note) {
                 result.notes.push(note);
             }
+        }
+        if is_negative_probe {
+            inner.delegation_review_recovery_probe_generations.insert(
+                delegation_id.to_owned(),
+                (submission_attempt, observed_generation),
+            );
+        } else {
+            inner
+                .delegation_review_recovery_probe_generations
+                .remove(delegation_id);
         }
         inner.mark_delegation_mutated(delegation_index);
         self.commit_locked(&mut inner).map_err(|err| {
@@ -342,28 +370,41 @@ impl AppState {
         let (delegation_id, parent_session_id, submission_attempt) = recovery;
         let idempotency_key =
             delegation_review_result_idempotency_key(&delegation_id, submission_attempt);
-        {
-            let inner = self.inner.lock().expect("state mutex poisoned");
-            let Some(delegation_index) = inner.indexed_delegation_for_child(child_session_id)
-            else {
-                return Ok(());
-            };
-            if inner.delegations[delegation_index].review_result_recovery_probe_attempt
-                == Some(submission_attempt)
-            {
-                return Ok(());
-            }
-        }
-        let Some(stored) = self
+        // Validate the negative-probe cache under `delegation_review_recovery_guard`
+        // (preserving mailbox-before-state lock order) so a concurrent SQLite
+        // review-result commit cannot be bypassed before its generation advances.
+        let Some((stored, observed_generation)) = self
             .mailbox_store
-            .read_delegation_review_result_for_recovery(child_session_id, &idempotency_key)
+            .probe_delegation_review_result_for_recovery(
+                child_session_id,
+                &idempotency_key,
+                |current_generation| {
+                    let inner = self.inner.lock().expect("state mutex poisoned");
+                    let Some(delegation_index) =
+                        inner.indexed_delegation_for_child(child_session_id)
+                    else {
+                        return true;
+                    };
+                    let delegation = &inner.delegations[delegation_index];
+                    delegation.review_result_recovery_probe_attempt == Some(submission_attempt)
+                        && (delegation.review_result_recovery_error.is_some()
+                            || inner
+                                .delegation_review_recovery_probe_generations
+                                .get(&delegation.id)
+                                == Some(&(submission_attempt, current_generation)))
+                },
+            )
             .map_err(mailbox_api_error)?
         else {
-            return self.record_delegation_review_recovery_probe(
+            return Ok(());
+        };
+        let Some(stored) = stored else {
+            return self.record_delegation_review_recovery_probe_at_generation(
                 child_session_id,
                 &delegation_id,
                 &parent_session_id,
                 submission_attempt,
+                observed_generation,
                 None,
             );
         };
@@ -409,11 +450,12 @@ impl AppState {
             eprintln!(
                 "delegation review> quarantined durable result for child `{child_session_id}`: {reason}"
             );
-            self.record_delegation_review_recovery_probe(
+            self.record_delegation_review_recovery_probe_at_generation(
                 child_session_id,
                 &delegation_id,
                 &parent_session_id,
                 submission_attempt,
+                observed_generation,
                 Some(reason),
             )?;
         }
@@ -731,6 +773,9 @@ impl AppState {
             record.review_result_recovery_probe_attempt = None;
             record.review_result_recovery_error = None;
             record.submitted_review_result = Some(Box::new(result));
+            inner
+                .delegation_review_recovery_probe_generations
+                .remove(&submission.delegation_id);
             inner.mark_delegation_mutated(delegation_index);
 
             let deferred_refresh = inner
@@ -997,6 +1042,9 @@ pub(crate) fn terminalize_submitted_review_result_locked(
         record.review_result_recovery_error = None;
         record.review_result_schema_version = Some(DELEGATION_REVIEW_RESULT_SCHEMA_VERSION);
     }
+    inner
+        .delegation_review_recovery_probe_generations
+        .remove(&delegation.id);
     inner.sync_running_read_only_delegation_index(delegation_index);
     inner.mark_delegation_mutated(delegation_index);
     settle_terminal_delegation_child_locked(

@@ -882,6 +882,7 @@ impl PersistedState {
             delegation_followup_admissions: HashMap::new(),
             acceptance_evaluation_submissions_in_flight: HashMap::new(),
             in_flight_delegation_review_submissions: HashMap::new(),
+            delegation_review_recovery_probe_generations: HashMap::new(),
             acceptance_evidence_recovery: HashMap::new(),
             review_packet_retention_failures: HashMap::new(),
             acceptance_source_captures_live: Arc::default(),

@@ -292,6 +292,14 @@ pub(crate) struct StateInner {
     /// has no request in flight, and durable mailbox recovery covers any
     /// envelope already appended before exit.
     pub(crate) in_flight_delegation_review_submissions: HashMap<(String, u32), (usize, bool)>,
+    /// In-memory mailbox review-result append generation at which each
+    /// delegation's negative recovery probe (`review_result_recovery_error ==
+    /// None`) observed no envelope, keyed by `delegation_id` as
+    /// `(submission_attempt, observed_generation)`. Memory only, never
+    /// persisted: a restart always starts empty so boot rechecks the mailbox,
+    /// and any in-process review-result append advances the generation so a
+    /// cached miss never suppresses reading an envelope appended later.
+    pub(crate) delegation_review_recovery_probe_generations: HashMap<String, (u32, u64)>,
     /// Attempt-scoped read cursors, replay cache and actual-I/O allowance.
     /// A restart loses these capabilities; it never resets an old allowance.
     pub(crate) acceptance_evidence_recovery:
@@ -601,6 +609,7 @@ impl StateInner {
             delegation_followup_admissions: HashMap::new(),
             acceptance_evaluation_submissions_in_flight: HashMap::new(),
             in_flight_delegation_review_submissions: HashMap::new(),
+            delegation_review_recovery_probe_generations: HashMap::new(),
             acceptance_evidence_recovery: HashMap::new(),
             review_packet_retention_failures: HashMap::new(),
             acceptance_source_captures_live: Arc::default(),

@@ -136,6 +136,8 @@ use uuid::Uuid;
 
 mod boot_timings;
 pub(crate) use boot_timings::*;
+#[cfg(test)]
+mod sqlite_writer_admission_tests;
 
 /// Resolves persistence path.
 pub(crate) fn resolve_persistence_path(default_workdir: &str) -> PathBuf {
@@ -263,6 +265,51 @@ fn advance_past_canceled_sqlite_state_writer_tickets(state: &mut SqliteStateWrit
     }
 }
 
+fn cancel_sqlite_state_writer_ticket_locked(
+    admission: &SqliteStateWriterAdmission,
+    state: &mut SqliteStateWriterAdmissionState,
+    ticket: u64,
+) {
+    state.canceled_tickets.insert(ticket);
+    advance_past_canceled_sqlite_state_writer_tickets(state);
+    admission.changed.notify_all();
+}
+
+struct PendingSqliteStateWriterTicket<'a> {
+    admission: &'a SqliteStateWriterAdmission,
+    ticket: u64,
+    active: bool,
+}
+
+impl<'a> PendingSqliteStateWriterTicket<'a> {
+    fn new(admission: &'a SqliteStateWriterAdmission, ticket: u64) -> Self {
+        Self {
+            admission,
+            ticket,
+            active: true,
+        }
+    }
+
+    fn into_writer_guard(mut self) -> SqliteStateWriterGuard<'a> {
+        self.active = false;
+        SqliteStateWriterGuard {
+            admission: self.admission,
+            ticket: self.ticket,
+        }
+    }
+}
+
+impl Drop for PendingSqliteStateWriterTicket<'_> {
+    fn drop(&mut self) {
+        if !self.active {
+            return;
+        }
+        self.active = false;
+        let mut state = lock_sqlite_state_writer_admission(self.admission);
+        cancel_sqlite_state_writer_ticket_locked(self.admission, &mut state, self.ticket);
+    }
+}
+
 impl Drop for SqliteStateWriterGuard<'_> {
     fn drop(&mut self) {
         let mut state = lock_sqlite_state_writer_admission(self.admission);
@@ -326,8 +373,10 @@ pub(crate) fn lock_sqlite_state_writer_for(
 }
 
 // Own one FIFO ticket across wait intervals. None cancels that ticket;
-// another Some interval preserves its place even after a timeout. The
-// interval observer runs without the admission mutex, so it may wake peers.
+// another Some interval preserves its place even after a timeout. Both
+// callbacks run without the admission mutex, and an active pending guard
+// cancels the ticket on None or unwind before admission transfers to the
+// writer guard.
 fn lock_sqlite_state_writer_with_wait(
     lock: &SqliteStateWriterAdmission,
     mut wait_budget: impl FnMut(bool) -> Option<Duration>,
@@ -335,16 +384,19 @@ fn lock_sqlite_state_writer_with_wait(
 ) -> Option<SqliteStateWriterGuard<'_>> {
     let mut state = lock_sqlite_state_writer_admission(lock);
     let ticket = issue_sqlite_state_writer_ticket(lock, &mut state);
+    let pending = PendingSqliteStateWriterTicket::new(lock, ticket);
     loop {
         let ready = state.serving_ticket == ticket;
+        drop(state);
         let Some(remaining) = wait_budget(ready) else {
-            state.canceled_tickets.insert(ticket);
-            advance_past_canceled_sqlite_state_writer_tickets(&mut state);
-            lock.changed.notify_all();
             return None;
         };
         if ready {
-            break;
+            return Some(pending.into_writer_guard());
+        }
+        state = lock_sqlite_state_writer_admission(lock);
+        if state.serving_ticket == ticket {
+            continue;
         }
         let (next_state, wait_result) =
             wait_timeout_sqlite_state_writer_admission(lock, state, remaining);
@@ -355,11 +407,6 @@ fn lock_sqlite_state_writer_with_wait(
             state = lock_sqlite_state_writer_admission(lock);
         }
     }
-    drop(state);
-    Some(SqliteStateWriterGuard {
-        admission: lock,
-        ticket,
-    })
 }
 
 #[cfg(test)]

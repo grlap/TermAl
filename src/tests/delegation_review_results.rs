@@ -5,10 +5,12 @@
 //! boundary rather than coupling them to generic mailbox or delegation tests.
 
 use super::delegation_support::{
-    finish_delegation_child_with_assistant_text, install_delegation_codex_runtime,
-    install_required_review_delegation, structured_review_request,
+    boot_on_delegation_root, finish_delegation_child_with_assistant_text,
+    install_delegation_codex_runtime, install_required_review_delegation,
+    structured_review_request, temp_delegation_state_paths,
     test_app_state_with_drained_delegation_codex_runtime,
 };
+use super::home_fixture::BootState;
 use super::mailboxes::mailbox_test_state;
 use super::*;
 
@@ -1286,12 +1288,14 @@ fn stale_recovery_probe_cannot_cross_a_submission_attempt_boundary() {
         state.commit_locked(&mut inner).unwrap();
     }
 
+    let observed_generation = state.mailbox_store.delegation_review_result_generation();
     state
-        .record_delegation_review_recovery_probe(
+        .record_delegation_review_recovery_probe_at_generation(
             &child_session_id,
             &delegation_id,
             &parent_session_id,
             1,
+            observed_generation,
             None,
         )
         .expect("a stale probe should be dropped without error");
@@ -1312,8 +1316,16 @@ fn idle_history_unchanged_review_recovery_probe_does_not_commit_again() {
     let (tx, rx) = mpsc::channel();
     state.persist_tx = tx;
     state.state_broadcast_mailbox = Some(Arc::new(StateBroadcastMailbox::default()));
+    let observed_generation = state.mailbox_store.delegation_review_result_generation();
     state
-        .record_delegation_review_recovery_probe(&child, &delegation, &parent, 1, None)
+        .record_delegation_review_recovery_probe_at_generation(
+            &child,
+            &delegation,
+            &parent,
+            1,
+            observed_generation,
+            None,
+        )
         .unwrap();
     let revision = state.inner.lock().unwrap().revision;
     assert!(
@@ -1322,7 +1334,14 @@ fn idle_history_unchanged_review_recovery_probe_does_not_commit_again() {
     );
     for _ in 0..3 {
         state
-            .record_delegation_review_recovery_probe(&child, &delegation, &parent, 1, None)
+            .record_delegation_review_recovery_probe_at_generation(
+                &child,
+                &delegation,
+                &parent,
+                1,
+                observed_generation,
+                None,
+            )
             .unwrap();
     }
     assert_eq!(state.inner.lock().unwrap().revision, revision);
@@ -1331,11 +1350,12 @@ fn idle_history_unchanged_review_recovery_probe_does_not_commit_again() {
         "unchanged probes must return before persistence"
     );
     state
-        .record_delegation_review_recovery_probe(
+        .record_delegation_review_recovery_probe_at_generation(
             &child,
             &delegation,
             &parent,
             1,
+            observed_generation,
             Some("quarantined envelope".to_owned()),
         )
         .unwrap();
@@ -1855,4 +1875,460 @@ async fn review_result_route_receipt_names_no_root_only_read() {
     let encoded = serde_json::to_value(&receipt).unwrap();
     assert!(encoded["messageId"].is_string());
     assert!(encoded.get("receiptNote").is_none(), "{encoded}");
+}
+
+#[test]
+fn negative_recovery_probe_with_write_behind_worker_recovers_later_durable_append_after_boot() {
+    let (temp_root, project_root, persistence_path, templates_path) = temp_delegation_state_paths();
+    let parent_session_id;
+    let delegation_id;
+    let child_session_id;
+    let expected;
+    {
+        let mut raw_state = boot_on_delegation_root(&temp_root, || {
+            AppState::new_with_paths(
+                project_root.to_string_lossy().into_owned(),
+                persistence_path.clone(),
+                templates_path.clone(),
+            )
+            .expect("initial host with write-behind persistence worker should boot")
+        });
+        raw_state.agent_runtime_spawning_enabled = false;
+        let state = BootState::new(raw_state);
+        assert!(
+            state.persist_worker_alive.load(Ordering::Acquire),
+            "regression must run with the write-behind persistence worker connected"
+        );
+        assert!(
+            state.mailbox_store.connection_if_enabled().is_some(),
+            "durable coordination mailbox must be enabled"
+        );
+        state
+            .run_post_listen_boot()
+            .expect("initial post-listen boot should succeed");
+
+        parent_session_id = test_session_id(&state, Agent::Codex);
+        (delegation_id, child_session_id) =
+            install_required_review_delegation(&state, &parent_session_id);
+        let submission = state
+            .validate_delegation_review_submission(&child_session_id, structured_review_request())
+            .expect("structured review payload should validate before child ends");
+        expected = delegation_result_from_review_envelope(&submission.envelope);
+        let append_input = MailboxAppendInput {
+            sender_session_id: submission.child_session_id.clone(),
+            sender_name: submission.sender_name.clone(),
+            target_session_id: submission.parent_session_id.clone(),
+            target_name: submission.target_name.clone(),
+            body: serde_json::to_string(&submission.envelope)
+                .expect("review envelope should serialize"),
+            idempotency_key: delegation_review_result_idempotency_key(
+                &submission.delegation_id,
+                submission.submission_attempt,
+            ),
+            topic: Some(DELEGATION_REVIEW_RESULT_TOPIC.to_owned()),
+            state_stamp: Some(format!(
+                "{}:{}",
+                submission.delegation_id, submission.submission_attempt
+            )),
+        };
+        drop(submission);
+
+        finish_delegation_child_with_assistant_text(
+            &state,
+            &child_session_id,
+            "Reviewer prose is not authoritative.",
+        );
+
+        // Trigger a recovery probe before any envelope exists in the mailbox:
+        // records a negative miss for attempt 1 and fails closed as unavailable.
+        let initial = state
+            .get_delegation_result(&parent_session_id, &delegation_id)
+            .expect("missing structured result should fail closed")
+            .result;
+        assert_eq!(initial.status, DelegationStatus::Failed);
+        let failed_delegation = {
+            let inner = state.inner.lock().expect("state mutex poisoned");
+            let record = inner
+                .delegations
+                .iter()
+                .find(|record| record.id == delegation_id)
+                .expect("delegation should remain available");
+            assert_eq!(record.review_result_recovery_probe_attempt, Some(1));
+            assert_eq!(record.review_result_recovery_error, None);
+            record.clone()
+        };
+
+        // Observe the Failed delegation row durably committed by the live
+        // write-behind persistence worker (without stopping the worker).
+        let fence_clock = EngramBudgetClock::scripted();
+        let (fence, waiter) = PersistFence::new_with_clock(
+            PersistFenceTarget::Delegation(Box::new(failed_delegation)),
+            fence_clock.now() + Duration::from_secs(30),
+            fence_clock,
+        );
+        state
+            .persist_tx
+            .send(PersistRequest::Fence(Box::new(fence)))
+            .expect("delegation persist fence should enqueue");
+        waiter
+            .wait()
+            .expect("connected write-behind persistence worker must commit the Failed row");
+        assert!(
+            state.persist_worker_alive.load(Ordering::Acquire),
+            "write-behind persistence worker must remain connected while appending the envelope"
+        );
+
+        // Durably append the review result for attempt 1 to coordination.sqlite
+        // while the worker stays connected, without recording it in primary
+        // termal.sqlite (simulating a crash between the two independent commits).
+        state
+            .mailbox_store
+            .append_delegation_review_result(&append_input)
+            .expect("durable review envelope append should succeed");
+
+        // Verify on disk before teardown that primary state still holds the
+        // Failed row with no primary review result and no serialized probe.
+        let disk = load_state(&persistence_path)
+            .expect("primary state should reload from disk")
+            .expect("primary state should exist");
+        let saved = disk
+            .delegations
+            .iter()
+            .find(|record| record.id == delegation_id)
+            .expect("delegation row should be persisted");
+        assert_eq!(saved.status, DelegationStatus::Failed);
+        assert_eq!(saved.review_result_schema_version, None);
+        assert!(saved.submitted_review_result.is_none());
+        assert_eq!(
+            saved.review_result_recovery_probe_attempt, None,
+            "negative probe must not survive reload"
+        );
+    }
+
+    let mut raw_restarted = boot_on_delegation_root(&temp_root, || {
+        AppState::new_with_paths(
+            project_root.to_string_lossy().into_owned(),
+            persistence_path.clone(),
+            templates_path.clone(),
+        )
+        .expect("restarted host with write-behind persistence worker should boot")
+    });
+    raw_restarted.agent_runtime_spawning_enabled = false;
+    let restarted = BootState::new(raw_restarted);
+    assert!(restarted.persist_worker_alive.load(Ordering::Acquire));
+    restarted
+        .run_post_listen_boot()
+        .expect("post-listen boot recovery should reconcile durable review envelopes");
+
+    // Passive state check immediately after boot (before calling any active
+    // getter that runs its own recovery): proves boot reconciliation itself
+    // recovered and promoted the envelope.
+    {
+        let inner = restarted.inner.lock().expect("state mutex poisoned");
+        let record = inner
+            .delegations
+            .iter()
+            .find(|record| record.id == delegation_id)
+            .expect("delegation should be loaded at boot");
+        assert_eq!(
+            record.status,
+            DelegationStatus::Completed,
+            "boot reconciliation must promote the durably appended envelope"
+        );
+        assert_eq!(
+            record.review_result_schema_version,
+            Some(DELEGATION_REVIEW_RESULT_SCHEMA_VERSION)
+        );
+        assert_eq!(record.review_result_recovery_probe_attempt, None);
+        assert_eq!(record.result.as_deref(), Some(&expected));
+    }
+
+    let recovered = restarted
+        .get_delegation_result(&parent_session_id, &delegation_id)
+        .expect("recovered delegation result should be readable")
+        .result;
+    assert_eq!(recovered, expected);
+}
+
+#[test]
+fn in_process_negative_recovery_probe_invalidates_when_review_result_is_appended() {
+    let (temp_root, project_root, persistence_path, templates_path) = temp_delegation_state_paths();
+    let mut raw_state = boot_on_delegation_root(&temp_root, || {
+        AppState::new_with_paths(
+            project_root.to_string_lossy().into_owned(),
+            persistence_path.clone(),
+            templates_path.clone(),
+        )
+        .expect("host with write-behind persistence worker should boot")
+    });
+    raw_state.agent_runtime_spawning_enabled = false;
+    let state = BootState::new(raw_state);
+    assert!(state.persist_worker_alive.load(Ordering::Acquire));
+    state
+        .run_post_listen_boot()
+        .expect("post-listen boot should succeed");
+
+    let parent_session_id = test_session_id(&state, Agent::Codex);
+    let (delegation_id, child_session_id) =
+        install_required_review_delegation(&state, &parent_session_id);
+    let (other_delegation_id, other_child_session_id) =
+        install_required_review_delegation(&state, &parent_session_id);
+
+    let submission = state
+        .validate_delegation_review_submission(&child_session_id, structured_review_request())
+        .expect("structured review payload should validate before child ends");
+    let expected = delegation_result_from_review_envelope(&submission.envelope);
+    let append_input = MailboxAppendInput {
+        sender_session_id: submission.child_session_id.clone(),
+        sender_name: submission.sender_name.clone(),
+        target_session_id: submission.parent_session_id.clone(),
+        target_name: submission.target_name.clone(),
+        body: serde_json::to_string(&submission.envelope)
+            .expect("review envelope should serialize"),
+        idempotency_key: delegation_review_result_idempotency_key(
+            &submission.delegation_id,
+            submission.submission_attempt,
+        ),
+        topic: Some(DELEGATION_REVIEW_RESULT_TOPIC.to_owned()),
+        state_stamp: Some(format!(
+            "{}:{}",
+            submission.delegation_id, submission.submission_attempt
+        )),
+    };
+    drop(submission);
+
+    finish_delegation_child_with_assistant_text(&state, &child_session_id, "No envelope yet.");
+    finish_delegation_child_with_assistant_text(
+        &state,
+        &other_child_session_id,
+        "Unrelated missing envelope.",
+    );
+
+    let initial = state
+        .get_delegation_result(&parent_session_id, &delegation_id)
+        .expect("initial read should fail closed")
+        .result;
+    assert_eq!(initial.status, DelegationStatus::Failed);
+    let other_initial = state
+        .get_delegation_result(&parent_session_id, &other_delegation_id)
+        .expect("unrelated initial read should fail closed")
+        .result;
+    assert_eq!(other_initial.status, DelegationStatus::Failed);
+
+    // Repeated recovery with no new mailbox append stays a no-op.
+    let revision_before = state.inner.lock().expect("state mutex poisoned").revision;
+    state
+        .recover_durable_delegation_review_submission(&child_session_id)
+        .expect("unchanged recovery probe should succeed");
+    assert_eq!(
+        state.inner.lock().expect("state mutex poisoned").revision,
+        revision_before
+    );
+
+    // Durably append the review envelope for `delegation_id` without recording
+    // it in primary state; the cached miss must not hide the envelope.
+    state
+        .mailbox_store
+        .append_delegation_review_result(&append_input)
+        .expect("durable review envelope append should succeed");
+
+    let recovered = state
+        .get_delegation_result(&parent_session_id, &delegation_id)
+        .expect(
+            "in-process recovery must invalidate the stale negative probe and recover the envelope",
+        )
+        .result;
+    assert_eq!(recovered, expected);
+    {
+        let inner = state.inner.lock().expect("state mutex poisoned");
+        let record = inner
+            .delegations
+            .iter()
+            .find(|record| record.id == delegation_id)
+            .expect("delegation should remain available");
+        assert_eq!(record.status, DelegationStatus::Completed);
+        assert_eq!(
+            record.review_result_schema_version,
+            Some(DELEGATION_REVIEW_RESULT_SCHEMA_VERSION)
+        );
+        assert_eq!(record.review_result_recovery_probe_attempt, None);
+    }
+
+    // Re-probing the unrelated delegation refreshes its miss without an
+    // unnecessary primary-state commit.
+    let revision_after_recovery = state.inner.lock().expect("state mutex poisoned").revision;
+    state
+        .recover_durable_delegation_review_submission(&other_child_session_id)
+        .expect("unrelated re-probe should succeed");
+    assert_eq!(
+        state.inner.lock().expect("state mutex poisoned").revision,
+        revision_after_recovery
+    );
+}
+
+#[test]
+fn concurrent_review_append_between_sqlite_commit_and_generation_bump_does_not_hide_envelope() {
+    let (temp_root, project_root, persistence_path, templates_path) = temp_delegation_state_paths();
+    let mut raw_state = boot_on_delegation_root(&temp_root, || {
+        AppState::new_with_paths(
+            project_root.to_string_lossy().into_owned(),
+            persistence_path.clone(),
+            templates_path.clone(),
+        )
+        .expect("host with write-behind persistence worker should boot")
+    });
+    raw_state.agent_runtime_spawning_enabled = false;
+    let state = BootState::new(raw_state);
+    state
+        .run_post_listen_boot()
+        .expect("post-listen boot should succeed");
+
+    let parent_session_id = test_session_id(&state, Agent::Codex);
+    let (delegation_id, child_session_id) =
+        install_required_review_delegation(&state, &parent_session_id);
+
+    // Keep the validated submission in flight while the child finishes so a
+    // stale negative-cache hit would defer refresh and return HTTP 409.
+    let submission = state
+        .validate_delegation_review_submission(&child_session_id, structured_review_request())
+        .expect("structured review payload should validate");
+    let expected = delegation_result_from_review_envelope(&submission.envelope);
+    let append_input = MailboxAppendInput {
+        sender_session_id: submission.child_session_id.clone(),
+        sender_name: submission.sender_name.clone(),
+        target_session_id: submission.parent_session_id.clone(),
+        target_name: submission.target_name.clone(),
+        body: serde_json::to_string(&submission.envelope)
+            .expect("review envelope should serialize"),
+        idempotency_key: delegation_review_result_idempotency_key(
+            &submission.delegation_id,
+            submission.submission_attempt,
+        ),
+        topic: Some(DELEGATION_REVIEW_RESULT_TOPIC.to_owned()),
+        state_stamp: Some(format!(
+            "{}:{}",
+            submission.delegation_id, submission.submission_attempt
+        )),
+    };
+    finish_delegation_child_with_assistant_text(&state, &child_session_id, "No envelope yet.");
+
+    // Cache a negative miss for attempt 1 while the submission is still in
+    // flight (get_delegation runs recovery and defers terminalization).
+    let status = state
+        .get_delegation(&parent_session_id, &delegation_id)
+        .expect("status read while submission is in flight should succeed");
+    assert_eq!(status.delegation.status, DelegationStatus::Running);
+    assert_eq!(
+        status.delegation.review_result_recovery_probe_attempt,
+        Some(1)
+    );
+
+    // Pause `append_delegation_review_result` right after its SQLite commit and
+    // before advancing the generation counter, while a concurrent
+    // `get_delegation_result` enters recovery.
+    let (committed_tx, committed_rx) = mpsc::channel();
+    let (allow_bump_tx, allow_bump_rx) = mpsc::channel();
+    let (recovery_entered_tx, recovery_entered_rx) = mpsc::channel();
+    *state
+        .mailbox_store
+        .before_review_result_generation_bump
+        .lock()
+        .expect("hook mutex poisoned") = Some(Box::new(move || {
+        let _ = committed_tx.send(());
+        phase_sync::receive(&allow_bump_rx, "allow review-result generation bump");
+    }));
+    *state
+        .mailbox_store
+        .before_review_recovery_probe_guard
+        .lock()
+        .expect("hook mutex poisoned") = Some(Box::new(move || {
+        let _ = recovery_entered_tx.send(());
+    }));
+
+    let append_store = state.mailbox_store.clone();
+    let append_thread = std::thread::spawn(move || {
+        append_store
+            .append_delegation_review_result(&append_input)
+            .expect("durable review append should commit")
+    });
+    phase_sync::receive(
+        &committed_rx,
+        "append committed SQLite before advancing generation",
+    );
+
+    let reader_state = (*state).clone();
+    let reader_parent = parent_session_id.clone();
+    let reader_delegation = delegation_id.clone();
+    let (result_tx, result_rx) = mpsc::channel();
+    let reader_thread = std::thread::spawn(move || {
+        let _ =
+            result_tx.send(reader_state.get_delegation_result(&reader_parent, &reader_delegation));
+    });
+    phase_sync::receive(
+        &recovery_entered_rx,
+        "concurrent result read reached recovery guard",
+    );
+    assert!(
+        result_rx.try_recv().is_err(),
+        "result read must wait on the recovery guard rather than bypassing with a stale generation"
+    );
+
+    allow_bump_tx
+        .send(())
+        .expect("should unblock generation bump");
+    append_thread.join().expect("append thread should join");
+    let reader_result = phase_sync::receive(
+        &result_rx,
+        "result read should recover the newly committed envelope",
+    )
+    .expect("concurrent result read must recover the committed envelope rather than returning 409");
+    reader_thread.join().expect("reader thread should join");
+    drop(submission);
+
+    assert_eq!(reader_result.result, expected);
+}
+
+#[test]
+fn legacy_persisted_negative_recovery_probe_json_is_ignored_on_reload() {
+    let record = DelegationRecord {
+        original_project_id: None,
+        project_basis_recorded: false,
+        id: "delegation-legacy-probe".to_owned(),
+        parent_session_id: "session-parent".to_owned(),
+        child_session_id: "session-child".to_owned(),
+        mode: DelegationMode::Reviewer,
+        status: DelegationStatus::Failed,
+        title: "Legacy probe".to_owned(),
+        prompt: "Review.".to_owned(),
+        cwd: "/tmp".to_owned(),
+        agent: Agent::Codex,
+        model: None,
+        write_policy: DelegationWritePolicy::ReadOnly,
+        base_revision: None,
+        created_at: stamp_now(),
+        started_at: Some(stamp_now()),
+        completed_at: Some(stamp_now()),
+        result: None,
+        submitted_review_result: None,
+        post_submission_transport_error: None,
+        review_result_recovery_probe_attempt: Some(1),
+        review_result_recovery_error: None,
+        review_result_schema_version: None,
+        queued_followup_prompt_id: None,
+        review_result_submission_attempt: 1,
+        acceptance_evaluation: None,
+        attempt: DelegationAttemptState::default(),
+    };
+    let mut encoded = serde_json::to_value(&record).expect("delegation should serialize");
+    assert!(
+        encoded.get("reviewResultRecoveryProbeAttempt").is_none(),
+        "current serializer must omit reviewResultRecoveryProbeAttempt"
+    );
+    encoded["reviewResultRecoveryProbeAttempt"] = json!(1);
+    let decoded: DelegationRecord = serde_json::from_value(encoded)
+        .expect("legacy JSON carrying reviewResultRecoveryProbeAttempt should deserialize");
+    assert_eq!(
+        decoded.review_result_recovery_probe_attempt, None,
+        "deserializing a legacy persisted negative probe must invalidate it at boot"
+    );
 }

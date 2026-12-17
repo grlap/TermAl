@@ -452,9 +452,11 @@ pub(crate) struct DelegationRecord {
     /// this field preserves the later transport diagnostic separately.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) post_submission_transport_error: Option<String>,
-    /// Attempt for which durable recovery already proved that no usable
-    /// structured envelope exists. This is an in-process probe only: a restart
-    /// deliberately rechecks the coordination store once.
+    /// Attempt for which durable recovery already probed the coordination
+    /// store. This is an in-process probe only (`#[serde(skip)]`): a restart
+    /// always invalidates cached probes and rechecks the coordination store,
+    /// and in-process negative misses are additionally bound to the mailbox's
+    /// review-result append generation in `StateInner`.
     #[serde(skip)]
     pub(crate) review_result_recovery_probe_attempt: Option<u32>,
     /// Diagnostic for a durable envelope that recovery quarantined instead of

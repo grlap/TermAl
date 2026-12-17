@@ -443,6 +443,11 @@ pub(crate) struct MailboxStore {
     /// coordination-store I/O; a conditional attempt check protects the later
     /// in-memory probe commit from a concurrent delegation rearm.
     pub(crate) delegation_review_recovery_guard: Mutex<()>,
+    /// Monotonic counter incremented under `delegation_review_recovery_guard`
+    /// after each `append_delegation_review_result` attempt so negative
+    /// recovery probes cached at an older generation never suppress reading a
+    /// structured review envelope appended later in the same process.
+    delegation_review_result_generation: AtomicU64,
     pub(crate) executor_reservations: Mutex<FederationExecutorReservationCache>,
     // Live admission evidence bridges primary queue exposure and a failed
     // coordination marker write. Not handoff authority or a boot tombstone.
@@ -457,6 +462,10 @@ pub(crate) struct MailboxStore {
     pub(crate) before_relay_association_authorize: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     #[cfg(test)]
     pub(crate) before_relay_read_association: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    #[cfg(test)]
+    pub(crate) before_review_result_generation_bump: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    #[cfg(test)]
+    pub(crate) before_review_recovery_probe_guard: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     #[cfg(test)]
     internal_writer_waiters: Mutex<usize>,
     #[cfg(test)]

@@ -570,6 +570,8 @@ impl StateInner {
         }
         self.review_packet_retention_failures
             .retain(|(_, delegation, _), _| *delegation != delegation_id);
+        self.delegation_review_recovery_probe_generations
+            .remove(&delegation_id);
         self.removed_delegation_ids.insert(delegation_id, stamp);
     }
 

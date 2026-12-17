@@ -644,6 +644,9 @@ pub(crate) fn refresh_delegation_from_child_locked(
                 record.review_result_recovery_error = None;
                 record.review_result_schema_version = None;
             }
+            inner
+                .delegation_review_recovery_probe_generations
+                .remove(&delegation.id);
             inner.sync_running_read_only_delegation_index(delegation_index);
             inner.mark_delegation_mutated(delegation_index);
             settle_terminal_delegation_child_locked(
@@ -747,6 +750,9 @@ pub(crate) fn rearm_terminal_delegation_for_followup_locked(
         }
         record.started_at = Some(updated_at.clone());
     }
+    inner
+        .delegation_review_recovery_probe_generations
+        .remove(&delegation.id);
     inner.sync_running_read_only_delegation_index(delegation_index);
     inner.mark_delegation_mutated(delegation_index);
     // The re-armed attempt is reported as it stands: queued while its prompt

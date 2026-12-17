@@ -18,8 +18,14 @@ use crate::mailboxes::{
 use crate::turns::stamp_now;
 use anyhow::{Context, Result, anyhow};
 use rusqlite::OptionalExtension;
+use std::sync::atomic::Ordering;
 
 impl MailboxStore {
+    pub(crate) fn delegation_review_result_generation(&self) -> u64 {
+        self.delegation_review_result_generation
+            .load(Ordering::Acquire)
+    }
+
     pub(crate) fn read_delegation_review_result_for_recovery(
         &self,
         sender_session_id: &str,
@@ -30,6 +36,45 @@ impl MailboxStore {
             .lock()
             .expect("delegation review recovery guard mutex poisoned");
         self.read_idempotent_message(sender_session_id, idempotency_key)
+    }
+
+    /// Serializes a delegation review-result recovery cache check and lookup
+    /// against `append_delegation_review_result` under
+    /// `delegation_review_recovery_guard`.
+    ///
+    /// `should_skip` runs while holding the guard (preserving
+    /// mailbox-before-state lock order when the caller inspects `StateInner`)
+    /// so a negative cache hit can never bypass a SQLite commit that has not
+    /// yet advanced `delegation_review_result_generation`. Returning `true`
+    /// skips SQLite I/O; returning `false` reads the idempotency record under
+    /// the same guard.
+    pub(crate) fn probe_delegation_review_result_for_recovery(
+        &self,
+        sender_session_id: &str,
+        idempotency_key: &str,
+        should_skip: impl FnOnce(u64) -> bool,
+    ) -> Result<Option<(Option<MailboxIdempotencyRecord>, u64)>> {
+        #[cfg(test)]
+        if let Some(hook) = self
+            .before_review_recovery_probe_guard
+            .lock()
+            .expect("before_review_recovery_probe_guard mutex poisoned")
+            .take()
+        {
+            hook();
+        }
+        let _recovery_guard = self
+            .delegation_review_recovery_guard
+            .lock()
+            .expect("delegation review recovery guard mutex poisoned");
+        let generation = self
+            .delegation_review_result_generation
+            .load(Ordering::Acquire);
+        if should_skip(generation) {
+            return Ok(None);
+        }
+        let record = self.read_idempotent_message(sender_session_id, idempotency_key)?;
+        Ok(Some((record, generation)))
     }
 
     pub(crate) fn list_for_session(&self, session_id: &str) -> Result<Vec<MailboxSummary>> {
