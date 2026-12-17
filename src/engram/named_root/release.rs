@@ -494,7 +494,7 @@ pub(crate) fn engram_named_root_status_line(row: &EngramNamedRootStatusRow) -> S
 pub(crate) fn engram_named_root_release_audit(
     inner: &StateInner,
 ) -> Vec<EngramNamedRootReleaseAudit> {
-    inner.engram_named_root_release_audit.clone()
+    (*inner.engram_named_root_release_audit).clone()
 }
 
 /// How many slots releases not yet acknowledged by the writer still reserve:
@@ -1141,8 +1141,7 @@ impl AppState {
         let mut inner = self.inner.lock().expect("state mutex poisoned");
         if let Some(record) = inner
             .engram_named_root_release_audit
-            .iter_mut()
-            .find(|record| record.id == pending.id)
+            .find_mut(|record| record.id == pending.id)
         {
             record.acknowledged = true;
         }
@@ -1287,14 +1286,16 @@ pub(crate) fn engram_named_root_record_release_locked(
     let mut excess = audit
         .len()
         .saturating_sub(ENGRAM_NAMED_ROOT_RELEASE_AUDIT_LIMIT);
-    audit.retain(|record| {
-        if excess > 0 && record.acknowledged {
-            excess -= 1;
-            false
-        } else {
-            true
-        }
-    });
+    if excess > 0 {
+        audit.retain(|record| {
+            if excess > 0 && record.acknowledged {
+                excess -= 1;
+                false
+            } else {
+                true
+            }
+        });
+    }
 }
 
 impl AppState {
@@ -1742,8 +1743,7 @@ impl AppState {
             let mut inner = self.inner.lock().expect("state mutex poisoned");
             if let Some(record) = inner
                 .engram_named_root_release_audit
-                .iter_mut()
-                .find(|record| record.id == audit.id)
+                .find_mut(|record| record.id == audit.id)
             {
                 record.acknowledged = true;
             }

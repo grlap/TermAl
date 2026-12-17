@@ -1124,11 +1124,11 @@ impl AppState {
         if inner.test_runs.cards_enabled {
             return TestRunCardsEpochProgress::Durable;
         }
-        let epoch = match inner.test_run_cards_epoch.clone() {
+        let epoch = match (*inner.test_run_cards_epoch).clone() {
             Some(epoch) => epoch,
             None => {
                 let epoch = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-                inner.test_run_cards_epoch = Some(epoch.clone());
+                *inner.test_run_cards_epoch = Some(epoch.clone());
                 epoch
             }
         };
@@ -1350,7 +1350,7 @@ fn sync_one_entry_card_locked(
     }
     let (Some(owner), Some(epoch)) = (
         entry.summary.owner_session_id.clone(),
-        inner.test_run_cards_epoch.clone(),
+        (*inner.test_run_cards_epoch).clone(),
     ) else {
         track_card_excerpt_need(inner, entry);
         return;

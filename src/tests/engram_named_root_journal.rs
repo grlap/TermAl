@@ -78,7 +78,7 @@ fn a_new_naming_past_256_preserves_pending_journal_entries() {
     let inner = turn.state.inner.lock().unwrap();
     assert_eq!(inner.engram_named_root_journal.len(), 257);
     assert_eq!(
-        &inner.engram_named_root_journal[..256],
+        &inner.engram_named_root_journal.as_slice()[..256],
         before.as_slice(),
         "admission must not discard pending intents to make room"
     );

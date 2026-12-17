@@ -761,21 +761,26 @@ impl StateInner {
             }
             for root in &self.engram_work_source_roots {
                 if root.named_by_session == session_id {
-                    if let Some(journal) =
-                        self.engram_named_root_journal.iter_mut().find(|journal| {
+                    if let Some(journal_index) =
+                        self.engram_named_root_journal.iter().position(|journal| {
                             journal.store == root.store && journal.claim_id == root.claim_id
                         })
                     {
                         // A retired run's journal was settled with it and
                         // stays settled (engram/named_root/retained_runs.rs).
-                        if !journal.read_binding.as_ref().is_some_and(|binding| {
-                            engram_run_retired(
-                                &self.engram_work_naming_history,
-                                &journal.store,
-                                binding,
-                            )
-                        }) {
-                            journal.retire(EngramRootRetirement::NamingSessionRemoved);
+                        let should_retire = !self.engram_named_root_journal[journal_index]
+                            .read_binding
+                            .as_ref()
+                            .is_some_and(|binding| {
+                                engram_run_retired(
+                                    &self.engram_work_naming_history,
+                                    &self.engram_named_root_journal[journal_index].store,
+                                    binding,
+                                )
+                            });
+                        if should_retire {
+                            self.engram_named_root_journal[journal_index]
+                                .retire(EngramRootRetirement::NamingSessionRemoved);
                         }
                     }
                 }

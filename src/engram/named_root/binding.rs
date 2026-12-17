@@ -27,6 +27,7 @@ use crate::engram::source::{
     EngramSourceRootNoticeKind, EngramWorkSourceRoot, engram_work_source_root_for_claim,
     engram_work_source_root_for_work,
 };
+use crate::persist::PersistTrackedVec;
 use crate::session::RuntimeToken;
 use crate::state::{AppState, StateInner};
 use crate::wire::ApiError;
@@ -473,7 +474,7 @@ impl EngramRootReadFence {
         Self {
             generation: inner.engram_source_root_generation,
             roots: inner.engram_work_source_roots.clone(),
-            journals: inner.engram_named_root_journal.clone(),
+            journals: inner.engram_named_root_journal.to_vec(),
             stores: inner
                 .projects
                 .iter()
@@ -887,37 +888,49 @@ pub(crate) fn engram_root_event_matches_state(
 /// Cleanup keeps the original bound identity and audit time. The reporter is
 /// selected durably when a live connection to this store becomes available.
 pub(crate) fn engram_queue_root_cleanup(
-    journals: &mut [EngramNamedRootJournal],
+    journals: &mut PersistTrackedVec<EngramNamedRootJournal>,
     root: &EngramWorkSourceRoot,
     reason: EngramNamedRootEndReason,
 ) {
-    let Some(journal) = journals
-        .iter_mut()
-        .find(|journal| journal.store == root.store && journal.claim_id == root.claim_id)
+    let Some(index) = journals
+        .iter()
+        .position(|journal| journal.store == root.store && journal.claim_id == root.claim_id)
     else {
         return;
     };
-    if journal.pending.is_some() {
-        return;
-    }
-    let Some((event, _)) = &journal.confirmed else {
-        return;
+    let queued = {
+        let journal = &journals[index];
+        if journal.pending.is_some() {
+            return;
+        }
+        let Some((event, _)) = &journal.confirmed else {
+            return;
+        };
+        if event.kind != EngramNamedRootKind::Bound || event.root.generation != root.generation {
+            return;
+        }
+        if EngramRootIntentAssociation::for_event(event, journal.read_binding.as_ref()).is_err() {
+            None
+        } else {
+            Some(EngramNamedRootEvent {
+                root: event.root.clone(),
+                reporter: String::new(),
+                kind: EngramNamedRootKind::Ended,
+                end_reason: Some(reason),
+            })
+        }
     };
-    if event.kind != EngramNamedRootKind::Bound || event.root.generation != root.generation {
-        return;
+    let journal = &mut journals[index];
+    match queued {
+        None => {
+            // A legacy receipt without its run association is recovery state,
+            // not permission to create an Ended intent that nobody can settle.
+            journal.retire(EngramRootRetirement::AssociationUnconfirmed);
+        }
+        Some(event) => {
+            journal.pending = Some(event);
+        }
     }
-    if EngramRootIntentAssociation::for_event(event, journal.read_binding.as_ref()).is_err() {
-        // A legacy receipt without its run association is recovery state,
-        // not permission to create an Ended intent that nobody can settle.
-        journal.retire(EngramRootRetirement::AssociationUnconfirmed);
-        return;
-    }
-    journal.pending = Some(EngramNamedRootEvent {
-        root: event.root.clone(),
-        reporter: String::new(),
-        kind: EngramNamedRootKind::Ended,
-        end_reason: Some(reason),
-    });
 }
 
 pub(crate) fn engram_root_journal<'a>(
@@ -1710,8 +1723,7 @@ impl AppState {
                 inner.engram_named_root_journal.len() - 1
             }
         };
-        let journal = &mut inner.engram_named_root_journal[index];
-        if journal
+        if inner.engram_named_root_journal[index]
             .pending
             .as_ref()
             .is_some_and(|pending| pending != event)
@@ -1720,6 +1732,7 @@ impl AppState {
                 "an earlier named-root transition has an unknown outcome; retry that naming request first",
             ));
         }
+        let journal = &mut inner.engram_named_root_journal[index];
         if journal.read_binding.is_none() {
             journal.read_binding = Some(association.binding);
         }
@@ -1990,8 +2003,7 @@ impl AppState {
             let mut inner = self.inner.lock().expect("state mutex poisoned");
             let journal = inner
                 .engram_named_root_journal
-                .iter_mut()
-                .find(|journal| {
+                .find_mut(|journal| {
                     journal.store == event.root.store
                         && journal.claim_id == event.root.claim_id
                         && journal.pending.as_ref() == Some(event)
@@ -2303,8 +2315,7 @@ impl AppState {
                 ) {
                     let journal = inner
                         .engram_named_root_journal
-                        .iter_mut()
-                        .find(|journal| {
+                        .find_mut(|journal| {
                             &journal.store == store && journal.claim_id == binding.claim_id
                         })
                         .unwrap();
@@ -2343,16 +2354,22 @@ impl AppState {
                         "[TermAl] The pending source-root intent cannot be replayed because its reporting session is unavailable. Focus this claim and retry naming after Engram can return its authoritative state; evidence remains withheld.".to_owned());
                 }
             }
-            if let Some(journal) = inner
-                .engram_named_root_journal
-                .iter_mut()
-                .find(|journal| &journal.store == store && journal.claim_id == binding.claim_id)
-                && journal.pending.is_none()
-                && journal.confirmed.as_ref().is_some_and(|(event, _)| {
-                    engram_named_root_read_obsoletes(&event.root, Some(state), read_generation)
+            if let Some(journal_index) =
+                inner.engram_named_root_journal.iter().position(|journal| {
+                    &journal.store == store
+                        && journal.claim_id == binding.claim_id
+                        && journal.pending.is_none()
+                        && journal.confirmed.as_ref().is_some_and(|(event, _)| {
+                            engram_named_root_read_obsoletes(
+                                &event.root,
+                                Some(state),
+                                read_generation,
+                            )
+                        })
                 })
             {
-                journal.retire(engram_root_retirement_for_state(state));
+                inner.engram_named_root_journal[journal_index]
+                    .retire(engram_root_retirement_for_state(state));
             }
             if let Some(entry) = engram_work_source_root_for_claim(
                 &inner.engram_work_source_roots,

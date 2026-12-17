@@ -259,7 +259,7 @@ pub(crate) fn project_metadata_units_with_patches(
         &metadata.engram_session_obligations
     );
     field!("engramWorkSourceRoots", &metadata.engram_work_source_roots);
-    field!(
+    patchable_vec_field!(
         "engramNamedRootJournal",
         &metadata.engram_named_root_journal
     );
@@ -267,7 +267,7 @@ pub(crate) fn project_metadata_units_with_patches(
         "engramWorkNamingHistory",
         &metadata.engram_work_naming_history
     );
-    field!(
+    patchable_vec_field!(
         "engramNamedRootReleaseAudit",
         &metadata.engram_named_root_release_audit
     );
@@ -759,10 +759,10 @@ fn validated_metadata_unit_inventory(
     Ok(Some(inventory))
 }
 
-fn read_persisted_metadata_field_validated(
+pub(crate) fn read_metadata_units_for_field(
     connection: &rusqlite::Connection,
     field: &str,
-) -> Result<Option<Value>> {
+) -> Result<PersistMetadataUnits> {
     let mut statement = connection.prepare_cached(
         "SELECT item_key,kind,value_json FROM state_metadata_units WHERE field_name=?1 ORDER BY item_key",
     )?;
@@ -779,13 +779,21 @@ fn read_persisted_metadata_field_validated(
     let units = rows.collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
     #[cfg(test)]
     record_statement_step_delta(&statement, before);
+    Ok(units)
+}
+
+fn read_persisted_metadata_field_validated(
+    connection: &rusqlite::Connection,
+    field: &str,
+) -> Result<Option<Value>> {
+    let units = read_metadata_units_for_field(connection, field)?;
     let mut value = metadata_units_to_value(&units)?;
     Ok(value
         .as_object_mut()
         .and_then(|fields| fields.remove(field)))
 }
 
-fn read_metadata_unit_at(
+pub(super) fn read_metadata_unit_at(
     connection: &rusqlite::Connection,
     field: &str,
     item_key: &str,

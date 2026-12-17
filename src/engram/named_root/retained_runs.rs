@@ -310,23 +310,43 @@ pub(crate) fn engram_settle_refused_run_journals_locked(
     observed_by: &str,
 ) {
     let retirement = refusal.journal_retirement();
-    let observed_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    for journal in inner
-        .engram_named_root_journal
-        .iter_mut()
-        .filter(|journal| engram_journal_reads_run(journal, store, binding))
-    {
-        if let Some(intent) = journal.pending.take() {
-            journal.reconciliation = Some(EngramRootReconciliation {
-                intent,
-                state: EngramNamedRootState::None,
-                observed_by: observed_by.to_owned(),
-                observed_at: observed_at.clone(),
-                settled: true,
-            });
-            journal.retire(retirement);
-        } else if journal.requires_reconciliation() {
-            journal.retire(retirement);
+    let mut observed_at: Option<String> = None;
+    for index in 0..inner.engram_named_root_journal.len() {
+        let action = {
+            let journal = &inner.engram_named_root_journal[index];
+            if !engram_journal_reads_run(journal, store, binding) {
+                0u8
+            } else if journal.pending.is_some() {
+                1u8
+            } else if journal.requires_reconciliation() {
+                2u8
+            } else {
+                0u8
+            }
+        };
+        match action {
+            1 => {
+                let timestamp = observed_at
+                    .get_or_insert_with(|| {
+                        chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+                    })
+                    .clone();
+                let journal = &mut inner.engram_named_root_journal[index];
+                if let Some(intent) = journal.pending.take() {
+                    journal.reconciliation = Some(EngramRootReconciliation {
+                        intent,
+                        state: EngramNamedRootState::None,
+                        observed_by: observed_by.to_owned(),
+                        observed_at: timestamp,
+                        settled: true,
+                    });
+                    journal.retire(retirement);
+                }
+            }
+            2 => {
+                inner.engram_named_root_journal[index].retire(retirement);
+            }
+            _ => {}
         }
     }
 }

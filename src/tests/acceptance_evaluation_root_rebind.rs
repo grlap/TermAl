@@ -237,3 +237,119 @@ fn a_new_name_without_an_earlier_check_still_uses_the_sighting_path() {
     );
     assert_eq!(sighting_reads(&transport), 1);
 }
+
+#[test]
+fn rebound_guard_fails_closed_for_acknowledged_receipts_with_empty_body_digest() {
+    for state_name in ["received", "settled", "unassociated"] {
+        let (state, parent, store, named_root, head) = named_root_parent_committed();
+        let registration = register_committed_run(
+            &state,
+            &parent,
+            &named_root,
+            committed_results("passed", input_record(&head, "clean")),
+        );
+        let mut progress = acknowledged(state_name);
+        if state_name == "unassociated" {
+            // `Unassociated` transitions from an earlier `Received` receipt for the same body.
+            let received: TestRunVerificationAck =
+                serde_json::from_value(acknowledged("received")).unwrap();
+            assert_eq!(received.body_digest(), Some(""));
+            state.note_engram_verification_record_ack(&registration, received);
+            progress["reason"] = json!("run directory missing");
+        }
+        // Older persisted receipts omit `body_digest` and deserialize with `""`.
+        let ack: TestRunVerificationAck = serde_json::from_value(progress).unwrap();
+        assert_eq!(ack.body_digest(), Some(""), "{state_name}");
+        state.note_engram_verification_record_ack(&registration, ack.clone());
+        assert_eq!(
+            state.inner.lock().unwrap().test_run_registrations[COMMITTED_RUN_ID]
+                .verification_record
+                .as_ref(),
+            Some(&ack),
+            "{state_name} ack must be stored on the registration"
+        );
+
+        rename_same_workspace(&state, &parent, &store);
+        let decision = decide(&state, &parent);
+        assert!(
+            matches!(
+                decision,
+                Err(AcceptanceCommittedInputRefusal::SamePathHolderRequired {
+                    ref checks,
+                    ref current,
+                }) if checks.len() == 1
+                    && checks[0].0 == COMMITTED_RUN_ID
+                    && checks[0].1.generation == 1
+                    && current.generation == 2
+            ),
+            "{state_name} with empty persisted body_digest must fail closed on same-path rebind, got {decision:?}"
+        );
+
+        // Existing admission priority still lets a current-root acknowledged check admit.
+        let new_run_id = format!("test-current-root-{state_name}");
+        let mut results = committed_results("passed", input_record(&head, "clean"));
+        results["runId"] = json!(&new_run_id);
+        let current_run =
+            register_committed_run_as(&state, &parent, &named_root, &new_run_id, results);
+        host_observed(&state, &current_run, &head, acknowledged("settled"));
+        let admitted_decision = decide(&state, &parent);
+        assert!(
+            matches!(
+                admitted_decision,
+                Ok(AcceptanceCommittedInputDecision::Admitted(ref admitted))
+                    if admitted.run_id == new_run_id
+            ),
+            "{state_name}: a current-root check must keep admission priority over retired rebound, got {admitted_decision:?}"
+        );
+    }
+}
+
+#[test]
+fn non_acknowledged_verification_states_do_not_trigger_rebound_guard() {
+    let cases = [
+        (
+            "binding_retry",
+            TestRunVerificationAck::BindingRetry {
+                wait: None,
+                body_digest: "a".repeat(64),
+            },
+        ),
+        (
+            "rejected",
+            TestRunVerificationAck::Rejected {
+                detail: "producer rejected".to_owned(),
+                producer_body_digest: Some("b".repeat(64)),
+            },
+        ),
+        (
+            "local_unclassified",
+            TestRunVerificationAck::LocalUnclassified {
+                detail: "unclassified stage".to_owned(),
+            },
+        ),
+    ];
+    for (label, ack) in cases {
+        let (state, parent, store, named_root, head) = named_root_parent_committed();
+        let registration = register_committed_run(
+            &state,
+            &parent,
+            &named_root,
+            committed_results("passed", input_record(&head, "clean")),
+        );
+        state.note_engram_verification_record_ack(&registration, ack.clone());
+        assert_eq!(
+            state.inner.lock().unwrap().test_run_registrations[COMMITTED_RUN_ID]
+                .verification_record
+                .as_ref(),
+            Some(&ack),
+            "{label} ack must be stored on the registration"
+        );
+
+        rename_same_workspace(&state, &parent, &store);
+        assert_eq!(
+            decide(&state, &parent),
+            Ok(AcceptanceCommittedInputDecision::Legacy),
+            "{label} must not trigger RootRebound"
+        );
+    }
+}

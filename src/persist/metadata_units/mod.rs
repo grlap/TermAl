@@ -7,24 +7,189 @@ use crate::persist::PersistMetadataUnitObservation;
 use crate::persist::PersistedState;
 #[cfg(test)]
 use crate::persist::prepare_sqlite_obligation_reader_floor;
-use crate::persist::sqlite_obligations::{checkpoint_ledger_units, parse_checkpoint_ledger_units};
+use crate::persist::sqlite_obligations::{
+    checkpoint_ledger_units, checkpoint_write_cut_index_with_summary_previous,
+    parse_checkpoint_ledger_units,
+};
 use crate::persist::{
     ENGRAM_IMPORT_RECONCILIATION_FIELD, engram_import_reconciliation_writer_floor_retained,
     validate_metadata_unit_inventory_for_store,
 };
 use crate::persist::{
-    PersistCheckpointMirrorIndex, SerializedPersistedSession,
-    checkpoint_write_cut_index_with_previous, ensure_sqlite_table_rowid_storage,
+    PersistCheckpointMirrorIndex, SerializedPersistedSession, ensure_sqlite_table_rowid_storage,
 };
 use crate::test_run::DirtyKeyEpoch;
 use anyhow::{Context, Result, anyhow};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
 pub(crate) type PersistMetadataUnitKey = (String, String);
 pub(crate) type PersistMetadataUnitValue = (String, String);
 pub(crate) type PersistMetadataUnits = BTreeMap<PersistMetadataUnitKey, PersistMetadataUnitValue>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PersistMetadataUnitKind {
+    Value,
+    Object,
+    Array,
+    Entry,
+    Other,
+}
+
+impl PersistMetadataUnitKind {
+    pub(crate) fn from_str(kind: &str) -> Self {
+        match kind {
+            "value" => Self::Value,
+            "object" => Self::Object,
+            "array" => Self::Array,
+            "entry" => Self::Entry,
+            _ => Self::Other,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PersistMetadataUnitSummary {
+    pub(crate) kind: PersistMetadataUnitKind,
+    pub(crate) encoded_bytes: usize,
+    pub(crate) tag: u64,
+}
+
+const _: () = assert!(std::mem::size_of::<PersistMetadataUnitSummary>() <= 24);
+
+pub(crate) type PersistMetadataUnitSummaries =
+    BTreeMap<PersistMetadataUnitKey, PersistMetadataUnitSummary>;
+
+pub(crate) type PersistMetadataVerifiedPrevious =
+    HashMap<PersistMetadataUnitKey, Option<PersistMetadataUnitValue>>;
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_METADATA_UNIT_TAG_OVERRIDE: std::cell::Cell<Option<u64>> =
+        const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn with_test_metadata_unit_tag_override<T>(tag: u64, f: impl FnOnce() -> T) -> T {
+    struct ResetGuard(Option<u64>);
+    impl Drop for ResetGuard {
+        fn drop(&mut self) {
+            TEST_METADATA_UNIT_TAG_OVERRIDE.with(|cell| cell.set(self.0));
+        }
+    }
+    let previous = TEST_METADATA_UNIT_TAG_OVERRIDE.with(|cell| cell.replace(Some(tag)));
+    let _guard = ResetGuard(previous);
+    f()
+}
+
+pub(super) const FNV1A_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+pub(super) const FNV1A_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+pub(crate) fn compute_metadata_unit_tag(kind: &str, encoded: &str) -> u64 {
+    #[cfg(test)]
+    if let Some(forced) = TEST_METADATA_UNIT_TAG_OVERRIDE.with(|cell| cell.get()) {
+        return forced;
+    }
+    let mut hash = FNV1A_OFFSET_BASIS;
+    for &byte in kind.as_bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(FNV1A_PRIME);
+    }
+    hash ^= 0xff;
+    hash = hash.wrapping_mul(FNV1A_PRIME);
+    for &byte in encoded.as_bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(FNV1A_PRIME);
+    }
+    hash
+}
+
+impl PersistMetadataUnitSummary {
+    pub(crate) fn from_unit(
+        _key: &PersistMetadataUnitKey,
+        (kind, encoded): &PersistMetadataUnitValue,
+    ) -> Self {
+        Self {
+            kind: PersistMetadataUnitKind::from_str(kind),
+            encoded_bytes: encoded.len(),
+            tag: compute_metadata_unit_tag(kind, encoded),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn retained_payload_bytes(&self) -> usize {
+        // Exhaustively destructure every field so adding any raw or
+        // reconstructable payload field to `PersistMetadataUnitSummary` fails
+        // to compile until accounted for.
+        let Self {
+            kind,
+            encoded_bytes,
+            tag,
+        } = *self;
+        let _ = (kind, encoded_bytes, tag);
+        0
+    }
+}
+
+pub(crate) fn summarize_metadata_units(
+    units: &PersistMetadataUnits,
+) -> PersistMetadataUnitSummaries {
+    units
+        .iter()
+        .map(|(key, value)| {
+            (
+                key.clone(),
+                PersistMetadataUnitSummary::from_unit(key, value),
+            )
+        })
+        .collect()
+}
+
+pub(crate) fn read_verified_previous_unit<'a>(
+    connection: &rusqlite::Connection,
+    verified_previous: &'a mut PersistMetadataVerifiedPrevious,
+    key: &PersistMetadataUnitKey,
+) -> Result<Option<&'a PersistMetadataUnitValue>> {
+    if !verified_previous.contains_key(key) {
+        let stored = read_metadata_unit_at(connection, &key.0, &key.1)?;
+        verified_previous.insert(key.clone(), stored);
+    }
+    Ok(verified_previous
+        .get(key)
+        .and_then(|stored| stored.as_ref()))
+}
+
+/// Checks whether a desired unit matches a cached compact summary.
+/// A matching tag never proves equality on its own: exact equality is always
+/// verified against the transient loaded map or the exact SQLite row in the
+/// same consistent transaction (memoized per key within the write).
+pub(crate) fn metadata_unit_matches_previous(
+    connection: Option<&rusqlite::Connection>,
+    loaded_previous: Option<&PersistMetadataUnits>,
+    verified_previous: &mut PersistMetadataVerifiedPrevious,
+    key: &PersistMetadataUnitKey,
+    prev: &PersistMetadataUnitSummary,
+    desired: &PersistMetadataUnitValue,
+) -> Result<bool> {
+    let desired_summary = PersistMetadataUnitSummary::from_unit(key, desired);
+    if prev.kind == PersistMetadataUnitKind::Other
+        || prev.kind != desired_summary.kind
+        || prev.encoded_bytes != desired_summary.encoded_bytes
+        || prev.tag != desired_summary.tag
+    {
+        return Ok(false);
+    }
+    if let Some(loaded) = loaded_previous {
+        return Ok(loaded.get(key) == Some(desired));
+    }
+    if let Some(connection) = connection {
+        return Ok(
+            read_verified_previous_unit(connection, verified_previous, key)? == Some(desired),
+        );
+    }
+    Ok(false)
+}
 
 mod tracking;
 pub(crate) use tracking::{
@@ -140,15 +305,20 @@ impl PersistMetadataCapture {
         }
     }
 
-    pub(crate) fn committed(&self, generation: u64, committed_units: &PersistMetadataUnits) {
-        if self
-            .collections
+    pub(crate) fn selects(&self, field: &str) -> bool {
+        self.collections
             .as_ref()
-            .is_some_and(|capture| capture.selected.contains_key("engramSessionObligations"))
+            .is_some_and(|capture| capture.selected.contains_key(field))
+    }
+
+    pub(crate) fn committed(
+        &self,
+        generation: u64,
+        committed_obligation_units: Option<PersistMetadataUnits>,
+    ) {
+        if self.selects("engramSessionObligations")
+            && let Some(obligations) = committed_obligation_units
         {
-            let obligations = checkpoint_ledger_units(committed_units)
-                .map(|(key, value)| (key.clone(), value.clone()))
-                .collect::<PersistMetadataUnits>();
             *self
                 .committed_obligation_units
                 .lock()
@@ -305,7 +475,7 @@ pub(crate) fn record_test_metadata_write_stat(
 
 pub(crate) struct PersistMetadataUnitCache {
     pub(crate) generation: u64,
-    pub(crate) units: PersistMetadataUnits,
+    pub(crate) units: PersistMetadataUnitSummaries,
     pub(crate) field_totals: BTreeMap<String, PersistMetadataFieldTotals>,
     // Derived from the exact encoded ledger unit, never an authority source.
     // `None` means either no ledger is present or digest-index construction was
@@ -318,6 +488,15 @@ pub(crate) struct PersistMetadataUnitCache {
     pub(crate) changed_checkpoint_owners: BTreeSet<String>,
     pub(crate) fence_index: Option<PersistFenceMetadataIndex>,
     pub(crate) fence_metadata_version: Option<PersistFenceMetadataVersion>,
+}
+
+pub(crate) struct PersistMetadataWriteResult {
+    pub(crate) cache: PersistMetadataUnitCache,
+    // Transient snapshot of `engramSessionObligations` units captured only when
+    // the current capture selected that field; passed to
+    // `PersistMetadataCapture::committed` after COMMIT and never retained on
+    // `PersistMetadataUnitCache`.
+    pub(crate) committed_obligation_units: Option<PersistMetadataUnits>,
 }
 
 pub(crate) enum PersistMetadataWriteCache {
@@ -340,20 +519,26 @@ pub(crate) struct PersistFenceMetadataVersion {
 }
 
 impl PersistMetadataUnitCache {
-    pub(crate) fn initialize_fence_index(
-        &mut self,
-        connection: &rusqlite::Connection,
-    ) -> Result<()> {
-        // Triggers may change units outside the writer's tracked statements.
-        let has_triggers = connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='trigger')",
-            [],
-            |row| row.get::<_, bool>(0),
-        )?;
-        if !has_triggers {
-            self.fence_index = PersistFenceMetadataIndex::from_units(&self.units).ok();
-        }
-        Ok(())
+    /// Deterministic count of JSON payload bytes retained across this cache's
+    /// unit summaries, fence index, and transient checkpoint-ledger carrier.
+    /// After commit this must remain zero.
+    #[cfg(test)]
+    pub(crate) fn retained_json_bytes(&self) -> usize {
+        let units_payload: usize = self
+            .units
+            .values()
+            .map(PersistMetadataUnitSummary::retained_payload_bytes)
+            .sum();
+        let fence_payload = self
+            .fence_index
+            .as_ref()
+            .map_or(0, PersistFenceMetadataIndex::retained_payload_bytes);
+        let deferred_ledger_payload = self
+            .deferred_checkpoint_ledger
+            .as_ref()
+            .and_then(|ledger| serde_json::to_vec(ledger).ok())
+            .map_or(0, |encoded| encoded.len());
+        units_payload + fence_payload + deferred_ledger_payload
     }
 }
 
@@ -426,6 +611,33 @@ pub(crate) fn reserve_metadata_identity(
     Ok(())
 }
 
+fn metadata_counter_from_previous(
+    connection: &rusqlite::Connection,
+    loaded_previous: Option<&PersistMetadataUnits>,
+    verified_previous: &mut PersistMetadataVerifiedPrevious,
+    previous_units: &PersistMetadataUnitSummaries,
+    name: &str,
+) -> Result<u64> {
+    let key = (name.to_owned(), String::new());
+    let Some(prev) = previous_units.get(&key) else {
+        return Ok(0);
+    };
+    if prev.kind != PersistMetadataUnitKind::Value {
+        return Err(anyhow!("invalid allocation counter unit"));
+    }
+    if let Some(loaded) = loaded_previous {
+        return metadata_counter(loaded, name);
+    }
+    let Some((kind, encoded)) = read_verified_previous_unit(connection, verified_previous, &key)?
+    else {
+        return Ok(0);
+    };
+    if kind != "value" {
+        return Err(anyhow!("invalid allocation counter unit"));
+    }
+    serde_json::from_str(encoded).context("invalid allocation counter")
+}
+
 pub(crate) fn write_metadata_units(
     connection: &rusqlite::Connection,
     desired: PersistMetadataUnits,
@@ -450,7 +662,9 @@ pub(crate) fn write_metadata_units(
         sessions,
         capture,
         coupled_changes,
+        false,
     )
+    .map(|result| result.cache)
 }
 
 pub(crate) fn write_metadata_units_with_patches(
@@ -461,13 +675,15 @@ pub(crate) fn write_metadata_units_with_patches(
     sessions: &[SerializedPersistedSession],
     capture: Option<&PersistMetadataCapture>,
     coupled_changes: bool,
-) -> Result<PersistMetadataUnitCache> {
+    build_fence_index: bool,
+) -> Result<PersistMetadataWriteResult> {
     let generation = metadata_unit_generation(connection)?;
     if let Some(capture) = capture {
         capture.verify(generation)?;
     }
     let (
         mut previous_units,
+        loaded_previous,
         previous_field_totals,
         previous_checkpoint_index,
         mut fence_index,
@@ -475,6 +691,7 @@ pub(crate) fn write_metadata_units_with_patches(
     ) = match cached {
         Some(PersistMetadataWriteCache::Current(cache)) if cache.generation == generation => (
             cache.units,
+            None,
             cache.field_totals,
             cache.checkpoint_index,
             cache.fence_index,
@@ -494,34 +711,54 @@ pub(crate) fn write_metadata_units_with_patches(
                 validate_metadata_unit_inventory_for_store(connection, &loaded)?;
                 metadata_units_to_value(&loaded)?;
             }
-            // A foreign write invalidates fence addresses. The checkpoint
-            // index remains valid if every encoded ledger unit still matches
-            // the ledger that produced it.
-            let ledger_unchanged = cached.as_ref().is_some_and(|cached| {
-                let cache = match cached {
-                    PersistMetadataWriteCache::Current(cache)
-                    | PersistMetadataWriteCache::Revalidate(cache) => cache,
-                };
-                checkpoint_ledger_units(&cache.units).eq(checkpoint_ledger_units(&loaded))
-            });
-            let checkpoint_index = cached.and_then(|cached| {
-                let cache = match cached {
-                    PersistMetadataWriteCache::Current(cache)
-                    | PersistMetadataWriteCache::Revalidate(cache) => cache,
-                };
-                cache.checkpoint_index.filter(|_| ledger_unchanged)
-            });
-            let has_validated_checkpoint_ledger = ledger_unchanged;
+            // A foreign write invalidates fence addresses. Reuse a cached
+            // checkpoint index on Revalidate only when the metadata generation
+            // is unchanged and the exact adopted obligation ledger matches the
+            // freshly loaded SQLite rows byte-for-byte (never via tag equality).
+            let checkpoint_index = match cached {
+                Some(PersistMetadataWriteCache::Revalidate(cache))
+                    if cache.generation == generation
+                        && capture
+                            .and_then(|capture| capture.adopted_obligation_units())
+                            .is_some_and(|adopted| {
+                                adopted.iter().eq(checkpoint_ledger_units(&loaded))
+                            }) =>
+                {
+                    cache.checkpoint_index
+                }
+                _ => None,
+            };
+            let has_validated_checkpoint_ledger = checkpoint_index.is_some();
+            // Build the compact fence index directly from the transient loaded
+            // units already in memory so cold and Revalidate writes never scan
+            // the five indexed fields a second time.
+            let fence_index = if build_fence_index {
+                let has_triggers = connection.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='trigger')",
+                    [],
+                    |row| row.get::<_, bool>(0),
+                )?;
+                if !has_triggers {
+                    PersistFenceMetadataIndex::from_units(&loaded).ok()
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
             let totals = compute_metadata_unit_field_totals(&loaded);
+            let summaries = summarize_metadata_units(&loaded);
             (
-                loaded,
+                summaries,
+                Some(loaded),
                 totals,
                 checkpoint_index,
-                None,
+                fence_index,
                 has_validated_checkpoint_ledger,
             )
         }
     };
+    let mut verified_previous = PersistMetadataVerifiedPrevious::new();
     let retain_import_reconciliation =
         engram_import_reconciliation_writer_floor_retained(connection, &desired)?;
     let mut retained_fields = BTreeSet::<String>::new();
@@ -538,7 +775,8 @@ pub(crate) fn write_metadata_units_with_patches(
     // Retained omitted fields with zero keys in `desired` stay untouched in
     // place inside `previous_units` without cloning, scanning, or diffing.
     // If a caller supplied stray keys under a retained field without its root
-    // descriptor, preserve the exact prior merge behavior for that field only.
+    // descriptor, preserve the exact prior merge behavior for that field only
+    // by reading the stored field rows from the consistent transaction.
     let mut untouched_retained = BTreeSet::<String>::new();
     for field in retained_fields {
         let has_desired_keys = desired
@@ -548,20 +786,31 @@ pub(crate) fn write_metadata_units_with_patches(
         if !has_desired_keys {
             untouched_retained.insert(field);
         } else {
-            for ((prev_field, key), value) in previous_units
-                .range((field.clone(), String::new())..)
-                .take_while(|((name, _), _)| name == &field)
-            {
+            let stored_field = match &loaded_previous {
+                Some(loaded) => loaded
+                    .range((field.clone(), String::new())..)
+                    .take_while(|((name, _), _)| name == &field)
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect::<PersistMetadataUnits>(),
+                None => read_metadata_units_for_field(connection, &field)?,
+            };
+            for ((prev_field, key), value) in stored_field {
                 #[cfg(test)]
                 record_test_metadata_write_stat(|stats| stats.omitted_entries_cloned += 1);
-                desired.insert((prev_field.clone(), key.clone()), value.clone());
+                desired.insert((prev_field, key), value);
             }
         }
     }
     // Preserve consumed identities even when a full snapshot was captured
     // before a newer record was materialized, or a session has been deleted.
     for name in ["revision", "nextSessionNumber", "nextMessageNumber"] {
-        let next = metadata_counter(&desired, name)?.max(metadata_counter(&previous_units, name)?);
+        let next = metadata_counter(&desired, name)?.max(metadata_counter_from_previous(
+            connection,
+            loaded_previous.as_ref(),
+            &mut verified_previous,
+            &previous_units,
+            name,
+        )?);
         desired.insert(
             (name.to_owned(), String::new()),
             ("value".into(), next.to_string()),
@@ -590,25 +839,37 @@ pub(crate) fn write_metadata_units_with_patches(
         if untouched_retained.contains("engramSessionObligations") {
             if has_validated_checkpoint_ledger {
                 (previous_checkpoint_index, None, BTreeSet::new())
-            } else if capture
-                .and_then(|capture| capture.adopted_obligation_units())
-                .is_some_and(|adopted| adopted.iter().eq(checkpoint_ledger_units(&previous_units)))
-            {
-                let deferred = parse_checkpoint_ledger_units(&previous_units)?;
-                (None, deferred, BTreeSet::new())
             } else {
-                // Without a validated binding to the stored obligation ledger
-                // (missing adoption or external/same-connection divergence at
-                // the same metadata generation), refuse the omitted capture so
-                // the writer recaptures the authoritative in-memory ledger.
-                if let Some(capture) = capture {
-                    capture.require_recapture("engramSessionObligations");
+                let stored_obligations = loaded_previous.as_ref().ok_or_else(|| {
+                    anyhow!("unvalidated write path requires loaded SQLite units")
+                })?;
+                if capture
+                    .and_then(|capture| capture.adopted_obligation_units())
+                    .is_some_and(|adopted| {
+                        adopted
+                            .iter()
+                            .eq(checkpoint_ledger_units(stored_obligations))
+                    })
+                {
+                    let deferred = parse_checkpoint_ledger_units(stored_obligations)?;
+                    (None, deferred, BTreeSet::new())
+                } else {
+                    // Without a validated binding to the stored obligation ledger
+                    // (missing adoption or external/same-connection divergence at
+                    // the same metadata generation), refuse the omitted capture so
+                    // the writer recaptures the authoritative in-memory ledger.
+                    if let Some(capture) = capture {
+                        capture.require_recapture("engramSessionObligations");
+                    }
+                    return Err(PersistMetadataSnapshotStale.into());
                 }
-                return Err(PersistMetadataSnapshotStale.into());
             }
         } else {
-            checkpoint_write_cut_index_with_previous(
+            checkpoint_write_cut_index_with_summary_previous(
+                Some(connection),
                 &previous_units,
+                loaded_previous.as_ref(),
+                &mut verified_previous,
                 &desired,
                 previous_checkpoint_index.as_ref(),
                 has_validated_checkpoint_ledger,
@@ -632,20 +893,26 @@ pub(crate) fn write_metadata_units_with_patches(
             return Err(fail_stale());
         }
         let field_owned = field.to_owned();
-        let Some((prev_kind, prev_encoded)) =
-            previous_units.get(&(field_owned.clone(), String::new()))
-        else {
+        let desc_key = (field_owned.clone(), String::new());
+        let Some(prev_desc) = previous_units.get(&desc_key) else {
             return Err(fail_stale());
         };
-        let Ok(old_len) = serde_json::from_str::<usize>(prev_encoded) else {
-            return Err(fail_stale());
+        let old_len = {
+            let raw = match &loaded_previous {
+                Some(loaded) => loaded.get(&desc_key),
+                None => read_verified_previous_unit(connection, &mut verified_previous, &desc_key)?,
+            };
+            match raw.and_then(|(_, encoded)| serde_json::from_str::<usize>(encoded).ok()) {
+                Some(len) => len,
+                None => return Err(fail_stale()),
+            }
         };
         match patch {
             PersistMetadataCollectionPatch::Map {
                 total_len,
                 removed_keys,
             } => {
-                if prev_kind != "object"
+                if prev_desc.kind != PersistMetadataUnitKind::Object
                     || desired.get(&(field_owned.clone(), String::new()))
                         != Some(&("object".to_owned(), total_len.to_string()))
                 {
@@ -690,7 +957,7 @@ pub(crate) fn write_metadata_units_with_patches(
                 }
             }
             PersistMetadataCollectionPatch::Vec { total_len, indices } => {
-                if prev_kind != "array"
+                if prev_desc.kind != PersistMetadataUnitKind::Array
                     || *total_len < old_len
                     || desired.get(&(field_owned.clone(), String::new()))
                         != Some(&("array".to_owned(), total_len.to_string()))
@@ -778,9 +1045,11 @@ pub(crate) fn write_metadata_units_with_patches(
                 let unit_key = (field_owned.clone(), format!("/{key}"));
                 #[cfg(test)]
                 record_test_metadata_write_stat(|stats| stats.entries_compared += 1);
-                if let Some((_, prev_encoded)) = previous_units.get(&unit_key) {
+                if let Some(prev_summary) = previous_units.get(&unit_key) {
                     totals.units = totals.units.saturating_sub(1);
-                    totals.encoded_bytes = totals.encoded_bytes.saturating_sub(prev_encoded.len());
+                    totals.encoded_bytes = totals
+                        .encoded_bytes
+                        .saturating_sub(prev_summary.encoded_bytes);
                     to_delete.push(unit_key);
                 }
             }
@@ -796,11 +1065,18 @@ pub(crate) fn write_metadata_units_with_patches(
             });
             let unit_key = (des_field.clone(), des_key.clone());
             match previous_units.get(&unit_key) {
-                Some(prev_val) => {
-                    if prev_val != des_val {
+                Some(prev_summary) => {
+                    if !metadata_unit_matches_previous(
+                        Some(connection),
+                        loaded_previous.as_ref(),
+                        &mut verified_previous,
+                        &unit_key,
+                        prev_summary,
+                        des_val,
+                    )? {
                         totals.encoded_bytes = totals
                             .encoded_bytes
-                            .saturating_sub(prev_val.1.len())
+                            .saturating_sub(prev_summary.encoded_bytes)
                             .saturating_add(des_val.1.len());
                         to_upsert.push(unit_key);
                     }
@@ -834,10 +1110,19 @@ pub(crate) fn write_metadata_units_with_patches(
                             to_delete.push((f.clone(), k.clone()));
                         }
                         std::cmp::Ordering::Equal => {
-                            let (_, prev_val) = prev_iter.next().expect("peeked previous entry");
+                            let (_, prev_summary) =
+                                prev_iter.next().expect("peeked previous entry");
                             let ((f, k), des_val) = des_iter.next().expect("peeked desired entry");
-                            if prev_val != des_val {
-                                to_upsert.push((f.clone(), k.clone()));
+                            let unit_key = (f.clone(), k.clone());
+                            if !metadata_unit_matches_previous(
+                                Some(connection),
+                                loaded_previous.as_ref(),
+                                &mut verified_previous,
+                                &unit_key,
+                                prev_summary,
+                                des_val,
+                            )? {
+                                to_upsert.push(unit_key);
                             }
                         }
                         std::cmp::Ordering::Greater => {
@@ -863,6 +1148,52 @@ pub(crate) fn write_metadata_units_with_patches(
         }
     }
 
+    let committed_obligation_units =
+        if capture.is_some_and(|capture| capture.selects("engramSessionObligations")) {
+            let obligations = if untouched_retained.contains("engramSessionObligations") {
+                match &loaded_previous {
+                    Some(loaded) => checkpoint_ledger_units(loaded)
+                        .map(|(key, value)| (key.clone(), value.clone()))
+                        .collect(),
+                    None => read_metadata_units_for_field(connection, "engramSessionObligations")?,
+                }
+            } else {
+                checkpoint_ledger_units(&desired)
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect()
+            };
+            Some(obligations)
+        } else {
+            None
+        };
+
+    let mut replaced_fence_fields = BTreeSet::<String>::new();
+    if let Some(index) = &mut fence_index {
+        let mut rebuild_failed = false;
+        for field in &non_retained_fields {
+            if !fence_index::is_fence_indexed_field(field) {
+                continue;
+            }
+            replaced_fence_fields.insert(field.clone());
+            index.clear_field(field);
+            for (key, value) in desired
+                .range((field.clone(), String::new())..)
+                .take_while(|((name, _), _)| name == field)
+            {
+                if index.update(key, value, true).is_err() {
+                    rebuild_failed = true;
+                    break;
+                }
+            }
+            if rebuild_failed {
+                break;
+            }
+        }
+        if rebuild_failed {
+            fence_index = None;
+        }
+    }
+
     let mut changed = false;
     let mut observation = PersistMetadataUnitObservation::from_field_totals(&next_field_totals);
     if !to_delete.is_empty() {
@@ -871,8 +1202,36 @@ pub(crate) fn write_metadata_units_with_patches(
         )?;
         for key in to_delete {
             observation.delete(&key.0);
+            let prev_summary = previous_units.get(&key).copied();
+            let previous_fence_value = if fence_index.is_some()
+                && fence_index::is_fence_indexed_field(&key.0)
+                && !replaced_fence_fields.contains(&key.0)
+                && let Some(prev) = prev_summary
+            {
+                if key.1.is_empty() {
+                    if prev.kind != PersistMetadataUnitKind::Array {
+                        fence_index = None;
+                    }
+                    None
+                } else {
+                    let stored = match &loaded_previous {
+                        Some(loaded) => loaded.get(&key).cloned(),
+                        None => {
+                            read_verified_previous_unit(connection, &mut verified_previous, &key)?
+                                .cloned()
+                        }
+                    };
+                    if stored.is_none() {
+                        fence_index = None;
+                    }
+                    stored
+                }
+            } else {
+                None
+            };
             delete_stmt.execute(rusqlite::params![&key.0, &key.1])?;
-            if let Some(previous) = previous_units.remove(&key)
+            previous_units.remove(&key);
+            if let Some(previous) = previous_fence_value
                 && fence_index
                     .as_mut()
                     .is_some_and(|index| index.update(&key, &previous, false).is_err())
@@ -891,18 +1250,45 @@ pub(crate) fn write_metadata_units_with_patches(
             let value = desired
                 .remove(&key)
                 .expect("upserted metadata unit must exist in desired");
+            let summary = PersistMetadataUnitSummary::from_unit(&key, &value);
             observation.upsert(&key.0, value.1.len());
+            let prev_summary = previous_units.get(&key).copied();
+            let update_fence_index = fence_index.is_some()
+                && fence_index::is_fence_indexed_field(&key.0)
+                && !replaced_fence_fields.contains(&key.0);
+            let previous_fence_value = if update_fence_index && let Some(prev) = prev_summary {
+                if key.1.is_empty() {
+                    if prev.kind != PersistMetadataUnitKind::Array {
+                        fence_index = None;
+                    }
+                    None
+                } else {
+                    let stored = match &loaded_previous {
+                        Some(loaded) => loaded.get(&key).cloned(),
+                        None => {
+                            read_verified_previous_unit(connection, &mut verified_previous, &key)?
+                                .cloned()
+                        }
+                    };
+                    if stored.is_none() {
+                        fence_index = None;
+                    }
+                    stored
+                }
+            } else {
+                None
+            };
             upsert_stmt.execute(rusqlite::params![&key.0, &key.1, &value.0, &value.1])?;
-            if let Some(index) = &mut fence_index {
-                let updated = previous_units
-                    .get(&key)
+            if update_fence_index && let Some(index) = &mut fence_index {
+                let updated = previous_fence_value
+                    .as_ref()
                     .map_or(Ok(()), |previous| index.update(&key, previous, false))
                     .and_then(|()| index.update(&key, &value, true));
                 if updated.is_err() {
                     fence_index = None;
                 }
             }
-            previous_units.insert(key, value);
+            previous_units.insert(key, summary);
             changed = true;
         }
     }
@@ -919,15 +1305,18 @@ pub(crate) fn write_metadata_units_with_patches(
     } else {
         generation
     };
-    Ok(PersistMetadataUnitCache {
-        generation,
-        units: previous_units,
-        field_totals: next_field_totals,
-        checkpoint_index,
-        deferred_checkpoint_ledger,
-        changed_checkpoint_owners,
-        fence_index,
-        fence_metadata_version: None,
+    Ok(PersistMetadataWriteResult {
+        cache: PersistMetadataUnitCache {
+            generation,
+            units: previous_units,
+            field_totals: next_field_totals,
+            checkpoint_index,
+            deferred_checkpoint_ledger,
+            changed_checkpoint_owners,
+            fence_index,
+            fence_metadata_version: None,
+        },
+        committed_obligation_units,
     })
 }
 

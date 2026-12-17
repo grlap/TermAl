@@ -365,7 +365,7 @@ fn only_an_owned_run_started_after_the_epoch_gets_a_card() {
 fn a_run_terminal_at_first_sight_gets_a_card_only_if_it_started_recently() {
     let fixture = CardFixture::new("late-sight");
     // An epoch an hour back, so all three runs started after it.
-    fixture.state.inner.lock().unwrap().test_run_cards_epoch =
+    *fixture.state.inner.lock().unwrap().test_run_cards_epoch =
         Some(iso(chrono::Utc::now() - chrono::TimeDelta::hours(1)));
     let recently = iso(chrono::Utc::now() - chrono::TimeDelta::minutes(5));
     let long_ago = iso(chrono::Utc::now() - chrono::TimeDelta::minutes(20));
@@ -579,7 +579,7 @@ fn a_run_whose_core_exceeds_ten_kib_gets_no_card() {
 fn unresolved_evidence_holds_terminal_run_even_after_its_card_leaves_the_resident_window() {
     for cold in [false, true] {
         let fixture = CardFixture::new(if cold { "retention-cold" } else { "retention" });
-        fixture.state.inner.lock().unwrap().test_run_cards_epoch =
+        *fixture.state.inner.lock().unwrap().test_run_cards_epoch =
             Some(iso(chrono::Utc::now() - chrono::TimeDelta::days(2)));
         let long_ago = iso(chrono::Utc::now() - chrono::TimeDelta::days(1));
         let run_dir = fixture.write(
@@ -898,12 +898,7 @@ fn after_a_restart_the_transcript_decides_whether_a_card_is_terminal() {
 #[test]
 fn the_epoch_is_stored_once_and_reloads_as_durable() {
     let fixture = CardFixture::new("epoch");
-    let epoch = fixture
-        .state
-        .inner
-        .lock()
-        .unwrap()
-        .test_run_cards_epoch
+    let epoch = (*fixture.state.inner.lock().unwrap().test_run_cards_epoch)
         .clone()
         .expect("the first boot stores an epoch");
     assert!(fixture.state.ensure_test_run_cards_epoch());
@@ -935,7 +930,7 @@ fn the_epoch_is_stored_once_and_reloads_as_durable() {
     {
         let mut inner = fresh.state.inner.lock().unwrap();
         inner.test_runs.cards_enabled = false;
-        inner.test_run_cards_epoch = Some(iso(chrono::Utc::now() - chrono::TimeDelta::hours(1)));
+        *inner.test_run_cards_epoch = Some(iso(chrono::Utc::now() - chrono::TimeDelta::hours(1)));
     }
     fresh.write(
         "test-early",
@@ -967,12 +962,7 @@ fn the_epoch_never_blocks_rescans_and_cards_follow_once_it_is_durable() {
     };
     let mut pending = None;
     assert!(!fixture.state.step_test_run_cards_epoch(&mut pending));
-    let epoch = fixture
-        .state
-        .inner
-        .lock()
-        .unwrap()
-        .test_run_cards_epoch
+    let epoch = (*fixture.state.inner.lock().unwrap().test_run_cards_epoch)
         .clone()
         .expect("the epoch is set at once");
 

@@ -1664,50 +1664,59 @@ impl AppState {
                         .as_ref()
                         .and_then(|target| target.work_binding.as_ref())
                         .is_some_and(|current| engram_same_recovery_run(current, &binding));
-                    for journal in inner
-                        .engram_named_root_journal
-                        .iter_mut()
-                        .inspect(|_| {
-                            #[cfg(test)]
-                            engram_root_reclamation_planning_boundary(
-                                "recovery_settle_journal",
-                                &[],
-                            );
-                        })
-                        .filter(|journal| {
-                            &journal.store == store
-                                && journal.read_binding.as_ref().is_some_and(|retained| {
+                    for journal_index in 0..inner.engram_named_root_journal.len() {
+                        #[cfg(test)]
+                        engram_root_reclamation_planning_boundary("recovery_settle_journal", &[]);
+                        let action = {
+                            let journal = &inner.engram_named_root_journal[journal_index];
+                            if &journal.store != store
+                                || !journal.read_binding.as_ref().is_some_and(|retained| {
                                     engram_same_recovery_run(retained, &binding)
                                 })
-                        })
-                    {
-                        if settle_abandoned_writes
-                            && !caller_owns_binding
-                            && (proof.definitively_unbound() || lifecycle_closed)
-                            && journal.pending.as_ref().is_some_and(|intent| {
-                                abandoned.contains(intent) && proof.settles_intent(intent)
-                            })
-                            && let Some(intent) = journal.pending.take()
-                        {
-                            journal.reconciliation = Some(EngramRootReconciliation {
-                                intent,
-                                state: proof.named_root.clone(),
-                                observed_by: target
-                                    .as_ref()
-                                    .expect("validated reader")
-                                    .connection
-                                    .session_id
-                                    .clone(),
-                                observed_at: chrono::Utc::now()
-                                    .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-                                settled: true,
-                            });
-                            journal.retire(EngramRootRetirement::Unbound);
-                        } else if journal.pending.is_none()
-                            && proof.covers(journal)
-                            && proof.definitively_unbound()
-                        {
-                            journal.retire(EngramRootRetirement::Unbound);
+                            {
+                                0u8
+                            } else if settle_abandoned_writes
+                                && !caller_owns_binding
+                                && (proof.definitively_unbound() || lifecycle_closed)
+                                && journal.pending.as_ref().is_some_and(|intent| {
+                                    abandoned.contains(intent) && proof.settles_intent(intent)
+                                })
+                            {
+                                1u8
+                            } else if journal.pending.is_none()
+                                && proof.covers(journal)
+                                && proof.definitively_unbound()
+                            {
+                                2u8
+                            } else {
+                                0u8
+                            }
+                        };
+                        match action {
+                            1 => {
+                                let journal = &mut inner.engram_named_root_journal[journal_index];
+                                if let Some(intent) = journal.pending.take() {
+                                    journal.reconciliation = Some(EngramRootReconciliation {
+                                        intent,
+                                        state: proof.named_root.clone(),
+                                        observed_by: target
+                                            .as_ref()
+                                            .expect("validated reader")
+                                            .connection
+                                            .session_id
+                                            .clone(),
+                                        observed_at: chrono::Utc::now()
+                                            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                                        settled: true,
+                                    });
+                                    journal.retire(EngramRootRetirement::Unbound);
+                                }
+                            }
+                            2 => {
+                                inner.engram_named_root_journal[journal_index]
+                                    .retire(EngramRootRetirement::Unbound);
+                            }
+                            _ => {}
                         }
                     }
                     for root in &selection_snapshot {

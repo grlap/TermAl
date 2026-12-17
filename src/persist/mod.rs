@@ -1915,7 +1915,10 @@ fn persist_state_parts_via_connection(
         )
     })?;
     write_federation_host_generation(&tx, metadata)?;
-    let mut committed_metadata = write_metadata_units_with_patches(
+    let PersistMetadataWriteResult {
+        cache: mut committed_metadata,
+        committed_obligation_units,
+    } = write_metadata_units_with_patches(
         &tx,
         metadata_units,
         Some(&metadata_patches),
@@ -1923,6 +1926,7 @@ fn persist_state_parts_via_connection(
         &serialized_sessions,
         Some(&metadata.metadata_capture),
         true,
+        false,
     )?;
     if replace_sessions {
         // Retain every session from the snapshot, including any session whose
@@ -2010,7 +2014,7 @@ fn persist_state_parts_via_connection(
         .map_err(PersistCommitUnverified::annotate)?;
     metadata
         .metadata_capture
-        .committed(committed_metadata.generation, &committed_metadata.units);
+        .committed(committed_metadata.generation, committed_obligation_units);
     if adopt_locked_source {
         // Publish while writer admission is still held, even if the following
         // integrity checks fail. The receipt still fails; only a fresh coherent
@@ -2428,6 +2432,7 @@ fn persist_delta_via_cache_inner(
     timings.ticket_wait = ticket_started.elapsed();
     let (
         mut committed_metadata,
+        committed_obligation_units,
         federation_cache_hit,
         checked_federation,
         committed_transcript_version,
@@ -2583,10 +2588,13 @@ fn persist_delta_via_cache_inner(
                             Some((effective_federation, effective_preferences_federation))
                         }
                     };
-                    let mut committed_metadata = {
+                    let (mut committed_metadata, committed_obligation_units) = {
                         let _group =
                             persist_statement_group_scope(PersistStatementGroup::MetadataUnits);
-                        let mut committed_metadata = write_metadata_units_with_patches(
+                        let PersistMetadataWriteResult {
+                            cache: committed_metadata,
+                            committed_obligation_units,
+                        } = write_metadata_units_with_patches(
                             &tx,
                             metadata_units,
                             Some(&metadata_patches),
@@ -2600,11 +2608,9 @@ fn persist_delta_via_cache_inner(
                                     .as_ref()
                                     .is_some_and(|rows| !rows.is_empty())
                                 || !delta.removed_delegation_ids.is_empty(),
+                            reload_metadata,
                         )?;
-                        if reload_metadata {
-                            committed_metadata.initialize_fence_index(&tx)?;
-                        }
-                        committed_metadata
+                        (committed_metadata, committed_obligation_units)
                     };
                     persisted_session_ids = write_persist_delta_statements(
                         &tx,
@@ -2642,13 +2648,20 @@ fn persist_delta_via_cache_inner(
                     Ok((
                         tx,
                         committed_metadata,
+                        committed_obligation_units,
                         federation_cache_hit,
                         checked_federation,
                     ))
                 })
         };
         timings.statements = statements_started.elapsed();
-        let (tx, committed_metadata, federation_cache_hit, checked_federation) = written?;
+        let (
+            tx,
+            committed_metadata,
+            committed_obligation_units,
+            federation_cache_hit,
+            checked_federation,
+        ) = written?;
         persist_observe_phase("commit");
         let commit_started = std::time::Instant::now();
         // Anchor the body snapshot while this transaction still owns SQLite's
@@ -2666,6 +2679,7 @@ fn persist_delta_via_cache_inner(
         committed?;
         Ok::<_, anyhow::Error>((
             committed_metadata,
+            committed_obligation_units,
             federation_cache_hit,
             checked_federation,
             committed_transcript_version,
@@ -2680,7 +2694,7 @@ fn persist_delta_via_cache_inner(
     delta
         .metadata
         .metadata_capture
-        .committed(committed_metadata.generation, &committed_metadata.units);
+        .committed(committed_metadata.generation, committed_obligation_units);
     persist_observe_metadata_commit();
     // This source produced the committed transaction. Cache and fence success
     // still wait for integrity verification; failure requires a fresh capture.
@@ -2699,6 +2713,7 @@ fn persist_delta_via_cache_inner(
     timings.post_commit = post_commit_started.elapsed();
     verified?;
     let committed_metadata_generation = committed_metadata.generation;
+    committed_metadata.changed_checkpoint_owners.clear();
     committed_metadata.fence_metadata_version = Some(PersistFenceMetadataVersion {
         data_version: committed_transcript_version,
         schema_version: committed_schema_version,

@@ -39,7 +39,7 @@ fn audit(claimed: &EOCheckedTurn) -> Vec<EngramNamedRootReleaseAudit> {
         .lock()
         .unwrap()
         .engram_named_root_release_audit
-        .clone()
+        .to_vec()
 }
 
 /// A retained root with no canonical run association, named by `named_by`.

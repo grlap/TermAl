@@ -1,7 +1,12 @@
 //! Map the fence's semantic selectors to existing metadata array ordinals.
 //! The rows at those ordinals remain the source of durable content.
 
-use super::{PersistMetadataUnitKey, PersistMetadataUnitValue, PersistMetadataUnits};
+#[cfg(test)]
+use super::TEST_METADATA_UNIT_TAG_OVERRIDE;
+use super::{
+    FNV1A_OFFSET_BASIS, FNV1A_PRIME, PersistMetadataUnitKey, PersistMetadataUnitValue,
+    PersistMetadataUnits,
+};
 use crate::engram::host_adapter::EngramAuthorityStoreKey;
 use crate::engram::named_root::{
     EngramNamedRootJournal, EngramNamedRootReleaseAudit, EngramWorkNamingHistory,
@@ -10,22 +15,65 @@ use crate::engram::source::EngramWorkSourceRoot;
 use anyhow::{Result, bail};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
-use std::hash::Hash;
+use std::hash::{Hash, Hasher};
 
 const HISTORY: &str = "engramWorkNamingHistory";
 const ROOTS: &str = "engramWorkSourceRoots";
 const JOURNALS: &str = "engramNamedRootJournal";
 const RELEASES: &str = "engramNamedRootReleaseAudit";
 const SIGHTINGS: &str = "engramSourceSightings";
+const FENCE_INDEXED_FIELDS: [&str; 5] = [HISTORY, ROOTS, JOURNALS, RELEASES, SIGHTINGS];
 
 type Addresses = BTreeSet<String>;
-type WorkKey = (String, EngramAuthorityStoreKey, String);
+type WorkKey = (EngramAuthorityStoreKey, String);
+
+struct Fnv1aHasher(u64);
+
+impl Fnv1aHasher {
+    fn new() -> Self {
+        Self(FNV1A_OFFSET_BASIS)
+    }
+}
+
+impl Hasher for Fnv1aHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 ^= u64::from(byte);
+            self.0 = self.0.wrapping_mul(FNV1A_PRIME);
+        }
+    }
+}
+
+fn sighting_value_tag(value: &Value) -> u64 {
+    #[cfg(test)]
+    if let Some(forced) = TEST_METADATA_UNIT_TAG_OVERRIDE.with(|cell| cell.get()) {
+        return forced;
+    }
+    let mut hasher = Fnv1aHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
+}
+
+pub(super) fn is_fence_indexed_field(field: &str) -> bool {
+    FENCE_INDEXED_FIELDS.contains(&field)
+}
 
 #[derive(Default)]
 pub(crate) struct PersistFenceMetadataIndex {
-    work: HashMap<WorkKey, Addresses>,
+    // Partitioned by field so replacing `roots` or `journals` clears only its
+    // own map in O(field) without traversing unrelated retained `history`.
+    history: HashMap<WorkKey, Addresses>,
+    roots: HashMap<WorkKey, Addresses>,
+    journals: HashMap<WorkKey, Addresses>,
     release: HashMap<String, Addresses>,
-    sighting: HashMap<Value, Addresses>,
+    // Stores only a compact 64-bit tag per sighting, never a parsed `Value`
+    // payload copy. Lookups return every candidate ordinal in the tag bucket so
+    // the fence verifies exact equality against the durable SQLite row(s).
+    sighting: HashMap<u64, Addresses>,
 }
 
 pub(crate) enum PersistFenceMetadataKey<'a> {
@@ -35,12 +83,12 @@ pub(crate) enum PersistFenceMetadataKey<'a> {
 }
 
 impl PersistFenceMetadataIndex {
-    /// The cold writer already validates descriptors, ordinals and JSON for the
-    /// loaded units. Check that the indexed rows also deserialize as the types
-    /// used by the full fence projection. An unindexable image keeps that path.
+    /// Builds the compact fence index directly from the transient loaded units
+    /// already read in the current transaction (zero extra SQLite reads). An
+    /// unindexable image keeps the full fence fallback path.
     pub(super) fn from_units(units: &PersistMetadataUnits) -> Result<Self> {
         let mut index = Self::default();
-        for field in [HISTORY, ROOTS, JOURNALS, RELEASES, SIGHTINGS] {
+        for field in FENCE_INDEXED_FIELDS {
             for (key, value) in units
                 .range((field.to_owned(), String::new())..)
                 .take_while(|((name, _), _)| name == field)
@@ -49,6 +97,36 @@ impl PersistFenceMetadataIndex {
             }
         }
         Ok(index)
+    }
+
+    #[cfg(test)]
+    pub(super) fn retained_payload_bytes(&self) -> usize {
+        // Exhaustively destructure every field so adding a JSON/Value payload
+        // field to `PersistFenceMetadataIndex` fails to compile until accounted.
+        let Self {
+            history,
+            roots,
+            journals,
+            release,
+            sighting,
+        } = self;
+        let _history: &HashMap<WorkKey, Addresses> = history;
+        let _roots: &HashMap<WorkKey, Addresses> = roots;
+        let _journals: &HashMap<WorkKey, Addresses> = journals;
+        let _release: &HashMap<String, Addresses> = release;
+        let _sighting: &HashMap<u64, Addresses> = sighting;
+        0
+    }
+
+    pub(super) fn clear_field(&mut self, field: &str) {
+        match field {
+            HISTORY => self.history.clear(),
+            ROOTS => self.roots.clear(),
+            JOURNALS => self.journals.clear(),
+            RELEASES => self.release.clear(),
+            SIGHTINGS => self.sighting.clear(),
+            _ => {}
+        }
     }
 
     pub(super) fn update(
@@ -77,28 +155,18 @@ impl PersistFenceMetadataIndex {
         match field {
             HISTORY => {
                 let row: EngramWorkNamingHistory = serde_json::from_str(encoded)?;
-                revise(
-                    &mut self.work,
-                    (field.to_owned(), row.store, row.work_id),
-                    ordinal,
-                    insert,
-                );
+                revise(&mut self.history, (row.store, row.work_id), ordinal, insert);
             }
             ROOTS => {
                 let row: EngramWorkSourceRoot = serde_json::from_str(encoded)?;
-                revise(
-                    &mut self.work,
-                    (field.to_owned(), row.store, row.work_id),
-                    ordinal,
-                    insert,
-                );
+                revise(&mut self.roots, (row.store, row.work_id), ordinal, insert);
             }
             JOURNALS => {
                 let row: EngramNamedRootJournal = serde_json::from_str(encoded)?;
                 for work in row.work_ids() {
                     revise(
-                        &mut self.work,
-                        (field.to_owned(), row.store.clone(), work.to_owned()),
+                        &mut self.journals,
+                        (row.store.clone(), work.to_owned()),
                         ordinal,
                         insert,
                     );
@@ -108,12 +176,15 @@ impl PersistFenceMetadataIndex {
                 let row: EngramNamedRootReleaseAudit = serde_json::from_str(encoded)?;
                 revise(&mut self.release, row.id, ordinal, insert);
             }
-            SIGHTINGS => revise(
-                &mut self.sighting,
-                serde_json::from_str(encoded)?,
-                ordinal,
-                insert,
-            ),
+            SIGHTINGS => {
+                let row: Value = serde_json::from_str(encoded)?;
+                revise(
+                    &mut self.sighting,
+                    sighting_value_tag(&row),
+                    ordinal,
+                    insert,
+                );
+            }
             _ => unreachable!("unindexed metadata field"),
         }
         Ok(())
@@ -125,8 +196,7 @@ impl PersistFenceMetadataIndex {
         key: &PersistFenceMetadataKey<'_>,
     ) -> Result<impl Iterator<Item = &'a str>> {
         let limit = match (field, key) {
-            (HISTORY | ROOTS, PersistFenceMetadataKey::Work(..))
-            | (SIGHTINGS, PersistFenceMetadataKey::Sighting(_)) => 1,
+            (HISTORY | ROOTS, PersistFenceMetadataKey::Work(..)) => 1,
             _ => usize::MAX,
         };
         Ok(self
@@ -143,16 +213,23 @@ impl PersistFenceMetadataIndex {
         key: &PersistFenceMetadataKey<'_>,
     ) -> Result<Option<&Addresses>> {
         Ok(match (field, key) {
-            (HISTORY | ROOTS | JOURNALS, PersistFenceMetadataKey::Work(store, work)) => self
-                .work
-                .get(&(field.to_owned(), (*store).clone(), (*work).to_owned())),
-            (ROOTS, PersistFenceMetadataKey::Release(audit)) => self.work.get(&(
-                ROOTS.to_owned(),
+            (HISTORY, PersistFenceMetadataKey::Work(store, work)) => {
+                self.history.get(&((*store).clone(), (*work).to_owned()))
+            }
+            (ROOTS, PersistFenceMetadataKey::Work(store, work)) => {
+                self.roots.get(&((*store).clone(), (*work).to_owned()))
+            }
+            (JOURNALS, PersistFenceMetadataKey::Work(store, work)) => {
+                self.journals.get(&((*store).clone(), (*work).to_owned()))
+            }
+            (ROOTS, PersistFenceMetadataKey::Release(audit)) => self.roots.get(&(
                 audit.selection.store.clone(),
                 audit.selection.work_id.clone(),
             )),
             (RELEASES, PersistFenceMetadataKey::Release(audit)) => self.release.get(&audit.id),
-            (SIGHTINGS, PersistFenceMetadataKey::Sighting(owner)) => self.sighting.get(*owner),
+            (SIGHTINGS, PersistFenceMetadataKey::Sighting(owner)) => {
+                self.sighting.get(&sighting_value_tag(owner))
+            }
             _ => bail!("no fence metadata selector for `{field}`"),
         })
     }

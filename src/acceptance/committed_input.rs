@@ -1011,6 +1011,25 @@ fn acceptance_committed_input_predecessor_matches(
         })
 }
 
+/// Whether a retired-root registration carries an Engram acknowledgment that
+/// must block legacy fallback when the claim's named root moved on.
+///
+/// `Received`, `Settled`, and `Unassociated` all record receipts Engram
+/// acknowledged on the earlier root, including older persisted records whose
+/// `body_digest` defaulted to empty (`""`); they fail closed regardless of
+/// `body_digest`. Unacknowledged states (`BindingRetry`, `Rejected`,
+/// `LocalUnclassified`) do not trigger the root-rebound guard.
+fn acceptance_rebound_check_acknowledged(ack: &TestRunVerificationAck) -> bool {
+    match ack {
+        TestRunVerificationAck::Received { .. }
+        | TestRunVerificationAck::Settled { .. }
+        | TestRunVerificationAck::Unassociated { .. } => true,
+        TestRunVerificationAck::BindingRetry { .. }
+        | TestRunVerificationAck::Rejected { .. }
+        | TestRunVerificationAck::LocalUnclassified { .. } => false,
+    }
+}
+
 fn acceptance_committed_candidate(
     registration: &TestRunRegistration,
     store: &EngramAuthorityStoreKey,
@@ -1421,14 +1440,7 @@ impl AppState {
                         && registration
                             .verification_record
                             .as_ref()
-                            .is_some_and(|ack| {
-                                matches!(
-                                    ack,
-                                    TestRunVerificationAck::Received { .. }
-                                        | TestRunVerificationAck::Settled { .. }
-                                        | TestRunVerificationAck::Unassociated { .. }
-                                ) && ack.body_digest().is_some()
-                            })
+                            .is_some_and(acceptance_rebound_check_acknowledged)
                 })
                 .collect::<Vec<_>>();
             rebound.sort_by(|a, b| acceptance_committed_registration_order(a, b));

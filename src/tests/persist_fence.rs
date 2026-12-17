@@ -1929,8 +1929,7 @@ fn metadata_fence_readback_avoids_full_table_scan_and_whole_collection_decode() 
         let mut inner = large.fixture.inner.lock().unwrap();
         let entry = inner
             .engram_work_naming_history
-            .iter_mut()
-            .find(|row| row.work_id == "work-0250")
+            .find_mut(|row| row.work_id == "work-0250")
             .unwrap();
         entry.revision += 1;
         EngramAuthorityImage::capture(&inner, &large.store, "work-0250").unwrap()

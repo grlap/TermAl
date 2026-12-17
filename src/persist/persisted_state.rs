@@ -189,7 +189,7 @@ pub(crate) struct PersistedState {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) delegation_waits: PersistTracked<Vec<DelegationWaitRecord>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) test_run_cards_epoch: Option<String>,
+    pub(crate) test_run_cards_epoch: PersistTracked<Option<String>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) test_run_cards: PersistTracked<BTreeMap<String, TestRunCardRef>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -298,6 +298,7 @@ impl PersistedState {
             "ignoredDiscoveredCodexThreadIds" => self.ignored_discovered_codex_thread_ids.stamp(),
             "orchestratorInstances" => self.orchestrator_instances.stamp(),
             "delegationWaits" => self.delegation_waits.stamp(),
+            "testRunCardsEpoch" => self.test_run_cards_epoch.stamp(),
             "testRunCards" => self.test_run_cards.stamp(),
             "testRunRegistrations" => self.test_run_registrations.stamp(),
             "testRunObservations" => self.test_run_observations.stamp(),
@@ -513,7 +514,7 @@ impl PersistedState {
                 "engramWorkSourceRoots",
                 &inner.engram_work_source_roots,
             ),
-            engram_named_root_journal: collection!(
+            engram_named_root_journal: patchable_vec!(
                 "engramNamedRootJournal",
                 &inner.engram_named_root_journal,
             ),
@@ -521,7 +522,7 @@ impl PersistedState {
                 "engramWorkNamingHistory",
                 &inner.engram_work_naming_history,
             ),
-            engram_named_root_release_audit: collection!(
+            engram_named_root_release_audit: patchable_vec!(
                 "engramNamedRootReleaseAudit",
                 &inner.engram_named_root_release_audit,
             ),
@@ -560,10 +561,7 @@ impl PersistedState {
             delegations: Vec::new(),
             delegation_inventory: inner.delegation_inventory.clone(),
             delegation_waits: collection!("delegationWaits", &inner.delegation_waits,),
-            test_run_cards_epoch: clone_persist_metadata_field(
-                "testRunCardsEpoch",
-                &inner.test_run_cards_epoch,
-            ),
+            test_run_cards_epoch: collection!("testRunCardsEpoch", &inner.test_run_cards_epoch),
             test_run_cards: collection!("testRunCards", &inner.test_run_cards),
             test_run_registrations: patchable_map!(
                 "testRunRegistrations",
@@ -666,7 +664,7 @@ impl PersistedState {
             delegations: Vec::new(),
             delegation_inventory: self.delegation_inventory.clone(),
             delegation_waits: self.delegation_waits.snapshot_clone(),
-            test_run_cards_epoch: self.test_run_cards_epoch.clone(),
+            test_run_cards_epoch: self.test_run_cards_epoch.snapshot_clone(),
             test_run_cards: self.test_run_cards.snapshot_clone(),
             test_run_registrations: self.test_run_registrations.snapshot_clone(),
             test_run_observations: self.test_run_observations.snapshot_clone(),

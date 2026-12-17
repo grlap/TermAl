@@ -189,14 +189,14 @@ pub(crate) struct StateInner {
     /// The source roots agents named for claimed Engram work
     /// (`engram/source/roots.rs`), persisted so a restart keeps them.
     pub(crate) engram_work_source_roots: PersistTracked<Vec<EngramWorkSourceRoot>>,
-    pub(crate) engram_named_root_journal: PersistTracked<Vec<EngramNamedRootJournal>>,
+    pub(crate) engram_named_root_journal: PersistTrackedVec<EngramNamedRootJournal>,
     /// Per-fixture capacity for bounded lifecycle witnesses; never persisted.
     #[cfg(test)]
     pub(crate) test_engram_named_root_journal_limit: Option<usize>,
     pub(crate) engram_work_naming_history: PersistTrackedVec<EngramWorkNamingHistory>,
     /// The operator releases of retained named roots, newest last
     /// (`engram/named_root/release.rs`), persisted as their audit.
-    pub(crate) engram_named_root_release_audit: PersistTracked<Vec<EngramNamedRootReleaseAudit>>,
+    pub(crate) engram_named_root_release_audit: PersistTrackedVec<EngramNamedRootReleaseAudit>,
     pub(crate) engram_source_sightings: PersistTrackedVec<EngramSourceSightingOwner>,
     pub(crate) engram_root_read_cursor: BTreeMap<EngramAuthorityStoreKey, String>,
     pub(crate) engram_authority_read_cursor: BTreeMap<EngramAuthorityStoreKey, String>,
@@ -466,7 +466,7 @@ pub(crate) struct StateInner {
     /// When this host first ran with test-run cards; runs that started
     /// earlier never get one (`test_run/cards.rs`). Persisted, never derived
     /// from "now" again once stored.
-    pub(crate) test_run_cards_epoch: Option<String>,
+    pub(crate) test_run_cards_epoch: PersistTracked<Option<String>>,
     /// Each run's card, by run id: the owner session and message. Persisted;
     /// the transcript stays the render source.
     pub(crate) test_run_cards: PersistTracked<BTreeMap<String, TestRunCardRef>>,
@@ -570,11 +570,11 @@ impl StateInner {
             projects: PersistTracked::default(),
             engram_retired_work_authority_grants: PersistTracked::default(),
             engram_work_source_roots: PersistTracked::default(),
-            engram_named_root_journal: PersistTracked::default(),
+            engram_named_root_journal: PersistTrackedVec::default(),
             #[cfg(test)]
             test_engram_named_root_journal_limit: None,
             engram_work_naming_history: PersistTrackedVec::default(),
-            engram_named_root_release_audit: PersistTracked::default(),
+            engram_named_root_release_audit: PersistTrackedVec::default(),
             engram_source_sightings: PersistTrackedVec::default(),
             engram_session_obligations: EngramSessionObligationLedger::empty().into(),
             engram_import_reconciliation: PersistTracked::default(),
@@ -640,7 +640,7 @@ impl StateInner {
             test_run_record_look_published: HashMap::new(),
             test_run_record_wait_follow_up_after: HashMap::new(),
             test_run_unmirrored_settlements: BTreeSet::new(),
-            test_run_cards_epoch: None,
+            test_run_cards_epoch: PersistTracked::default(),
             test_run_cards: PersistTracked::default(),
             test_run_waits: PersistTracked::default(),
             remote_test_run_facts: PersistTracked::default(),

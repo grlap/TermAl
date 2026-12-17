@@ -3451,15 +3451,20 @@ impl AppState {
                 _naming_in_flight.mark_staged_name_locked(&mut inner, generation);
             }
         }
-        let previous_journal = inner.engram_named_root_journal.clone();
-        for journal in &mut inner.engram_named_root_journal {
-            if journal.store == store
-                && journal.claim_id != claim.claim_id
-                && journal.confirmed.as_ref().is_some_and(|(event, _)| {
-                    event.root.work_id == claim.work_id && event.kind == EngramNamedRootKind::Bound
-                })
-            {
-                journal.retire(EngramRootRetirement::Displaced);
+        let previous_journal = inner.engram_named_root_journal.to_vec();
+        for journal_index in 0..inner.engram_named_root_journal.len() {
+            let should_retire = {
+                let journal = &inner.engram_named_root_journal[journal_index];
+                journal.store == store
+                    && journal.claim_id != claim.claim_id
+                    && journal.confirmed.as_ref().is_some_and(|(event, _)| {
+                        event.root.work_id == claim.work_id
+                            && event.kind == EngramNamedRootKind::Bound
+                    })
+            };
+            if should_retire {
+                inner.engram_named_root_journal[journal_index]
+                    .retire(EngramRootRetirement::Displaced);
             }
         }
         // A kept name sends no event, yet Engram's authoritative read above
@@ -3468,12 +3473,14 @@ impl AppState {
         // unsettled reconciliation recorded on the claim's own journal is
         // then stale, and would refuse every evaluation under the binding.
         if transition.is_none() && kept.is_some() {
-            if let Some(journal) = inner
-                .engram_named_root_journal
-                .iter_mut()
-                .find(|journal| journal.store == store && journal.claim_id == claim.claim_id)
-                .filter(|journal| journal.pending.is_none())
+            if let Some(journal_index) =
+                inner.engram_named_root_journal.iter().position(|journal| {
+                    journal.store == store
+                        && journal.claim_id == claim.claim_id
+                        && journal.pending.is_none()
+                })
             {
+                let journal = &mut inner.engram_named_root_journal[journal_index];
                 journal.obsolete = false;
                 journal.retirement = None;
                 if journal
@@ -3488,8 +3495,7 @@ impl AppState {
         if let Some((event, reply)) = &transition {
             let journal = inner
                 .engram_named_root_journal
-                .iter_mut()
-                .find(|journal| journal.store == store && journal.claim_id == claim.claim_id)
+                .find_mut(|journal| journal.store == store && journal.claim_id == claim.claim_id)
                 .expect("staged journal");
             journal.confirmed = Some((event.clone(), reply.receipt.clone()));
             journal.reconciliation = None;

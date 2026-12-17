@@ -47,7 +47,7 @@ fn confirm_exact_sqlite_content(app: &AppState, epoch: &str) {
 fn fixture_writer_observer_distinguishes_queued_fence_behind_collection() {
     with_writer(|app, control| {
         let mut held = app.inner.lock().unwrap();
-        held.test_run_cards_epoch = Some("queued-control".into());
+        *held.test_run_cards_epoch = Some("queued-control".into());
         let collecting = control.observe_next_collection();
         app.persist_tx.send(PersistRequest::Delta).unwrap();
         phase_sync::receive(&collecting, "preceding delta reached collection");
@@ -97,7 +97,7 @@ fn fixture_writer_observer_distinguishes_queued_fence_behind_collection() {
 fn fixture_writer_observer_distinguishes_fence_in_its_own_collection() {
     with_writer(|app, control| {
         let mut held = app.inner.lock().unwrap();
-        held.test_run_cards_epoch = Some("in-tick-control".into());
+        *held.test_run_cards_epoch = Some("in-tick-control".into());
         let collecting = control.observe_next_collection();
         let clock = EngramBudgetClock::scripted();
         let deadline = clock.now() + Duration::from_secs(5);
@@ -141,7 +141,7 @@ fn fixture_writer_seeds_validated_sqlite_connection_before_first_fence_tick() {
     with_writer(|app, _control| {
         {
             let mut inner = app.inner.lock().unwrap();
-            inner.test_run_cards_epoch = Some("seeded-open-control".into());
+            *inner.test_run_cards_epoch = Some("seeded-open-control".into());
         }
         let clock = EngramBudgetClock::scripted();
         let deadline = clock.now() + Duration::from_secs(5);

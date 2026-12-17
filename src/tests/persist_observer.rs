@@ -474,7 +474,7 @@ fn real_sql_write_reports_bytes_without_leaking_content_or_changing_ack() {
                 attachments: vec![],
             },
         );
-        inner.test_run_cards_epoch = Some("private-epoch".into());
+        *inner.test_run_cards_epoch = Some("private-epoch".into());
     }
     let observer = Arc::new(PersistObserver::default());
     let scope = observer.begin_at(std::time::Instant::now());
@@ -940,7 +940,7 @@ fn statements_split_by_group_and_sqlite_counters_reflect_actual_writer_work() {
                 attachments: vec![],
             },
         );
-        inner.test_run_cards_epoch = Some("epoch-observer-s2-1".into());
+        *inner.test_run_cards_epoch = Some("epoch-observer-s2-1".into());
         let delegation_index = inner.delegations.len();
         inner.delegations.push(DelegationRecord {
             original_project_id: None,
@@ -1040,7 +1040,7 @@ fn statements_split_by_group_and_sqlite_counters_reflect_actual_writer_work() {
     // Tick 2: metadata-only change leaves sessions, transcript rows, and delegations at 0.
     {
         let mut inner = state.inner.lock().unwrap();
-        inner.test_run_cards_epoch = Some("epoch-observer-s2-2".into());
+        *inner.test_run_cards_epoch = Some("epoch-observer-s2-2".into());
         inner.revision = inner.revision.saturating_add(1);
     }
     let (watermark, snap2) = run_delta(&mut cache, watermark);

@@ -21,17 +21,20 @@ use crate::persist::persist_observe_metadata_commit;
 use crate::persist::validate_optional_federation_host_identity;
 use crate::persist::{
     CURRENT_SQLITE_STATE_TABLE_COLUMNS, METADATA_UNIT_PREDECESSOR_FIELDS, PersistMetadataUnitCache,
-    PersistMetadataUnitKey, PersistMetadataUnitValue, PersistMetadataUnits,
+    PersistMetadataUnitKey, PersistMetadataUnitSummaries, PersistMetadataUnitSummary,
+    PersistMetadataUnitValue, PersistMetadataUnits, PersistMetadataVerifiedPrevious,
     SQLITE_METADATA_UNITS_SCHEMA, SerializedPersistedSession,
     advance_sqlite_native_test_completion_reader_floor, metadata_unit_generation,
-    metadata_units_to_value, metadata_value_to_units,
+    metadata_unit_matches_previous, metadata_units_to_value, metadata_value_to_units,
     prepare_sqlite_native_test_completion_reader_floor, project_metadata_units,
-    read_metadata_units_unchecked, read_persisted_metadata_field, read_persisted_metadata_json,
+    read_metadata_units_for_field, read_metadata_units_unchecked, read_persisted_metadata_field,
+    read_persisted_metadata_json, read_verified_previous_unit,
     reject_invalid_persisted_state_metadata_shape, reject_unsupported_state_schema,
     reject_unversioned_native_test_custody, required_state_meta_value, sqlite_state_schema_header,
-    validate_current_sqlite_state_schema, validate_metadata_unit_inventory_for_floor,
-    validate_no_legacy_embedded_state, validate_sqlite_state_schema_for_version,
-    validate_sqlite_state_table_columns, write_metadata_units,
+    summarize_metadata_units, validate_current_sqlite_state_schema,
+    validate_metadata_unit_inventory_for_floor, validate_no_legacy_embedded_state,
+    validate_sqlite_state_schema_for_version, validate_sqlite_state_table_columns,
+    write_metadata_units,
 };
 use crate::state::StateInner;
 use anyhow::{Context, Result, anyhow, bail};
@@ -192,8 +195,69 @@ pub(super) fn checkpoint_ledger_units(
         .take_while(move |((name, _), _)| name == field)
 }
 
-fn has_checkpoint_ledger_units(units: &PersistMetadataUnits) -> bool {
-    checkpoint_ledger_units(units).next().is_some()
+fn checkpoint_ledger_summaries(
+    units: &PersistMetadataUnitSummaries,
+) -> impl Iterator<Item = (&PersistMetadataUnitKey, &PersistMetadataUnitSummary)> {
+    let field = "engramSessionObligations";
+    units
+        .range((field.to_owned(), String::new())..)
+        .take_while(move |((name, _), _)| name == field)
+}
+
+fn has_checkpoint_ledger_summaries(units: &PersistMetadataUnitSummaries) -> bool {
+    checkpoint_ledger_summaries(units).next().is_some()
+}
+
+fn checkpoint_ledger_matches_previous(
+    connection: Option<&rusqlite::Connection>,
+    previous: &PersistMetadataUnitSummaries,
+    loaded_previous: Option<&PersistMetadataUnits>,
+    verified_previous: &mut PersistMetadataVerifiedPrevious,
+    desired: &PersistMetadataUnits,
+) -> Result<bool> {
+    let mut prev_iter = checkpoint_ledger_summaries(previous);
+    let mut des_iter = checkpoint_ledger_units(desired);
+    loop {
+        match (prev_iter.next(), des_iter.next()) {
+            (Some((prev_key, prev_summary)), Some((des_key, des_val))) => {
+                if prev_key != des_key
+                    || !metadata_unit_matches_previous(
+                        connection,
+                        loaded_previous,
+                        verified_previous,
+                        prev_key,
+                        prev_summary,
+                        des_val,
+                    )?
+                {
+                    return Ok(false);
+                }
+            }
+            (None, None) => return Ok(true),
+            _ => return Ok(false),
+        }
+    }
+}
+
+fn read_previous_obligation_units(
+    connection: &rusqlite::Connection,
+    previous: &PersistMetadataUnitSummaries,
+    verified_previous: &mut PersistMetadataVerifiedPrevious,
+) -> Result<PersistMetadataUnits> {
+    let mut stored = PersistMetadataUnits::new();
+    for (key, _) in checkpoint_ledger_summaries(previous) {
+        if let Some(value) = read_verified_previous_unit(connection, verified_previous, key)? {
+            stored.insert(key.clone(), value.clone());
+        }
+    }
+    Ok(stored)
+}
+
+fn checkpoint_index_from_connection(
+    connection: &rusqlite::Connection,
+) -> Result<Option<Arc<PersistCheckpointMirrorIndex>>> {
+    let stored = read_metadata_units_for_field(connection, "engramSessionObligations")?;
+    checkpoint_index_from_units(&stored)
 }
 
 pub(super) fn parse_checkpoint_ledger_units(
@@ -273,6 +337,7 @@ pub(crate) fn checkpoint_write_cut_index(
     Ok((index, owners))
 }
 
+#[cfg(test)]
 pub(crate) fn checkpoint_write_cut_index_with_previous(
     previous: &PersistMetadataUnits,
     desired: &PersistMetadataUnits,
@@ -283,10 +348,40 @@ pub(crate) fn checkpoint_write_cut_index_with_previous(
     Option<EngramSessionObligationLedger>,
     BTreeSet<String>,
 )> {
+    let previous_summaries = summarize_metadata_units(previous);
+    let mut verified_previous = PersistMetadataVerifiedPrevious::new();
+    checkpoint_write_cut_index_with_summary_previous(
+        None,
+        &previous_summaries,
+        Some(previous),
+        &mut verified_previous,
+        desired,
+        cached_previous_index,
+        has_validated_previous_ledger,
+    )
+}
+
+pub(crate) fn checkpoint_write_cut_index_with_summary_previous(
+    connection: Option<&rusqlite::Connection>,
+    previous: &PersistMetadataUnitSummaries,
+    loaded_previous: Option<&PersistMetadataUnits>,
+    verified_previous: &mut PersistMetadataVerifiedPrevious,
+    desired: &PersistMetadataUnits,
+    cached_previous_index: Option<&Arc<PersistCheckpointMirrorIndex>>,
+    has_validated_previous_ledger: bool,
+) -> Result<(
+    Option<Arc<PersistCheckpointMirrorIndex>>,
+    Option<EngramSessionObligationLedger>,
+    BTreeSet<String>,
+)> {
     let field = "engramSessionObligations";
-    let old_units = checkpoint_ledger_units(previous);
-    let new_units = checkpoint_ledger_units(desired);
-    if old_units.eq(new_units) {
+    if checkpoint_ledger_matches_previous(
+        connection,
+        previous,
+        loaded_previous,
+        verified_previous,
+        desired,
+    )? {
         if has_validated_previous_ledger {
             return Ok((cached_previous_index.cloned(), None, BTreeSet::new()));
         }
@@ -301,18 +396,40 @@ pub(crate) fn checkpoint_write_cut_index_with_previous(
     let previous_ledger = if has_validated_previous_ledger {
         None
     } else {
-        parse_checkpoint_ledger_units(previous)?
+        match loaded_previous {
+            Some(loaded) => parse_checkpoint_ledger_units(loaded)?,
+            None => match connection {
+                Some(connection) => {
+                    let stored =
+                        read_previous_obligation_units(connection, previous, verified_previous)?;
+                    parse_checkpoint_ledger_units(&stored)?
+                }
+                None => None,
+            },
+        }
     };
     let next_ledger = parse_checkpoint_ledger_units(desired)?;
     let checkpoint_ops_key = (field.to_owned(), "/checkpointOperations".to_owned());
     let previous_has_ledger = if has_validated_previous_ledger {
-        has_checkpoint_ledger_units(previous)
+        has_checkpoint_ledger_summaries(previous)
     } else {
         previous_ledger.is_some()
     };
     let checkpoint_ops_unchanged = if previous_has_ledger && next_ledger.is_some() {
-        let prev_ops = previous.get(&checkpoint_ops_key);
-        prev_ops.is_some() && prev_ops == desired.get(&checkpoint_ops_key)
+        match (
+            previous.get(&checkpoint_ops_key),
+            desired.get(&checkpoint_ops_key),
+        ) {
+            (Some(prev_ops), Some(des_ops)) => metadata_unit_matches_previous(
+                connection,
+                loaded_previous,
+                verified_previous,
+                &checkpoint_ops_key,
+                prev_ops,
+                des_ops,
+            )?,
+            _ => false,
+        }
     } else if !previous_has_ledger {
         next_ledger
             .as_ref()
@@ -339,7 +456,17 @@ pub(crate) fn checkpoint_write_cut_index_with_previous(
         previous_ledger,
     ) {
         (true, Some(index), _) => Some(Arc::clone(index)),
-        (true, None, _) => checkpoint_index_from_units(previous)?,
+        (true, None, _) => match loaded_previous {
+            Some(loaded) => checkpoint_index_from_units(loaded)?,
+            None => match connection {
+                Some(connection) => {
+                    let stored =
+                        read_previous_obligation_units(connection, previous, verified_previous)?;
+                    checkpoint_index_from_units(&stored)?
+                }
+                None => None,
+            },
+        },
         (false, _, Some(ledger)) => Some(checkpoint_index_from_ledger(ledger)?),
         (false, _, None) => None,
     };
@@ -423,7 +550,7 @@ pub(crate) fn validate_sqlite_checkpoint_write_cut_with_writes(
     let deferred_ledger = metadata.deferred_checkpoint_ledger.take();
     if metadata.checkpoint_index.is_none()
         && deferred_ledger.is_none()
-        && !has_checkpoint_ledger_units(&metadata.units)
+        && !has_checkpoint_ledger_summaries(&metadata.units)
     {
         return Err(anyhow!(
             "missing mandatory Engram session obligation ledger"
@@ -446,7 +573,7 @@ pub(crate) fn validate_sqlite_checkpoint_write_cut_with_writes(
         None => {
             let built = match deferred_ledger {
                 Some(ledger) => checkpoint_index_from_ledger(ledger)?,
-                None => checkpoint_index_from_units(&metadata.units)?
+                None => checkpoint_index_from_connection(connection)?
                     .ok_or_else(|| anyhow!("missing mandatory Engram session obligation ledger"))?,
             };
             metadata.checkpoint_index = Some(Arc::clone(&built));

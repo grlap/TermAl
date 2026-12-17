@@ -385,18 +385,25 @@ pub(crate) fn engram_compact_root_journal_with_census(
     }
     let index = EngramJournalCustodyIndex::new(inner);
     let mut census = engram_root_journal_empty_census(inner, &index);
-    let mut retained = Vec::new();
-    for journal in &inner.engram_named_root_journal {
+    let mut keep = Vec::with_capacity(inner.engram_named_root_journal.len());
+    for journal in inner.engram_named_root_journal.iter() {
         if let Some(reason) = engram_root_journal_retention(&index, journal) {
-            retained.push(journal.clone());
+            keep.push(true);
             census.retained += 1;
             *census.primary_reasons.entry(reason).or_default() += 1;
+        } else {
+            keep.push(false);
         }
     }
     // This describes the retained image, not the history removed by this pass.
-    census.entries = retained.len();
+    census.entries = census.retained;
     drop(index);
-    inner.engram_named_root_journal = retained.into();
+    if census.retained < inner.engram_named_root_journal.len() {
+        let mut keep_iter = keep.into_iter();
+        inner
+            .engram_named_root_journal
+            .retain(|_| keep_iter.next().unwrap_or(false));
+    }
     Some(census)
 }
 

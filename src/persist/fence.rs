@@ -216,6 +216,9 @@ impl PersistFenceTarget {
                 ]
                 .iter()
                 .any(|field| delta.metadata.metadata_collection_is_omitted(field))
+                    && !delta
+                        .metadata
+                        .metadata_collection_is_patched("engramNamedRootJournal")
                     && image.matches_metadata(&delta.metadata)
             }
             Self::EngramNamedRootRelease(audit) => {
@@ -251,7 +254,10 @@ impl PersistFenceTarget {
                 .iter()
                 .any(|actual| actual == expected),
             Self::TestRunCardsEpoch(expected) => {
-                delta.metadata.test_run_cards_epoch.as_deref() == Some(expected.as_str())
+                !delta
+                    .metadata
+                    .metadata_collection_is_omitted("testRunCardsEpoch")
+                    && delta.metadata.test_run_cards_epoch.as_deref() == Some(expected.as_str())
             }
             Self::TestRunRegistration(expected) => delta
                 .metadata
@@ -333,7 +339,7 @@ impl PersistFenceTarget {
         self.is_already_durable_with_metadata(connection, None)
     }
 
-    fn is_already_durable_with_metadata(
+    pub(crate) fn is_already_durable_with_metadata(
         &self,
         connection: &rusqlite::Connection,
         metadata_cache: Option<&PersistMetadataUnitCache>,
@@ -524,9 +530,13 @@ impl PersistFenceTarget {
                     .iter()
                     .any(|actual| actual == expected)
             })),
-            // This eager root is present in every successful delta. Its
-            // mismatch is conclusive; only omitted collections need read-back.
-            Self::TestRunCardsEpoch(_) => Ok(false),
+            Self::TestRunCardsEpoch(expected) => Ok(read_metadata_for_fence(
+                connection,
+                &["testRunCardsEpoch"],
+            )?
+            .is_some_and(|metadata| {
+                metadata.test_run_cards_epoch.as_deref() == Some(expected.as_str())
+            })),
             Self::TypedTestRunRegistration(expected) => {
                 typed_registration_pair_is_durable(connection, expected)
             }

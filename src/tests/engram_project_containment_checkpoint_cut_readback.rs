@@ -139,7 +139,7 @@ impl CutRow {
             checkpoint_index: checkpoint_index_from_units(&units).unwrap(),
             deferred_checkpoint_ledger: None,
             field_totals: compute_metadata_unit_field_totals(&units),
-            units,
+            units: summarize_metadata_units(&units),
             changed_checkpoint_owners: match route {
                 Route::LedgerOwner => BTreeSet::from([self.row_id.clone()]),
                 _ => BTreeSet::new(),
@@ -1051,7 +1051,7 @@ fn checkpoint_cut_fallback_preserves_changed_retired_rejected_repeated_and_missi
         generation: 0,
         fence_index: None,
         fence_metadata_version: None,
-        units: PersistMetadataUnits::new(),
+        units: PersistMetadataUnitSummaries::new(),
         checkpoint_index: None,
         deferred_checkpoint_ledger: None,
         changed_checkpoint_owners: BTreeSet::new(),

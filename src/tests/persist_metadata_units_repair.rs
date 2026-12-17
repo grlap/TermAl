@@ -49,7 +49,7 @@ fn metadata_units_synchronous_source_captures_after_earlier_background_commit() 
 #[test]
 fn metadata_units_unknown_versions_refuse_all_metadata_readback_without_legacy_fallback() {
     let mut fixture = FenceFixture::new();
-    fixture.inner.lock().unwrap().test_run_cards_epoch = Some("current-proof".into());
+    *fixture.inner.lock().unwrap().test_run_cards_epoch = Some("current-proof".into());
     fixture.write(&fixture.collect()).unwrap();
     let connection = metadata_units_connection(&fixture);
     let legacy = read_persisted_metadata_json(connection).unwrap().unwrap();
@@ -85,19 +85,27 @@ fn metadata_units_unknown_versions_refuse_all_metadata_readback_without_legacy_f
             }
         }
         let changes = connection.total_changes();
-        // This target deliberately answers false without reading metadata.
-        // Its caller only retains an unmatched fence after a completed write;
-        // false grants no write authority. Exercise a real metadata-reading
-        // late fence below, and keep this non-reading path silent and negative.
+        // A runtime-only target deliberately answers false without reading
+        // metadata. Its caller only retains an unmatched fence after a
+        // completed write; false grants no write authority. Exercise real
+        // metadata-reading late fences (including `TestRunCardsEpoch`, now
+        // omitted when unchanged) below, and keep this non-reading path silent
+        // and negative.
         assert!(
-            !PersistFenceTarget::TestRunCardsEpoch("current-proof".into())
-                .is_already_durable(connection)
-                .unwrap()
+            !PersistFenceTarget::HumanPromptRow {
+                session_id: "current-proof".into(),
+                minimum: PersistSessionWriteStamp {
+                    incarnation: Arc::new(()),
+                    mutation_stamp: 1,
+                },
+            }
+            .is_already_durable(connection)
+            .unwrap()
         );
         assert_eq!(
             connection.total_changes(),
             changes,
-            "the false epoch answer must not write to an unknown-version store"
+            "the false runtime-only fence answer must not write to an unknown-version store"
         );
         let errors = [
             read_persisted_metadata_json(connection).unwrap_err(),
@@ -105,6 +113,9 @@ fn metadata_units_unknown_versions_refuse_all_metadata_readback_without_legacy_f
             read_metadata_for_fence(connection, &["testRunCardsEpoch"])
                 .err()
                 .unwrap(),
+            PersistFenceTarget::TestRunCardsEpoch("current-proof".into())
+                .is_already_durable(connection)
+                .unwrap_err(),
             read_federation_persist_image(connection).unwrap_err(),
             PersistFenceTarget::Federation(federation.clone())
                 .is_already_durable(connection)

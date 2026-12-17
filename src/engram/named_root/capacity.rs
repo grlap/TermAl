@@ -139,14 +139,13 @@ pub(crate) fn engram_named_root_retire_claim_journal_locked(
     {
         return;
     }
-    if let Some(journal) = inner
-        .engram_named_root_journal
-        .iter_mut()
-        .find(|journal| journal.store == root.store && journal.claim_id == root.claim_id)
-        && !journal.obsolete
-        && !journal.requires_reconciliation()
-    {
-        journal.retire(retirement);
+    if let Some(index) = inner.engram_named_root_journal.iter().position(|journal| {
+        journal.store == root.store
+            && journal.claim_id == root.claim_id
+            && !journal.obsolete
+            && !journal.requires_reconciliation()
+    }) {
+        inner.engram_named_root_journal[index].retire(retirement);
     }
 }
 

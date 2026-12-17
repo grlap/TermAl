@@ -10,6 +10,9 @@ mod repair;
 #[path = "persist_metadata_capture.rs"]
 mod capture;
 
+#[path = "persist_metadata_units_compact_cache.rs"]
+mod compact_cache;
+
 fn metadata_units_connection(fixture: &FenceFixture) -> &rusqlite::Connection {
     fixture.cache.connection.as_ref().unwrap()
 }
@@ -310,8 +313,8 @@ fn metadata_collection_capture_skips_unchanged_collections() {
             .copied()
             .filter(|field| root_values.contains(field))
             .collect::<Vec<_>>(),
-        vec!["testRunCardsEpoch"],
-        "unchanged federation, codex, preferences, and engramSessionObligations stay omitted on locked capture"
+        Vec::<&str>::new(),
+        "unchanged federation, codex, preferences, engramSessionObligations, and testRunCardsEpoch stay omitted on locked capture"
     );
     assert_eq!(
         cloned
@@ -1073,7 +1076,19 @@ fn persist_delta_skips_federation_reads_and_omitted_metadata_work_on_unchanged_t
         .unwrap();
         let stored = read_metadata_units_unchecked(metadata_units_connection(&fixture)).unwrap();
         assert_eq!(stored, full);
-        assert_eq!(fixture.cache.metadata_units.as_ref().unwrap().units, full);
+        assert_eq!(
+            fixture.cache.metadata_units.as_ref().unwrap().units,
+            summarize_metadata_units(&full)
+        );
+        assert_eq!(
+            fixture
+                .cache
+                .metadata_units
+                .as_ref()
+                .unwrap()
+                .retained_json_bytes(),
+            0
+        );
         assert_eq!(
             fixture.cache.metadata_units.as_ref().unwrap().field_totals,
             compute_metadata_unit_field_totals(&full)
@@ -1084,7 +1099,9 @@ fn persist_delta_skips_federation_reads_and_omitted_metadata_work_on_unchanged_t
         )
         .unwrap();
 
-        // Changing an unrelated preference (theme) still hits the federation cache.
+        // Changing an unrelated preference (theme) still hits the federation cache
+        // and only verifies exact SQLite equality for tag-matching keys of the
+        // changed `preferences` object (zero fullscans, zero omitted reads).
         {
             let mut inner = fixture.inner.lock().unwrap();
             inner.preferences.default_codex_model = "gpt-5.4-test".into();
@@ -1095,7 +1112,17 @@ fn persist_delta_skips_federation_reads_and_omitted_metadata_work_on_unchanged_t
         fixture.write(&pref_delta).unwrap();
         let pref_query_stats = TEST_METADATA_UNIT_QUERY_STATS.with(|cell| cell.get());
         let pref_write_stats = TEST_METADATA_UNIT_WRITE_STATS.with(|cell| cell.get());
-        assert_eq!(pref_query_stats.rows_decoded, 0);
+        assert_eq!(pref_query_stats.fullscan_steps, 0);
+        let pref_units = full
+            .keys()
+            .filter(|(field, _)| field == "preferences")
+            .count();
+        assert!(
+            pref_query_stats.rows_decoded < pref_units + 5,
+            "changed preferences tick must only PK-verify O(1) eager scalar roots and unchanged keys of `preferences`: decoded={}, pref_units={}",
+            pref_query_stats.rows_decoded,
+            pref_units
+        );
         assert_eq!(pref_write_stats.federation_cache_hits, 1);
         assert_eq!(pref_write_stats.federation_full_checks, 0);
         verify_federation_write(
@@ -1114,9 +1141,14 @@ fn persist_delta_skips_federation_reads_and_omitted_metadata_work_on_unchanged_t
         ("one-member", small_query, small_write, small_changes),
         ("two-member", large_query, large_write, large_changes),
     ] {
-        assert_eq!(query.rows_decoded, 0, "{label}: no metadata-unit reads");
+        // Only the 5 O(1) eager scalar roots (`revision`, `nextSessionNumber`,
+        // `nextMessageNumber`, `engramSourceRootGeneration`, `sessions`) are
+        // PK-verified in the transaction; zero omitted collection rows are read.
+        assert_eq!(
+            query.rows_decoded, 5,
+            "{label}: only O(1) eager scalar root PK reads"
+        );
         assert_eq!(query.fullscan_steps, 0, "{label}: no fullscan steps");
-        assert_eq!(query.vm_steps, 0, "{label}: no metadata-unit VM steps");
         assert_eq!(write.federation_cache_hits, 1, "{label}: federation hit");
         assert_eq!(write.federation_full_checks, 0, "{label}: no full check");
         assert_eq!(
@@ -1126,6 +1158,10 @@ fn persist_delta_skips_federation_reads_and_omitted_metadata_work_on_unchanged_t
         // Only the changed `revision` row + `metadata_units_generation` row write.
         assert_eq!(changes, 2, "{label}: no redundant meta writes");
     }
+    assert_eq!(
+        large_query.rows_decoded, small_query.rows_decoded,
+        "scalar root PK reads must be O(1) and independent of omitted collection size"
+    );
 
     assert_eq!(
         large_write.entries_compared, small_write.entries_compared,
@@ -1452,7 +1488,8 @@ fn revision_only_persist_tick_skips_historical_scans_and_unchanged_metadata_clon
             "unchanged revision-only tick must not JSON-serialize {field}: {rev_serialized:?}"
         );
     }
-    assert_eq!(rev_query.rows_decoded, 0);
+    assert_eq!(rev_query.rows_decoded, 5);
+    assert_eq!(rev_query.fullscan_steps, 0);
     assert_eq!(rev_write.federation_cache_hits, 1);
     assert_eq!(rev_write.federation_full_checks, 0);
     assert_eq!(rev_checkpoint.ledger_parses, 0);
@@ -2843,12 +2880,18 @@ fn stage2_c2_assert_sqlite_and_totals(fixture: &FenceFixture) {
     );
     if let Some(cache) = fixture.cache.metadata_units.as_ref() {
         assert_eq!(
-            cache.units, expected,
-            "in-memory metadata unit cache must match full snapshot"
+            cache.units,
+            summarize_metadata_units(&expected),
+            "in-memory compact metadata unit cache must match full snapshot summaries"
+        );
+        assert_eq!(
+            cache.retained_json_bytes(),
+            0,
+            "in-memory metadata unit cache must retain zero raw JSON bytes after commit"
         );
         assert_eq!(
             cache.field_totals,
-            compute_metadata_unit_field_totals(&cache.units),
+            compute_metadata_unit_field_totals(&expected),
             "incremental field totals must match recomputed totals"
         );
     }
