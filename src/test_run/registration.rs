@@ -55,8 +55,10 @@ use crate::test_run::observations::{
 use crate::test_run::phase_trace::TestRunPhaseTrace;
 use crate::test_run::plain_writer::PlainWriter;
 use crate::test_run::registration_target::test_run_registration_target;
+use crate::test_run::selected_launch::selected_codex_process_identity;
 use crate::test_run::typed_launch::{
     current_typed_launch_turn, typed_registration_matches_observation,
+    validate_retained_causal_binding_for_request,
 };
 use crate::test_run::{
     TEST_RUN_STAGES_MAX, TestRunDisk, TestRunJson, test_run_display_path, test_run_path_key,
@@ -368,6 +370,11 @@ pub(crate) enum TestRunCausalBinding {
     TypedWake {
         launch_stamp: Uuid,
         execution_id: String,
+    },
+    SelectedLaunch {
+        execution_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        process_identity: Option<String>,
     },
 }
 
@@ -1116,6 +1123,10 @@ impl AppState {
             ));
         }
         let request_identity = test_run_registration_identity(&value)?;
+        let replay_codex_process = causal_admission.codex_process().cloned();
+        let provided_codex_process = replay_codex_process
+            .as_ref()
+            .map(|(thread, call)| selected_codex_process_identity(thread, call));
         let causal_capture = self.resolve_test_run_causal_admission(
             session_id,
             &request.run_id,
@@ -1127,7 +1138,13 @@ impl AppState {
             .as_ref()
             .and_then(|capture| capture.typed_launch.as_ref());
         let typed_stamp = test_run_typed_launch_stamp(&value)?;
-        let typed_replay = if typed_stamp.is_some() && typed_launch.is_none() {
+        let retained_causal_binding = typed_launch.is_none()
+            && (typed_stamp.is_some() || {
+                let inner = diagnostics.lock(&self.inner);
+                test_run_retained_registration(&inner, &request.run_id)
+                    .is_some_and(|row| row.causal_binding.is_some())
+            });
+        let typed_replay = if retained_causal_binding {
             let expected = {
                 let inner = diagnostics.lock(&self.inner);
                 test_run_retained_registration(&inner, &request.run_id)
@@ -1136,30 +1153,25 @@ impl AppState {
                             && row.request_identity == request_identity
                             && row.locator_identity == disk.locator_identity
                             && row.run_directory == test_run_display_path(&run_directory)
-                            && row
-                                .causal_binding
-                                .as_ref()
-                                .map(TestRunCausalBinding::launch_stamp)
-                                == typed_stamp
+                            && row.causal_binding.is_some()
                     })
                     .cloned()
                     .ok_or_else(|| {
                         ApiError::conflict("original typed registration changed; no tests started")
                     })?
             };
-            if !expected.typed_launch_admitted
-                || !self.read_back_typed_registration(&expected, SQLITE_BUSY_TIMEOUT)?
-            {
-                let inner = diagnostics.lock(&self.inner);
-                if current_typed_launch_turn(&inner, session_id)
-                    .is_some_and(|turn| Some(turn.stamp) == typed_stamp)
-                {
-                    return Err(pending_test_run_registration(&expected));
-                }
-                return Err(ApiError::conflict(
-                    "typed registration lacks its durable original launch; no tests started",
-                ));
-            }
+            validate_retained_causal_binding_for_request(
+                &expected,
+                typed_stamp,
+                provided_codex_process.as_deref(),
+            )?;
+            self.confirm_retained_causal_replay(
+                session_id,
+                &expected,
+                typed_stamp,
+                replay_codex_process.as_ref(),
+                diagnostics,
+            )?;
             Some(expected)
         } else {
             None
@@ -1295,7 +1307,7 @@ impl AppState {
             trace.mark("validated");
         }
         diagnostics.enter("capture_registration");
-        let (mut expected, dispatch) = {
+        let (mut expected, dispatch, raced_causal_replay) = {
             let mut inner = diagnostics.lock(&self.inner);
             let index = inner
                 .find_visible_session_index(session_id)
@@ -1356,7 +1368,7 @@ impl AppState {
             }
             let registration = TestRunRegistration {
                 run_id: request.run_id.clone(),
-                causal_binding: typed_launch.map(|launch| launch.binding.clone()),
+                causal_binding: typed_launch.map(|launch| launch.binding().clone()),
                 typed_launch_admitted: false,
                 pending_plain_writer,
                 native_completion: None,
@@ -1445,6 +1457,19 @@ impl AppState {
                             "retained run identity was registered with different immutable content",
                         ));
                     }
+                    if typed_launch.is_some() {
+                        if earlier.causal_binding != registration.causal_binding {
+                            return Err(ApiError::conflict(
+                                "retained run identity was registered with different immutable content",
+                            ));
+                        }
+                    } else {
+                        validate_retained_causal_binding_for_request(
+                            earlier,
+                            typed_stamp,
+                            provided_codex_process.as_deref(),
+                        )?;
+                    }
                     if test_run_compact_is_installed(&inner, compacted) {
                         if earlier.causal_binding.is_some()
                             && (!earlier.typed_launch_admitted
@@ -1466,23 +1491,41 @@ impl AppState {
                             version: 1,
                             run_id: request.run_id,
                             registered: true,
-                            causal_binding: earlier.causal_binding.clone(),
+                            causal_binding: earlier
+                                .causal_binding
+                                .as_ref()
+                                .map(TestRunCausalBinding::public_wire),
                         });
                     }
                 }
             }
+            let mut raced_causal_replay = false;
             let expected = if let Some(earlier) = inner.test_run_registrations.get(&request.run_id)
             {
                 if earlier.request_identity != registration.request_identity
                     || earlier.locator_identity != registration.locator_identity
                     || earlier.run_directory != registration.run_directory
                     || earlier.initiating_session_id != session_id
-                    || typed_launch.is_some()
-                        && earlier.causal_binding != registration.causal_binding
                 {
                     return Err(ApiError::conflict(
                         "test run identity was already registered with different content",
                     ));
+                }
+                if typed_launch.is_some() {
+                    if earlier.causal_binding != registration.causal_binding {
+                        return Err(ApiError::conflict(
+                            "test run identity was already registered with different content",
+                        ));
+                    }
+                } else {
+                    validate_retained_causal_binding_for_request(
+                        earlier,
+                        typed_stamp,
+                        provided_codex_process.as_deref(),
+                    )?;
+                    if earlier.causal_binding.is_some() && typed_replay.is_none() {
+                        raced_causal_replay = true;
+                    }
                 }
                 earlier.clone()
             } else {
@@ -1522,7 +1565,7 @@ impl AppState {
                     inner
                         .test_run_observations
                         .insert(observation.execution_id.clone(), observation);
-                } else if typed_stamp.is_some() {
+                } else if typed_stamp.is_some() || typed_replay.is_some() {
                     return Err(ApiError::conflict(
                         "original typed registration changed; no tests started",
                     ));
@@ -1554,8 +1597,7 @@ impl AppState {
             diagnostics.enter("persist_enqueue");
             // A replay only publishes a pair already read from SQLite. It
             // cannot submit a delta for a formerly live, pending launch.
-            let dispatch = typed_replay
-                .is_none()
+            let dispatch = (typed_replay.is_none() && !raced_causal_replay)
                 .then(|| {
                     self.persist_internal_locked_with_dispatch(&inner)
                         .map_err(|error| {
@@ -1565,8 +1607,17 @@ impl AppState {
                         })
                 })
                 .transpose()?;
-            (expected, dispatch)
+            (expected, dispatch, raced_causal_replay)
         };
+        if raced_causal_replay {
+            self.confirm_retained_causal_replay(
+                session_id,
+                &expected,
+                typed_stamp,
+                replay_codex_process.as_ref(),
+                diagnostics,
+            )?;
+        }
         self.confirm_registration_write(
             &expected,
             dispatch.map_or(
@@ -1599,7 +1650,7 @@ impl AppState {
                     })?;
                 if !inner
                     .test_run_observations
-                    .get(launch.binding.execution_id())
+                    .get(launch.binding().execution_id())
                     .is_some_and(|row| typed_registration_matches_observation(actual, row))
                 {
                     return Err(ApiError::conflict(
@@ -1646,6 +1697,11 @@ impl AppState {
                 diagnostics,
             )?;
             expected = admitted;
+        }
+        if expected.causal_binding.is_some() && !expected.typed_launch_admitted {
+            return Err(ApiError::conflict(
+                "causal registration lacks durable launch admission; no tests started",
+            ));
         }
         diagnostics.durability_confirmed = true;
         if let Some(trace) = &diagnostics.trace {
@@ -1737,7 +1793,10 @@ impl AppState {
                 version: 1,
                 run_id: request.run_id,
                 registered: true,
-                causal_binding: expected.causal_binding.clone(),
+                causal_binding: expected
+                    .causal_binding
+                    .as_ref()
+                    .map(TestRunCausalBinding::public_wire),
             }
         };
         #[cfg(test)]
@@ -1749,6 +1808,40 @@ impl AppState {
         // The background index remains its only writer; exact GET can use
         // the durable registration until that scanner catches up.
         Ok(acknowledgement)
+    }
+
+    fn confirm_retained_causal_replay(
+        &self,
+        session_id: &str,
+        expected: &TestRunRegistration,
+        typed_stamp: Option<Uuid>,
+        replay_codex_process: Option<&(String, String)>,
+        diagnostics: &mut TestRunRegistrationDiagnostics,
+    ) -> Result<(), ApiError> {
+        if expected.typed_launch_admitted
+            && self.read_back_typed_registration(expected, SQLITE_BUSY_TIMEOUT)?
+        {
+            return Ok(());
+        }
+        if typed_stamp.is_some() {
+            let inner = diagnostics.lock(&self.inner);
+            if current_typed_launch_turn(&inner, session_id)
+                .is_some_and(|turn| Some(turn.stamp) == typed_stamp)
+            {
+                return Err(pending_test_run_registration(expected));
+            }
+        } else if expected.typed_launch_admitted
+            && self.selected_launch_is_live(session_id, expected, replay_codex_process)
+        {
+            return Err(pending_test_run_registration(expected));
+        }
+        let reason = match expected.causal_binding.as_ref() {
+            Some(TestRunCausalBinding::SelectedLaunch { .. }) => {
+                "selected registration lacks its durable original launch; no tests started"
+            }
+            _ => "typed registration lacks its durable original launch; no tests started",
+        };
+        Err(ApiError::conflict(reason))
     }
 
     fn confirm_registration_write(
@@ -2006,12 +2099,20 @@ pub(crate) fn test_run_registration_view_from_observations<'a>(
         registration.is_some() && inner.projection_index().registered.contains(&disk.run_id);
     let mut view = TestRunRegistrationView {
         request_message_id: registration
-            .filter(|row| row.causal_binding.is_none())
+            .filter(|row| {
+                row.causal_binding
+                    .as_ref()
+                    .is_none_or(|binding| binding.launch_stamp().is_none())
+            })
             .and_then(test_run_causal_request)
             .map(|causal| causal.request_message_id.clone()),
         causal_binding: registration
             .filter(|row| durable && row.typed_launch_admitted)
-            .and_then(|row| row.causal_binding.clone()),
+            .and_then(|row| {
+                row.causal_binding
+                    .as_ref()
+                    .map(TestRunCausalBinding::public_wire)
+            }),
         registration_state: Some(
             if durable {
                 "registered"
@@ -2139,9 +2240,20 @@ pub(crate) fn test_run_registered_fallback_from_observations<'a>(
     let unbound = durable && terminal.is_some();
     TestRunSummary {
         registration: TestRunRegistrationView {
-            request_message_id: row.causal_binding.is_none().then(|| test_run_causal_request(row)).flatten()
+            request_message_id: row
+                .causal_binding
+                .as_ref()
+                .is_none_or(|binding| binding.launch_stamp().is_none())
+                .then(|| test_run_causal_request(row))
+                .flatten()
                 .map(|causal| causal.request_message_id.clone()),
-            causal_binding: (durable && row.typed_launch_admitted).then(|| row.causal_binding.clone()).flatten(),
+            causal_binding: (durable && row.typed_launch_admitted)
+                .then(|| {
+                    row.causal_binding
+                        .as_ref()
+                        .map(TestRunCausalBinding::public_wire)
+                })
+                .flatten(),
             registration_state: Some(if durable { "registered" } else { "registrationPending" }.to_owned()),
             tracking_provenances: vec![if durable { "launcherRegistered" } else { "registrationAttempt" }.to_owned()],
             tracking_durability: Some(if durable { "durable" } else if failed { "failed" } else { "unconfirmed" }.to_owned()),
@@ -2168,6 +2280,33 @@ pub(crate) fn test_run_registered_fallback_from_observations<'a>(
     }
 }
 
+fn codex_process_headers(
+    headers: &axum::http::HeaderMap,
+) -> Result<Option<(String, String)>, ApiError> {
+    let read = |name: &str| -> Result<Option<String>, ApiError> {
+        let Some(raw) = headers.get(name) else {
+            return Ok(None);
+        };
+        let value = raw
+            .to_str()
+            .ok()
+            .filter(|value| !value.is_empty() && value.len() <= 256)
+            .ok_or_else(|| {
+                ApiError::bad_request(
+                    "invalid_request: malformed Codex launch identity header; no tests started",
+                )
+            })?;
+        Ok(Some(value.to_owned()))
+    };
+    match (read("x-termal-codex-thread")?, read("x-termal-codex-call")?) {
+        (Some(thread), Some(call)) => Ok(Some((thread, call))),
+        (None, None) => Ok(None),
+        _ => Err(ApiError::bad_request(
+            "invalid_request: Codex launch identity requires both thread and call headers; no tests started",
+        )),
+    }
+}
+
 pub(crate) async fn register_session_test_run(
     AxumPath(session_id): AxumPath<String>,
     State(state): State<AppState>,
@@ -2177,6 +2316,7 @@ pub(crate) async fn register_session_test_run(
     let dispatched_at = std::time::Instant::now();
     let Json(request) =
         request.map_err(|error| api_json_rejection("test run registration", error))?;
+    let codex_process = codex_process_headers(&headers)?;
     let causal_admission = state
         .prepare_test_run_causal_admission(
             &session_id,
@@ -2184,6 +2324,7 @@ pub(crate) async fn register_session_test_run(
             request.request_message_id,
             request.typed_launch_stamp,
             &request.run_directory,
+            codex_process,
         )
         .await?;
     let request = RegisterTestRunRequest {

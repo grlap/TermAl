@@ -6,6 +6,8 @@
 // final host proof, or manufacture a launcher registration ACK.
 
 use crate::claude::EngramObservationProvenance;
+#[cfg(test)]
+use crate::codex::record_codex_terminal_observation_visit;
 use crate::engram::check::{
     engram_dart_worktree_matches, engram_focused_launcher, engram_network_path,
     engram_observed_focused_launch,
@@ -386,16 +388,35 @@ impl AppState {
                 return;
             };
             let runtime_identity = test_run_runtime_identity(&inner.sessions[index], provenance);
-            let mut rows = inner.test_run_observations.values().filter(|row| {
-                row.summary.owner_session_id.as_deref() == Some(session_id)
-                    && row.runtime_identity == runtime_identity
-                    && row.runtime_identity.is_some()
-                    && !matches!(provenance, EngramObservationProvenance::Runtime { turn_generation, .. }
-                        if row.turn_generation != *turn_generation)
-                    && row.tool_identity == tool_identity
-                    && row.command_fingerprint == fingerprint
-                    && (matches!(provenance, EngramObservationProvenance::Runtime { .. }) || inner.sessions[index].pending_launcher_outputs.get(&row.execution_id).map(|output| output.owner) != Some(LauncherOutputOwner::CodexItem))
-            });
+            let bucket = (
+                Some(session_id.to_owned()),
+                runtime_identity.clone(),
+                tool_identity.clone(),
+            );
+            let mut rows = inner
+                .test_run_observations
+                .index()
+                .runtime_tool(&bucket)
+                .filter_map(|id| inner.test_run_observations.get(id))
+                .inspect(|_| {
+                    #[cfg(test)]
+                    record_codex_terminal_observation_visit();
+                })
+                .filter(|row| {
+                    row.summary.owner_session_id.as_deref() == Some(session_id)
+                        && row.runtime_identity == runtime_identity
+                        && row.runtime_identity.is_some()
+                        && !matches!(provenance, EngramObservationProvenance::Runtime { turn_generation, .. }
+                            if row.turn_generation != *turn_generation)
+                        && row.tool_identity == tool_identity
+                        && row.command_fingerprint == fingerprint
+                        && (matches!(provenance, EngramObservationProvenance::Runtime { .. })
+                            || inner.sessions[index]
+                                .pending_launcher_outputs
+                                .get(&row.execution_id)
+                                .map(|output| output.owner)
+                                != Some(LauncherOutputOwner::CodexItem))
+                });
             let Some(row) = rows.next().cloned() else {
                 return;
             };

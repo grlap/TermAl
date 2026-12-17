@@ -4,6 +4,8 @@
 
 use super::{TestRunCommandObservation, test_run_runtime_identity};
 use crate::claude::EngramObservationProvenance;
+#[cfg(test)]
+use crate::codex::record_codex_terminal_observation_visit;
 use crate::engram::check::EngramCommandExit;
 use crate::engram::declared_tests::{
     EngramDeclaredBinding, engram_declared_candidate, engram_declared_words,
@@ -80,38 +82,64 @@ fn test_run_late_declared_binding(
 }
 
 impl AppState {
-    pub(crate) fn settle_reported_test_observation(
+    pub(crate) fn settle_reported_test_observation_excluding(
         &self,
         session_id: &str,
         key: &str,
         command: &str,
         exit: EngramCommandExit,
+        exclude_turn_generation: Option<u64>,
+        only_execution_id: Option<&str>,
         #[cfg(test)] after_observation_end: impl FnOnce(),
-    ) {
+    ) -> Vec<String> {
         let (ended, declared, binding) = {
             let mut inner = self.inner.lock().expect("state mutex poisoned");
             let Some(index) = inner.find_session_index(session_id) else {
-                return;
+                return Vec::new();
             };
             let record = &inner.sessions[index];
             let runtime = test_run_runtime_identity(record, &EngramObservationProvenance::Ambient);
             let tool = sha256_hex(key.as_bytes());
-            let rows = inner
-                .test_run_observations
-                .values()
-                .filter(|row| {
-                    row.summary.owner_session_id.as_deref() == Some(session_id)
-                        && row.runtime_identity == runtime
-                        && row.tool_identity == tool
-                        && row.summary.ended_at.is_none()
-                })
-                .collect::<Vec<_>>();
+            let row_matches = |row: &&TestRunCommandObservation| {
+                row.summary.owner_session_id.as_deref() == Some(session_id)
+                    && row.runtime_identity == runtime
+                    && row.tool_identity == tool
+                    && row.summary.ended_at.is_none()
+                    && exclude_turn_generation
+                        .is_none_or(|excluded| row.turn_generation != excluded)
+                    && only_execution_id.is_none_or(|only| row.execution_id == only)
+            };
+            let rows: Vec<&TestRunCommandObservation> = if let Some(only) = only_execution_id {
+                inner
+                    .test_run_observations
+                    .get(only)
+                    .into_iter()
+                    .inspect(|_| {
+                        #[cfg(test)]
+                        record_codex_terminal_observation_visit();
+                    })
+                    .filter(row_matches)
+                    .collect()
+            } else {
+                let bucket = (Some(session_id.to_owned()), runtime.clone(), tool.clone());
+                inner
+                    .test_run_observations
+                    .index()
+                    .runtime_tool(&bucket)
+                    .filter_map(|id| inner.test_run_observations.get(id))
+                    .inspect(|_| {
+                        #[cfg(test)]
+                        record_codex_terminal_observation_visit();
+                    })
+                    .filter(row_matches)
+                    .collect()
+            };
             let declared = rows.iter().any(|row| row.declared_artifact.is_some());
             let binding = match rows.as_slice() {
                 [row] if declared => test_run_late_declared_binding(record, row, key),
                 _ => None,
             };
-            let ended = self.observe_test_command_end_locked_with_declared_phase(
+            let ended = self.observe_test_command_end_locked_with_declared_phase_excluding(
                 &mut inner,
                 session_id,
                 &EngramObservationProvenance::Ambient,
@@ -119,13 +147,15 @@ impl AppState {
                 Some(exit),
                 None,
                 declared,
+                exclude_turn_generation,
+                only_execution_id,
             );
             (ended, declared, binding)
         };
         #[cfg(test)]
         after_observation_end();
         if !declared || ended.len() != 1 {
-            return;
+            return ended;
         }
         let (outcome, detail) = if let Some(binding) = binding {
             let matches = engram_declared_candidate(command).is_some_and(|(_, words)| {
@@ -150,6 +180,7 @@ impl AppState {
             )
         };
         self.apply_declared_verdict_to_test_run_with_detail(&ended, outcome, detail);
+        ended
     }
 
     pub(crate) fn observe_test_command_end_awaiting_declared_verdict(

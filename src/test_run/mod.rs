@@ -18,6 +18,7 @@
 // - named_root: the work binding a committed-input run's registration is
 //   pinned to;
 // - typed_launch: the startup custody of a native Codex launch;
+// - selected_launch: the startup custody of an explicitly selected Codex launch;
 // - native_completion: the settlement facts of a native launcher run;
 // - exact_query: exact selection of a run against a registration's
 //   content fence;
@@ -87,6 +88,7 @@ mod registration_target;
 mod remote_waits;
 mod routes;
 mod scan_cache;
+mod selected_launch;
 mod transport_projection;
 mod typed_launch;
 mod waits;
@@ -156,9 +158,10 @@ pub(crate) use self::observations::{
     TestRunObservationPersistence, TestRunObservedArtifact, TestRunProjectionCut,
     TestRunProjectionScope, TestRunProjectionSource, TestRunUnclassifiedCommand,
     clear_finished_unclassified_test_commands_locked, test_run_artifact_fallback,
-    test_run_enrich_artifact_summary, test_run_enrich_artifact_summary_from_observations,
-    test_run_observation_boot, test_run_observation_matches_run, test_run_observation_summary,
-    test_run_project_entries, test_run_runtime_identity, test_run_summaries_locked,
+    test_run_command_execution_id, test_run_enrich_artifact_summary,
+    test_run_enrich_artifact_summary_from_observations, test_run_observation_boot,
+    test_run_observation_matches_run, test_run_observation_summary, test_run_project_entries,
+    test_run_runtime_identity, test_run_summaries_locked,
 };
 pub(crate) use self::overview::test_run_needs_attention;
 pub(crate) use self::phase_trace::{
@@ -191,6 +194,11 @@ pub(crate) use self::scan_cache::{
     TEST_RUN_TERMINAL_REVALIDATION_BATCH, TEST_RUN_UNKNOWN_PROBE_BUDGET, TestRunCommitCutStamps,
     TestRunCompactedTargetsCache, TestRunHotSessionWorkdirsCache, TestRunIncrementalScanState,
 };
+pub(crate) use self::selected_launch::{
+    SelectedLauncherEvidence, is_selected_check_command, is_selected_codex_full_command,
+    is_selected_codex_launcher_command, parse_selected_launcher_command,
+    recognized_selected_launcher_command, selected_codex_process_identity, stale_selected_launch,
+};
 pub(crate) use self::transport_projection::{
     SessionTestRunActivitySnapshot, TestRunActivitiesSnapshot, TestRunHistoryProjection,
     TestRunOverviewSnapshot,
@@ -219,5 +227,6 @@ pub(crate) use self::{
     artifacts::*, cards::*, causal_completion::*, causal_completion_batch::*, causal_request::*,
     committed_input::*, compaction::*, disk::*, evidence::*, exact_query::*, index::*,
     named_root::*, native_completion::*, observations::*, overview::*, phase_trace::*,
-    registration::*, remote_waits::*, routes::*, scan_cache::*, typed_launch::*, waits::*,
+    registration::*, remote_waits::*, routes::*, scan_cache::*, selected_launch::*,
+    typed_launch::*, waits::*,
 };

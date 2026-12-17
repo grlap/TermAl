@@ -343,7 +343,9 @@ pub(crate) fn test_run_native_completion_from_settlement(
         .results
         .as_ref()
         .ok_or_else(|| refuse(ResultsUnavailable, &[(ResultsPresent, false)]))?;
-    if !inner.test_runs.registered.contains(&registration.run_id) {
+    if !inner.test_runs.registered.contains(&registration.run_id)
+        || (registration.causal_binding.is_some() && !registration.typed_launch_admitted)
+    {
         return Err(refuse(
             RegistrationUnacknowledged,
             &[(RegistrationAcknowledged, false)],

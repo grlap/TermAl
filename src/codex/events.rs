@@ -59,9 +59,14 @@ use crate::codex::app_requests::{
 };
 use crate::codex::approval_sandbox::{CodexApprovalSandbox, note_codex_sandbox_refusal_locked};
 use crate::codex::launcher_output::{
-    CodexLauncherOutput, CodexLauncherTurn, confirm_codex_launch_calls,
+    CodexLaunchCalls, CodexLauncherOutput, CodexLauncherTurn, DeferUnprovenLauncherFrame,
+    confirm_codex_launch_calls,
 };
 use crate::codex::notices::{build_shared_codex_runtime_notice, handle_shared_codex_global_notice};
+use crate::codex::reused_terminal::{
+    CodexEarlierLocatorResolution, CodexReusedTerminalOwnership, codex_command_is_recognized_test,
+    finish_codex_visible_command_terminal,
+};
 use crate::codex::reviewer_mcp::codex_reviewer_mcp_reason;
 use crate::codex::rpc::reject_undeliverable_codex_server_request;
 use crate::codex::submissions::codex_approval_result;
@@ -87,8 +92,7 @@ use crate::delegation_mcp::{
 };
 use crate::delegations::read_only_session_delegation_block_locked;
 use crate::engram::check::{EngramCommandExit, engram_observed_focused_launch};
-use crate::engram::turn_checks::ENGRAM_TURN_CHECK_LIMIT;
-use crate::engram::turn_checks::EngramHost;
+use crate::engram::turn_checks::{CodexReportedEndOutcome, ENGRAM_TURN_CHECK_LIMIT, EngramHost};
 use crate::prompt_queue::PromptDeliveryOutcome;
 use crate::prompt_queue::is_typed_provider_capacity;
 use crate::runtime::{
@@ -99,6 +103,7 @@ use crate::runtime::{
 };
 use crate::session::{RuntimeToken, SessionRuntime, set_record_codex_thread_state};
 use crate::state::{AppState, SessionRecord};
+use crate::test_run::is_selected_codex_launcher_command;
 use crate::turn::recorders::{BorrowedSessionRecorder, TurnRecorder};
 use crate::turns::{codex_error_will_retry, log_unhandled_codex_event, stamp_now, summarize_error};
 use crate::wire::{
@@ -641,14 +646,35 @@ pub(crate) fn handle_shared_codex_app_server_message(
     )? {
         return Ok(());
     }
-    if session_state.defer_unproven_launcher_frame(
+    match session_state.defer_unproven_launcher_frame(
         method,
         message,
         state,
         &session_id,
         &runtime_token,
     ) {
-        return Ok(());
+        DeferUnprovenLauncherFrame::NotDeferred => {}
+        DeferUnprovenLauncherFrame::Deferred | DeferUnprovenLauncherFrame::DroppedContradiction => {
+            return Ok(());
+        }
+        DeferUnprovenLauncherFrame::EarlierSelectedFull {
+            key,
+            generation,
+            strict_drop,
+        } => {
+            if state.handle_pre_adoption_earlier_selected_full(
+                &session_id,
+                &runtime_token,
+                method,
+                message,
+                &key,
+                generation,
+                session_state,
+            ) || strict_drop
+            {
+                return Ok(());
+            }
+        }
     }
     let explicit_start = (method == "turn/started")
         .then(|| message.pointer("/params/turn/id").and_then(Value::as_str))
@@ -687,6 +713,8 @@ pub(crate) fn handle_shared_codex_app_server_message(
         }
         session_state.turn_id_provisional = false;
     }
+    let retired_event_turn =
+        event_turn_id.is_some_and(|id| codex_turn_is_retired(session_state, id));
     let SharedCodexSessionState {
         pending_thread_setup: _,
         pending_turn_start_request_id,
@@ -731,6 +759,7 @@ pub(crate) fn handle_shared_codex_app_server_message(
         && *turn_started_before_response
         && turn_id.is_none()
         && event_turn_id.is_some()
+        && !retired_event_turn
     {
         // Useful for item routing, but never proof for a terminal event.
         *turn_id = event_turn_id.map(str::to_owned);
@@ -900,9 +929,11 @@ pub(crate) fn handle_shared_codex_app_server_notification(
     turn_started_watchdog_cancel_tx: &mut Option<mpsc::Sender<()>>,
     turn_started_before_response: &mut bool,
     turn_state: &mut CodexTurnState,
+    launch_calls: &mut CodexLaunchCalls,
     thread_sessions: &SharedCodexThreadMap,
     recorder: &mut BorrowedSessionRecorder<'_>,
     terminal_effect: &mut Option<SharedCodexTerminalOutcome>,
+    completion_accepted: &mut bool,
 ) -> Result<()> {
     // Typed and legacy completions can both describe the same provider item.
     // Only its open, turn-scoped capture may associate a launch-only artifact.
@@ -972,18 +1003,86 @@ pub(crate) fn handle_shared_codex_app_server_notification(
                 .expect("located launcher capture");
             if command != output.original_command() || !output.reply_matches_launch(item) {
                 // An inconsistent mirror cannot end this execution or rewrite its card.
+                // When a different non-focused command terminal arrives on a reused
+                // item ID, settle only an unambiguously proven earlier execution
+                // without touching this launch-only capture, its card, or its active call.
+                let same_command = command == output.original_command();
+                let (capture_exec, _, capture_generation) =
+                    output.launch_execution().expect("launch-only capture");
+                let capture_exec = capture_exec.to_owned();
+                let is_terminal_exit =
+                    EngramHost::codex_command_exit(item) != EngramCommandExit::NotFinished;
+                let is_focused_launch = command.is_some_and(|line| {
+                    engram_observed_focused_launch(line, &EngramObservationProvenance::Ambient)
+                        .is_some()
+                });
+                if !same_command && is_terminal_exit && !is_focused_launch {
+                    let exclude_generation = if *turn_started {
+                        runtime_generation.or(Some(capture_generation))
+                    } else {
+                        Some(capture_generation)
+                    };
+                    if let Some((target_filter, earlier_locator_key)) =
+                        resolve_proven_earlier_codex_terminal_target(
+                            state,
+                            session_id,
+                            runtime_token,
+                            exclude_generation,
+                            &capture_exec,
+                            key,
+                            item,
+                            launch_calls,
+                        )
+                    {
+                        let outcome = take_shared_codex_late_command_end_excluding(
+                            state,
+                            session_id,
+                            session_thread_id.as_deref(),
+                            message,
+                            item,
+                            exclude_generation,
+                            &target_filter,
+                            false,
+                        );
+                        if outcome.consumed_terminal
+                            && let Some(locator_key) = earlier_locator_key.as_deref()
+                        {
+                            launch_calls.record_handled_earlier_terminal(key, locator_key);
+                        }
+                    }
+                }
                 return Ok(());
             }
             let finished = EngramHost::codex_command_exit(item) != EngramCommandExit::NotFinished;
+            let generation = output.launch_execution().expect("launch-only capture").2;
+            if finished {
+                *completion_accepted = true;
+                launch_calls.retire_active_terminal_item(
+                    key,
+                    Some(generation),
+                    item,
+                    Some(generation) == runtime_generation
+                        && (*turn_started_before_response || turn_id_provisional),
+                );
+            }
             output.observe_launch_only_reply(state, session_id, runtime_token, key, item, finished);
-            let (execution, message_id, generation) =
+            let (execution, message_id, _) =
                 output.launch_execution().expect("launch-only capture");
             let original_active = *turn_started
                 && id.1.matches(turn_id.as_deref(), runtime_generation)
                 && runtime_generation == Some(generation)
                 && current_card.is_some_and(|c| c == message_id);
             let result = if original_active {
-                record_codex_command_completed(item, recorder, true)
+                let previous = std::mem::replace(
+                    &mut recorder.recorder_state.observation_provenance,
+                    EngramObservationProvenance::Runtime {
+                        token: runtime_token.clone(),
+                        turn_generation: generation,
+                    },
+                );
+                let result = record_codex_command_completed(item, recorder, true);
+                recorder.recorder_state.observation_provenance = previous;
+                result
             } else {
                 let body = item
                     .get("aggregatedOutput")
@@ -1020,17 +1119,32 @@ pub(crate) fn handle_shared_codex_app_server_notification(
             if visible
                 && Some(thread) == session_thread_id.as_deref()
                 && let Some(card) = current_card
-                && runtime_generation.is_some_and(|generation| {
-                    !state.codex_launcher_has_other_generation(
-                        session_id,
-                        runtime_token,
-                        key,
-                        generation,
-                    )
-                })
+                && let Some(generation) = runtime_generation
+                && !state.codex_launcher_has_other_generation(
+                    session_id,
+                    runtime_token,
+                    key,
+                    generation,
+                )
                 && state.codex_command_card_running(session_id, card, command.unwrap_or(""))
             {
-                return record_codex_command_completed(item, recorder, true);
+                *completion_accepted = true;
+                launch_calls.retire_active_terminal_item(
+                    key,
+                    Some(generation),
+                    item,
+                    *turn_started_before_response || turn_id_provisional,
+                );
+                let previous = std::mem::replace(
+                    &mut recorder.recorder_state.observation_provenance,
+                    EngramObservationProvenance::Runtime {
+                        token: runtime_token.clone(),
+                        turn_generation: generation,
+                    },
+                );
+                let result = record_codex_command_completed(item, recorder, true);
+                recorder.recorder_state.observation_provenance = previous;
+                return result;
             }
             return Ok(());
         }
@@ -1386,7 +1500,19 @@ pub(crate) fn handle_shared_codex_app_server_notification(
                             )
                             .is_some()
                         });
-                if let Some(turn_generation) = runtime_generation.filter(|_| scoped_launcher) {
+                let selected_launcher = (!turn_id_provisional || event_turn_id.is_none())
+                    && *turn_started
+                    && event_thread.is_some()
+                    && event_thread == session_thread_id.as_deref()
+                    && item.get("id").and_then(Value::as_str).is_some()
+                    && item.get("type").and_then(Value::as_str) == Some("commandExecution")
+                    && item
+                        .get("command")
+                        .and_then(Value::as_str)
+                        .is_some_and(is_selected_codex_launcher_command);
+                if let Some(turn_generation) =
+                    runtime_generation.filter(|_| scoped_launcher || selected_launcher)
+                {
                     let previous = std::mem::replace(
                         &mut recorder.recorder_state.observation_provenance,
                         EngramObservationProvenance::Runtime {
@@ -1409,6 +1535,15 @@ pub(crate) fn handle_shared_codex_app_server_notification(
                     result?;
                 } else {
                     handle_codex_app_server_item_started(item, recorder)?;
+                }
+                if event_turn_id.is_none()
+                    && *turn_started
+                    && event_thread.is_some()
+                    && event_thread == session_thread_id.as_deref()
+                    && item.get("type").and_then(Value::as_str) == Some("commandExecution")
+                    && (!turn_id_provisional || scoped_launcher || selected_launcher)
+                {
+                    launch_calls.record_active_start(runtime_generation, item);
                 }
                 if let (Some(key), Some(thread), Some(active_turn)) = (
                     item.get("id").and_then(Value::as_str),
@@ -1525,19 +1660,6 @@ pub(crate) fn handle_shared_codex_app_server_notification(
             let Some(item) = message.get("params").and_then(|params| params.get("item")) else {
                 return Ok(());
             };
-            if *turn_started
-                && let Some(key) = item.get("id").and_then(Value::as_str)
-                && item.get("type").and_then(Value::as_str) == Some("commandExecution")
-                && message.pointer("/params/threadId").and_then(Value::as_str)
-                    == session_thread_id.as_deref()
-                && turn_id.is_some()
-                && shared_codex_event_turn_id(message) == turn_id.as_deref()
-                && EngramHost::codex_command_exit(item) != EngramCommandExit::NotFinished
-            {
-                if let Some(id) = capture_key(key) {
-                    turn_state.launcher_output.remove(&id);
-                }
-            }
             // Manual compaction can have a different turn id; record the
             // completed boundary before filtering ordinary work-turn items.
             if item.get("type").and_then(Value::as_str) == Some("contextCompaction") {
@@ -1557,32 +1679,52 @@ pub(crate) fn handle_shared_codex_app_server_notification(
                 return Ok(());
             }
             let event_turn_id = shared_codex_event_turn_id(message);
-            // A command that outlived its turn reports its end here, tagged
-            // with that turn, with no turn or with the turn now running. A
-            // test its turn's close carried under exactly this item's id takes
-            // it as its end whichever turn it names, and it is dropped from
-            // the transcript, as an end of a turn no longer running is.
-            if take_shared_codex_late_command_end(
+            let is_command_execution =
+                item.get("type").and_then(Value::as_str) == Some("commandExecution");
+            let item_key = item.get("id").and_then(Value::as_str);
+            let (reused_ownership, active_capture_id) = match route_codex_command_terminal(
                 state,
                 session_id,
+                runtime_token,
+                runtime_generation,
                 session_thread_id.as_deref(),
+                turn_id.as_deref(),
+                *turn_started,
+                *turn_started_before_response || turn_id_provisional,
+                event_thread,
+                event_turn_id,
                 message,
                 item,
+                is_command_execution,
+                turn_state,
+                launch_calls,
+                completion_accepted,
             ) {
-                trace_shared_codex_event(
-                    "drop",
-                    method,
-                    Some(session_id),
-                    session_thread_id.as_deref(),
-                    event_turn_id,
-                    turn_id.as_deref(),
-                    completed_turn_id.as_deref(),
-                    Some(*turn_started),
-                    pending_turn_start_request_id.as_deref(),
-                    Some("item_completed_carried_test_end"),
-                );
-                return Ok(());
-            }
+                CodexCommandTerminalRoute::Drop => return Ok(()),
+                CodexCommandTerminalRoute::DropCarried => {
+                    trace_shared_codex_event(
+                        "drop",
+                        method,
+                        Some(session_id),
+                        session_thread_id.as_deref(),
+                        event_turn_id,
+                        turn_id.as_deref(),
+                        completed_turn_id.as_deref(),
+                        Some(*turn_started),
+                        pending_turn_start_request_id.as_deref(),
+                        Some("item_completed_carried_test_end"),
+                    );
+                    return Ok(());
+                }
+                CodexCommandTerminalRoute::Continue {
+                    reused_ownership,
+                    active_capture_id,
+                } => (reused_ownership, active_capture_id),
+            };
+            let is_current_generation = matches!(
+                reused_ownership,
+                CodexReusedTerminalOwnership::CurrentGeneration { .. }
+            );
             let matches_completed_agent_message = turn_id.is_none()
                 && completed_turn_id.is_some()
                 && matches!(
@@ -1614,7 +1756,41 @@ pub(crate) fn handle_shared_codex_app_server_notification(
                 );
                 return Ok(());
             }
-            handle_codex_app_server_item_completed(item, state, session_id, turn_state, recorder)?;
+            finish_codex_visible_command_terminal(
+                state,
+                session_id,
+                runtime_token,
+                is_command_execution,
+                event_thread == session_thread_id.as_deref(),
+                *turn_started,
+                *turn_started_before_response || turn_id_provisional,
+                runtime_generation,
+                item_key,
+                item,
+                active_capture_id.as_ref(),
+                &reused_ownership,
+                turn_state,
+                launch_calls,
+                completion_accepted,
+            );
+            if is_current_generation && let Some(turn_generation) = runtime_generation {
+                let previous = std::mem::replace(
+                    &mut recorder.recorder_state.observation_provenance,
+                    EngramObservationProvenance::Runtime {
+                        token: runtime_token.clone(),
+                        turn_generation,
+                    },
+                );
+                let result = handle_codex_app_server_item_completed(
+                    item, state, session_id, turn_state, recorder,
+                );
+                recorder.recorder_state.observation_provenance = previous;
+                result?;
+            } else {
+                handle_codex_app_server_item_completed(
+                    item, state, session_id, turn_state, recorder,
+                )?;
+            }
         }
         "item/agentMessage/delta" => {
             let event_turn_id = shared_codex_event_turn_id(message);
@@ -1771,26 +1947,98 @@ pub(crate) fn handle_shared_codex_app_server_notification(
             // The legacy completion can name a turn older than the visible
             // one too. Give its exact carried item the same terminal handoff
             // as the typed event before applying transcript turn filtering.
+            let mut reused_ownership = CodexReusedTerminalOwnership::Unambiguous;
             if let Some(item) = message.pointer("/params/msg/item") {
-                if take_shared_codex_late_command_end(
+                let is_command_execution =
+                    item.get("type").and_then(Value::as_str) == Some("CommandExecution");
+                let item_key = item.get("id").and_then(Value::as_str);
+                let active_capture_id = match route_codex_command_terminal(
                     state,
                     session_id,
+                    runtime_token,
+                    runtime_generation,
                     session_thread_id.as_deref(),
+                    turn_id.as_deref(),
+                    *turn_started,
+                    *turn_started_before_response || turn_id_provisional,
+                    event_thread,
+                    event_turn,
                     message,
                     item,
+                    is_command_execution,
+                    turn_state,
+                    launch_calls,
+                    completion_accepted,
                 ) {
-                    return Ok(());
+                    CodexCommandTerminalRoute::Drop | CodexCommandTerminalRoute::DropCarried => {
+                        return Ok(());
+                    }
+                    CodexCommandTerminalRoute::Continue {
+                        reused_ownership: ownership,
+                        active_capture_id,
+                    } => {
+                        reused_ownership = ownership;
+                        active_capture_id
+                    }
+                };
+                if shared_codex_event_matches_visible_turn(
+                    turn_id.as_deref(),
+                    completed_turn_id.as_deref(),
+                    event_turn,
+                ) {
+                    finish_codex_visible_command_terminal(
+                        state,
+                        session_id,
+                        runtime_token,
+                        is_command_execution,
+                        event_thread == session_thread_id.as_deref(),
+                        *turn_started,
+                        *turn_started_before_response || turn_id_provisional,
+                        runtime_generation,
+                        item_key,
+                        item,
+                        active_capture_id.as_ref(),
+                        &reused_ownership,
+                        turn_state,
+                        launch_calls,
+                        completion_accepted,
+                    );
                 }
             }
-            handle_shared_codex_event_item_completed(
-                message,
-                state,
-                session_id,
-                turn_id.as_deref(),
-                completed_turn_id.as_deref(),
-                turn_state,
-                recorder,
-            )?;
+            if matches!(
+                reused_ownership,
+                CodexReusedTerminalOwnership::CurrentGeneration { .. }
+            ) && let Some(turn_generation) = runtime_generation
+            {
+                let previous = std::mem::replace(
+                    &mut recorder.recorder_state.observation_provenance,
+                    EngramObservationProvenance::Runtime {
+                        token: runtime_token.clone(),
+                        turn_generation,
+                    },
+                );
+                let result = handle_shared_codex_event_item_completed(
+                    message,
+                    state,
+                    session_id,
+                    turn_id.as_deref(),
+                    completed_turn_id.as_deref(),
+                    turn_state,
+                    recorder,
+                );
+                recorder.recorder_state.observation_provenance = previous;
+                result?;
+            } else {
+                handle_shared_codex_event_item_completed(
+                    message,
+                    state,
+                    session_id,
+                    turn_id.as_deref(),
+                    completed_turn_id.as_deref(),
+                    turn_state,
+                    recorder,
+                )?;
+            }
         }
         "codex/event/task_complete" => {
             if shared_codex_session_thread_id(method, message).is_some() {
@@ -1933,6 +2181,384 @@ fn handle_shared_codex_task_complete(
     Ok(())
 }
 
+/// Target filter forwarded to `EngramHost` late-end settlement.
+pub(crate) enum CodexReportedEndTarget {
+    ByCommand,
+    ByLocator {
+        execution_id: Option<String>,
+        carried_run_dir_key: Option<String>,
+        locator_key: String,
+        allow_unbound_observation: bool,
+        allow_unbound_carried: bool,
+    },
+    ByUnboundLocator {
+        execution_id: Option<String>,
+        locator_key: String,
+    },
+    ByExecution {
+        execution_id: Option<String>,
+    },
+}
+
+/// Outcome of shared Codex command-terminal ownership and late-end routing.
+enum CodexCommandTerminalRoute {
+    Drop,
+    DropCarried,
+    Continue {
+        reused_ownership: CodexReusedTerminalOwnership,
+        active_capture_id: Option<(String, CodexLauncherTurn, String)>,
+    },
+}
+
+/// Resolves only an unambiguously proven earlier execution when a terminal for
+/// another command hits a detached focused launch-only capture on a reused item
+/// ID. Never downgrades to `ByCommand` or targets `capture_execution`.
+#[allow(clippy::too_many_arguments)]
+fn resolve_proven_earlier_codex_terminal_target(
+    state: &AppState,
+    session_id: &str,
+    runtime_token: &RuntimeToken,
+    exclude_generation: Option<u64>,
+    capture_execution: &str,
+    key: &str,
+    item: &Value,
+    launch_calls: &CodexLaunchCalls,
+) -> Option<(CodexReportedEndTarget, Option<String>)> {
+    match state.resolve_codex_earlier_locator_target(
+        session_id,
+        runtime_token,
+        exclude_generation,
+        key,
+        item,
+        launch_calls,
+    ) {
+        CodexEarlierLocatorResolution::MatchedOpen {
+            execution_id,
+            carried_run_dir_key,
+            locator_key,
+        } if execution_id.as_deref() != Some(capture_execution) => Some((
+            CodexReportedEndTarget::ByLocator {
+                allow_unbound_observation: execution_id.is_none() && carried_run_dir_key.is_some(),
+                allow_unbound_carried: execution_id.is_some() && carried_run_dir_key.is_none(),
+                execution_id,
+                carried_run_dir_key,
+                locator_key: locator_key.clone(),
+            },
+            Some(locator_key),
+        )),
+        CodexEarlierLocatorResolution::UnboundLocator {
+            execution_id: Some(exec_id),
+            locator_key,
+        } if exec_id != capture_execution => Some((
+            CodexReportedEndTarget::ByUnboundLocator {
+                execution_id: Some(exec_id),
+                locator_key: locator_key.clone(),
+            },
+            Some(locator_key),
+        )),
+        CodexEarlierLocatorResolution::MatchedUniqueNoLocator {
+            execution_id: Some(exec_id),
+        } if exec_id != capture_execution => Some((
+            CodexReportedEndTarget::ByExecution {
+                execution_id: Some(exec_id),
+            },
+            None,
+        )),
+        CodexEarlierLocatorResolution::AlreadyHandledEarlier
+        | CodexEarlierLocatorResolution::DropNoOp
+        | CodexEarlierLocatorResolution::NoLocator
+        | CodexEarlierLocatorResolution::MatchedOpen { .. }
+        | CodexEarlierLocatorResolution::UnboundLocator { .. }
+        | CodexEarlierLocatorResolution::MatchedUniqueNoLocator { .. } => None,
+    }
+}
+
+/// Shared ownership and late-end routing for both typed `item/completed` and
+/// legacy `codex/event/item_completed` command notifications.
+#[allow(clippy::too_many_arguments)]
+fn route_codex_command_terminal(
+    state: &AppState,
+    session_id: &str,
+    runtime_token: &RuntimeToken,
+    runtime_generation: Option<u64>,
+    session_thread_id: Option<&str>,
+    turn_id: Option<&str>,
+    turn_started: bool,
+    provisional_turn: bool,
+    event_thread: Option<&str>,
+    event_turn_id: Option<&str>,
+    message: &Value,
+    item: &Value,
+    is_command_execution: bool,
+    turn_state: &CodexTurnState,
+    launch_calls: &mut CodexLaunchCalls,
+    completion_accepted: &mut bool,
+) -> CodexCommandTerminalRoute {
+    let item_key = item.get("id").and_then(Value::as_str);
+    let is_terminal_exit = EngramHost::codex_command_exit(item) != EngramCommandExit::NotFinished;
+    let explicit_earlier_turn = turn_started && event_turn_id.is_some() && event_turn_id != turn_id;
+    let active_call_mismatch = event_thread == session_thread_id
+        && is_command_execution
+        && item_key.is_some_and(|key| {
+            launch_calls.active_call_mismatches_item(key, runtime_generation, item)
+        });
+    let active_capture_id = event_thread
+        .filter(|thread| Some(*thread) == session_thread_id)
+        .and_then(|thread| {
+            let active_turn = CodexLauncherTurn::from_active(turn_id, runtime_generation)?;
+            Some((thread.to_owned(), active_turn, item_key?.to_owned()))
+        });
+    let (has_current_call, current_call_is_selected, already_retired_current) = item_key
+        .map(|key| launch_calls.current_call_state(key, runtime_generation))
+        .unwrap_or((false, false, false));
+    // Once a real terminal has retired the call or consumed its provider
+    // completion, drop any delayed nonterminal `inProgress` snapshot so it
+    // cannot overwrite the finished command card back to `Running`.
+    if is_command_execution
+        && !is_terminal_exit
+        && event_thread == session_thread_id
+        && !explicit_earlier_turn
+        && !active_call_mismatch
+        && (already_retired_current
+            || item_key.is_some_and(|key| {
+                state.has_consumed_codex_terminal_for_turn(
+                    session_id,
+                    runtime_token,
+                    runtime_generation,
+                    key,
+                )
+            }))
+    {
+        return CodexCommandTerminalRoute::Drop;
+    }
+    let reused_ownership = if !explicit_earlier_turn
+        && !active_call_mismatch
+        && turn_started
+        && event_thread == session_thread_id
+        && is_command_execution
+        && is_terminal_exit
+        && let (Some(key), Some(current_gen)) = (item_key, runtime_generation)
+    {
+        let stream_locator = active_capture_id
+            .as_ref()
+            .and_then(|id| turn_state.launcher_output.get(id))
+            .and_then(CodexLauncherOutput::observed_stream_locator);
+        state.classify_codex_reused_terminal(
+            session_id,
+            runtime_token,
+            current_gen,
+            key,
+            item,
+            stream_locator.as_deref(),
+            has_current_call,
+            current_call_is_selected,
+            already_retired_current,
+            launch_calls,
+        )
+    } else {
+        CodexReusedTerminalOwnership::Unambiguous
+    };
+    if matches!(
+        reused_ownership,
+        CodexReusedTerminalOwnership::Ambiguous | CodexReusedTerminalOwnership::AlreadyHandled
+    ) {
+        return CodexCommandTerminalRoute::Drop;
+    }
+    let is_earlier_generation = matches!(
+        reused_ownership,
+        CodexReusedTerminalOwnership::EarlierGeneration { .. }
+            | CodexReusedTerminalOwnership::EarlierUnboundLocator { .. }
+            | CodexReusedTerminalOwnership::EarlierUniqueNoLocator { .. }
+    );
+    let is_current_generation = matches!(
+        reused_ownership,
+        CodexReusedTerminalOwnership::CurrentGeneration { .. }
+    );
+    let (target_filter, earlier_locator_key) = match &reused_ownership {
+        CodexReusedTerminalOwnership::EarlierGeneration {
+            execution_id,
+            carried_run_dir_key,
+            locator_key,
+            allow_unbound_observation,
+        } => (
+            CodexReportedEndTarget::ByLocator {
+                allow_unbound_carried: execution_id.is_some() && carried_run_dir_key.is_none(),
+                execution_id: execution_id.clone(),
+                carried_run_dir_key: carried_run_dir_key.clone(),
+                locator_key: locator_key.clone(),
+                allow_unbound_observation: *allow_unbound_observation,
+            },
+            Some(locator_key.clone()),
+        ),
+        CodexReusedTerminalOwnership::EarlierUnboundLocator {
+            execution_id,
+            locator_key,
+        } => (
+            CodexReportedEndTarget::ByUnboundLocator {
+                execution_id: execution_id.clone(),
+                locator_key: locator_key.clone(),
+            },
+            Some(locator_key.clone()),
+        ),
+        CodexReusedTerminalOwnership::EarlierUniqueNoLocator { execution_id } => (
+            CodexReportedEndTarget::ByExecution {
+                execution_id: execution_id.clone(),
+            },
+            None,
+        ),
+        _ if is_command_execution
+            && is_terminal_exit
+            && event_thread == session_thread_id
+            && (explicit_earlier_turn || active_call_mismatch || !turn_started) =>
+        {
+            let exclude_gen = (explicit_earlier_turn || active_call_mismatch)
+                .then_some(runtime_generation)
+                .flatten();
+            if let Some(key) = item_key {
+                match state.resolve_codex_earlier_locator_target(
+                    session_id,
+                    runtime_token,
+                    exclude_gen,
+                    key,
+                    item,
+                    launch_calls,
+                ) {
+                    CodexEarlierLocatorResolution::AlreadyHandledEarlier => {
+                        return CodexCommandTerminalRoute::Drop;
+                    }
+                    CodexEarlierLocatorResolution::DropNoOp => {
+                        if !explicit_earlier_turn
+                            && !active_call_mismatch
+                            && !turn_started
+                            && runtime_generation.is_some()
+                            && !codex_command_is_recognized_test(
+                                item.get("command").and_then(Value::as_str),
+                            )
+                        {
+                            // A non-launcher visible command (such as
+                            // `test-launcher.mjs summary <dir>`) arriving right
+                            // after `turn/completed`: skip late Engram
+                            // settlement so earlier selected runs stay intact,
+                            // and let the visible-turn filter finish its card
+                            // scoped to `runtime_generation`.
+                            return CodexCommandTerminalRoute::Continue {
+                                reused_ownership: CodexReusedTerminalOwnership::CurrentGeneration {
+                                    execution_id: None,
+                                    locator_key: None,
+                                },
+                                active_capture_id,
+                            };
+                        }
+                        return CodexCommandTerminalRoute::Drop;
+                    }
+                    CodexEarlierLocatorResolution::MatchedOpen {
+                        execution_id,
+                        carried_run_dir_key,
+                        locator_key,
+                    } => (
+                        CodexReportedEndTarget::ByLocator {
+                            allow_unbound_observation: execution_id.is_none()
+                                && carried_run_dir_key.is_some(),
+                            allow_unbound_carried: execution_id.is_some()
+                                && carried_run_dir_key.is_none(),
+                            execution_id,
+                            carried_run_dir_key,
+                            locator_key: locator_key.clone(),
+                        },
+                        Some(locator_key),
+                    ),
+                    CodexEarlierLocatorResolution::UnboundLocator {
+                        execution_id,
+                        locator_key,
+                    } => (
+                        CodexReportedEndTarget::ByUnboundLocator {
+                            execution_id,
+                            locator_key: locator_key.clone(),
+                        },
+                        Some(locator_key),
+                    ),
+                    CodexEarlierLocatorResolution::MatchedUniqueNoLocator { execution_id } => {
+                        (CodexReportedEndTarget::ByExecution { execution_id }, None)
+                    }
+                    CodexEarlierLocatorResolution::NoLocator => {
+                        (CodexReportedEndTarget::ByCommand, None)
+                    }
+                }
+            } else {
+                (CodexReportedEndTarget::ByCommand, None)
+            }
+        }
+        _ => (CodexReportedEndTarget::ByCommand, None),
+    };
+    let exclude_turn_generation =
+        (explicit_earlier_turn || active_call_mismatch || is_earlier_generation)
+            .then_some(runtime_generation)
+            .flatten();
+    if is_command_execution
+        && is_terminal_exit
+        && event_thread.is_some()
+        && event_thread == session_thread_id
+        && turn_started
+        && !explicit_earlier_turn
+        && !active_call_mismatch
+        && !is_earlier_generation
+        && has_current_call
+        && (current_call_is_selected || is_current_generation)
+        && let Some(key) = item_key
+    {
+        // Retire a proven current-turn active call before handing off to Engram
+        // so detached FULL registration Phase 2 cannot observe a live token
+        // while `ended_at` remains unset for the detached worker.
+        let (settled_exec, settled_loc) = reused_ownership.current_settlement();
+        *completion_accepted = true;
+        launch_calls.retire_active_terminal_item_with_settlement(
+            key,
+            runtime_generation,
+            item,
+            settled_exec,
+            settled_loc,
+            provisional_turn,
+        );
+    }
+    if !is_current_generation && is_terminal_exit {
+        let outcome = take_shared_codex_late_command_end_excluding(
+            state,
+            session_id,
+            session_thread_id,
+            message,
+            item,
+            exclude_turn_generation,
+            &target_filter,
+            !active_call_mismatch,
+        );
+        #[cfg(test)]
+        if let Some(key) = item_key {
+            crate::codex::run_before_launch_only_observe_hook(key);
+        }
+        if outcome.consumed_terminal
+            && let (Some(key), Some(locator_key)) = (item_key, earlier_locator_key.as_deref())
+        {
+            launch_calls.record_handled_earlier_terminal(key, locator_key);
+        }
+        if outcome.taken_carried {
+            if exclude_turn_generation.is_none()
+                && let Some(key) = item_key
+            {
+                *completion_accepted = true;
+                launch_calls.retire_active_terminal_item(key, runtime_generation, item, false);
+            }
+            return CodexCommandTerminalRoute::DropCarried;
+        }
+    }
+    if active_call_mismatch || is_earlier_generation {
+        return CodexCommandTerminalRoute::Drop;
+    }
+    CodexCommandTerminalRoute::Continue {
+        reused_ownership,
+        active_capture_id,
+    }
+}
+
 /// Hands the end in a typed or legacy command `item`, whichever turn
 /// it names, to the Engram host, which takes it only for a test a turn's close
 /// carried under exactly this item's id (`EngramHost::codex_reported_end`).
@@ -1946,35 +2572,113 @@ pub(crate) fn take_shared_codex_late_command_end(
     message: &Value,
     item: &Value,
 ) -> bool {
+    take_shared_codex_late_command_end_excluding(
+        state,
+        session_id,
+        session_thread_id,
+        message,
+        item,
+        None,
+        &CodexReportedEndTarget::ByCommand,
+        true,
+    )
+    .taken_carried
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn take_shared_codex_late_command_end_excluding(
+    state: &AppState,
+    session_id: &str,
+    session_thread_id: Option<&str>,
+    message: &Value,
+    item: &Value,
+    exclude_turn_generation: Option<u64>,
+    target_filter: &CodexReportedEndTarget,
+    allow_forget_uncarried_running: bool,
+) -> CodexReportedEndOutcome {
     let method = message.get("method").and_then(Value::as_str).unwrap_or("");
     if !matches!(
         (method, item.get("type").and_then(Value::as_str)),
         ("item/completed", Some("commandExecution"))
             | ("codex/event/item_completed", Some("CommandExecution"))
     ) {
-        return false;
+        return CodexReportedEndOutcome::default();
     }
     let thread = shared_codex_session_thread_id(method, message);
     if thread.is_none() || thread != session_thread_id {
-        return false;
+        return CodexReportedEndOutcome::default();
     }
     let (Some(key), Some(command)) = (
         item.get("id").and_then(Value::as_str),
         item.get("command").and_then(Value::as_str),
     ) else {
-        return false;
+        return CodexReportedEndOutcome::default();
     };
     let exit = EngramHost::codex_command_exit(item);
     if exit == EngramCommandExit::NotFinished {
-        return false;
+        return CodexReportedEndOutcome::default();
     }
     let output = item
         .get("aggregatedOutput")
         .and_then(Value::as_str)
         .unwrap_or("");
-    state
-        .engram_host()
-        .codex_reported_end(session_id, key, command, output, exit)
+    let host = state.engram_host();
+    match target_filter {
+        CodexReportedEndTarget::ByCommand => host.codex_reported_end(
+            session_id,
+            key,
+            command,
+            output,
+            exit,
+            exclude_turn_generation,
+            allow_forget_uncarried_running,
+        ),
+        CodexReportedEndTarget::ByLocator {
+            execution_id,
+            carried_run_dir_key,
+            locator_key,
+            allow_unbound_observation,
+            allow_unbound_carried,
+        } => host.codex_reported_end_for_locator(
+            session_id,
+            key,
+            command,
+            output,
+            exit,
+            exclude_turn_generation,
+            execution_id.as_deref(),
+            carried_run_dir_key.as_deref(),
+            locator_key,
+            *allow_unbound_observation,
+            *allow_unbound_carried,
+            allow_forget_uncarried_running,
+        ),
+        CodexReportedEndTarget::ByUnboundLocator {
+            execution_id,
+            locator_key,
+        } => host.codex_reported_end_for_unbound_locator(
+            session_id,
+            key,
+            command,
+            output,
+            exit,
+            exclude_turn_generation,
+            execution_id.as_deref(),
+            locator_key,
+            allow_forget_uncarried_running,
+        ),
+        CodexReportedEndTarget::ByExecution { execution_id } => host
+            .codex_reported_end_for_execution(
+                session_id,
+                key,
+                command,
+                output,
+                exit,
+                exclude_turn_generation,
+                execution_id.as_deref(),
+                allow_forget_uncarried_running,
+            ),
+    }
 }
 
 /// Extracts the turn id from a Codex event by probing the several

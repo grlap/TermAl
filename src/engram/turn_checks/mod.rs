@@ -66,7 +66,8 @@ pub(crate) use self::lifecycle::{
 };
 pub(crate) use self::plain_writer_interference::engram_note_plain_worker;
 pub(crate) use self::reported_ends::{
-    EngramRunningCodexTest, engram_carry_running_codex_checks, engram_check_key_is_its_line,
+    CodexReportedEndOutcome, EngramRunningCodexTest, engram_carry_running_codex_checks,
+    engram_check_key_is_its_line,
 };
 pub(crate) use self::verification_bind::{EngramBindMeasurement, EngramVerificationBindTarget};
 pub(crate) use self::write_places::{

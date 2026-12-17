@@ -1638,6 +1638,7 @@ fn build_metadata_fence_scale_fixture(
                 declared_binding: None,
                 declared_native: None,
                 launch_only: false,
+                selected_launch: false,
                 final_unbound_proof: None,
                 declared_verdict_pending: false,
             };
@@ -2313,6 +2314,7 @@ fn keyed_metadata_fences_verify_retired_check_compacted_fallback_and_declared_re
             declared_binding: None,
             declared_native,
             launch_only: false,
+            selected_launch: false,
             final_unbound_proof: None,
             declared_verdict_pending: false,
         }

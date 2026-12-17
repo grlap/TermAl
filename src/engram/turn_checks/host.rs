@@ -23,7 +23,7 @@ use crate::engram::check::{
 };
 use crate::engram::source::apply_engram_named_root_selection_locked;
 use crate::engram::turn_checks::carried::{
-    EngramCarriedLaunchMarker, EngramLaunchDisposition, EngramWriterAct,
+    EngramCarriedCheck, EngramCarriedLaunchMarker, EngramLaunchDisposition, EngramWriterAct,
     engram_carried_checks_association_reset_lines, engram_carried_lost_to_restart_line,
     engram_check_is_launcher_full, engram_git_run_directory, engram_is_simple_full_launcher,
     engram_launch_disposition, engram_launcher_words, engram_parse_time,
@@ -37,11 +37,14 @@ use crate::engram::turn_checks::lifecycle::{
     engram_publish_check_notice, engram_session_worktree, engram_turn_named_root_key,
 };
 use crate::engram::turn_checks::reported_ends::{
-    engram_close_reported_end_carries, engram_take_stranded_reported_ends,
+    CodexReportedEndOutcome, ReportedEndTargetFilter, engram_close_reported_end_carries,
+    engram_take_stranded_reported_ends, reported_command_identity,
+    reported_command_matches_carried, reported_command_matches_observation,
 };
 use crate::engram::unadmitted::start_ordinary_runtime_observation;
 use crate::session::{AcpAgent, RuntimeToken};
 use crate::state::{AppState, SessionRecord, StateInner};
+use crate::test_run::TestRunCommandObservation;
 use serde_json::Value;
 use std::path::{Path as FsPath, PathBuf};
 
@@ -425,6 +428,7 @@ impl EngramHost<'_> {
     /// session carried since its turn closed under exactly that item key
     /// (`note_engram_reported_end`); the transcript is not touched. Returns
     /// whether it was taken.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn codex_reported_end(
         &self,
         session_id: &str,
@@ -432,9 +436,135 @@ impl EngramHost<'_> {
         command: &str,
         output: &str,
         exit: EngramCommandExit,
-    ) -> bool {
+        exclude_turn_generation: Option<u64>,
+        allow_forget_uncarried_running: bool,
+    ) -> CodexReportedEndOutcome {
         self.state
-            .note_engram_reported_end(session_id, key, command, output, exit)
+            .note_engram_reported_end_with_settlement_excluding(
+                session_id,
+                key,
+                command,
+                output,
+                exit,
+                exclude_turn_generation,
+                ReportedEndTargetFilter::ByCommand,
+                allow_forget_uncarried_running,
+                #[cfg(test)]
+                || {},
+            )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn codex_reported_end_for_locator(
+        &self,
+        session_id: &str,
+        key: &str,
+        command: &str,
+        output: &str,
+        exit: EngramCommandExit,
+        exclude_turn_generation: Option<u64>,
+        target_execution_id: Option<&str>,
+        target_carried_run_dir_key: Option<&str>,
+        locator_key: &str,
+        allow_unbound_observation: bool,
+        allow_unbound_carried: bool,
+        allow_forget_uncarried_running: bool,
+    ) -> CodexReportedEndOutcome {
+        self.state
+            .note_engram_reported_end_with_settlement_excluding(
+                session_id,
+                key,
+                command,
+                output,
+                exit,
+                exclude_turn_generation,
+                ReportedEndTargetFilter::ByLocator {
+                    execution_id: target_execution_id,
+                    carried_run_dir_key: target_carried_run_dir_key,
+                    locator_key,
+                    allow_unbound_observation,
+                    allow_unbound_carried,
+                },
+                allow_forget_uncarried_running,
+                #[cfg(test)]
+                || {},
+            )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn codex_reported_end_for_unbound_locator(
+        &self,
+        session_id: &str,
+        key: &str,
+        command: &str,
+        output: &str,
+        exit: EngramCommandExit,
+        exclude_turn_generation: Option<u64>,
+        target_execution_id: Option<&str>,
+        locator_key: &str,
+        allow_forget_uncarried_running: bool,
+    ) -> CodexReportedEndOutcome {
+        self.state
+            .note_engram_reported_end_with_settlement_excluding(
+                session_id,
+                key,
+                command,
+                output,
+                exit,
+                exclude_turn_generation,
+                ReportedEndTargetFilter::ByUnboundLocator {
+                    execution_id: target_execution_id,
+                    locator_key,
+                },
+                allow_forget_uncarried_running,
+                #[cfg(test)]
+                || {},
+            )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn codex_reported_end_for_execution(
+        &self,
+        session_id: &str,
+        key: &str,
+        command: &str,
+        output: &str,
+        exit: EngramCommandExit,
+        exclude_turn_generation: Option<u64>,
+        target_execution_id: Option<&str>,
+        allow_forget_uncarried_running: bool,
+    ) -> CodexReportedEndOutcome {
+        self.state
+            .note_engram_reported_end_with_settlement_excluding(
+                session_id,
+                key,
+                command,
+                output,
+                exit,
+                exclude_turn_generation,
+                ReportedEndTargetFilter::ByExecution {
+                    execution_id: target_execution_id,
+                },
+                allow_forget_uncarried_running,
+                #[cfg(test)]
+                || {},
+            )
+    }
+
+    pub(crate) fn reported_command_matches_observation(
+        command: &str,
+        row: &TestRunCommandObservation,
+    ) -> bool {
+        let identity = reported_command_identity(command);
+        reported_command_matches_observation(command, &identity, row)
+    }
+
+    pub(crate) fn reported_command_matches_carried(
+        command: &str,
+        carried: &EngramCarriedCheck,
+    ) -> bool {
+        let identity = reported_command_identity(command);
+        reported_command_matches_carried(&identity, carried)
     }
 
     /// The exit a Claude Bash tool result states.

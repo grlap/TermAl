@@ -114,7 +114,7 @@ export async function registrationHost(callback, {
       }
       let body = "";
       for await (const chunk of request) body += chunk;
-      const record = { method: request.method, path: request.url, body: JSON.parse(body), rawBody: body };
+      const record = { method: request.method, path: request.url, headers: request.headers, body: JSON.parse(body), rawBody: body };
       requests.push(record);
       if (acceptRegistration && !registrations.has(record.body.runId)) {
         registrations.set(record.body.runId, {

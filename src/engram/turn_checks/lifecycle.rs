@@ -68,8 +68,8 @@ use crate::engram::turn_checks::claude_interference::{
 use crate::engram::turn_checks::host::{EngramHost, EngramRecorderObservation};
 use crate::engram::turn_checks::plain_writer_interference::detached_plain_writer_cause;
 use crate::engram::turn_checks::reported_ends::{
-    engram_carried_running_key, engram_check_end_matches, engram_check_start_matches,
-    engram_forget_running_codex_test, engram_read_check_end, engram_record_check_end,
+    engram_carried_running_key_for_execution, engram_check_end_matches, engram_check_start_matches,
+    engram_forget_running_codex_test_for_execution, engram_read_check_end, engram_record_check_end,
 };
 use crate::engram::turn_checks::write_places::{
     EngramCommandPlaces, EngramLineChanges, EngramLostMove, engram_command_write_places,
@@ -92,7 +92,8 @@ use crate::host_reads::pinned_git_read::SOURCE_READ_TIMEOUT;
 use crate::state::{AppState, SessionRecord, StateInner};
 use crate::test_run::{
     TestCommandOriginalStart, TestRunCommandOrigin,
-    clear_finished_unclassified_test_commands_locked, test_run_runtime_identity,
+    clear_finished_unclassified_test_commands_locked, test_run_command_execution_id,
+    test_run_runtime_identity,
 };
 use crate::test_run::{TestRunState, plain_writer_root};
 use crate::turns::stamp_now;
@@ -2368,6 +2369,8 @@ impl AppState {
         let host_turn_ref = runtime_observation_check_owner(record)
             .map(str::to_owned)
             .expect("observation owner checked above");
+        let starting_execution_id =
+            test_run_command_execution_id(&inner.sessions[index], provenance, key);
         let other_writer = target.as_ref().and_then(|(_, _, target)| {
             let root = plain_writer_root(&target.root);
             engram_other_writer_cause_cached(&mut inner, index, &root).or_else(|| {
@@ -2399,7 +2402,7 @@ impl AppState {
         // check this command starts, where it may write at all. A Codex test
         // of the session still running in the check's worktree since its turn
         // closed, carried or not, runs alongside it as a command of its turn
-        // would (`engram_carried_running_key`).
+        // would (`engram_carried_running_key_for_execution`).
         let starts_declared = declared.is_some();
         let others_running = target.as_ref().and_then(|(_, _, target)| {
             let root = engram_path_key(&target.root);
@@ -2418,7 +2421,13 @@ impl AppState {
                 })
                 .cloned()
                 .or_else(|| {
-                    engram_carried_running_key(&record.engram, current_runtime.as_ref(), &root, key)
+                    engram_carried_running_key_for_execution(
+                        &record.engram,
+                        current_runtime.as_ref(),
+                        &root,
+                        key,
+                        Some(&starting_execution_id),
+                    )
                 })
         });
         let fresh = record
@@ -3509,6 +3518,8 @@ impl AppState {
             } else {
                 Vec::new()
             };
+            let ending_execution_id =
+                test_run_command_execution_id(&inner.sessions[index], provenance, key);
             let record = inner
                 .session_mut_by_index(index)
                 .expect("session index should be valid");
@@ -3521,7 +3532,11 @@ impl AppState {
                 record.engram.running_command_keys.remove(key);
                 record.engram.evicted_running_command_keys.remove(key);
                 record.engram.running_command_started_at.remove(key);
-                engram_forget_running_codex_test(&mut record.engram, key);
+                engram_forget_running_codex_test_for_execution(
+                    &mut record.engram,
+                    key,
+                    Some(&ending_execution_id),
+                );
                 record.engram.withheld_command_keys.remove(key);
                 record.engram.uncredited_command_notice_keys.remove(key);
                 record.engram.finish_uncredited_command_notice_owner(key);

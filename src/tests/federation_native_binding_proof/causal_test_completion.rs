@@ -3,7 +3,10 @@ use super::*;
 use crate::tests::test_runs::test_run_registration::causal_completion_fixture::{
     compact, finish, producer,
 };
-use crate::tests::test_runs::test_run_registration::selected_provider::selected_provider_completion;
+use crate::tests::test_runs::test_run_registration::selected_provider::{
+    SelectedLauncherForm, selected_codex_completion_without_terminal_output,
+    selected_codex_refuses_unsupported_and_foreign_forms, selected_provider_completion,
+};
 
 pub(super) struct Handles(Vec<AppState>);
 impl Drop for Handles {
@@ -822,6 +825,185 @@ async fn causal_pending_skips_ordinary_history_and_recovers_disconnected_reads_w
         before, after,
         "reads create no replacement send intent or delivery ledger"
     );
+    drop(handles);
+    server.finish().await;
+    fixture.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn selected_codex_relay_settles_full_and_refuses_invalid_launches_before_stages() {
+    let _scope = TestTempRootDirectoryScope::repository_local();
+    let fixture = Fixture::production_shape().await;
+    let (mut server, handles) = connect(&fixture).await;
+    let run_id = selected_codex_completion_without_terminal_output(
+        fixture.satellite.clone(),
+        MailboxTestMode::Full,
+        SelectedLauncherForm::Relative,
+        native_test_completion::Verdict::Pass,
+        |runner| {
+            let fixture = &fixture;
+            async move {
+                let key = "selected-codex-relative-full";
+                let request = SendMailboxMessageRequest {
+                    target_session_id: format!(
+                        "host:{}::{runner}",
+                        fixture.satellite_channel.snapshot.local.host_id
+                    ),
+                    message: "run the original selected causal request".into(),
+                    idempotency_key: key.into(),
+                    topic: None,
+                    state_stamp: None,
+                    class: None,
+                };
+                let input =
+                    crate::tests::mailboxes::test_request::typed_request(MailboxTestMode::Full);
+                let capture = fixture
+                    .central
+                    .prepare_mailbox_test_request(&fixture.native, key, Some(&input))
+                    .unwrap()
+                    .unwrap();
+                let receipt = fixture
+                    .central
+                    .send_native_mailbox_relay_with_test_custody(
+                        &fixture.native,
+                        &request,
+                        Some(&capture),
+                    )
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let page = fixture
+                    .satellite
+                    .read_native_mailbox_relay(
+                        &runner,
+                        MailboxRelayLocator::decode(&receipt.mailbox_id, false)
+                            .unwrap()
+                            .unwrap(),
+                        ReadMailboxRequest {
+                            read_key: None,
+                            issue_receipt: false,
+                            after_sequence: None,
+                            limit: 50,
+                        },
+                    )
+                    .await
+                    .unwrap();
+                page.messages
+                    .iter()
+                    .find(|message| message.id == receipt.message_id)
+                    .expect("recipient receives the actual typed relay request")
+                    .id
+                    .clone()
+            }
+        },
+    )
+    .await;
+    let registration = fixture
+        .satellite
+        .inner
+        .lock()
+        .unwrap()
+        .test_run_registrations[&run_id]
+        .clone();
+    let causal = test_run_causal_request(&registration).unwrap();
+    let completion_selector = CausalTestCompletionSelector {
+        canonical_message_id: causal.canonical_message_id.clone(),
+        payload: causal.payload.clone(),
+    };
+    let reply = wire(&fixture, completion_selector).await.unwrap();
+    let completion = reply.completion.expect(
+        "requester must observe durable settlement for selected launch without terminal output",
+    );
+    assert_eq!(completion.run_id, run_id);
+    assert_eq!(
+        completion.result.verdict,
+        native_test_completion::Verdict::Pass
+    );
+
+    // Reuse the same connected federation fixture for refusal cases using a
+    // distinct runner session, project and request keys (Full and Focused).
+    let selector_cell: Arc<Mutex<Vec<CausalTestCompletionSelector>>> = Arc::default();
+    let selector_capture = selector_cell.clone();
+    selected_codex_refuses_unsupported_and_foreign_forms(fixture.satellite.clone(), |runner| {
+        let fixture = &fixture;
+        async move {
+            let mut ids = Vec::new();
+            for (key, mode) in [
+                ("selected-codex-refusals-full", MailboxTestMode::Full),
+                ("selected-codex-refusals-focused", MailboxTestMode::Focused),
+            ] {
+                let request = SendMailboxMessageRequest {
+                    target_session_id: format!(
+                        "host:{}::{runner}",
+                        fixture.satellite_channel.snapshot.local.host_id
+                    ),
+                    message: "run the original selected causal request".into(),
+                    idempotency_key: key.into(),
+                    topic: None,
+                    state_stamp: None,
+                    class: None,
+                };
+                let input = crate::tests::mailboxes::test_request::typed_request(mode);
+                let capture = fixture
+                    .central
+                    .prepare_mailbox_test_request(&fixture.native, key, Some(&input))
+                    .unwrap()
+                    .unwrap();
+                let receipt = fixture
+                    .central
+                    .send_native_mailbox_relay_with_test_custody(
+                        &fixture.native,
+                        &request,
+                        Some(&capture),
+                    )
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let page = fixture
+                    .satellite
+                    .read_native_mailbox_relay(
+                        &runner,
+                        MailboxRelayLocator::decode(&receipt.mailbox_id, false)
+                            .unwrap()
+                            .unwrap(),
+                        ReadMailboxRequest {
+                            read_key: None,
+                            issue_receipt: false,
+                            after_sequence: None,
+                            limit: 50,
+                        },
+                    )
+                    .await
+                    .unwrap();
+                let message = page
+                    .messages
+                    .iter()
+                    .find(|message| message.id == receipt.message_id)
+                    .expect("recipient receives the actual typed relay request");
+                let canonical_message_id = MailboxRelayLocator::decode(&message.id, true)
+                    .unwrap()
+                    .unwrap()
+                    .id;
+                selector_capture
+                    .lock()
+                    .unwrap()
+                    .push(CausalTestCompletionSelector {
+                        canonical_message_id,
+                        payload: message.test_request.clone().unwrap(),
+                    });
+                ids.push(message.id.clone());
+            }
+            (ids.remove(0), ids.remove(0))
+        }
+    })
+    .await;
+    for refused_selector in selector_cell.lock().unwrap().clone() {
+        let refused_reply = wire(&fixture, refused_selector).await.unwrap();
+        assert!(
+            refused_reply.completion.is_none(),
+            "refused launches must never publish a completion"
+        );
+    }
     drop(handles);
     server.finish().await;
     fixture.finish().await;

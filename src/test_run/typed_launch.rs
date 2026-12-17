@@ -195,16 +195,84 @@ fn ready_typed_launcher_locked(
 }
 
 impl TestRunCausalBinding {
-    pub(crate) fn launch_stamp(&self) -> Uuid {
+    pub(crate) fn launch_stamp(&self) -> Option<Uuid> {
         match self {
-            Self::TypedWake { launch_stamp, .. } => *launch_stamp,
+            Self::TypedWake { launch_stamp, .. } => Some(*launch_stamp),
+            Self::SelectedLaunch { .. } => None,
         }
     }
 
     pub(crate) fn execution_id(&self) -> &str {
         match self {
-            Self::TypedWake { execution_id, .. } => execution_id,
+            Self::TypedWake { execution_id, .. } | Self::SelectedLaunch { execution_id, .. } => {
+                execution_id
+            }
         }
+    }
+
+    pub(crate) fn selected_process_identity(&self) -> Option<&str> {
+        match self {
+            Self::TypedWake { .. } => None,
+            Self::SelectedLaunch {
+                process_identity, ..
+            } => process_identity.as_deref(),
+        }
+    }
+
+    pub(crate) fn matches_selected_process_identity(&self, provided_process: Option<&str>) -> bool {
+        match self {
+            Self::TypedWake { .. } => true,
+            Self::SelectedLaunch {
+                process_identity, ..
+            } => process_identity.is_some() && process_identity.as_deref() == provided_process,
+        }
+    }
+
+    /// Public registration/query wire view, omitting internal replay discriminators.
+    pub(crate) fn public_wire(&self) -> Self {
+        match self {
+            Self::TypedWake {
+                launch_stamp,
+                execution_id,
+            } => Self::TypedWake {
+                launch_stamp: *launch_stamp,
+                execution_id: execution_id.clone(),
+            },
+            Self::SelectedLaunch { execution_id, .. } => Self::SelectedLaunch {
+                execution_id: execution_id.clone(),
+                process_identity: None,
+            },
+        }
+    }
+}
+
+pub(crate) fn validate_retained_causal_binding_for_request(
+    earlier: &TestRunRegistration,
+    typed_stamp: Option<Uuid>,
+    provided_process: Option<&str>,
+) -> Result<(), ApiError> {
+    if earlier
+        .causal_binding
+        .as_ref()
+        .and_then(TestRunCausalBinding::launch_stamp)
+        != typed_stamp
+    {
+        return Err(ApiError::conflict(
+            "original typed registration changed; no tests started",
+        ));
+    }
+    match earlier.causal_binding.as_ref() {
+        Some(binding @ TestRunCausalBinding::SelectedLaunch { .. })
+            if !binding.matches_selected_process_identity(provided_process) =>
+        {
+            Err(ApiError::conflict(
+                "selected registration replay does not match the original Codex command identity; no tests started",
+            ))
+        }
+        None if provided_process.is_some() => Err(ApiError::conflict(
+            "an existing unbound run cannot adopt a Codex launch binding",
+        )),
+        _ => Ok(()),
     }
 }
 
@@ -271,7 +339,7 @@ impl TypedLauncherEvidence {
     ) -> Result<(), ApiError> {
         let turn = current_typed_launch_turn(inner, session)
             .filter(|turn| {
-                turn.stamp == self.binding.launch_stamp() && turn.request == self.request
+                Some(turn.stamp) == self.binding.launch_stamp() && turn.request == self.request
             })
             .ok_or_else(stale_typed_launch)?;
         let mut starts = turn.starts.values().filter(|start| {
@@ -348,20 +416,11 @@ impl TypedLauncherEvidence {
                             .get(3..)
                             .is_some_and(|args| args == ["--input", "commit"])
                         && full_typed_launcher_plan_matches(stages)
-                } else if let ([stage], Some(Ok(argv))) = (
-                    stages.as_slice(),
-                    engram_focused_launcher_words(&self.command.program, &self.command.argv[1..]),
-                ) {
+                } else if let Some(Ok(argv)) =
+                    engram_focused_launcher_words(&self.command.program, &self.command.argv[1..])
+                {
                     request.get("full").and_then(Value::as_bool) == Some(false)
-                        && stage.as_object().is_some_and(|fields| {
-                            fields.keys().all(|key| {
-                                matches!(key.as_str(), "name" | "command" | "args" | "cwd")
-                            })
-                        })
-                        && stage["name"].as_str() == Some("focused")
-                        && stage["command"].as_str() == argv.first().map(String::as_str)
-                        && stage["args"] == json!(argv[1..])
-                        && stage.get("cwd").is_none_or(|cwd| cwd.as_str() == Some("."))
+                        && focused_typed_launcher_plan_matches(stages, argv)
                 } else {
                     false
                 }
@@ -432,7 +491,21 @@ pub(crate) fn typed_full_helper_args() -> &'static [Value] {
     &ARGS
 }
 
-fn full_typed_launcher_plan_matches(stages: &[Value]) -> bool {
+pub(crate) fn focused_typed_launcher_plan_matches(stages: &[Value], argv: &[String]) -> bool {
+    let [stage] = stages else {
+        return false;
+    };
+    stage.as_object().is_some_and(|fields| {
+        fields
+            .keys()
+            .all(|key| matches!(key.as_str(), "name" | "command" | "args" | "cwd"))
+    }) && stage["name"].as_str() == Some("focused")
+        && stage["command"].as_str() == argv.first().map(String::as_str)
+        && stage["args"] == json!(&argv[1..])
+        && stage.get("cwd").is_none_or(|cwd| cwd.as_str() == Some("."))
+}
+
+pub(crate) fn full_typed_launcher_plan_matches(stages: &[Value]) -> bool {
     let [fmt, check, typescript, helpers, rust, vitest] = stages else {
         return false;
     };
@@ -715,6 +788,7 @@ mod tests {
                 None,
                 Some(stamp),
                 "C:/probe/old",
+                None,
             )
             .await;
         assert!(matches!(stale, Err(error) if error.status == StatusCode::CONFLICT));
@@ -725,6 +799,7 @@ mod tests {
                 None,
                 None,
                 "C:/probe/new",
+                None,
             )
             .await;
         assert!(matches!(

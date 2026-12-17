@@ -19,6 +19,7 @@ const selector = "mailbox-message-11111111-1111-4111-8111-111111111111";
 const other = "relay-message-QWJjMTIz_-";
 const launchStamp = "11111111-1111-4111-8111-111111111111";
 const causalBinding = { kind: "typedWake", launchStamp, executionId: `observed-${"a".repeat(64)}` };
+const selectedCausalBinding = { kind: "selectedLaunch", executionId: `observed-${"c".repeat(64)}` };
 const project = fileURLToPath(new URL("../", import.meta.url));
 function fixture(t, { full = false, detached = false } = {}) {
   const parent = testTempDirectory();
@@ -32,8 +33,11 @@ function fixture(t, { full = false, detached = false } = {}) {
 }
 function saveRequest(f) { writeFileSync(join(f.runDirectory, "request.json"), JSON.stringify(f.request)); }
 function env(host) {
+  const base = { ...process.env };
+  delete base.CODEX_THREAD_ID;
+  delete base.CODEX_TOOL_CALL_ID;
   return fixtureSourceEnvironment({
-    ...process.env, TERMAL_SESSION_ID: "fixture-owner", TERMAL_BASE_URL: host.url, TERMAL_CLI: process.execPath,
+    ...base, TERMAL_SESSION_ID: "fixture-owner", TERMAL_BASE_URL: host.url, TERMAL_CLI: process.execPath,
   });
 }
 
@@ -227,6 +231,73 @@ test("an expired typed launch retries the same POST without obtaining a new star
   }, {
     autoAcknowledge: true, loseFirstReply: true, acceptRegistration: false, status: 409,
     errorReason: "original typed launch authority is no longer active; no tests started",
+  });
+});
+
+test("selected Codex launch sends thread/call headers, validates selectedLaunch binding, and recovers after lost ACK", async (t) => {
+  const f = fixture(t, { full: true });
+  initializeRepository(f.root);
+  await registrationHost(async (host) => {
+    const codexEnv = { ...env(host), CODEX_THREAD_ID: "selected-thread", CODEX_TOOL_CALL_ID: "selected-call" };
+    const runDirectory = await createRun({
+      root: f.root, full: true, input: "commit", requestMessageId: selector,
+      stages: [{ name: "focused", command: process.execPath, args: ["--version"] }],
+    }, codexEnv);
+    const request = JSON.parse(readFileSync(join(runDirectory, "request.json"), "utf8"));
+    assert.equal(request.requestMessageId, selector);
+    assert.equal(request.typedLaunchStamp, undefined);
+    assert.deepEqual(request.registration.causalBinding, selectedCausalBinding);
+    assert.equal(host.requests.length, 2);
+    assert.equal(host.requests[0].rawBody, host.requests[1].rawBody);
+    for (const req of host.requests) {
+      assert.equal(req.body.requestMessageId, selector);
+      assert.equal(req.headers["x-termal-codex-thread"], "selected-thread");
+      assert.equal(req.headers["x-termal-codex-call"], "selected-call");
+    }
+    await validateRunRegistration(request, env(host), runDirectory);
+    assert.equal(host.requests.length, 2, "preflight only reads the confirmed registration");
+  }, {
+    autoAcknowledge: true, loseFirstReply: true,
+    acknowledgement: ack => ({ ...ack, causalBinding: selectedCausalBinding }),
+    queryTransform: run => ({ ...run, causalBinding: selectedCausalBinding }),
+  });
+});
+
+test("selected Codex launch refuses partial Codex env before sending POST", async (t) => {
+  for (const partial of [{ CODEX_THREAD_ID: "only-thread" }, { CODEX_TOOL_CALL_ID: "only-call" }]) {
+    const f = fixture(t, { full: true });
+    f.request.requestMessageId = selector;
+    saveRequest(f);
+    await registrationHost(async (host) => {
+      await assert.rejects(
+        registerTestRun(f.request, f.runDirectory, { ...env(host), ...partial }),
+        /original Codex thread or tool call/u,
+      );
+      assert.equal(host.requests.length, 0, "partial Codex identity never posts registration");
+    }, { autoAcknowledge: true });
+  }
+});
+
+test("selected Codex launch fails closed when ACK omits/mismatches binding or GET changes execution", async (t) => {
+  const f = fixture(t, { full: true });
+  f.request.requestMessageId = selector;
+  saveRequest(f);
+  const codex = (host) => ({ ...env(host), CODEX_THREAD_ID: "selected-thread", CODEX_TOOL_CALL_ID: "selected-call" });
+  await registrationHost(async (host) => {
+    await assert.rejects(registerTestRun(f.request, f.runDirectory, codex(host)), /original selected launch binding/u);
+    assert.equal(host.queries.length, 0, "missing selectedLaunch binding stops before GET");
+  }, { autoAcknowledge: true });
+  await registrationHost(async (host) => {
+    await assert.rejects(registerTestRun(f.request, f.runDirectory, codex(host)), /original selected launch binding/u);
+    assert.equal(host.queries.length, 0, "typedWake binding on selected launch stops before GET");
+  }, { autoAcknowledge: true, acknowledgement: ack => ({ ...ack, causalBinding }) });
+  await registrationHost(async (host) => {
+    await assert.rejects(registerTestRun(f.request, f.runDirectory, codex(host)), /original selected launch execution/u);
+    assert.equal(host.requests.length, 1);
+  }, {
+    autoAcknowledge: true,
+    acknowledgement: ack => ({ ...ack, causalBinding: selectedCausalBinding }),
+    queryTransform: run => ({ ...run, causalBinding: { kind: "selectedLaunch", executionId: `observed-${"d".repeat(64)}` } }),
   });
 });
 

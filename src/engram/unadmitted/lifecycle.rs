@@ -505,6 +505,7 @@ impl AppState {
         notices.extend(engram_carry_running_codex_checks(
             record,
             &trace.host_turn_ref,
+            trace.generation,
         ));
         record.engram.active_turn_checks.retain(|check| {
             !correlated

@@ -399,14 +399,32 @@ function validateAcknowledgement(acknowledgement, runId) {
   }
 }
 
-function validateCausalBinding(request, binding) {
-  if (request.typedLaunchStamp === undefined && binding === undefined) return undefined;
-  if (request.typedLaunchStamp === undefined || request.requestMessageId !== undefined
-      || binding?.kind !== "typedWake" || binding.launchStamp !== request.typedLaunchStamp
-      || typeof binding.executionId !== "string" || !/^observed-[0-9a-f]{64}$/u.test(binding.executionId)) {
+function validateCausalBinding(request, binding, { requireSelectedBinding = false } = {}) {
+  if (request.typedLaunchStamp !== undefined) {
+    if (request.requestMessageId !== undefined
+        || binding?.kind !== "typedWake" || binding.launchStamp !== request.typedLaunchStamp
+        || typeof binding.executionId !== "string" || !/^observed-[0-9a-f]{64}$/u.test(binding.executionId)) {
+      throw responseFailure("identity_mismatch", "host did not acknowledge the original typed launch binding; no tests started");
+    }
+    return { kind: binding.kind, launchStamp: binding.launchStamp, executionId: binding.executionId };
+  }
+  if (request.requestMessageId !== undefined) {
+    if (binding === undefined) {
+      if (requireSelectedBinding) {
+        throw responseFailure("identity_mismatch", "host did not acknowledge the original selected launch binding; no tests started");
+      }
+      return undefined;
+    }
+    if (binding?.kind !== "selectedLaunch" || binding.launchStamp !== undefined
+        || typeof binding.executionId !== "string" || !/^observed-[0-9a-f]{64}$/u.test(binding.executionId)) {
+      throw responseFailure("identity_mismatch", "host did not acknowledge the original selected launch binding; no tests started");
+    }
+    return { kind: binding.kind, executionId: binding.executionId };
+  }
+  if (binding !== undefined) {
     throw responseFailure("identity_mismatch", "host did not acknowledge the original typed launch binding; no tests started");
   }
-  return { kind: binding.kind, launchStamp: binding.launchStamp, executionId: binding.executionId };
+  return undefined;
 }
 
 async function queryRegisteredRun(request, runDirectory, configuration, deadline, diagnostics, causalBinding) {
@@ -463,9 +481,16 @@ async function queryRegisteredRun(request, runDirectory, configuration, deadline
           : run.trackingDurability !== "durable" ? "durability_unconfirmed" : "identity_mismatch";
       throw responseFailure(category, "host query does not confirm this exact durable run");
     }
-    const observedBinding = validateCausalBinding(request, run.causalBinding);
-    if (observedBinding?.executionId !== causalBinding?.executionId) {
-      throw responseFailure("identity_mismatch", "host query does not confirm the original typed launch execution");
+    const observedBinding = validateCausalBinding(request, run.causalBinding, {
+      requireSelectedBinding: causalBinding?.kind === "selectedLaunch",
+    });
+    if (observedBinding?.kind !== causalBinding?.kind
+        || observedBinding?.launchStamp !== causalBinding?.launchStamp
+        || observedBinding?.executionId !== causalBinding?.executionId) {
+      const label = causalBinding?.kind === "selectedLaunch" || observedBinding?.kind === "selectedLaunch"
+        ? "original selected launch execution"
+        : "original typed launch execution";
+      throw responseFailure("identity_mismatch", `host query does not confirm the ${label}`);
     }
     return run;
   } catch (error) {
@@ -508,6 +533,18 @@ async function registerTestRunWithin(request, runDirectory, env) {
     if (!hasTermalContext(env)) {
       throw new Error("registration error: selected test requests require their native TermAl host");
     }
+  }
+  let codexHeaders = {};
+  let requireSelectedBinding = false;
+  if (request.requestMessageId !== undefined && (env.CODEX_THREAD_ID || env.CODEX_TOOL_CALL_ID)) {
+    if (!env.CODEX_THREAD_ID || !env.CODEX_TOOL_CALL_ID) {
+      throw new Error("registration error: selected test launch lacks the original Codex thread or tool call; no tests started");
+    }
+    codexHeaders = {
+      "x-termal-codex-thread": env.CODEX_THREAD_ID,
+      "x-termal-codex-call": env.CODEX_TOOL_CALL_ID,
+    };
+    requireSelectedBinding = true;
   }
   if (request.typedLaunchStamp !== undefined) {
     validateTypedLaunchStamp(request.typedLaunchStamp);
@@ -557,8 +594,12 @@ async function registerTestRunWithin(request, runDirectory, env) {
     try {
       const response = await fetch(url, {
         method: "POST",
-        headers: { "content-type": "application/json", "x-termal-registration-operation": diagnostics.operationId,
-          "x-termal-registration-attempt": String(diagnostics.attempt) },
+        headers: {
+          "content-type": "application/json",
+          "x-termal-registration-operation": diagnostics.operationId,
+          "x-termal-registration-attempt": String(diagnostics.attempt),
+          ...codexHeaders,
+        },
         body,
         signal: controller.signal,
         redirect: "error",
@@ -573,7 +614,7 @@ async function registerTestRunWithin(request, runDirectory, env) {
       definitiveRefusal = true;
       diagnostics.enter("post_validation");
       validateAcknowledgement(acknowledgement, request.runId);
-      const causalBinding = validateCausalBinding(request, acknowledgement.causalBinding);
+      const causalBinding = validateCausalBinding(request, acknowledgement.causalBinding, { requireSelectedBinding });
       const run = await queryRegisteredRun(request, runDirectory, configuration, deadline, diagnostics, causalBinding);
       diagnostics.enter("post_immutable");
       if (requestIdentity(request) !== identity) throw new Error("registration error: immutable request changed during acknowledgement");

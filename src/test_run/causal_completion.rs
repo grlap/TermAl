@@ -137,7 +137,8 @@ fn durable_native_test_run_from_rows(
                 .is_some_and(|row| {
                     row.execution_id == retained.execution_id
                         && (expected.causal_binding.is_none()
-                            || typed_registration_matches_observation(expected, row))
+                            || (expected.typed_launch_admitted
+                                && typed_registration_matches_observation(expected, row)))
                         && row.runtime_identity.is_some()
                         && row.summary.ended_at.is_some()
                         && row.summary.owner_session_id.as_deref()

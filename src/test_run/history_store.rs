@@ -446,18 +446,20 @@ impl<V, I: RowIndex<V>> IndexedRows<V, I> {
     /// work, run and claim ids and producer observation id (and the evidence
     /// list's membership); summary owner session, run id, terminal state,
     /// ended_at presence, and project_id; monitoring eligibility (report
-    /// awaited or launch unconfirmed); grant and tool identities; artifact
-    /// presence and artifact run id; and whether the observation has ended. For
-    /// compacted proofs: summary run id, and each nested observation's
-    /// execution id and association store and binding ids. For
-    /// registrations: run id, original causal request key, pending plain writer key, whether
+    /// awaited or launch unconfirmed); grant, runtime, and tool identities;
+    /// artifact presence and artifact run id; and whether the observation has
+    /// ended. For compacted proofs: summary run id, and each nested
+    /// observation's execution id, runtime and tool identities, artifact run
+    /// id, and association store and binding ids. For registrations: run id,
+    /// original causal request key, causal-binding execution id, pending plain
+    /// writer key, whether
     /// native terminal retention is still pending, and whether verification
     /// record ticking still applies (binding fields and non-terminal
-    /// verification_record ack). For compacted proofs, also the causal key from
-    /// the retained registration. Only result-filling paths use it (lifecycle
-    /// read, verification record, checkpoint, confirmed cursor). Test builds
-    /// rebuild the row's memberships before and after and panic before
-    /// installing on any difference.
+    /// verification_record ack). For compacted proofs, also the causal key and
+    /// causal-binding execution id from the retained registration. Only
+    /// result-filling paths use it (lifecycle read, verification record,
+    /// checkpoint, confirmed cursor). Test builds rebuild the row's memberships
+    /// before and after and panic before installing on any difference.
     pub(crate) fn update_unindexed_fields<R>(
         &mut self,
         key: &str,
@@ -742,12 +744,25 @@ fn check_bucket(row: &TestRunCommandObservation) -> TestRunCheckBucket {
     )
 }
 
+/// The bucket a Codex reused-item ownership lookup narrows to: owner,
+/// runtime identity, and tool identity.
+pub(crate) type TestRunRuntimeToolBucket = (Option<String>, Option<String>, String);
+
+fn runtime_tool_bucket(row: &TestRunCommandObservation) -> TestRunRuntimeToolBucket {
+    (
+        row.summary.owner_session_id.clone(),
+        row.runtime_identity.clone(),
+        row.tool_identity.clone(),
+    )
+}
+
 /// Candidate indexes over live observations, keyed by actual map key.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TestRunObservationIndex {
     lifecycle: BTreeMap<TestRunLifecycleKey, BTreeSet<String>>,
     producer: BTreeMap<String, BTreeSet<String>>,
     check: BTreeMap<TestRunCheckBucket, BTreeSet<String>>,
+    runtime_tool: BTreeMap<TestRunRuntimeToolBucket, BTreeSet<String>>,
     summary_run: BTreeMap<String, BTreeSet<String>>,
     artifact_run: BTreeMap<String, BTreeSet<String>>,
     unfinished_artifact_run: BTreeMap<String, BTreeSet<String>>,
@@ -784,6 +799,7 @@ impl RowIndex<TestRunCommandObservation> for TestRunObservationIndex {
             );
         }
         add_member(&mut self.check, check_bucket(row), key);
+        add_member(&mut self.runtime_tool, runtime_tool_bucket(row), key);
         add_member(&mut self.summary_run, row.summary.run_id.clone(), key);
         let terminal = observation_is_terminal(row);
         if terminal {
@@ -829,6 +845,7 @@ impl RowIndex<TestRunCommandObservation> for TestRunObservationIndex {
             );
         }
         remove_member(&mut self.check, &check_bucket(row), key);
+        remove_member(&mut self.runtime_tool, &runtime_tool_bucket(row), key);
         remove_member(&mut self.summary_run, &row.summary.run_id, key);
         let terminal = observation_is_terminal(row);
         if terminal {
@@ -856,6 +873,12 @@ impl TestRunObservationIndex {
     }
     pub(crate) fn check(&self, bucket: &TestRunCheckBucket) -> impl Iterator<Item = &String> {
         members(&self.check, bucket)
+    }
+    pub(crate) fn runtime_tool(
+        &self,
+        bucket: &TestRunRuntimeToolBucket,
+    ) -> impl Iterator<Item = &String> {
+        members(&self.runtime_tool, bucket)
     }
     pub(crate) fn summary_run(&self, run_id: &str) -> impl Iterator<Item = &String> {
         members(&self.summary_run, run_id)
@@ -898,8 +921,11 @@ impl TestRunObservationIndex {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TestRunCompactedIndex {
     causal: BTreeMap<TestRunCausalKey, BTreeSet<String>>,
+    causal_execution: BTreeMap<String, BTreeSet<String>>,
     lifecycle: BTreeMap<TestRunLifecycleKey, BTreeSet<String>>,
     summary_run: BTreeMap<String, BTreeSet<String>>,
+    artifact_run: BTreeMap<String, BTreeSet<String>>,
+    runtime_tool: BTreeMap<TestRunRuntimeToolBucket, BTreeSet<String>>,
     execution: BTreeMap<String, BTreeSet<String>>,
 }
 
@@ -908,6 +934,14 @@ impl RowIndex<TestRunCompacted> for TestRunCompactedIndex {
         if let Some(causal) = row.registration.as_ref().and_then(test_run_causal_key) {
             add_member(&mut self.causal, causal, key);
         }
+        if let Some(exec_id) = row
+            .registration
+            .as_ref()
+            .and_then(|reg| reg.causal_binding.as_ref())
+            .map(|binding| binding.execution_id().to_owned())
+        {
+            add_member(&mut self.causal_execution, exec_id, key);
+        }
         for observation in &row.observations {
             for association in &observation.evidence {
                 add_member(
@@ -915,6 +949,14 @@ impl RowIndex<TestRunCompacted> for TestRunCompactedIndex {
                     TestRunLifecycleKey::of(association),
                     key,
                 );
+            }
+            add_member(
+                &mut self.runtime_tool,
+                runtime_tool_bucket(observation),
+                key,
+            );
+            if let Some(artifact) = &observation.artifact {
+                add_member(&mut self.artifact_run, artifact.run_id.clone(), key);
             }
             add_member(&mut self.execution, observation.execution_id.clone(), key);
         }
@@ -925,6 +967,14 @@ impl RowIndex<TestRunCompacted> for TestRunCompactedIndex {
         if let Some(causal) = row.registration.as_ref().and_then(test_run_causal_key) {
             remove_member(&mut self.causal, &causal, key);
         }
+        if let Some(exec_id) = row
+            .registration
+            .as_ref()
+            .and_then(|reg| reg.causal_binding.as_ref())
+            .map(|binding| binding.execution_id().to_owned())
+        {
+            remove_member(&mut self.causal_execution, &exec_id, key);
+        }
         for observation in &row.observations {
             for association in &observation.evidence {
                 remove_member(
@@ -932,6 +982,14 @@ impl RowIndex<TestRunCompacted> for TestRunCompactedIndex {
                     &TestRunLifecycleKey::of(association),
                     key,
                 );
+            }
+            remove_member(
+                &mut self.runtime_tool,
+                &runtime_tool_bucket(observation),
+                key,
+            );
+            if let Some(artifact) = &observation.artifact {
+                remove_member(&mut self.artifact_run, &artifact.run_id, key);
             }
             remove_member(&mut self.execution, &observation.execution_id, key);
         }
@@ -943,11 +1001,23 @@ impl TestRunCompactedIndex {
     pub(crate) fn causal(&self, key: &TestRunCausalKey) -> impl Iterator<Item = &String> {
         members(&self.causal, key)
     }
+    pub(crate) fn causal_execution(&self, execution_id: &str) -> impl Iterator<Item = &String> {
+        members(&self.causal_execution, execution_id)
+    }
     pub(crate) fn lifecycle(&self, key: &TestRunLifecycleKey) -> impl Iterator<Item = &String> {
         members(&self.lifecycle, key)
     }
     pub(crate) fn summary_run(&self, run_id: &str) -> impl Iterator<Item = &String> {
         members(&self.summary_run, run_id)
+    }
+    pub(crate) fn artifact_run(&self, run_id: &str) -> impl Iterator<Item = &String> {
+        members(&self.artifact_run, run_id)
+    }
+    pub(crate) fn runtime_tool(
+        &self,
+        bucket: &TestRunRuntimeToolBucket,
+    ) -> impl Iterator<Item = &String> {
+        members(&self.runtime_tool, bucket)
     }
     pub(crate) fn execution(&self, execution_id: &str) -> impl Iterator<Item = &String> {
         members(&self.execution, execution_id)
@@ -958,6 +1028,7 @@ impl TestRunCompactedIndex {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TestRunRegistrationIndex {
     causal: BTreeMap<TestRunCausalKey, BTreeSet<String>>,
+    causal_execution: BTreeMap<String, BTreeSet<String>>,
     run: BTreeMap<String, BTreeSet<String>>,
     pending_native_run: BTreeSet<String>,
     plain_writers: BTreeMap<String, BTreeSet<String>>,
@@ -979,6 +1050,13 @@ impl RowIndex<TestRunRegistration> for TestRunRegistrationIndex {
         if let Some(causal) = test_run_causal_key(row) {
             add_member(&mut self.causal, causal, key);
         }
+        if let Some(binding) = &row.causal_binding {
+            add_member(
+                &mut self.causal_execution,
+                binding.execution_id().to_owned(),
+                key,
+            );
+        }
         add_member(&mut self.run, row.run_id.clone(), key);
         if needs_native_terminal_retention(row) {
             self.pending_native_run.insert(key.to_owned());
@@ -993,6 +1071,13 @@ impl RowIndex<TestRunRegistration> for TestRunRegistrationIndex {
         }
         if let Some(causal) = test_run_causal_key(row) {
             remove_member(&mut self.causal, &causal, key);
+        }
+        if let Some(binding) = &row.causal_binding {
+            remove_member(
+                &mut self.causal_execution,
+                &binding.execution_id().to_owned(),
+                key,
+            );
         }
         remove_member(&mut self.run, &row.run_id, key);
         if needs_native_terminal_retention(row) {
@@ -1015,6 +1100,9 @@ impl TestRunRegistrationIndex {
 
     pub(crate) fn causal(&self, key: &TestRunCausalKey) -> impl Iterator<Item = &String> {
         members(&self.causal, key)
+    }
+    pub(crate) fn causal_execution(&self, execution_id: &str) -> impl Iterator<Item = &String> {
+        members(&self.causal_execution, execution_id)
     }
     pub(crate) fn run(&self, run_id: &str) -> impl Iterator<Item = &String> {
         members(&self.run, run_id)

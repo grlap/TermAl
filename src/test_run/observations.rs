@@ -7,6 +7,8 @@ use crate::claude::{
     ClaudeObservationDisposition, ClaudeWorkOrigin, EngramObservationProvenance,
     claude_observation_disposition,
 };
+#[cfg(test)]
+use crate::codex::record_codex_terminal_observation_visit;
 use crate::declared_run::DeclaredRunReservation;
 use crate::engram::check::{
     EngramCheckCommand, EngramCommandExit, engram_is_launch_only_focused_command,
@@ -43,6 +45,7 @@ use crate::test_run::registration::{
     test_run_registration_view_from_observations, test_run_terminal_digest_matches,
     test_run_timestamp,
 };
+use crate::test_run::selected_launch::is_selected_check_command;
 use crate::test_run::{TestRunDisk, test_run_display_path, test_run_path_key};
 use crate::test_run::{
     TestRunEntry, TestRunPreset, TestRunState, TestRunSummary, test_run_effective_project_id,
@@ -188,6 +191,9 @@ pub(crate) struct TestRunCommandObservation {
     /// A successful command result acknowledged only a detached/background launch.
     #[serde(default)]
     pub(crate) launch_only: bool,
+    /// The observed command used a recognized selected-request launcher form.
+    #[serde(default)]
+    pub(crate) selected_launch: bool,
     // Minted only at the original execution's terminal provider boundary,
     // after positive host checks of both binding and reporting absence.
     #[serde(default)]
@@ -571,6 +577,54 @@ pub(crate) enum TestCommandOriginalStart {
     EarlierTurn,
 }
 
+fn test_run_turn_generation(
+    record: &SessionRecord,
+    provenance: &EngramObservationProvenance,
+) -> u64 {
+    match provenance {
+        EngramObservationProvenance::Runtime {
+            turn_generation, ..
+        } => *turn_generation,
+        EngramObservationProvenance::Claude(origin) => match &origin.origin {
+            ClaudeWorkOrigin::Attempt { turn_generation } => *turn_generation,
+            ClaudeWorkOrigin::Adopted { turn_generation } => *turn_generation,
+            ClaudeWorkOrigin::Unattributed => record.active_turn_generation,
+        },
+        EngramObservationProvenance::Ambient => record.active_turn_generation,
+    }
+}
+
+fn format_test_run_execution_id(
+    session_id: &str,
+    runtime_identity: &Option<String>,
+    turn_generation: u64,
+    tool_identity: &str,
+) -> String {
+    format!(
+        "observed-{}",
+        sha256_hex(
+            format!("{session_id}:{runtime_identity:?}:{turn_generation}:{tool_identity}")
+                .as_bytes()
+        )
+    )
+}
+
+pub(crate) fn test_run_command_execution_id(
+    record: &SessionRecord,
+    provenance: &EngramObservationProvenance,
+    key: &str,
+) -> String {
+    let runtime_identity = test_run_runtime_identity(record, provenance);
+    let turn_generation = test_run_turn_generation(record, provenance);
+    let tool_identity = sha256_hex(key.as_bytes());
+    format_test_run_execution_id(
+        &record.session.id,
+        &runtime_identity,
+        turn_generation,
+        &tool_identity,
+    )
+}
+
 impl TestRunCommandOrigin {
     // Called in the frame's first state read, before resolving directories.
     // A repeated ACP start and a statusless description both name the same
@@ -691,18 +745,11 @@ impl TestRunCommandOrigin {
     }
 
     pub(crate) fn execution_id(&self) -> String {
-        format!(
-            "observed-{}",
-            sha256_hex(
-                format!(
-                    "{}:{:?}:{}:{}",
-                    self.session_id,
-                    self.runtime_identity,
-                    self.turn_generation,
-                    self.tool_identity
-                )
-                .as_bytes()
-            )
+        format_test_run_execution_id(
+            &self.session_id,
+            &self.runtime_identity,
+            self.turn_generation,
+            &self.tool_identity,
         )
     }
     pub(crate) fn capture(
@@ -724,17 +771,7 @@ impl TestRunCommandOrigin {
             project_id: record.session.project_id.clone(),
             runtime_identity: test_run_runtime_identity(record, provenance),
             tool_identity: sha256_hex(key.as_bytes()),
-            turn_generation: match provenance {
-                EngramObservationProvenance::Runtime {
-                    turn_generation, ..
-                } => *turn_generation,
-                EngramObservationProvenance::Claude(origin) => match &origin.origin {
-                    ClaudeWorkOrigin::Attempt { turn_generation } => *turn_generation,
-                    ClaudeWorkOrigin::Adopted { turn_generation } => *turn_generation,
-                    ClaudeWorkOrigin::Unattributed => record.active_turn_generation,
-                },
-                EngramObservationProvenance::Ambient => record.active_turn_generation,
-            },
+            turn_generation: test_run_turn_generation(record, provenance),
             // The stored field is only a correlation bucket. It carries the
             // observed host-turn identity and grants no verification credit.
             grant_identity: owns_current
@@ -1195,6 +1232,7 @@ impl AppState {
                 || command.argv.get(1..).is_some_and(|args| {
                     engram_is_launch_only_focused_command(&command.program, args)
                 }));
+        let selected_launch = is_selected_check_command(command);
         if native.is_none()
             && command.simple
             && EngramHost::launcher_arguments(command).is_some()
@@ -1267,6 +1305,7 @@ impl AppState {
             declared_artifact: declared
                 .map(|binding| test_run_display_path(FsPath::new(&binding.artifact_canonical))),
             launch_only,
+            selected_launch,
             summary: TestRunSummary {
                 registration: TestRunRegistrationView::default(),
                 run_id: execution_id.clone(),
@@ -1455,6 +1494,31 @@ impl AppState {
         unknown_detail: Option<&str>,
         declared_verdict_pending: bool,
     ) -> Vec<String> {
+        self.observe_test_command_end_locked_with_declared_phase_excluding(
+            inner,
+            session_id,
+            provenance,
+            key,
+            exit,
+            unknown_detail,
+            declared_verdict_pending,
+            None,
+            None,
+        )
+    }
+
+    fn observe_test_command_end_locked_with_declared_phase_excluding(
+        &self,
+        inner: &mut StateInner,
+        session_id: &str,
+        provenance: &EngramObservationProvenance,
+        key: &str,
+        exit: Option<EngramCommandExit>,
+        unknown_detail: Option<&str>,
+        declared_verdict_pending: bool,
+        exclude_turn_generation: Option<u64>,
+        only_execution_id: Option<&str>,
+    ) -> Vec<String> {
         let Some(index) = inner.find_session_index(session_id) else {
             return Vec::new();
         };
@@ -1464,7 +1528,10 @@ impl AppState {
             inner.test_runs.unclassified_commands.retain(|_, pending| {
                 !(pending.origin.session_id == session_id
                     && pending.origin.runtime_identity == runtime_identity
-                    && pending.origin.tool_identity == tool_identity)
+                    && pending.origin.tool_identity == tool_identity
+                    && exclude_turn_generation
+                        .is_none_or(|excluded| pending.origin.turn_generation != excluded)
+                    && only_execution_id.is_none_or(|only| pending.origin.execution_id() == only))
             });
         }
         let turn = match provenance {
@@ -1477,23 +1544,51 @@ impl AppState {
             },
             EngramObservationProvenance::Ambient => None,
         };
-        let matches: Vec<String> = inner
-            .test_run_observations
-            .values()
-            .filter(|row| {
-                row.summary.owner_session_id.as_deref() == Some(session_id)
-                    && row.runtime_identity == runtime_identity
-                    && row.tool_identity == tool_identity
-                    && turn.is_none_or(|turn| row.turn_generation == turn)
-                    && row.summary.ended_at.is_none()
-                    && inner.sessions[index]
-                        .pending_launcher_outputs
-                        .get(&row.execution_id)
-                        .map(|output| output.owner)
-                        != Some(LauncherOutputOwner::CodexItem)
-            })
-            .map(|row| row.execution_id.clone())
-            .collect();
+        let row_matches = |row: &&TestRunCommandObservation| {
+            row.summary.owner_session_id.as_deref() == Some(session_id)
+                && row.runtime_identity == runtime_identity
+                && row.tool_identity == tool_identity
+                && turn.is_none_or(|turn| row.turn_generation == turn)
+                && exclude_turn_generation.is_none_or(|excluded| row.turn_generation != excluded)
+                && only_execution_id.is_none_or(|only| row.execution_id == only)
+                && row.summary.ended_at.is_none()
+                && inner.sessions[index]
+                    .pending_launcher_outputs
+                    .get(&row.execution_id)
+                    .map(|output| output.owner)
+                    != Some(LauncherOutputOwner::CodexItem)
+        };
+        let matches: Vec<String> = if let Some(only) = only_execution_id {
+            inner
+                .test_run_observations
+                .get(only)
+                .into_iter()
+                .inspect(|_| {
+                    #[cfg(test)]
+                    record_codex_terminal_observation_visit();
+                })
+                .filter(row_matches)
+                .map(|row| row.execution_id.clone())
+                .collect()
+        } else {
+            let bucket = (
+                Some(session_id.to_owned()),
+                runtime_identity.clone(),
+                tool_identity.clone(),
+            );
+            inner
+                .test_run_observations
+                .index()
+                .runtime_tool(&bucket)
+                .filter_map(|id| inner.test_run_observations.get(id))
+                .inspect(|_| {
+                    #[cfg(test)]
+                    record_codex_terminal_observation_visit();
+                })
+                .filter(row_matches)
+                .map(|row| row.execution_id.clone())
+                .collect()
+        };
         let mut ended = Vec::new();
         for id in &matches {
             let mut transitioned = false;

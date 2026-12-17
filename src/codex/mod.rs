@@ -53,6 +53,8 @@
 //   after the session map's guard is released.
 // - launcher_output: bounded, transient intake of the RUN locator of a
 //   launcher already observed.
+// - reused_terminal: reused-item command-terminal ownership classification
+//   and earlier-turn / idle resolution for selected launches.
 // - token_usage: bounded in-memory diagnostics of per-turn token usage.
 // - rpc: the JSON-RPC request and response plumbing and the model list.
 // - validation: validating a user's payload for an app-server request.
@@ -114,6 +116,7 @@ pub(crate) mod owned_server;
 mod prompt;
 pub(crate) mod repl;
 mod responses;
+mod reused_terminal;
 mod reviewer_mcp;
 mod reviewer_mcp_lifecycle;
 mod rpc;
@@ -178,8 +181,13 @@ pub(crate) use self::keeper::{
 pub(crate) use self::launcher_output::{
     CodexLaunchCalls, CodexLauncherLocator, CodexLauncherOutput, CodexLauncherTurn,
 };
+#[cfg(test)]
+pub(crate) use self::launcher_output::{
+    run_before_launch_only_observe_hook, set_before_launch_only_observe_hook,
+};
 pub(crate) use self::notices::build_shared_codex_global_notice;
 pub(crate) use self::prompt::handle_shared_codex_prompt_command_result;
+pub(crate) use self::reused_terminal::codex_execution_bound_to_other_directory;
 pub(crate) use self::reviewer_mcp::{CodexReviewerMcpObservation, CodexReviewerMcpScope};
 pub(crate) use self::rpc::{
     CODEX_MODEL_DISCOVERY_TIMEOUT, codex_initialize_params, read_codex_model_options,
@@ -226,7 +234,7 @@ pub(crate) use self::validation::{
 #[cfg(test)]
 pub(crate) use self::{
     app_requests::*, bin::*, delegation_release::*, discovery::*, engram_bootstrap::*, events::*,
-    failures::*, home::*, mcp::*, prompt::*, responses::*, reviewer_mcp::*,
+    failures::*, home::*, mcp::*, prompt::*, responses::*, reused_terminal::*, reviewer_mcp::*,
     reviewer_mcp_lifecycle::*, rpc::*, setup_slot::*, spawn::*, start_turn::*, stdin_watchdog::*,
     submissions::*, terminal_ownership::*, text_stream::*, thread_recovery::*, thread_reload::*,
     thread_routing::*, token_usage::*, turn_cleanup::*, turn_started::*,

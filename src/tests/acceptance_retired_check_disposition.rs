@@ -1953,6 +1953,7 @@ fn retain_rejected_check_terminal(state: &AppState, registration: &TestRunRegist
         declared_binding: None,
         declared_native: None,
         launch_only: true,
+        selected_launch: false,
         final_unbound_proof: None,
         declared_verdict_pending: false,
     };

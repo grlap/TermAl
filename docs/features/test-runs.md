@@ -48,6 +48,24 @@ test stages. Category and live runs do not accept it.
 
 The launcher stores `requestMessageId` in immutable `request.json`, includes it
 in launch identity only when present, and sends the same value in registration.
+In a native Codex shell, the launcher also sends the paired
+`x-termal-codex-thread` and `x-termal-codex-call` headers on registration, and
+the host binds the confirmed active provider command
+(`causalBinding.kind: "selectedLaunch"`) together with its registration before
+any stage starts. Supported Codex selected forms are
+relative `scripts/test-launcher.mjs` / `./scripts/test-launcher.mjs` for `full`
+and `focused`, plus same-checkout absolute `<checkout>/scripts/test-launcher.mjs`
+for `full`. Admission first checks the active Codex command and requested
+selector (refusing unrecognized commands, including absolute `focused`, and
+selector mismatches with HTTP 409). For a recognized command with a matching
+selector, a run directory outside the project's allowed run directories (such
+as one written under a foreign Git checkout) is rejected with HTTP 400 before
+comparing the immutable request, while a foreign checkout script registered in
+an allowed run directory or a mismatched plan is refused with HTTP 409; all
+refusals happen before stages run.
+Because the original provider observation is bound durably at registration,
+terminal artifact settlement retains native completion even when terminal
+provider output is absent or cut.
 The host reads the exact original through its existing authenticated mailbox
 reader. It checks the native recipient, payload, requested full/focused mode and
 committed-input requirement. Focus, prose and the newest message are never
@@ -293,10 +311,14 @@ the same count in its accessible label and tooltip. Zero active runs means no
 badge. Clicking the icon opens all projects. Per-run status and restart evidence
 impact remain in the Test Runs panel; there is no persistent global-header chip.
 
-`POST /api/sessions/{sessionId}/test-runs` accepts `{runId, runDirectory}` for an
-exact launcher request in the local project's Git run directories. Its successful
-response identifies `contract: "termal-durable-test-run-registration"`, `version: 1`
-and `registered: true`. The host acknowledges only after content persistence and
+`POST /api/sessions/{sessionId}/test-runs` accepts `{runId, runDirectory}` plus
+optional `requestMessageId` for an exact launcher request in the local
+project's Git run directories. A native Codex selected launch also sends the
+paired `x-termal-codex-thread` and `x-termal-codex-call` request headers
+alongside `requestMessageId` so the host can bind the confirmed active provider
+command (`causalBinding.kind: "selectedLaunch"`). Its successful response
+identifies `contract: "termal-durable-test-run-registration"`, `version: 1` and
+`registered: true`. The host acknowledges only after content persistence and
 query visibility. Identical retries retain one record; changed immutable request
 identity is refused. Registration failure never returns a durable ACK.
 
@@ -311,11 +333,14 @@ retrying the unchanged request preserves its captured association.
 
 Registration validates only the named run's canonical Git-admin parent and
 request. It does not enumerate historical runs or wait for the global artifact
-rescan. The four-field ACK stays unchanged. An immediate exact-id GET returns
-the durable registration with `source: "registration"` until the background
-index catches up; indexed detail has `source: "index"`. This fallback confirms
-launch identity and durability, not execution results. Cards and SSE continue
-through the background scanner, normally on its next two-second tick.
+rescan. The ordinary ACK retains its four fields. For a typed wake or a
+selected launch bound to an observed Codex command, the ACK also includes
+`causalBinding`, which clients preserve and confirm on the exact-id GET. An
+immediate exact-id GET returns the durable registration with
+`source: "registration"` until the background index catches up; indexed detail
+has `source: "index"`. This fallback confirms launch identity and durability,
+not execution results. Cards and SSE continue through the background scanner,
+normally on its next two-second tick.
 
 Registration adapters use `GET /api/test-runs/{id}?view=registration`. This
 view uses the same exact identity fence and returns only `source` and `run`.
@@ -323,7 +348,11 @@ The latter contains `runId`, `ownerSessionId`, `initiatingSessionId`,
 `registrationState`, `trackingDurability`, `trackingProvenances`, `creatorPid`,
 `startedAt`, `detached`, `runDir`, `worktree` and `bound`, whether the
 registration bound the run to work (never which work; the launcher's summary
-uses it to say why an unbound run earns no credit, docs/test.md). It reads no
+uses it to say why an unbound run earns no credit, docs/test.md), plus optional
+`requestMessageId` (when the run selected a mailbox test request) and optional
+`causalBinding` (when durably bound, either `{"kind": "typedWake",
+"launchStamp": "<uuid>", "executionId": "<id>"}` or `{"kind": "selectedLaunch",
+"executionId": "<id>"}`). It reads no
 stage/log detail and includes no source identities, commands, bound work
 lists or per-path data. Its encoded JSON
 is limited to 64 KiB; metadata that exceeds that bound is refused with HTTP 413

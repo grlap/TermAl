@@ -9,11 +9,11 @@ use crate::codex::events::shared_codex_event_turn_id;
 use crate::codex::shared_codex_session_thread_id;
 use crate::codex::terminal_ownership::{
     CODEX_DEFERRED_TERMINAL_BYTES, CODEX_DEFERRED_TERMINAL_LIMIT,
-    apply_owned_shared_codex_notification,
+    apply_owned_shared_codex_notification, codex_turn_is_retired,
 };
 use crate::engram::check::{
     EngramCheckCommand, EngramCommandExit, engram_launcher_observation_worktree,
-    engram_network_path, engram_observed_focused_launch, engram_truncate_utf8,
+    engram_network_path, engram_observed_focused_launch,
 };
 use crate::engram::declared_tests::engram_declared_start;
 use crate::engram::host_adapter::sha256_hex;
@@ -28,25 +28,62 @@ use crate::runtime::{CodexTurnState, SharedCodexSessionState, SharedCodexThreadM
 use crate::session::{RuntimeToken, SessionRuntime};
 use crate::state::{AppState, StateInner};
 use crate::test_run::{
-    LauncherOutputOwner, TEST_RUN_REGISTRATION_DURABILITY_BUDGET, TestRunCommandOrigin,
-    TestRunObservedArtifact, current_typed_launch_turn, is_canonical_test_run_id,
-    stale_typed_launch, test_run_runtime_identity,
+    LauncherOutputOwner, SelectedLauncherEvidence, TEST_RUN_REGISTRATION_DURABILITY_BUDGET,
+    TestRunCausalBinding, TestRunCommandObservation, TestRunCommandOrigin, TestRunObservedArtifact,
+    TestRunRegistration, current_typed_launch_turn, is_canonical_test_run_id,
+    is_selected_codex_full_command, is_selected_codex_launcher_command,
+    parse_selected_launcher_command, recognized_selected_launcher_command,
+    selected_codex_process_identity, stale_selected_launch, stale_typed_launch,
+    test_run_runtime_identity, typed_registration_matches_observation,
 };
-use crate::test_run::{TEST_RUN_PATH_MAX_BYTES, test_run_display_path};
+use crate::test_run::{TEST_RUN_PATH_MAX_BYTES, test_run_display_path, test_run_path_key};
 use crate::turns::{infer_command_output_language, shell_language, stamp_now};
 use crate::wire::{Agent, ApiError, Author, CommandStatus, Message, SessionStatus};
 use anyhow::Result;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path as FsPath, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
+
+#[derive(Debug)]
+struct ActiveCodexCommand {
+    command: Option<String>,
+    cwd: Option<String>,
+    generation: Option<u64>,
+    invalid: bool,
+    alive: Arc<AtomicBool>,
+}
+
+impl Drop for ActiveCodexCommand {
+    fn drop(&mut self) {
+        self.alive.store(false, Ordering::Release);
+    }
+}
+
+#[derive(Clone, Debug)]
+struct RetiredCodexCommand {
+    command: Option<String>,
+    cwd: Option<String>,
+    generation: Option<u64>,
+    selected: bool,
+    settled_execution_id: Option<String>,
+    settled_locator_key: Option<String>,
+}
+
+const CODEX_RETIRED_CALL_LIMIT: usize = 256;
 
 /// Per attachment and turn. The shell inherits its commandExecution id from
 /// Codex. Only a confirmed provider start makes that id usable at startup.
 #[derive(Default)]
 pub(crate) struct CodexLaunchCalls {
-    active: HashSet<String>,
+    active: HashMap<String, ActiveCodexCommand>,
+    retired: HashMap<String, RetiredCodexCommand>,
+    retired_selected_overflow_generation: Option<u64>,
+    #[cfg(test)]
+    retired_limit_override: Option<usize>,
+    handled_earlier_locators: HashSet<(String, String)>,
     changed: Arc<tokio::sync::Notify>,
     pub(crate) pending: Arc<Mutex<CodexLaunchQueue>>,
 }
@@ -73,6 +110,7 @@ struct DeferredLaunchBudget {
     saved_terminals: usize,
     lost_output_tags: DeferredLossTags,
     lost_terminal_tags: DeferredLossTags,
+    provisional_retired: Option<(u64, String)>,
 }
 
 #[derive(Default)]
@@ -428,7 +466,8 @@ impl CodexLaunchCalls {
                 if bytes > CODEX_DEFERRED_TERMINAL_BYTES {
                     let item = frame.pointer(item_ptr).unwrap();
                     let thread = shared_codex_session_thread_id(method, frame);
-                    let mut compact = json!({"params":{"threadId":thread, "turnId":tag}});
+                    let mut compact =
+                        json!({"method": method, "params":{"threadId":thread, "turnId":tag}});
                     let mut control = json!({});
                     for field in ["type", "id", "command", "cwd", "status", "exitCode"] {
                         if let Some(value) = item.get(field) {
@@ -438,10 +477,7 @@ impl CodexLaunchCalls {
                     if let Some(body) = item["aggregatedOutput"].as_str() {
                         output_cut = body.len() > CODEX_LOCATOR_CHUNK_LIMIT;
                         control["aggregatedOutput"] = if output_cut {
-                            json!(format!(
-                                "{}\n[output truncated while awaiting turn confirmation]",
-                                engram_truncate_utf8(body, CODEX_DEFERRED_TERMINAL_BYTES)
-                            ))
+                            json!("[output truncated while awaiting turn confirmation]")
                         } else {
                             json!(body)
                         };
@@ -550,6 +586,91 @@ impl CodexLaunchCalls {
         });
     }
 
+    fn active_generation_command(&self, key: &str, generation: u64) -> Option<&str> {
+        let active = self.active.get(key)?;
+        if active.invalid
+            || active.generation != Some(generation)
+            || !active.alive.load(Ordering::Acquire)
+        {
+            return None;
+        }
+        active.command.as_deref()
+    }
+
+    fn retired_limit(&self) -> usize {
+        #[cfg(test)]
+        if let Some(limit) = self.retired_limit_override {
+            return limit;
+        }
+        CODEX_RETIRED_CALL_LIMIT
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_retired_limit_for_test(&mut self, limit: usize) {
+        self.retired_limit_override = Some(limit);
+    }
+
+    fn retired_generation_command(&self, key: &str, generation: u64) -> Option<&str> {
+        let retired = self.retired.get(key)?;
+        (retired.generation == Some(generation))
+            .then(|| retired.command.as_deref())
+            .flatten()
+    }
+
+    pub(crate) fn record_active_start(&mut self, generation: Option<u64>, item: &Value) {
+        let Some(key) = item
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty() && s.len() <= 256)
+        else {
+            return;
+        };
+        let command = item
+            .get("command")
+            .and_then(Value::as_str)
+            .filter(|text| text.len() <= 8192)
+            .map(str::to_owned);
+        let cwd = item
+            .get("cwd")
+            .and_then(Value::as_str)
+            .filter(|cwd| {
+                FsPath::new(cwd).is_absolute()
+                    && cwd.len() <= TEST_RUN_PATH_MAX_BYTES
+                    && !engram_network_path(cwd)
+            })
+            .map(str::to_owned);
+        if let Some(prior) = self.active.get_mut(key) {
+            if prior.command != command || prior.cwd != cwd || prior.generation != generation {
+                prior.invalid = true;
+                prior.alive.store(false, Ordering::Release);
+            }
+            self.changed.notify_waiters();
+        } else if generation.is_some()
+            && (self
+                .retired
+                .get(key)
+                .is_some_and(|retired| retired.generation == generation)
+                || (self.retired_selected_overflow_generation == generation
+                    && command
+                        .as_deref()
+                        .is_none_or(is_selected_codex_launcher_command)))
+        {
+            self.changed.notify_waiters();
+        } else if self.active.len() < 256 {
+            self.active.insert(
+                key.to_owned(),
+                ActiveCodexCommand {
+                    command,
+                    cwd,
+                    generation,
+                    invalid: false,
+                    alive: Arc::new(AtomicBool::new(true)),
+                },
+            );
+            self.changed.notify_waiters();
+        }
+    }
+
     pub(crate) fn observe(
         &mut self,
         state: &AppState,
@@ -558,25 +679,228 @@ impl CodexLaunchCalls {
         generation: Option<u64>,
         method: &str,
         frame: &Value,
+        retire_completions: bool,
     ) {
-        if frame.pointer("/params/item/type").and_then(Value::as_str) == Some("commandExecution")
-            && let Some(key) = frame
-                .pointer("/params/item/id")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty() && s.len() <= 256)
-        {
+        let item = match method {
+            "item/started" | "item/completed" => frame.pointer("/params/item").filter(|item| {
+                item.get("type").and_then(Value::as_str) == Some("commandExecution")
+            }),
+            "codex/event/item_completed" => frame.pointer("/params/msg/item").filter(|item| {
+                item.get("type").and_then(Value::as_str) == Some("CommandExecution")
+            }),
+            _ => None,
+        };
+        if let Some(item) = item {
             match method {
-                "item/started" if self.active.len() < 256 => {
-                    self.active.insert(key.to_owned());
-                    self.changed.notify_waiters();
-                }
-                "item/completed" => {
-                    self.active.remove(key);
+                "item/started" => self.record_active_start(generation, item),
+                "item/completed" | "codex/event/item_completed" if retire_completions => {
+                    if let Some(key) = item
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty() && s.len() <= 256)
+                    {
+                        self.retire_active_terminal_item(key, generation, item, false);
+                    }
                 }
                 _ => {}
             }
         }
         state.observe_typed_codex_launcher_frame(session, runtime, generation, method, frame);
+    }
+
+    fn item_cwd_mismatches(active_cwd: Option<&str>, item: &Value) -> bool {
+        let Some(active) = active_cwd else {
+            return false;
+        };
+        let Some(completed) = item.get("cwd").and_then(Value::as_str) else {
+            return false;
+        };
+        test_run_path_key(active) != test_run_path_key(completed)
+    }
+
+    pub(crate) fn active_call_mismatches_item(
+        &self,
+        key: &str,
+        generation: Option<u64>,
+        item: &Value,
+    ) -> bool {
+        let item_command = item.get("command").and_then(Value::as_str);
+        if let Some(entry) = self.active.get(key) {
+            return entry.generation == generation
+                && !entry.invalid
+                && (item_command.is_some_and(|completed| {
+                    entry
+                        .command
+                        .as_deref()
+                        .is_some_and(|active| active != completed)
+                }) || Self::item_cwd_mismatches(entry.cwd.as_deref(), item));
+        }
+        self.retired.get(key).is_some_and(|entry| {
+            entry.generation == generation
+                && (item_command.is_some_and(|completed| {
+                    entry
+                        .command
+                        .as_deref()
+                        .is_some_and(|retired| retired != completed)
+                }) || Self::item_cwd_mismatches(entry.cwd.as_deref(), item))
+        })
+    }
+
+    pub(crate) fn retire_active_terminal_item(
+        &mut self,
+        key: &str,
+        generation: Option<u64>,
+        item: &Value,
+        provisional: bool,
+    ) {
+        self.retire_active_terminal_item_with_settlement(
+            key,
+            generation,
+            item,
+            None,
+            None,
+            provisional,
+        );
+    }
+
+    pub(crate) fn retire_active_terminal_item_with_settlement(
+        &mut self,
+        key: &str,
+        generation: Option<u64>,
+        item: &Value,
+        settled_execution_id: Option<String>,
+        settled_locator_key: Option<String>,
+        provisional: bool,
+    ) {
+        if EngramHost::codex_command_exit(item) == EngramCommandExit::NotFinished {
+            return;
+        }
+        let item_command = item.get("command").and_then(Value::as_str);
+        let matches = self.active.get(key).is_some_and(|entry| {
+            entry.generation == generation
+                && match (entry.command.as_deref(), item_command) {
+                    (Some(active), Some(completed)) => active == completed,
+                    _ => true,
+                }
+                && !Self::item_cwd_mismatches(entry.cwd.as_deref(), item)
+        });
+        if matches && let Some(removed) = self.active.remove(key) {
+            let selected = removed
+                .command
+                .as_deref()
+                .is_some_and(is_selected_codex_launcher_command);
+            let limit = self.retired_limit();
+            if self.retired.len() < limit || self.retired.contains_key(key) {
+                self.retired.insert(
+                    key.to_owned(),
+                    RetiredCodexCommand {
+                        command: removed.command.clone(),
+                        cwd: removed.cwd.clone(),
+                        generation: removed.generation,
+                        selected,
+                        settled_execution_id,
+                        settled_locator_key,
+                    },
+                );
+            } else {
+                if selected && removed.generation.is_some() {
+                    self.retired_selected_overflow_generation = removed.generation;
+                }
+                if provisional
+                    && let (Some(turn_gen), Some(cmd)) =
+                        (removed.generation, removed.command.clone())
+                {
+                    let mut pending = self.pending.lock().expect("Codex launch queue poisoned");
+                    if pending.streams.len() < 64 || pending.streams.contains_key(key) {
+                        let item_key = pending
+                            .streams
+                            .get_key_value(key)
+                            .map(|(stored, _)| Arc::clone(stored))
+                            .unwrap_or_else(|| Arc::from(key));
+                        pending
+                            .streams
+                            .entry(item_key)
+                            .or_default()
+                            .provisional_retired = Some((turn_gen, cmd));
+                    }
+                }
+            }
+            self.changed.notify_waiters();
+        }
+    }
+
+    pub(crate) fn current_call_state(
+        &self,
+        key: &str,
+        generation: Option<u64>,
+    ) -> (bool, bool, bool) {
+        if let Some(entry) = self.active.get(key)
+            && entry.generation == generation
+            && !entry.invalid
+            && entry.alive.load(Ordering::Acquire)
+        {
+            return (
+                true,
+                entry
+                    .command
+                    .as_deref()
+                    .is_some_and(is_selected_codex_launcher_command),
+                false,
+            );
+        }
+        if let Some(entry) = self.retired.get(key)
+            && entry.generation == generation
+        {
+            return (true, entry.selected, true);
+        }
+        (false, false, false)
+    }
+
+    pub(crate) fn record_handled_earlier_terminal(&mut self, key: &str, locator_key: &str) {
+        if self.handled_earlier_locators.len() < 256 {
+            self.handled_earlier_locators
+                .insert((key.to_owned(), locator_key.to_owned()));
+        }
+    }
+
+    pub(crate) fn has_handled_earlier_terminal(&self, key: &str, locator_key: &str) -> bool {
+        self.handled_earlier_locators
+            .contains(&(key.to_owned(), locator_key.to_owned()))
+    }
+
+    pub(crate) fn retired_matches_current_settlement(
+        &self,
+        key: &str,
+        generation: Option<u64>,
+        execution_id: Option<&str>,
+        locator_key: Option<&str>,
+    ) -> bool {
+        self.retired.get(key).is_some_and(|entry| {
+            entry.generation == generation
+                && (execution_id.is_none()
+                    || entry.settled_execution_id.is_none()
+                    || entry.settled_execution_id.as_deref() == execution_id)
+                && (locator_key.is_none()
+                    || entry.settled_locator_key.is_none()
+                    || entry.settled_locator_key.as_deref() == locator_key)
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_active_call(&self, key: &str) -> bool {
+        self.active.contains_key(key)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_waiter(&self) -> bool {
+        Arc::strong_count(&self.changed) > 1
+    }
+
+    #[cfg(test)]
+    pub(crate) fn active_command(&self, key: &str) -> Option<&str> {
+        self.active
+            .get(key)
+            .and_then(|entry| entry.command.as_deref())
     }
 }
 
@@ -594,7 +918,35 @@ fn launcher_frame_key<'a>(method: &str, frame: &'a Value) -> Option<&'a str> {
     item["id"].as_str()
 }
 
+/// Outcome of pre-adoption provisional launcher-frame handling.
+pub(crate) enum DeferUnprovenLauncherFrame {
+    /// Frame is not held by a provisional handshake; caller proceeds with normal dispatch.
+    NotDeferred,
+    /// Frame was queued in `launch_calls.pending` for replay on turn proof; caller returns.
+    Deferred,
+    /// Frame contradicted the provisional turn's expected command and was dropped without
+    /// queuing; caller must not forward it.
+    DroppedContradiction,
+    /// Finished selected FULL terminal handled before provisional turn adoption.
+    /// When `strict_drop` is true (command contradicted the provisional turn's
+    /// expected command or carried a retired turn tag in the pre-adoption
+    /// window), caller settles only an exact-locator `MatchedOpen` earlier FULL
+    /// and never forwards or adopts its tag. When `strict_drop` is false
+    /// (unretired tag in the pre-adoption window), caller settles `MatchedOpen`
+    /// or drops `AlreadyHandledEarlier` without adopting the tag and otherwise
+    /// proceeds with normal dispatch.
+    EarlierSelectedFull {
+        key: String,
+        generation: u64,
+        strict_drop: bool,
+    },
+}
+
 impl SharedCodexSessionState {
+    fn selected_turn_confirmed(&self) -> bool {
+        self.turn_started && !self.turn_id_provisional && !self.turn_started_before_response
+    }
+
     /// A tagged start cannot prove its own turn. Once part of this item's
     /// output is waiting on the handshake, its later output must wait in order.
     pub(crate) fn defer_unproven_launcher_frame(
@@ -604,35 +956,54 @@ impl SharedCodexSessionState {
         state: &AppState,
         session: &str,
         runtime: &RuntimeToken,
-    ) -> bool {
+    ) -> DeferUnprovenLauncherFrame {
         let (Some(key), Some(thread), Some(generation)) = (
             launcher_frame_key(method, frame),
             shared_codex_session_thread_id(method, frame),
             self.active_turn_generation,
         ) else {
-            return false;
+            return DeferUnprovenLauncherFrame::NotDeferred;
         };
         if Some(thread) != self.thread_id.as_deref() {
-            return false;
+            return DeferUnprovenLauncherFrame::NotDeferred;
         }
         let queue = self
             .launch_calls
             .pending
             .lock()
             .expect("Codex launch queue poisoned");
-        let request = if self.turn_started_before_response && self.turn_started {
+        let provisional_turn =
+            (self.turn_started_before_response || self.turn_id_provisional) && self.turn_started;
+        let request = if provisional_turn {
             self.pending_turn_start_request_id.as_deref()
         } else {
             queue.closed_request.as_deref()
         };
-        let Some(request) = request else { return false };
+        let Some(request) = request else {
+            return DeferUnprovenLauncherFrame::NotDeferred;
+        };
         let tag = shared_codex_event_turn_id(frame);
+        let frame_item = match method {
+            "item/completed" => frame.pointer("/params/item"),
+            "codex/event/item_completed" => frame.pointer("/params/msg/item"),
+            _ => None,
+        };
+        let frame_command = frame_item
+            .and_then(|item| item.get("command"))
+            .and_then(Value::as_str);
+        let is_finished_selected_full = method.ends_with("completed")
+            && frame_command.is_some_and(is_selected_codex_full_command)
+            && frame_item.is_some_and(|item| {
+                EngramHost::codex_command_exit(item) != EngramCommandExit::NotFinished
+            });
         let identity = |turn| (thread.to_owned(), turn, key.to_owned());
         let captures = &self.turn_state.launcher_output;
-        if tag.is_some_and(|id| {
-            captures.contains_key(&identity(CodexLauncherTurn::Native(id.to_owned())))
-        }) {
-            return false;
+        if !(provisional_turn && is_finished_selected_full)
+            && tag.is_some_and(|id| {
+                captures.contains_key(&identity(CodexLauncherTurn::Native(id.to_owned())))
+            })
+        {
+            return DeferUnprovenLauncherFrame::NotDeferred;
         }
         let launch = if method == "item/started"
             && tag.is_some()
@@ -647,17 +1018,63 @@ impl SharedCodexSessionState {
         } else {
             None
         };
+        let selected_start = launch.is_none()
+            && method == "item/started"
+            && tag.is_some()
+            && provisional_turn
+            && frame
+                .pointer("/params/item/command")
+                .and_then(Value::as_str)
+                .is_some_and(is_selected_codex_launcher_command);
         let admitted_item = captures
             .get(&identity(CodexLauncherTurn::Generation(generation)))
             .is_some_and(CodexLauncherOutput::is_launch_only);
+        let active_cmd = (provisional_turn && tag.is_some() && method.ends_with("completed"))
+            .then(|| self.launch_calls.active_generation_command(key, generation))
+            .flatten();
+        let active_selected_cmd =
+            active_cmd.filter(|command| is_selected_codex_launcher_command(command));
+        let admitted_selected =
+            active_selected_cmd.is_some_and(|expected| Some(expected) == frame_command);
+        let active_selected_contradiction =
+            active_selected_cmd.is_some_and(|expected| Some(expected) != frame_command);
+        let active_ordinary_contradicts_selected_full = active_cmd.is_some()
+            && active_selected_cmd.is_none()
+            && active_cmd != frame_command
+            && frame_command.is_some_and(is_selected_codex_full_command);
+        let retired_cmd = (provisional_turn
+            && tag.is_some()
+            && method.ends_with("completed")
+            && active_cmd.is_none()
+            && frame_command.is_some_and(is_selected_codex_full_command))
+        .then(|| {
+            self.launch_calls
+                .retired_generation_command(key, generation)
+                .or_else(|| {
+                    queue
+                        .streams
+                        .get(key)
+                        .and_then(|budget| budget.provisional_retired.as_ref())
+                        .filter(|(turn_gen, _)| *turn_gen == generation)
+                        .map(|(_, cmd)| cmd.as_str())
+                })
+        })
+        .flatten();
+        let retired_contradicts_selected_full =
+            retired_cmd.is_some() && retired_cmd != frame_command;
         let hold = if method == "item/started" {
-            launch.is_some()
+            launch.is_some() || selected_start
         } else {
             (tag.is_some() && admitted_item)
+                || admitted_selected
+                || active_selected_contradiction
+                || active_ordinary_contradicts_selected_full
+                || retired_contradicts_selected_full
                 || queue.frames.iter().any(|prior| {
                     prior.dispatch_on_proof
                         && prior.request == request
                         && prior.item_key() == Some(key)
+                        && (admitted_item || !prior.method.ends_with("completed"))
                 })
         };
         if hold {
@@ -683,13 +1100,23 @@ impl SharedCodexSessionState {
                         captures
                             .get(&identity(CodexLauncherTurn::Generation(generation)))
                             .and_then(CodexLauncherOutput::original_command)
+                    })
+                    .or(active_cmd)
+                    .or_else(|| {
+                        retired_contradicts_selected_full
+                            .then_some(retired_cmd)
+                            .flatten()
                     });
-                let command = frame
-                    .pointer("/params/item/command")
-                    .or_else(|| frame.pointer("/params/msg/item/command"))
-                    .and_then(Value::as_str);
-                if expected.is_some() && expected != command {
-                    return true;
+                if expected.is_some() && expected != frame_command {
+                    return if is_finished_selected_full {
+                        DeferUnprovenLauncherFrame::EarlierSelectedFull {
+                            key: key.to_owned(),
+                            generation,
+                            strict_drop: true,
+                        }
+                    } else {
+                        DeferUnprovenLauncherFrame::DroppedContradiction
+                    };
                 }
             }
             let request = request.to_owned();
@@ -705,10 +1132,25 @@ impl SharedCodexSessionState {
                     command,
                 )
             });
-            self.launch_calls
-                .defer(&request, method, frame, true, admitted_item, original);
+            self.launch_calls.defer(
+                &request,
+                method,
+                frame,
+                true,
+                admitted_item || admitted_selected,
+                original,
+            );
+            return DeferUnprovenLauncherFrame::Deferred;
         }
-        hold
+        if provisional_turn && self.turn_id.is_none() && tag.is_some() && is_finished_selected_full
+        {
+            return DeferUnprovenLauncherFrame::EarlierSelectedFull {
+                key: key.to_owned(),
+                generation,
+                strict_drop: tag.is_some_and(|id| codex_turn_is_retired(self, id)),
+            };
+        }
+        DeferUnprovenLauncherFrame::NotDeferred
     }
 }
 
@@ -800,7 +1242,11 @@ impl AppState {
                     }
                     if turn.turn_started
                         && !turn.turn_id_provisional
-                        && turn.launch_calls.active.contains(&call)
+                        && turn
+                            .launch_calls
+                            .active
+                            .get(&call)
+                            .is_some_and(|entry| !entry.invalid)
                     {
                         let stamp = if inner.test_runs.typed_launch_turns.contains_key(&session) {
                             Some(
@@ -813,9 +1259,9 @@ impl AppState {
                         };
                         return Ok(std::ops::ControlFlow::Break(stamp));
                     }
-                    Ok(std::ops::ControlFlow::Continue(
-                        turn.launch_calls.changed.clone().notified_owned(),
-                    ))
+                    let mut changed = Box::pin(turn.launch_calls.changed.clone().notified_owned());
+                    changed.as_mut().enable();
+                    Ok(std::ops::ControlFlow::Continue(changed))
                 })
                 .await?;
                 match outcome {
@@ -826,6 +1272,295 @@ impl AppState {
         })
         .await
         .map_err(|_| stale_typed_launch())?
+    }
+
+    /// Resolve the confirmed active Codex command for an explicitly selected
+    /// causal launch (`--request-message-id`). Always locks `shared.sessions`
+    /// before `state.inner` and refuses unrecognized or mismatched commands
+    /// immediately before any stage starts.
+    pub(crate) async fn codex_selected_launch_for_process(
+        &self,
+        session: &str,
+        selector: &str,
+        process: Option<(String, String)>,
+    ) -> Result<Option<SelectedLauncherEvidence>, ApiError> {
+        let Some((thread, call)) = process else {
+            return Ok(None);
+        };
+        let (shared, token, generation, runner_creation_id) = {
+            let inner = self.inner.lock().expect("state mutex poisoned");
+            let index = inner
+                .find_session_index(session)
+                .ok_or_else(|| ApiError::not_found("session not found"))?;
+            let record = &inner.sessions[index];
+            if record.session.agent != Agent::Codex {
+                return Err(ApiError::conflict(
+                    "Codex launch headers require a Codex session; no tests started",
+                ));
+            }
+            let SessionRuntime::Codex(handle) = &record.runtime else {
+                return Err(stale_selected_launch());
+            };
+            if record.runtime_stop_in_progress || record.session.status != SessionStatus::Active {
+                return Err(stale_selected_launch());
+            }
+            let shared = handle
+                .shared_session
+                .as_ref()
+                .ok_or_else(stale_selected_launch)?
+                .runtime
+                .sessions
+                .clone();
+            (
+                shared,
+                RuntimeToken::Codex(handle.runtime_id.clone()),
+                record.active_turn_generation,
+                record.federation_native_creation_id.clone(),
+            )
+        };
+        tokio::time::timeout(TEST_RUN_REGISTRATION_DURABILITY_BUDGET, async {
+            loop {
+                let shared = shared.clone();
+                let state = self.clone();
+                let (session, selector, thread, call, token, runner_creation_id) = (
+                    session.to_owned(),
+                    selector.to_owned(),
+                    thread.clone(),
+                    call.clone(),
+                    token.clone(),
+                    runner_creation_id.clone(),
+                );
+                let outcome = run_blocking_api(move || {
+                    let sessions = shared.lock().expect("shared Codex session mutex poisoned");
+                    let turn = sessions
+                        .get(&session)
+                        .filter(|turn| {
+                            turn.thread_id.as_deref() == Some(&thread)
+                                && turn.active_turn_generation == Some(generation)
+                                && !turn.terminal_identity_unresolved
+                        })
+                        .ok_or_else(stale_selected_launch)?;
+                    let inner = state.inner.lock().expect("state mutex poisoned");
+                    let index = inner
+                        .find_session_index(&session)
+                        .ok_or_else(stale_selected_launch)?;
+                    let record = &inner.sessions[index];
+                    if record.runtime_stop_in_progress
+                        || record.session.status != SessionStatus::Active
+                        || record.active_turn_generation != generation
+                        || !record.runtime.matches_runtime_token(&token)
+                        || record.federation_native_creation_id != runner_creation_id
+                    {
+                        return Err(stale_selected_launch());
+                    }
+                    if turn.selected_turn_confirmed() {
+                        if let Some(active) = turn.launch_calls.active.get(&call) {
+                            if active.invalid || active.generation != Some(generation) {
+                                return Err(stale_selected_launch());
+                            }
+                            let raw_command = active.command.as_deref().ok_or_else(|| {
+                                ApiError::conflict(
+                                    "original Codex command text is unavailable; no tests started",
+                                )
+                            })?;
+                            let cwd = active.cwd.as_deref().ok_or_else(|| {
+                                ApiError::conflict(
+                                    "original Codex command cwd is unavailable; no tests started",
+                                )
+                            })?;
+                            let command = recognized_selected_launcher_command(raw_command)
+                                .ok_or_else(|| {
+                                    ApiError::conflict(
+                                        "selected launcher command is not recognized for native completion; no tests started",
+                                    )
+                                })?;
+                            let spec = parse_selected_launcher_command(&command, &selector)
+                                .ok_or_else(|| {
+                                    ApiError::conflict(
+                                        "selected launcher command differs from its requested selector or supported form; no tests started",
+                                    )
+                                })?;
+                            let origin = TestRunCommandOrigin::capture(
+                                &inner,
+                                index,
+                                &EngramObservationProvenance::Runtime {
+                                    token: token.clone(),
+                                    turn_generation: generation,
+                                },
+                                &call,
+                            );
+                            let execution_id = origin.execution_id();
+                            let fingerprint = EngramHost::check_fingerprint(&command);
+                            if !inner.test_run_observations.get(&execution_id).is_some_and(
+                                |row| {
+                                    row.runtime_identity.is_some()
+                                        && row.summary.ended_at.is_none()
+                                        && row.declared_native.is_none()
+                                        && row.summary.owner_session_id.as_deref()
+                                            == Some(session.as_str())
+                                        && row.summary.project_id == record.session.project_id
+                                        && row.command_fingerprint == fingerprint
+                                },
+                            ) {
+                                return Err(ApiError::conflict(
+                                    "original provider observation for selected launch is unavailable; no tests started",
+                                ));
+                            }
+                            return Ok(std::ops::ControlFlow::Break(SelectedLauncherEvidence {
+                                binding: TestRunCausalBinding::SelectedLaunch {
+                                    execution_id,
+                                    process_identity: Some(selected_codex_process_identity(
+                                        &thread, &call,
+                                    )),
+                                },
+                                runtime: token,
+                                generation,
+                                runner_creation_id,
+                                command,
+                                cwd: cwd.to_owned(),
+                                spec,
+                                alive: Arc::clone(&active.alive),
+                            }));
+                        } else {
+                            if turn
+                                .launch_calls
+                                .retired
+                                .get(&call)
+                                .is_some_and(|retired| retired.generation == Some(generation))
+                                || turn.launch_calls.retired_selected_overflow_generation
+                                    == Some(generation)
+                            {
+                                return Err(stale_selected_launch());
+                            }
+                            let execution_id = TestRunCommandOrigin::capture(
+                                &inner,
+                                index,
+                                &EngramObservationProvenance::Runtime {
+                                    token: token.clone(),
+                                    turn_generation: generation,
+                                },
+                                &call,
+                            )
+                            .execution_id();
+                            if inner
+                                .test_run_observations
+                                .get(&execution_id)
+                                .is_some_and(|row| {
+                                    row.summary.ended_at.is_some() || row.summary.interrupted
+                                })
+                            {
+                                return Err(stale_selected_launch());
+                            }
+                        }
+                    }
+                    let mut changed = Box::pin(turn.launch_calls.changed.clone().notified_owned());
+                    changed.as_mut().enable();
+                    Ok(std::ops::ControlFlow::Continue(changed))
+                })
+                .await?;
+                match outcome {
+                    std::ops::ControlFlow::Break(evidence) => return Ok(Some(evidence)),
+                    std::ops::ControlFlow::Continue(changed) => changed.await,
+                }
+            }
+        })
+        .await
+        .map_err(|_| {
+            ApiError::conflict(
+                "original Codex command observation for selected launch is unavailable; no tests started",
+            )
+        })?
+    }
+
+    /// Whether an in-flight `SelectedLaunch` registration still belongs to its
+    /// live active Codex command (locking `shared.sessions` before `state.inner`).
+    pub(crate) fn selected_launch_is_live(
+        &self,
+        session: &str,
+        expected: &TestRunRegistration,
+        process: Option<&(String, String)>,
+    ) -> bool {
+        let Some((thread, call)) = process else {
+            return false;
+        };
+        let Some(TestRunCausalBinding::SelectedLaunch {
+            execution_id,
+            process_identity: Some(expected_process),
+        }) = expected.causal_binding.as_ref()
+        else {
+            return false;
+        };
+        if !expected.typed_launch_admitted
+            || selected_codex_process_identity(thread, call) != *expected_process
+        {
+            return false;
+        }
+        let Some((shared, token, generation)) = ({
+            let inner = self.inner.lock().expect("state mutex poisoned");
+            inner.find_session_index(session).and_then(|index| {
+                let record = &inner.sessions[index];
+                if record.session.agent != Agent::Codex
+                    || record.runtime_stop_in_progress
+                    || record.session.status != SessionStatus::Active
+                {
+                    return None;
+                }
+                let SessionRuntime::Codex(handle) = &record.runtime else {
+                    return None;
+                };
+                let shared = handle.shared_session.as_ref()?.runtime.sessions.clone();
+                Some((
+                    shared,
+                    RuntimeToken::Codex(handle.runtime_id.clone()),
+                    record.active_turn_generation,
+                ))
+            })
+        }) else {
+            return false;
+        };
+        let sessions = shared.lock().expect("shared Codex session mutex poisoned");
+        let Some(turn) = sessions.get(session).filter(|turn| {
+            turn.thread_id.as_deref() == Some(thread.as_str())
+                && turn.active_turn_generation == Some(generation)
+                && !turn.terminal_identity_unresolved
+                && turn.selected_turn_confirmed()
+        }) else {
+            return false;
+        };
+        if !turn.launch_calls.active.get(call).is_some_and(|entry| {
+            !entry.invalid
+                && entry.generation == Some(generation)
+                && entry.alive.load(Ordering::Acquire)
+        }) {
+            return false;
+        }
+        let inner = self.inner.lock().expect("state mutex poisoned");
+        let Some(index) = inner.find_session_index(session) else {
+            return false;
+        };
+        let record = &inner.sessions[index];
+        if record.runtime_stop_in_progress
+            || record.session.status != SessionStatus::Active
+            || record.active_turn_generation != generation
+            || !record.runtime.matches_runtime_token(&token)
+        {
+            return false;
+        }
+        let live_execution_id = TestRunCommandOrigin::capture(
+            &inner,
+            index,
+            &EngramObservationProvenance::Runtime {
+                token,
+                turn_generation: generation,
+            },
+            call,
+        )
+        .execution_id();
+        live_execution_id == *execution_id
+            && inner
+                .test_run_observations
+                .get(execution_id)
+                .is_some_and(|row| typed_registration_matches_observation(expected, row))
     }
 }
 
@@ -854,6 +1589,7 @@ pub(crate) fn confirm_codex_launch_calls(
         shared.active_turn_generation,
         false,
     );
+    shared.launch_calls.changed.notify_waiters();
 }
 
 pub(crate) fn replay_codex_launch_frames(
@@ -890,7 +1626,20 @@ pub(crate) fn replay_codex_launch_frames(
             continue;
         }
         let tag = shared_codex_event_turn_id(&candidate.frame).map(str::to_owned);
-        if tag.is_some() && tag.as_deref() != native {
+        let deferred_earlier_completed = !closed
+            && candidate.dispatch_on_proof
+            && !loss_marker
+            && candidate.original_start.is_none()
+            && candidate.method.ends_with("completed")
+            && tag.is_some()
+            && tag.as_deref() != native
+            && candidate
+                .frame
+                .pointer("/params/item/command")
+                .or_else(|| candidate.frame.pointer("/params/msg/item/command"))
+                .and_then(Value::as_str)
+                .is_some_and(is_selected_codex_full_command);
+        if tag.is_some() && tag.as_deref() != native && !deferred_earlier_completed {
             continue;
         }
         if !candidate.dispatch_on_proof {
@@ -902,6 +1651,7 @@ pub(crate) fn replay_codex_launch_frames(
                     generation,
                     candidate.method,
                     &candidate.frame,
+                    true,
                 );
             }
             continue;
@@ -943,9 +1693,12 @@ pub(crate) fn replay_codex_launch_frames(
             }
             continue;
         }
+        let mut foreground_turnless_unique = false;
         // The transcript may already belong to a successor. Only an existing
         // capture from this request's generation can receive a historical frame.
-        // Turnless frames also need a single original execution across turns.
+        // Turnless frames also need a single original execution across turns,
+        // except a confirmed open foreground selected start whose queued
+        // turnless terminal matches the live active call.
         if closed || tag.is_none() || candidate.loss_requires_unique {
             let Some((thread, key, turn)) = shared
                 .thread_id
@@ -961,32 +1714,57 @@ pub(crate) fn replay_codex_launch_frames(
             else {
                 continue;
             };
-            let Some((execution, _, original)) = shared
+            if let Some((execution, _, original)) = shared
                 .turn_state
                 .launcher_output
                 .get(&(thread.clone(), turn, key.to_owned()))
                 .and_then(CodexLauncherOutput::launch_execution)
-            else {
-                continue;
-            };
-            if Some(original) != generation
-                || ((candidate.loss_requires_unique || (tag.is_none() && !loss_marker))
-                    && !state.unique_codex_launcher_execution(execution))
             {
-                continue;
-            }
-            if tag.is_none()
-                && let Some(id) = native
+                if Some(original) != generation
+                    || ((candidate.loss_requires_unique || (tag.is_none() && !loss_marker))
+                        && !state.unique_codex_launcher_execution(execution))
+                {
+                    continue;
+                }
+                if tag.is_none()
+                    && let Some(id) = native
+                {
+                    candidate.frame["params"]["turnId"] = json!(id);
+                }
+            } else if !closed
+                && tag.is_none()
+                && !candidate.loss_requires_unique
+                && candidate.method.ends_with("completed")
+                && let Some(turn_gen) = generation
+                && shared.active_turn_generation == Some(turn_gen)
+                && shared.selected_turn_confirmed()
+                && shared.turn_id.as_deref() == native
+                && shared.launch_calls.current_call_state(key, Some(turn_gen))
+                    == (true, true, false)
+                && let Some(item) = candidate
+                    .frame
+                    .pointer("/params/item")
+                    .or_else(|| candidate.frame.pointer("/params/msg/item"))
+                && !shared
+                    .launch_calls
+                    .active_call_mismatches_item(key, Some(turn_gen), item)
+                && EngramHost::codex_command_exit(item) != EngramCommandExit::NotFinished
             {
-                candidate.frame["params"]["turnId"] = json!(id);
+                // Keep the frame turnless so reused-item ambiguity still runs
+                // through `classify_codex_reused_terminal`; when no earlier
+                // generation exists on this key, scope settlement directly to
+                // the confirmed generation.
+                foreground_turnless_unique =
+                    !state.codex_launcher_has_other_generation(session, runtime, key, turn_gen);
+            } else {
+                continue;
             }
         }
         if !closed
             && let Some(start) = candidate.original_start.take()
             && generation == Some(start.origin.turn_generation)
             && shared.active_turn_generation == generation
-            && shared.turn_started
-            && !shared.turn_id_provisional
+            && shared.selected_turn_confirmed()
             && shared.turn_id.as_deref() == native
             && tag.is_some()
             && state.session_matches_runtime_token(session, runtime)
@@ -1001,7 +1779,8 @@ pub(crate) fn replay_codex_launch_frames(
                 None,
             );
         }
-        if let Some(key) = launcher_frame_key(candidate.method, &candidate.frame)
+        if !deferred_earlier_completed
+            && let Some(key) = launcher_frame_key(candidate.method, &candidate.frame)
             && candidate.output_cut
             && let Some(thread) = shared.thread_id.as_ref()
             && let Some(turn) = CodexLauncherTurn::from_active(native, generation)
@@ -1045,9 +1824,30 @@ pub(crate) fn replay_codex_launch_frames(
             }
             state.invalidate_typed_codex_launcher_output(session, runtime, generation, key);
         }
+        if deferred_earlier_completed && candidate.output_cut {
+            // Truncated >256 KiB output cannot establish locator ownership or
+            // supply artifact evidence; preserve method and control fields only.
+            let item_ptr = if candidate.method == "codex/event/item_completed" {
+                "/params/msg/item"
+            } else {
+                "/params/item"
+            };
+            if let Some(item) = candidate
+                .frame
+                .pointer_mut(item_ptr)
+                .and_then(Value::as_object_mut)
+            {
+                item.remove("aggregatedOutput");
+            }
+        }
         let provenance = (!closed
-            && tag.is_some()
-            && matches!(candidate.method, "item/started" | "item/completed"))
+            && !deferred_earlier_completed
+            && ((tag.is_some() && matches!(candidate.method, "item/started" | "item/completed"))
+                || (foreground_turnless_unique
+                    && matches!(
+                        candidate.method,
+                        "item/completed" | "codex/event/item_completed"
+                    ))))
         .then_some(generation)
         .flatten()
         .map(|turn_generation| EngramObservationProvenance::Runtime {
@@ -1305,6 +2105,21 @@ impl CodexLauncherOutput {
         )
     }
 
+    pub(crate) fn observed_stream_locator(&self) -> Option<PathBuf> {
+        let mut stream = self.capture.clone();
+        if stream.has_complete_run_directory() {
+            stream.append("\n", false);
+        }
+        (!stream.invalid)
+            .then_some(stream.locator)
+            .flatten()
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(is_canonical_test_run_id)
+            })
+    }
+
     /// A provider can tag a delayed terminal with the successor turn. When
     /// both starts named the same command and item, the end needs a locator
     /// independently observed in this invocation's stream.
@@ -1342,6 +2157,12 @@ impl CodexLauncherOutput {
         item: &Value,
         finished: bool,
     ) {
+        #[cfg(test)]
+        BEFORE_LAUNCH_ONLY_OBSERVE_HOOK.with(|slot| {
+            if let Some(hook) = slot.borrow_mut().as_mut() {
+                hook(key);
+            }
+        });
         let CodexLauncherStart::LaunchOnly {
             execution,
             command,
@@ -1425,6 +2246,26 @@ impl CodexLauncherOutput {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static BEFORE_LAUNCH_ONLY_OBSERVE_HOOK: std::cell::RefCell<Option<Box<dyn FnMut(&str)>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn set_before_launch_only_observe_hook(hook: Option<Box<dyn FnMut(&str)>>) {
+    BEFORE_LAUNCH_ONLY_OBSERVE_HOOK.with(|slot| *slot.borrow_mut() = hook);
+}
+
+#[cfg(test)]
+pub(crate) fn run_before_launch_only_observe_hook(key: &str) {
+    BEFORE_LAUNCH_ONLY_OBSERVE_HOOK.with(|slot| {
+        if let Some(hook) = slot.borrow_mut().as_mut() {
+            hook(key);
+        }
+    });
+}
+
 const CODEX_LOCATOR_CHUNK_LIMIT: usize = 256 * 1024;
 
 impl CodexLauncherLocator {
@@ -1502,6 +2343,29 @@ impl CodexLauncherLocator {
     }
 }
 
+pub(super) fn codex_reply_run_locator(item: &Value) -> Option<PathBuf> {
+    codex_reply_locator(item, false)
+}
+
+pub(super) fn codex_reply_exact_run_locator(item: &Value) -> Option<PathBuf> {
+    codex_reply_locator(item, true)
+}
+
+fn codex_reply_locator(item: &Value, initial_only: bool) -> Option<PathBuf> {
+    let aggregate = item.get("aggregatedOutput").and_then(Value::as_str)?;
+    let mut reply = CodexLauncherLocator::default();
+    reply.append(aggregate, initial_only);
+    reply.append("\n", initial_only);
+    (!reply.invalid)
+        .then_some(reply.locator)
+        .flatten()
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(is_canonical_test_run_id)
+        })
+}
+
 impl AppState {
     /// A turnless or successor-tagged end cannot disambiguate a reused native
     /// item ID, even if the older execution has already left the open map.
@@ -1510,12 +2374,30 @@ impl AppState {
         let Some(original) = inner.test_run_observations.get(execution) else {
             return false;
         };
-        !inner.test_run_observations.values().any(|row| {
+        let bucket = (
+            original.summary.owner_session_id.clone(),
+            original.runtime_identity.clone(),
+            original.tool_identity.clone(),
+        );
+        let collides = |row: &TestRunCommandObservation| {
             row.execution_id != execution
-                && row.summary.owner_session_id == original.summary.owner_session_id
-                && row.runtime_identity == original.runtime_identity
-                && row.tool_identity == original.tool_identity
-        })
+                && row.summary.owner_session_id == bucket.0
+                && row.runtime_identity == bucket.1
+                && row.tool_identity == bucket.2
+        };
+        !inner
+            .test_run_observations
+            .index()
+            .runtime_tool(&bucket)
+            .filter_map(|key| inner.test_run_observations.get(key))
+            .any(collides)
+            && !inner
+                .test_run_compacted
+                .index()
+                .runtime_tool(&bucket)
+                .filter_map(|key| inner.test_run_compacted.get(key))
+                .flat_map(|compacted| compacted.observations.iter())
+                .any(collides)
     }
 
     /// An untagged terminal frame for a reused item cannot identify which card ended.
@@ -1534,14 +2416,30 @@ impl AppState {
             token: runtime.clone(),
             turn_generation: generation,
         };
-        let runtime_identity = test_run_runtime_identity(&inner.sessions[index], &provenance);
-        let tool = sha256_hex(key.as_bytes());
-        inner.test_run_observations.values().any(|row| {
-            row.summary.owner_session_id.as_deref() == Some(session)
-                && row.runtime_identity == runtime_identity
-                && row.tool_identity == tool
+        let bucket = (
+            Some(session.to_owned()),
+            test_run_runtime_identity(&inner.sessions[index], &provenance),
+            sha256_hex(key.as_bytes()),
+        );
+        let matches_other = |row: &TestRunCommandObservation| {
+            row.summary.owner_session_id == bucket.0
+                && row.runtime_identity == bucket.1
+                && row.tool_identity == bucket.2
                 && row.turn_generation != generation
-        })
+        };
+        inner
+            .test_run_observations
+            .index()
+            .runtime_tool(&bucket)
+            .filter_map(|key| inner.test_run_observations.get(key))
+            .any(matches_other)
+            || inner
+                .test_run_compacted
+                .index()
+                .runtime_tool(&bucket)
+                .filter_map(|key| inner.test_run_compacted.get(key))
+                .flat_map(|compacted| compacted.observations.iter())
+                .any(matches_other)
     }
 
     pub(crate) fn capture_codex_launcher_output(

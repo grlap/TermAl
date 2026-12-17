@@ -2444,6 +2444,10 @@ pub(crate) struct EngramSessionState {
     /// or replacement does not prove the command ended either: a stated
     /// limitation (`EngramRunningCodexTest`).
     pub(crate) running_codex_tests: Vec<EngramRunningCodexTest>,
+    /// Execution IDs whose provider-reported Codex terminal has already been
+    /// consumed (kept distinct from `results.json` artifact settlement setting
+    /// `summary.ended_at`), bounded in insertion order. In memory only.
+    pub(crate) consumed_codex_terminal_executions: VecDeque<String>,
     /// The run directories carried checks of this session settled or
     /// dropped used, newest last (`engram_note_consumed_runs`). In memory.
     pub(crate) carried_consumed_runs: Vec<PathBuf>,
@@ -2683,6 +2687,7 @@ impl Default for EngramSessionState {
             declared_run_turn: None,
             carried_checks: Vec::new(),
             running_codex_tests: Vec::new(),
+            consumed_codex_terminal_executions: VecDeque::new(),
             carried_consumed_runs: Vec::new(),
             carried_unmatched_launches: Vec::new(),
             running_command_keys: BTreeMap::new(),
@@ -2777,6 +2782,23 @@ impl EngramSessionState {
         self.unadmitted_active_turn
             .as_ref()
             .map(|trace| trace.host_turn_ref.as_str())
+    }
+
+    pub(crate) fn has_consumed_codex_terminal(&self, execution_id: &str) -> bool {
+        self.consumed_codex_terminal_executions
+            .iter()
+            .any(|existing| existing == execution_id)
+    }
+
+    pub(crate) fn mark_codex_terminal_consumed(&mut self, execution_id: &str) {
+        if self.has_consumed_codex_terminal(execution_id) {
+            return;
+        }
+        if self.consumed_codex_terminal_executions.len() >= 256 {
+            self.consumed_codex_terminal_executions.pop_front();
+        }
+        self.consumed_codex_terminal_executions
+            .push_back(execution_id.to_owned());
     }
 
     pub(crate) fn observed_opening(&self) -> Option<&EngramRuntimeOpeningRoot> {

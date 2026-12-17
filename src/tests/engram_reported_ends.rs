@@ -316,12 +316,14 @@ fn a_legacy_terminal_across_turns_closes_the_original_check_before_a_later_edit(
     start_test(&turn, &worktree, ITEM);
     assert_carried_at_close(&turn);
     dispatch_next_turn(&turn);
+    let next_generation = turn.record(|record| record.active_turn_generation);
     let runtime = shared_runtime(&turn);
     {
         let mut sessions = runtime.sessions.lock().unwrap();
         let shared = sessions.get_mut(&turn.session_id).unwrap();
         shared.turn_id = Some("turn-next".to_owned());
         shared.turn_started = true;
+        shared.active_turn_generation = Some(next_generation);
         shared.completed_turn_id = None;
     }
     handle_shared_codex_app_server_message(
@@ -356,11 +358,70 @@ fn a_legacy_terminal_across_turns_closes_the_original_check_before_a_later_edit(
             "the exact legacy terminal must reach the original carried check"
         );
         assert!(record.engram.running_codex_tests.is_empty());
+        assert!(
+            engram_carried_running_key(
+                &record.engram,
+                record.runtime.runtime_token().as_ref(),
+                &engram_path_key(&fs::canonicalize(&worktree).unwrap()),
+                SECOND_ITEM,
+            )
+            .is_none(),
+            "a later check in the worktree must see no overlap after the earlier terminal"
+        );
     });
     wait_for_carried_snapshots(&turn);
     turn.record(|record| {
         assert!(!record.engram.carried_checks[0].check.open_to_writes());
         assert!(record.engram.carried_checks[0].fence.is_none());
+    });
+
+    // Also verify an uncarried running Codex test marker from an earlier turn
+    // is forgotten when its explicit earlier-turn terminal arrives while the
+    // successor has its production active_turn_generation.
+    let uncarried_key = "exec-uncarried-running-item";
+    {
+        let mut inner = turn.state.inner.lock().unwrap();
+        let index = inner.find_session_index(&turn.session_id).unwrap();
+        let runtime_token = inner.sessions[index].runtime.runtime_token().unwrap();
+        inner.sessions[index]
+            .engram
+            .running_codex_tests
+            .push(EngramRunningCodexTest {
+                key: uncarried_key.to_owned(),
+                runtime: runtime_token,
+                root_key: engram_path_key(&fs::canonicalize(&worktree).unwrap()),
+                execution_id: None,
+            });
+    }
+    handle_shared_codex_app_server_message(
+        &json!({
+            "method": "item/completed",
+            "params": {
+                "threadId": THREAD,
+                "turnId": "turn-gone",
+                "item": {
+                    "type": "commandExecution",
+                    "id": uncarried_key,
+                    "command": SIZE_TEST,
+                    "status": "completed",
+                    "exitCode": 0,
+                    "aggregatedOutput": PASSING
+                }
+            }
+        }),
+        &turn.state,
+        &runtime.runtime_id,
+        &Arc::new(Mutex::new(HashMap::new())),
+        &runtime.sessions,
+        &runtime.thread_sessions,
+        &runtime.input_tx,
+    )
+    .expect("the uncarried earlier-turn terminal is handled");
+    turn.record(|record| {
+        assert!(
+            record.engram.running_codex_tests.is_empty(),
+            "an uncarried running Codex test must be forgotten on its earlier-turn terminal"
+        );
     });
 
     let edited = fs::canonicalize(&worktree).unwrap().join("README.md");
@@ -1013,6 +1074,1068 @@ fn a_check_started_after_the_carried_tests_end_is_not_overlapped_by_it() {
     );
 }
 
+/// A late direct Codex test (such as `cargo test`, not `test-launcher.mjs`)
+/// whose stdout prints a `results: <dir>/results.json` line for an unrelated
+/// ordinary launcher run owned by another session still settles its own
+/// carried check and clears its running-test overlap marker.
+#[test]
+fn a_late_direct_codex_test_printing_another_runs_results_path_still_settles() {
+    for (label, turn_id) in [
+        ("direct-test-other-results-earlier-turn", Some("turn-gone")),
+        ("direct-test-other-results-idle-turnless", None),
+    ] {
+        let (turn, worktree) = two_turns(label);
+        let other_run_id = "test-11111111-2222-4333-8444-555555555555";
+        let other_run_dir = worktree.join(".tmp").join("other-runs").join(other_run_id);
+        let other_run_dir_str = other_run_dir.to_string_lossy().into_owned();
+        {
+            let mut inner = turn.state.inner.lock().expect("state mutex poisoned");
+            inner.test_run_registrations.insert(
+                other_run_id.to_owned(),
+                TestRunRegistration {
+                    run_id: other_run_id.to_owned(),
+                    native_origin: None,
+                    causal_binding: None,
+                    typed_launch_admitted: false,
+                    pending_plain_writer: Default::default(),
+                    native_completion: None,
+                    native_completion_refusal: None,
+                    source_owner: None,
+                    project_id: None,
+                    run_directory: other_run_dir_str.clone(),
+                    locator_identity: None,
+                    worktree: cwd(&worktree),
+                    request_identity: "other-session-request-identity".to_owned(),
+                    initiating_session_id: "other-session".to_owned(),
+                    owning_session_id: "other-session".to_owned(),
+                    creator_pid: None,
+                    registered_at: "2026-12-17T00:00:00Z".to_owned(),
+                    started_at: None,
+                    preset: TestRunPreset::Focused,
+                    detached: Some(false),
+                    stage_names: Vec::new(),
+                    declared: None,
+                    declared_native: None,
+                    declared_terminal: None,
+                    work_binding: None,
+                    named_root: None,
+                    authority_store: None,
+                    validated_unbound: true,
+                    monitoring_interrupted_at: None,
+                    verification_record: None,
+                    retired_check_disposition: None,
+                    settlement_notice_undelivered: false,
+                },
+            );
+        }
+
+        start_test(&turn, &worktree, ITEM);
+        assert_carried_at_close(&turn);
+
+        let runtime = shared_runtime(&turn);
+        let output = format!(
+            "results: {}\n{PASSING}",
+            other_run_dir.join("results.json").display()
+        );
+        let mut params = json!({
+            "threadId": THREAD,
+            "item": {
+                "type": "commandExecution",
+                "id": ITEM,
+                "command": SIZE_TEST,
+                "status": "completed",
+                "exitCode": 0,
+                "aggregatedOutput": output,
+            },
+        });
+        if let Some(turn_id) = turn_id {
+            params["turnId"] = json!(turn_id);
+        }
+        handle_shared_codex_app_server_message(
+            &json!({ "method": "item/completed", "params": params }),
+            &turn.state,
+            &runtime.runtime_id,
+            &Arc::new(Mutex::new(HashMap::new())),
+            &runtime.sessions,
+            &runtime.thread_sessions,
+            &runtime.input_tx,
+        )
+        .expect("the late end is handled");
+
+        turn.record(|record| {
+            assert!(
+                record.engram.carried_checks[0].check.end.is_some(),
+                "{label}: direct test late end must settle even when output prints another run's results path"
+            );
+        });
+        wait_for_carried_snapshots(&turn);
+
+        let checkpoint = second_test_observation(&turn, &worktree);
+        let checks = observed_checks(&checkpoint);
+        assert_eq!(
+            checks.len(),
+            1,
+            "{label}: only the successor's check: {checkpoint:#}"
+        );
+        assert_eq!(checks[0]["observed_result"], "passed");
+        assert_no_automatic_credit(&turn);
+        let line = holder_line(&turn);
+        assert!(
+            !line.contains("was still running") && !line.contains("earned no credit"),
+            "{label}: overlap marker should be cleared after late direct test settles: {line}"
+        );
+    }
+}
+
+/// A wrapped declared test (such as `bash -lc 'flutter test --file-reporter ...'`)
+/// carried across turns still settles its observation, declared verdict wait,
+/// carried check, and overlap marker when an explicitly earlier-tagged terminal
+/// arrives while a confirmed successor turn is active.
+#[test]
+fn a_wrapped_declared_codex_test_settles_on_earlier_turn_terminal_during_successor_turn() {
+    const DECLARED: &str = "flutter test --file-reporter json:.termal-results/flutter.json";
+    const WRAPPED: &str =
+        "bash -lc 'flutter test --file-reporter json:.termal-results/flutter.json'";
+
+    for (label, passed, expected_state, expected_label) in [
+        ("wrapped-declared-pass", true, TestRunState::Passed, "PASS"),
+        ("wrapped-declared-fail", false, TestRunState::Failed, "FAIL"),
+    ] {
+        let (turn, worktree) = two_turns(label);
+        fs::write(worktree.join(".gitignore"), ".termal-results/\n").unwrap();
+        fs::write(
+            worktree.join("termal-tests.toml"),
+            format!(
+                "[[test]]\ncommand = '{DECLARED}'\ncwd = '.'\nartifact = '.termal-results/flutter.json'\n"
+            ),
+        )
+        .unwrap();
+        run_git_test_command(&worktree, &["add", "--", ".gitignore", "termal-tests.toml"]);
+        run_git_test_command(&worktree, &["commit", "--quiet", "-m", "declare test"]);
+
+        turn.recorder()
+            .command_started_in(ITEM, WRAPPED, Some(WRAPPED), Some(&cwd(&worktree)))
+            .expect("the wrapped declared start is observed");
+        turn.wait_for_snapshots();
+        let id = {
+            let inner = turn.state.inner.lock().unwrap();
+            let row = inner
+                .test_run_observations
+                .values()
+                .find(|row| row.tool_identity == sha256_hex(ITEM.as_bytes()))
+                .expect("wrapped declared observation exists");
+            assert!(row.declared_artifact.is_some());
+            row.execution_id.clone()
+        };
+        turn.finish();
+        turn.record(|record| {
+            let carried = record
+                .engram
+                .carried_checks
+                .iter()
+                .find(|carried| carried.check.key == ITEM)
+                .expect("wrapped declared test is carried");
+            assert!(carried.check.declared.is_some());
+        });
+
+        dispatch_next_turn(&turn);
+        let next_gen = turn.record(|record| record.active_turn_generation);
+        let runtime = shared_runtime(&turn);
+        {
+            let mut sessions = runtime
+                .sessions
+                .lock()
+                .expect("shared Codex session mutex poisoned");
+            let shared = sessions
+                .get_mut(&turn.session_id)
+                .expect("the session is known to the shared runtime");
+            shared.turn_id = Some("turn-next".to_owned());
+            shared.turn_started = true;
+            shared.active_turn_generation = Some(next_gen);
+            shared.completed_turn_id = None;
+        }
+        let registered = turn
+            .state
+            .create_test_run_wait_with(
+                &turn.session_id,
+                serde_json::from_value(json!({"runIds": [&id]})).unwrap(),
+                &|| {},
+            )
+            .unwrap();
+        assert!(!registered.resume_prompt_queued);
+
+        fs::create_dir_all(worktree.join(".termal-results")).unwrap();
+        fs::write(
+            worktree.join(".termal-results/flutter.json"),
+            if passed {
+                include_bytes!("fixtures/declared-dart/flutter-pass.jsonl").as_slice()
+            } else {
+                include_bytes!("fixtures/declared-dart/flutter-fail.jsonl").as_slice()
+            },
+        )
+        .unwrap();
+
+        report_late_end_on(&turn, &runtime, THREAD, ITEM, WRAPPED, 0);
+        turn.state.refresh_test_run_waits();
+
+        {
+            let inner = turn.state.inner.lock().unwrap();
+            let row = &inner.test_run_observations[&id];
+            assert_eq!(
+                row.summary.state, expected_state,
+                "{label}: wrapped declared observation must settle"
+            );
+            assert!(!row.declared_verdict_pending);
+            assert_eq!(row.summary.exit_code, Some(0));
+            let idx = inner.find_session_index(&turn.session_id).unwrap();
+            let resumes: Vec<_> = inner.sessions[idx]
+                .queued_prompts
+                .iter()
+                .filter(|prompt| prompt.pending_prompt.text.contains(&id))
+                .map(|prompt| prompt.pending_prompt.text.clone())
+                .collect();
+            assert_eq!(resumes.len(), 1, "{label}: wait must resume once");
+            assert!(
+                resumes[0].contains(&format!("- Verdict: {expected_label}")),
+                "{label}: {}",
+                resumes[0]
+            );
+        }
+        let reading = turn.record(|record| {
+            record
+                .engram
+                .carried_checks
+                .iter()
+                .find(|carried| carried.check.key == ITEM)
+                .unwrap()
+                .check
+                .end
+                .as_ref()
+                .expect("wrapped declared carried check must settle")
+                .declared
+                .clone()
+                .unwrap()
+        });
+        let result = reading
+            .wait_until(std::time::Instant::now() + DEADLOCK_GUARD)
+            .expect("the carried check's artifact read completed");
+        assert_eq!(
+            match result.verdict {
+                EngramTrxVerdict::Pass => "PASS",
+                EngramTrxVerdict::Fail(_) => "FAIL",
+                EngramTrxVerdict::Unknown(_) => "UNKNOWN",
+            },
+            expected_label
+        );
+        turn.record(|record| {
+            assert!(
+                record
+                    .engram
+                    .running_codex_tests
+                    .iter()
+                    .all(|running| running.key != ITEM),
+                "{label}: running-test overlap marker must clear after wrapped declared terminal"
+            );
+        });
+    }
+}
+
+/// After a settled selected FULL on a Codex item ID, carrying an ordinary
+/// `cargo test --lib` across turn close and starting the same command on the
+/// same item ID in the next turn must scope the earlier turnless terminal to
+/// the carried execution, preserve the successor's active call and open
+/// observation, and let the successor's own terminal settle its verdict and
+/// finish its command card.
+#[test]
+fn a_carried_ordinary_codex_test_after_settled_selected_full_preserves_same_command_successor() {
+    const SELECTED_FULL: &str = "node scripts/test-launcher.mjs full --input commit --request-message-id mailbox-message-11111111-2222-4333-8444-555555555555";
+    const ORD_CMD: &str = "cargo test --lib";
+    const SUCCESSOR_OUT: &str = "running 5 tests\ntest result: ok. 5 passed";
+
+    let (turn, worktree) = two_turns("ordinary-carry-after-settled-selected");
+    let worktree_cwd = cwd(&worktree);
+    let runtime = shared_runtime(&turn);
+    let pending = Arc::new(Mutex::new(HashMap::new()));
+    let send = |msg: &Value| {
+        handle_shared_codex_app_server_message(
+            msg,
+            &turn.state,
+            &runtime.runtime_id,
+            &pending,
+            &runtime.sessions,
+            &runtime.thread_sessions,
+            &runtime.input_tx,
+        )
+        .expect("Codex message handled");
+    };
+    let set_active_turn = |turn_id: &str| {
+        let turn_gen = turn.record(|record| record.active_turn_generation);
+        let mut sessions = runtime.sessions.lock().unwrap();
+        let shared = sessions.get_mut(&turn.session_id).unwrap();
+        shared.turn_id = Some(turn_id.to_owned());
+        shared.turn_started = true;
+        shared.turn_started_before_response = false;
+        shared.turn_id_provisional = false;
+        shared.completed_turn_id = None;
+        shared.active_turn_generation = Some(turn_gen);
+        shared.launch_calls = Default::default();
+        shared.recorder = Default::default();
+        turn_gen
+    };
+
+    // Turn 1: settled selected FULL on ITEM leaves a historical selected row.
+    set_active_turn("turn-1-selected");
+    send(&json!({
+        "method": "item/started",
+        "params": {
+            "threadId": THREAD,
+            "turnId": "turn-1-selected",
+            "item": { "type": "commandExecution", "id": ITEM, "cwd": worktree_cwd, "command": SELECTED_FULL },
+        }
+    }));
+    send(&json!({
+        "method": "item/completed",
+        "params": {
+            "threadId": THREAD,
+            "turnId": "turn-1-selected",
+            "item": {
+                "type": "commandExecution", "id": ITEM, "cwd": worktree_cwd,
+                "command": SELECTED_FULL, "status": "completed", "exitCode": 0, "aggregatedOutput": "",
+            },
+        }
+    }));
+    turn.wait_for_snapshots();
+    {
+        let inner = turn.state.inner.lock().unwrap();
+        assert!(
+            inner.test_run_observations.values().any(|row| {
+                row.tool_identity == sha256_hex(ITEM.as_bytes()) && row.selected_launch
+            }),
+            "Turn 1 selected FULL observation must be recorded"
+        );
+    }
+    turn.finish();
+
+    // Turn 2: ordinary `cargo test --lib` on reused ITEM outlives its turn.
+    dispatch_next_turn(&turn);
+    let turn2_gen = set_active_turn("turn-2-ord-carry");
+    send(&json!({
+        "method": "item/started",
+        "params": {
+            "threadId": THREAD,
+            "turnId": "turn-2-ord-carry",
+            "item": { "type": "commandExecution", "id": ITEM, "cwd": worktree_cwd, "command": ORD_CMD },
+        }
+    }));
+    turn.wait_for_snapshots();
+    let obs_turn2 = {
+        let inner = turn.state.inner.lock().unwrap();
+        inner
+            .test_run_observations
+            .values()
+            .find(|row| {
+                row.tool_identity == sha256_hex(ITEM.as_bytes()) && row.turn_generation == turn2_gen
+            })
+            .expect("Turn 2 ordinary observation")
+            .execution_id
+            .clone()
+    };
+    turn.finish();
+    turn.record(|record| {
+        assert!(
+            record
+                .engram
+                .carried_checks
+                .iter()
+                .any(|c| c.check.key == ITEM && c.check.end.is_none()),
+            "Turn 2 ordinary test must be carried"
+        );
+    });
+
+    // Turn 3: successor starts the same `cargo test --lib` on reused ITEM.
+    dispatch_next_turn(&turn);
+    let _turn3_gen = set_active_turn("turn-3-ord-successor");
+    send(&json!({
+        "method": "item/started",
+        "params": {
+            "threadId": THREAD,
+            "turnId": "turn-3-ord-successor",
+            "item": { "type": "commandExecution", "id": ITEM, "cwd": worktree_cwd, "command": ORD_CMD },
+        }
+    }));
+    turn.wait_for_snapshots();
+    assert!(
+        runtime.sessions.lock().unwrap()[&turn.session_id]
+            .launch_calls
+            .has_active_call(ITEM),
+        "Turn 3 successor active call must be tracked"
+    );
+    turn.record(|record| {
+        assert!(
+            record
+                .engram
+                .active_turn_checks
+                .iter()
+                .any(|c| c.key == ITEM && c.end.is_none()),
+            "Turn 3 successor check must be active before Turn 2 settles"
+        );
+    });
+
+    // First turnless terminal belongs to Turn 2's carried test: it must settle
+    // Turn 2 only and leave Turn 3's active call and check live.
+    send(&json!({
+        "method": "item/completed",
+        "params": {
+            "threadId": THREAD,
+            "item": {
+                "type": "commandExecution", "id": ITEM, "cwd": worktree_cwd,
+                "command": ORD_CMD, "status": "completed", "exitCode": 0, "aggregatedOutput": PASSING,
+            },
+        }
+    }));
+    assert!(
+        runtime.sessions.lock().unwrap()[&turn.session_id]
+            .launch_calls
+            .has_active_call(ITEM),
+        "carried ordinary terminal must not retire the running Turn 3 successor call"
+    );
+    {
+        let inner = turn.state.inner.lock().unwrap();
+        assert_eq!(
+            inner.test_run_observations[&obs_turn2].summary.state,
+            TestRunState::Passed,
+            "Turn 2 carried observation should settle Passed"
+        );
+    }
+    turn.record(|record| {
+        assert!(
+            record
+                .engram
+                .carried_checks
+                .iter()
+                .any(|c| c.check.key == ITEM && c.check.end.is_some()),
+            "Turn 2 carried check should settle"
+        );
+        assert!(
+            record
+                .engram
+                .active_turn_checks
+                .iter()
+                .any(|c| c.key == ITEM && c.end.is_none()),
+            "Turn 3 successor check must remain open after Turn 2 settles"
+        );
+    });
+
+    // Second turnless terminal belongs to Turn 3's successor: it must settle
+    // Turn 3's check and finish its command card with Success.
+    send(&json!({
+        "method": "item/completed",
+        "params": {
+            "threadId": THREAD,
+            "item": {
+                "type": "commandExecution", "id": ITEM, "cwd": worktree_cwd,
+                "command": ORD_CMD, "status": "completed", "exitCode": 0, "aggregatedOutput": SUCCESSOR_OUT,
+            },
+        }
+    }));
+    assert!(
+        !runtime.sessions.lock().unwrap()[&turn.session_id]
+            .launch_calls
+            .has_active_call(ITEM),
+        "Turn 3 successor call should retire on its own terminal"
+    );
+    turn.record(|record| {
+        assert!(
+            record
+                .engram
+                .active_turn_checks
+                .iter()
+                .any(|c| c.key == ITEM && c.end.is_some()),
+            "Turn 3 successor check must settle on its own terminal"
+        );
+    });
+    {
+        let inner = turn.state.inner.lock().unwrap();
+        let idx = inner.find_session_index(&turn.session_id).unwrap();
+        assert!(
+            inner.sessions[idx].session.messages.iter().any(|m| {
+                matches!(
+                    m,
+                    Message::Command { command, output, status, .. }
+                        if command == ORD_CMD && output == SUCCESSOR_OUT && *status == CommandStatus::Success
+                )
+            }),
+            "Turn 3 successor command card must finish with Success"
+        );
+    }
+}
+
+/// When a completed ordinary `cargo test --lib` (A) competes with a live
+/// carried `cargo test --lib` (B) and an active successor (C) on a reused
+/// Codex item ID that also holds a settled selected FULL, an outputless
+/// turnless duplicate of A must remain Ambiguous (no-op): B stays live with
+/// its overlap marker intact and C stays active and unmodified.
+#[test]
+fn an_ambiguous_ordinary_duplicate_after_settled_selected_full_preserves_carry_and_successor() {
+    const SELECTED_FULL: &str = "node scripts/test-launcher.mjs full --input commit --request-message-id mailbox-message-11111111-2222-4333-8444-555555555555";
+    const ORD_CMD: &str = "cargo test --lib";
+    const A_DUP_OUT: &str = "running 3 tests\ntest result: FAILED. 0 passed; 3 failed";
+
+    let (turn, worktree) = two_turns("ambiguous-ordinary-dup-after-selected");
+    let worktree_cwd = cwd(&worktree);
+    let runtime = shared_runtime(&turn);
+    let pending = Arc::new(Mutex::new(HashMap::new()));
+    let send = |msg: &Value| {
+        handle_shared_codex_app_server_message(
+            msg,
+            &turn.state,
+            &runtime.runtime_id,
+            &pending,
+            &runtime.sessions,
+            &runtime.thread_sessions,
+            &runtime.input_tx,
+        )
+        .expect("Codex message handled");
+    };
+    let set_active_turn = |turn_id: &str| {
+        let turn_gen = turn.record(|record| record.active_turn_generation);
+        let mut sessions = runtime.sessions.lock().unwrap();
+        let shared = sessions.get_mut(&turn.session_id).unwrap();
+        shared.turn_id = Some(turn_id.to_owned());
+        shared.turn_started = true;
+        shared.turn_started_before_response = false;
+        shared.turn_id_provisional = false;
+        shared.completed_turn_id = None;
+        shared.active_turn_generation = Some(turn_gen);
+        shared.launch_calls = Default::default();
+        shared.recorder = Default::default();
+        turn_gen
+    };
+
+    // Turn 1: settled selected FULL on ITEM.
+    set_active_turn("turn-1-selected");
+    send(&json!({
+        "method": "item/started",
+        "params": {
+            "threadId": THREAD,
+            "turnId": "turn-1-selected",
+            "item": { "type": "commandExecution", "id": ITEM, "cwd": worktree_cwd, "command": SELECTED_FULL },
+        }
+    }));
+    send(&json!({
+        "method": "item/completed",
+        "params": {
+            "threadId": THREAD,
+            "turnId": "turn-1-selected",
+            "item": {
+                "type": "commandExecution", "id": ITEM, "cwd": worktree_cwd,
+                "command": SELECTED_FULL, "status": "completed", "exitCode": 0, "aggregatedOutput": "",
+            },
+        }
+    }));
+    turn.wait_for_snapshots();
+    turn.finish();
+
+    // Turn 2 (A): finished ordinary `cargo test --lib` on reused ITEM.
+    dispatch_next_turn(&turn);
+    let turn2_gen = set_active_turn("turn-2-ord-a");
+    send(&json!({
+        "method": "item/started",
+        "params": {
+            "threadId": THREAD,
+            "turnId": "turn-2-ord-a",
+            "item": { "type": "commandExecution", "id": ITEM, "cwd": worktree_cwd, "command": ORD_CMD },
+        }
+    }));
+    send(&json!({
+        "method": "item/completed",
+        "params": {
+            "threadId": THREAD,
+            "turnId": "turn-2-ord-a",
+            "item": {
+                "type": "commandExecution", "id": ITEM, "cwd": worktree_cwd,
+                "command": ORD_CMD, "status": "completed", "exitCode": 0, "aggregatedOutput": PASSING,
+            },
+        }
+    }));
+    turn.wait_for_snapshots();
+    {
+        let inner = turn.state.inner.lock().unwrap();
+        assert!(
+            inner.test_run_observations.values().any(|row| {
+                row.tool_identity == sha256_hex(ITEM.as_bytes())
+                    && row.turn_generation == turn2_gen
+                    && row.summary.state == TestRunState::Passed
+            }),
+            "Turn 2 ordinary A must be settled Passed"
+        );
+    }
+    turn.finish();
+
+    // Turn 3 (B): carried ordinary `cargo test --lib` on reused ITEM.
+    dispatch_next_turn(&turn);
+    let turn3_gen = set_active_turn("turn-3-ord-b-carry");
+    send(&json!({
+        "method": "item/started",
+        "params": {
+            "threadId": THREAD,
+            "turnId": "turn-3-ord-b-carry",
+            "item": { "type": "commandExecution", "id": ITEM, "cwd": worktree_cwd, "command": ORD_CMD },
+        }
+    }));
+    turn.wait_for_snapshots();
+    let obs_b = {
+        let inner = turn.state.inner.lock().unwrap();
+        inner
+            .test_run_observations
+            .values()
+            .find(|row| {
+                row.tool_identity == sha256_hex(ITEM.as_bytes()) && row.turn_generation == turn3_gen
+            })
+            .expect("Turn 3 ordinary B observation")
+            .execution_id
+            .clone()
+    };
+    turn.finish();
+    turn.record(|record| {
+        assert!(
+            record
+                .engram
+                .carried_checks
+                .iter()
+                .any(|c| c.check.key == ITEM && c.check.end.is_none()),
+            "Turn 3 ordinary B must be carried"
+        );
+        assert!(
+            record
+                .engram
+                .running_codex_tests
+                .iter()
+                .any(|r| r.key == ITEM),
+            "Turn 3 carried B must retain its running_codex_tests overlap marker"
+        );
+    });
+
+    // Turn 4 (C): successor starts the same `cargo test --lib` on reused ITEM.
+    dispatch_next_turn(&turn);
+    let _turn4_gen = set_active_turn("turn-4-ord-c");
+    send(&json!({
+        "method": "item/started",
+        "params": {
+            "threadId": THREAD,
+            "turnId": "turn-4-ord-c",
+            "item": { "type": "commandExecution", "id": ITEM, "cwd": worktree_cwd, "command": ORD_CMD },
+        }
+    }));
+    turn.wait_for_snapshots();
+    assert!(
+        runtime.sessions.lock().unwrap()[&turn.session_id]
+            .launch_calls
+            .has_active_call(ITEM),
+        "Turn 4 successor C active call must be tracked"
+    );
+
+    // Delayed turnless duplicate of A without locator must be ignored as
+    // Ambiguous: B stays Running/open with its overlap marker, and C stays
+    // live with no verdict or output overwritten.
+    send(&json!({
+        "method": "item/completed",
+        "params": {
+            "threadId": THREAD,
+            "item": {
+                "type": "commandExecution", "id": ITEM, "cwd": worktree_cwd,
+                "command": ORD_CMD, "status": "failed", "exitCode": 1, "aggregatedOutput": A_DUP_OUT,
+            },
+        }
+    }));
+    {
+        let inner = turn.state.inner.lock().unwrap();
+        let row_b = &inner.test_run_observations[&obs_b];
+        assert_eq!(
+            row_b.summary.state,
+            TestRunState::Running,
+            "ambiguous duplicate of A must leave carried B Running"
+        );
+        assert!(row_b.summary.ended_at.is_none());
+        let idx = inner.find_session_index(&turn.session_id).unwrap();
+        assert!(
+            !inner.sessions[idx]
+                .session
+                .messages
+                .iter()
+                .any(|m| { matches!(m, Message::Command { output, .. } if output == A_DUP_OUT) }),
+            "ambiguous duplicate of A must not overwrite C's command card"
+        );
+    }
+    turn.record(|record| {
+        assert!(
+            record
+                .engram
+                .carried_checks
+                .iter()
+                .any(|c| c.check.key == ITEM && c.check.end.is_none()),
+            "ambiguous duplicate of A must leave B's carried check open"
+        );
+        assert!(
+            record
+                .engram
+                .running_codex_tests
+                .iter()
+                .any(|r| r.key == ITEM),
+            "ambiguous duplicate of A must preserve B's running_codex_tests overlap marker"
+        );
+        assert!(
+            !record.engram.has_consumed_codex_terminal(&obs_b),
+            "ambiguous duplicate of A must not mark B's terminal consumed"
+        );
+        assert!(
+            record
+                .engram
+                .active_turn_checks
+                .iter()
+                .any(|c| c.key == ITEM && c.end.is_none()),
+            "ambiguous duplicate of A must leave C's active check open"
+        );
+    });
+    assert!(
+        runtime.sessions.lock().unwrap()[&turn.session_id]
+            .launch_calls
+            .has_active_call(ITEM),
+        "ambiguous duplicate of A must leave Turn 4 successor C active"
+    );
+}
+
+/// Companion to the ambiguous ordinary duplicate regression: when A (finished),
+/// B (carried), and C (active) share a reused Codex item ID with a settled
+/// selected FULL using an ordinary non-selected `focused` launcher, a delayed
+/// no-locator duplicate of A leaves B and C intact, and the subsequent
+/// locator-bearing terminals for B and C each settle their exact owner once.
+#[test]
+fn a_locator_terminal_settles_carry_and_successor_after_ambiguous_ordinary_duplicate() {
+    const SELECTED_FULL: &str = "node scripts/test-launcher.mjs full --input commit --request-message-id mailbox-message-11111111-2222-4333-8444-555555555555";
+    const FOCUSED_CMD: &str = "node scripts/test-launcher.mjs focused -- cargo test --lib";
+    const A_DUP_OUT: &str = "running 3 tests\ntest result: FAILED. 0 passed; 3 failed";
+    const SUCCESSOR_OUT: &str = "running 5 tests\ntest result: ok. 5 passed";
+
+    let (turn, worktree) = two_turns("ambiguous-dup-then-locator-settlement");
+    let worktree_cwd = cwd(&worktree);
+    let runs_root = EngramHost::run_artifact_directory(&worktree)
+        .expect("worktree exposes launcher run artifact directory");
+    let run_id_a = "test-11111111-2222-4333-8444-aaaaaaaaaaaa";
+    let run_id_b = "test-11111111-2222-4333-8444-bbbbbbbbbbbb";
+    let dir_a = runs_root.join(run_id_a);
+    let dir_b = runs_root.join(run_id_b);
+    let write_focused_run = |dir: &FsPath, run_id: &str| -> PathBuf {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(
+            dir.join("request.json"),
+            serde_json::to_vec(&json!({
+                "runId": run_id,
+                "root": worktree_cwd,
+                "owner": turn.session_id,
+                "full": false,
+                "detached": false,
+                "input": "worktree",
+                "started": test_run_timestamp(),
+                "creatorPid": std::process::id(),
+                "stages": [{"name": "focused", "command": "cargo", "args": ["test", "--lib"]}],
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        fs::write(
+            dir.join("results.json"),
+            serde_json::to_vec(&json!({
+                "runId": run_id,
+                "state": "running",
+                "stages": [{"name": "focused", "state": "unrun"}],
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        fs::canonicalize(dir).unwrap()
+    };
+
+    let runtime = shared_runtime(&turn);
+    let pending = Arc::new(Mutex::new(HashMap::new()));
+    let send = |msg: &Value| {
+        handle_shared_codex_app_server_message(
+            msg,
+            &turn.state,
+            &runtime.runtime_id,
+            &pending,
+            &runtime.sessions,
+            &runtime.thread_sessions,
+            &runtime.input_tx,
+        )
+        .expect("Codex message handled");
+    };
+    let set_active_turn = |turn_id: &str| {
+        let turn_gen = turn.record(|record| record.active_turn_generation);
+        let mut sessions = runtime.sessions.lock().unwrap();
+        let shared = sessions.get_mut(&turn.session_id).unwrap();
+        shared.turn_id = Some(turn_id.to_owned());
+        shared.turn_started = true;
+        shared.turn_started_before_response = false;
+        shared.turn_id_provisional = false;
+        shared.completed_turn_id = None;
+        shared.active_turn_generation = Some(turn_gen);
+        shared.launch_calls = Default::default();
+        shared.recorder = Default::default();
+        turn_gen
+    };
+
+    // Turn 1: settled selected FULL on ITEM.
+    set_active_turn("turn-1-selected");
+    send(&json!({
+        "method": "item/started",
+        "params": {
+            "threadId": THREAD,
+            "turnId": "turn-1-selected",
+            "item": { "type": "commandExecution", "id": ITEM, "cwd": worktree_cwd, "command": SELECTED_FULL },
+        }
+    }));
+    send(&json!({
+        "method": "item/completed",
+        "params": {
+            "threadId": THREAD,
+            "turnId": "turn-1-selected",
+            "item": {
+                "type": "commandExecution", "id": ITEM, "cwd": worktree_cwd,
+                "command": SELECTED_FULL, "status": "completed", "exitCode": 0, "aggregatedOutput": "",
+            },
+        }
+    }));
+    turn.wait_for_snapshots();
+    turn.finish();
+
+    // Turn 2 (A): finished ordinary `focused` launcher on ITEM.
+    dispatch_next_turn(&turn);
+    set_active_turn("turn-2-foc-a");
+    send(&json!({
+        "method": "item/started",
+        "params": {
+            "threadId": THREAD,
+            "turnId": "turn-2-foc-a",
+            "item": { "type": "commandExecution", "id": ITEM, "cwd": worktree_cwd, "command": FOCUSED_CMD },
+        }
+    }));
+    let dir_a = write_focused_run(&dir_a, run_id_a);
+    let run_a = format!("RUN {}\n{PASSING}", dir_a.display());
+    send(&json!({
+        "method": "item/completed",
+        "params": {
+            "threadId": THREAD,
+            "turnId": "turn-2-foc-a",
+            "item": {
+                "type": "commandExecution", "id": ITEM, "cwd": worktree_cwd,
+                "command": FOCUSED_CMD, "status": "completed", "exitCode": 0, "aggregatedOutput": run_a,
+            },
+        }
+    }));
+    turn.wait_for_snapshots();
+    turn.finish();
+
+    // Turn 3 (B): carried ordinary `focused` launcher bound to dir_b via outputDelta.
+    dispatch_next_turn(&turn);
+    let turn3_gen = set_active_turn("turn-3-foc-b");
+    send(&json!({
+        "method": "item/started",
+        "params": {
+            "threadId": THREAD,
+            "turnId": "turn-3-foc-b",
+            "item": { "type": "commandExecution", "id": ITEM, "cwd": worktree_cwd, "command": FOCUSED_CMD },
+        }
+    }));
+    let dir_b = write_focused_run(&dir_b, run_id_b);
+    let run_b_delta = format!("RUN {}\n", dir_b.display());
+    let run_b_done = format!("RUN {}\n{PASSING}", dir_b.display());
+    turn.state.observe_test_command_artifact(
+        &turn.session_id,
+        &EngramObservationProvenance::Runtime {
+            token: RuntimeToken::Codex(runtime.runtime_id.clone()),
+            turn_generation: turn3_gen,
+        },
+        ITEM,
+        FOCUSED_CMD,
+        &run_b_delta,
+        false,
+    );
+    turn.wait_for_snapshots();
+    let obs_b = {
+        let inner = turn.state.inner.lock().unwrap();
+        let row = inner
+            .test_run_observations
+            .values()
+            .find(|row| {
+                row.tool_identity == sha256_hex(ITEM.as_bytes()) && row.turn_generation == turn3_gen
+            })
+            .expect("Turn 3 focused B observation");
+        assert!(
+            row.artifact.is_some(),
+            "Turn 3 focused B must bind dir_b via outputDelta (refusal={:?})",
+            row.native_completion_refusal
+        );
+        row.execution_id.clone()
+    };
+    turn.finish();
+
+    // Turn 4 (C): active ordinary `focused` launcher on reused ITEM.
+    dispatch_next_turn(&turn);
+    let _turn4_gen = set_active_turn("turn-4-foc-c");
+    send(&json!({
+        "method": "item/started",
+        "params": {
+            "threadId": THREAD,
+            "turnId": "turn-4-foc-c",
+            "item": { "type": "commandExecution", "id": ITEM, "cwd": worktree_cwd, "command": FOCUSED_CMD },
+        }
+    }));
+    turn.wait_for_snapshots();
+    assert!(
+        runtime.sessions.lock().unwrap()[&turn.session_id]
+            .launch_calls
+            .has_active_call(ITEM),
+        "Turn 4 successor C active call must be tracked"
+    );
+
+    // Outputless turnless duplicate of A must be dropped as Ambiguous: B stays
+    // Running with its overlap marker and C stays active with no output lost.
+    send(&json!({
+        "method": "item/completed",
+        "params": {
+            "threadId": THREAD,
+            "item": {
+                "type": "commandExecution", "id": ITEM, "cwd": worktree_cwd,
+                "command": FOCUSED_CMD, "status": "failed", "exitCode": 1, "aggregatedOutput": A_DUP_OUT,
+            },
+        }
+    }));
+    {
+        let inner = turn.state.inner.lock().unwrap();
+        assert_eq!(
+            inner.test_run_observations[&obs_b].summary.state,
+            TestRunState::Running
+        );
+    }
+    turn.record(|record| {
+        assert!(
+            record
+                .engram
+                .running_codex_tests
+                .iter()
+                .any(|r| r.key == ITEM)
+        );
+        assert!(!record.engram.has_consumed_codex_terminal(&obs_b));
+        assert!(
+            record
+                .engram
+                .active_turn_checks
+                .iter()
+                .any(|c| c.key == ITEM && c.end.is_none()),
+            "Turn 4 successor C check must remain open after ambiguous duplicate"
+        );
+    });
+    assert!(
+        runtime.sessions.lock().unwrap()[&turn.session_id]
+            .launch_calls
+            .has_active_call(ITEM),
+        "ambiguous duplicate must leave Turn 4 successor C active"
+    );
+
+    // Proper locator-bearing terminal for B settles B once and leaves C active.
+    send(&json!({
+        "method": "item/completed",
+        "params": {
+            "threadId": THREAD,
+            "item": {
+                "type": "commandExecution", "id": ITEM, "cwd": worktree_cwd,
+                "command": FOCUSED_CMD, "status": "completed", "exitCode": 0, "aggregatedOutput": run_b_done,
+            },
+        }
+    }));
+    let b_ended_at = {
+        let inner = turn.state.inner.lock().unwrap();
+        assert_eq!(
+            inner.test_run_observations[&obs_b].summary.state,
+            TestRunState::Passed
+        );
+        inner.test_run_observations[&obs_b].summary.ended_at.clone()
+    };
+    assert!(b_ended_at.is_some());
+    assert!(
+        runtime.sessions.lock().unwrap()[&turn.session_id]
+            .launch_calls
+            .has_active_call(ITEM),
+        "Turn 3 B locator settlement must leave Turn 4 successor C active"
+    );
+    // Repeating B's terminal with a conflicting exit must be ignored (settled once).
+    send(&json!({
+        "method": "item/completed",
+        "params": {
+            "threadId": THREAD,
+            "item": {
+                "type": "commandExecution", "id": ITEM, "cwd": worktree_cwd,
+                "command": FOCUSED_CMD, "status": "failed", "exitCode": 1,
+                "aggregatedOutput": format!("RUN {}\n{A_DUP_OUT}", dir_b.display()),
+            },
+        }
+    }));
+    {
+        let inner = turn.state.inner.lock().unwrap();
+        assert_eq!(
+            inner.test_run_observations[&obs_b].summary.state,
+            TestRunState::Passed
+        );
+        assert_eq!(
+            inner.test_run_observations[&obs_b].summary.ended_at,
+            b_ended_at
+        );
+    }
+
+    // Proper terminal for C settles C once and finishes its command card.
+    send(&json!({
+        "method": "item/completed",
+        "params": {
+            "threadId": THREAD,
+            "item": {
+                "type": "commandExecution", "id": ITEM, "cwd": worktree_cwd,
+                "command": FOCUSED_CMD, "status": "completed", "exitCode": 0, "aggregatedOutput": SUCCESSOR_OUT,
+            },
+        }
+    }));
+    assert!(
+        !runtime.sessions.lock().unwrap()[&turn.session_id]
+            .launch_calls
+            .has_active_call(ITEM),
+        "Turn 4 successor C call should retire on its own terminal"
+    );
+    turn.record(|record| {
+        assert!(
+            record
+                .engram
+                .active_turn_checks
+                .iter()
+                .any(|c| c.key == ITEM && c.end.is_some()),
+            "Turn 4 successor C check must settle on its own terminal"
+        );
+    });
+    {
+        let inner = turn.state.inner.lock().unwrap();
+        let idx = inner.find_session_index(&turn.session_id).unwrap();
+        assert!(
+            inner.sessions[idx].session.messages.iter().any(|m| {
+                matches!(
+                    m,
+                    Message::Command { command, output, status, .. }
+                        if command == FOCUSED_CMD && output == SUCCESSOR_OUT && *status == CommandStatus::Success
+                )
+            }),
+            "Turn 4 successor C command card must finish with Success and preserve output"
+        );
+    }
+}
+
 /// A second claimed session in the same AppState, with its own runtime and
 /// control replies. Its checks run in the original session's named worktree.
 fn another_checking_session(owner: &EOCheckedTurn, worktree: &FsPath) -> EOCheckedTurn {
@@ -1411,6 +2534,7 @@ fn a_replaced_runtime_clears_only_its_own_running_tests() {
                 key: "exec-earlier-runtime".to_owned(),
                 runtime: RuntimeToken::Codex("replaced-runtime".to_owned()),
                 root_key: root_key.clone(),
+                execution_id: None,
             },
         );
     });

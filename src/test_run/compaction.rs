@@ -21,7 +21,7 @@ use crate::test_run::observations::{
     test_run_observation_risk,
 };
 use crate::test_run::phase_trace::TestRunTracePersistence;
-use crate::test_run::registration::TestRunRegistration;
+use crate::test_run::registration::{TestRunCausalBinding, TestRunRegistration};
 use crate::test_run::{
     TEST_RUN_TERMINAL_RUNS_PER_PROJECT, TestRunIndex, TestRunState, TestRunSummary,
     TestRunUnknownReason, test_run_effective_project_id,
@@ -174,7 +174,12 @@ pub(crate) fn test_run_compacted_summary(
         .registration
         .as_ref()
         .filter(|registration| registration.typed_launch_admitted)
-        .and_then(|registration| registration.causal_binding.clone());
+        .and_then(|registration| {
+            registration
+                .causal_binding
+                .as_ref()
+                .map(TestRunCausalBinding::public_wire)
+        });
     summary.registration.history_compacted = Some(row.compacted);
     summary.registration.artifact_unavailable = if !row.compacted && !index.scanned_once {
         None

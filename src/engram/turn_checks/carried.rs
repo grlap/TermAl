@@ -98,6 +98,11 @@ pub(crate) struct EngramCarriedCheck {
     /// runtime that is gone. `None` for a launcher full gate, which outlives
     /// the runtime that launched it.
     pub(crate) runtime: Option<RuntimeToken>,
+    /// Original provider execution identity captured at start (session,
+    /// runtime, turn generation, item key), preserved even without run
+    /// registration so locator-proven terminals never close a different
+    /// execution's unbound carry.
+    pub(crate) execution_id: Option<String>,
     /// The claimed work the launching turn was bound to.
     #[cfg(test)]
     pub(crate) work_id: String,
@@ -1224,6 +1229,7 @@ pub(crate) fn engram_new_carried_check(
     EngramCarriedCheck {
         ends_by_report: reported_by.is_some(),
         runtime: reported_by,
+        execution_id: None,
         #[cfg(test)]
         work_id: binding.work_id.clone(),
         #[cfg(test)]

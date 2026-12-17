@@ -13,15 +13,79 @@ use crate::mailbox_test_request::{
 };
 use crate::mailboxes::{MailboxMessage, mailbox_api_error};
 use crate::state::{AppState, StateInner};
+use crate::test_run::TestRunDisk;
 use crate::test_run::named_root::test_run_request_is_committed_input;
+use crate::test_run::observations::TestRunCommandObservation;
 use crate::test_run::registration::{
     TestRunCausalBinding, TestRunRegistration, test_run_typed_launch_stamp,
 };
-use crate::test_run::typed_launch::{TypedLauncherEvidence, current_typed_launch_turn};
+use crate::test_run::selected_launch::{SelectedLauncherEvidence, selected_codex_process_identity};
+use crate::test_run::typed_launch::{
+    TypedLauncherEvidence, current_typed_launch_turn, validate_retained_causal_binding_for_request,
+};
 use crate::wire::ApiError;
 use anyhow::Result;
 use serde_json::Value;
+use std::path::Path as FsPath;
 use uuid::Uuid;
+
+#[derive(Clone, Debug)]
+pub(crate) enum CausalLauncherEvidence {
+    TypedWake(TypedLauncherEvidence),
+    SelectedLaunch(SelectedLauncherEvidence),
+}
+
+impl CausalLauncherEvidence {
+    pub(crate) fn binding(&self) -> &TestRunCausalBinding {
+        match self {
+            Self::TypedWake(evidence) => &evidence.binding,
+            Self::SelectedLaunch(evidence) => &evidence.binding,
+        }
+    }
+
+    pub(crate) fn expected_runner(&self) -> Option<&MailboxRelayPrincipal> {
+        match self {
+            Self::TypedWake(evidence) => Some(&evidence.request.runner),
+            Self::SelectedLaunch(_) => None,
+        }
+    }
+
+    pub(crate) fn validate_current_locked(
+        &self,
+        inner: &StateInner,
+        session: &str,
+    ) -> Result<(), ApiError> {
+        match self {
+            Self::TypedWake(evidence) => evidence.validate_current_locked(inner, session),
+            Self::SelectedLaunch(evidence) => evidence.validate_current_locked(inner, session),
+        }
+    }
+
+    pub(crate) fn validate_request(
+        &self,
+        request: &Value,
+        run_directory: &FsPath,
+        disk: &TestRunDisk,
+    ) -> Result<(), ApiError> {
+        match self {
+            Self::TypedWake(evidence) => evidence.validate_request(request, run_directory, disk),
+            Self::SelectedLaunch(evidence) => {
+                evidence.validate_request(request, run_directory, disk)
+            }
+        }
+    }
+
+    pub(crate) fn observation(
+        &self,
+        inner: &StateInner,
+        registration: &TestRunRegistration,
+    ) -> Result<TestRunCommandObservation, ApiError> {
+        match self {
+            Self::TypedWake(evidence) => evidence.observation(inner, registration),
+            Self::SelectedLaunch(evidence) => evidence.observation(inner, registration),
+        }
+    }
+}
 
 pub(crate) enum TestRunCausalAdmission {
     Direct,
@@ -29,8 +93,18 @@ pub(crate) enum TestRunCausalAdmission {
         selector: Option<String>,
         message: Option<TestRunSelectedMessage>,
         typed_stamp: Option<Uuid>,
-        typed_launch: Option<TypedLauncherEvidence>,
+        typed_launch: Option<CausalLauncherEvidence>,
+        codex_process: Option<(String, String)>,
     },
+}
+
+impl TestRunCausalAdmission {
+    pub(crate) fn codex_process(&self) -> Option<&(String, String)> {
+        match self {
+            Self::Direct => None,
+            Self::Api { codex_process, .. } => codex_process.as_ref(),
+        }
+    }
 }
 
 pub(crate) struct TestRunSelectedMessage {
@@ -46,7 +120,7 @@ pub(crate) struct TestRunCausalCapture {
     pub(crate) causal: TestRunCausalRequest,
     pub(crate) project_id: String,
     pub(crate) peer: Option<FederationPeerSnapshot>,
-    pub(crate) typed_launch: Option<TypedLauncherEvidence>,
+    pub(crate) typed_launch: Option<CausalLauncherEvidence>,
 }
 
 pub(crate) fn test_run_request_message_id(request: &Value) -> Result<Option<&str>, ApiError> {
@@ -181,11 +255,17 @@ impl AppState {
         mut selector: Option<String>,
         typed_stamp: Option<Uuid>,
         run_directory: &str,
+        codex_process: Option<(String, String)>,
     ) -> Result<TestRunCausalAdmission, ApiError> {
         let mut typed_launch = None;
         if typed_stamp.is_some() && selector.is_some() {
             return Err(ApiError::bad_request(
                 "typed launch cannot supply an explicit request selector",
+            ));
+        }
+        if codex_process.is_some() && selector.is_none() {
+            return Err(ApiError::bad_request(
+                "Codex launch headers on test-run registration require requestMessageId",
             ));
         }
         if selector
@@ -201,6 +281,9 @@ impl AppState {
             let session = session.to_owned();
             let run = run.to_owned();
             let selected = selector.clone();
+            let provided_process = codex_process
+                .as_ref()
+                .map(|(thread, call)| selected_codex_process_identity(thread, call));
             let retained = run_blocking_api(move || {
                 let inner = app.inner.lock().expect("state mutex poisoned");
                 let Some(earlier) = test_run_retained_registration(&inner, &run) else {
@@ -217,7 +300,7 @@ impl AppState {
                             && earlier
                                 .causal_binding
                                 .as_ref()
-                                .map(TestRunCausalBinding::launch_stamp)
+                                .and_then(TestRunCausalBinding::launch_stamp)
                                 == typed_stamp
                     })
                     .ok_or_else(|| {
@@ -225,10 +308,17 @@ impl AppState {
                             "an existing run cannot adopt or change its original test request",
                         )
                     })?;
+                validate_retained_causal_binding_for_request(
+                    earlier,
+                    typed_stamp,
+                    provided_process.as_deref(),
+                )?;
                 // A pending pair still needs a live launcher and the original
                 // home read before it can be admitted, even after reload.
-                Ok((typed_stamp.is_none() || earlier.typed_launch_admitted)
-                    .then(|| causal.request_message_id.clone()))
+                Ok(
+                    (earlier.causal_binding.is_none() || earlier.typed_launch_admitted)
+                        .then(|| causal.request_message_id.clone()),
+                )
             })
             .await?;
             if retained.is_some() {
@@ -237,6 +327,7 @@ impl AppState {
                     message: None,
                     typed_stamp,
                     typed_launch: None,
+                    codex_process,
                 });
             }
         }
@@ -245,7 +336,12 @@ impl AppState {
                 .wait_for_typed_launcher(session, stamp, run_directory)
                 .await?;
             selector = Some(evidence.request.selector.clone());
-            typed_launch = Some(evidence);
+            typed_launch = Some(CausalLauncherEvidence::TypedWake(evidence));
+        } else if let Some(value) = selector.as_deref() {
+            typed_launch = self
+                .codex_selected_launch_for_process(session, value, codex_process.clone())
+                .await?
+                .map(CausalLauncherEvidence::SelectedLaunch);
         }
         let Some(value) = selector.as_deref() else {
             return Ok(TestRunCausalAdmission::Api {
@@ -253,6 +349,7 @@ impl AppState {
                 message: None,
                 typed_stamp,
                 typed_launch,
+                codex_process,
             });
         };
         let message = if let Some(locator) = MailboxRelayLocator::decode(value, true)? {
@@ -298,6 +395,7 @@ impl AppState {
             message: Some(message),
             typed_stamp,
             typed_launch,
+            codex_process,
         })
     }
 
@@ -311,18 +409,19 @@ impl AppState {
     ) -> Result<Option<TestRunCausalCapture>, ApiError> {
         let explicit = test_run_request_message_id(request)?;
         let stamp = test_run_typed_launch_stamp(request)?;
-        let (selector, prepared, typed_launch) = match admission {
+        let (selector, prepared, typed_launch, codex_process) = match admission {
             TestRunCausalAdmission::Direct if stamp.is_some() => {
                 return Err(ApiError::conflict(
                     "typed launch requires its original host admission",
                 ));
             }
-            TestRunCausalAdmission::Direct => (explicit.map(str::to_owned), None, None),
+            TestRunCausalAdmission::Direct => (explicit.map(str::to_owned), None, None, None),
             TestRunCausalAdmission::Api {
                 selector,
                 message,
                 typed_stamp,
                 typed_launch,
+                codex_process,
             } => {
                 if typed_stamp != stamp
                     || (stamp.is_none() && selector.as_deref() != explicit)
@@ -348,7 +447,7 @@ impl AppState {
                         ));
                     }
                 }
-                (selector, message, typed_launch)
+                (selector, message, typed_launch, codex_process)
             }
         };
         let Some(selector) = selector.as_deref() else {
@@ -363,11 +462,32 @@ impl AppState {
                     || earlier
                         .causal_binding
                         .as_ref()
-                        .map(TestRunCausalBinding::launch_stamp)
+                        .and_then(TestRunCausalBinding::launch_stamp)
                         != stamp
                 {
                     return Err(ApiError::conflict(
                         "existing test run has different immutable content",
+                    ));
+                }
+                if matches!(
+                    earlier.causal_binding.as_ref(),
+                    Some(TestRunCausalBinding::SelectedLaunch { .. })
+                ) {
+                    let provided = codex_process
+                        .as_ref()
+                        .map(|(thread, call)| selected_codex_process_identity(thread, call));
+                    let expected_process = earlier
+                        .causal_binding
+                        .as_ref()
+                        .and_then(TestRunCausalBinding::selected_process_identity);
+                    if expected_process.is_none() || expected_process != provided.as_deref() {
+                        return Err(ApiError::conflict(
+                            "selected registration replay does not match the original Codex command identity; no tests started",
+                        ));
+                    }
+                } else if codex_process.is_some() && earlier.causal_binding.is_none() {
+                    return Err(ApiError::conflict(
+                        "an existing unbound run cannot adopt a Codex launch binding",
                     ));
                 }
                 let causal = test_run_causal_request(earlier)
@@ -403,7 +523,8 @@ impl AppState {
         if selected.runner != current_runner
             || typed_launch
                 .as_ref()
-                .is_some_and(|launch| launch.request.runner != current_runner)
+                .and_then(CausalLauncherEvidence::expected_runner)
+                .is_some_and(|runner| runner != &current_runner)
         {
             return Err(ApiError::conflict(
                 "selected test-request runner or store changed during its read",

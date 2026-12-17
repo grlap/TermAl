@@ -248,10 +248,12 @@ pub(crate) fn apply_owned_shared_codex_notification(
         turn_started,
         turn_started_at,
         turn_state,
+        launch_calls,
         ..
     } = shared;
     let mut recorder = BorrowedSessionRecorder::new(state, session_id, recorder);
     let mut effect = None;
+    let mut completion_accepted = false;
     handle_shared_codex_app_server_notification(
         method,
         message,
@@ -269,13 +271,18 @@ pub(crate) fn apply_owned_shared_codex_notification(
         turn_started_watchdog_cancel_tx,
         turn_started_before_response,
         turn_state,
+        launch_calls,
         thread_sessions,
         &mut recorder,
         &mut effect,
+        &mut completion_accepted,
     )?;
     if launch_frame {
+        let is_completion = matches!(method, "item/completed" | "codex/event/item_completed");
         if shared.turn_id_provisional {
-            if let Some(request) = shared.pending_turn_start_request_id.as_deref() {
+            if (!is_completion || completion_accepted)
+                && let Some(request) = shared.pending_turn_start_request_id.as_deref()
+            {
                 shared
                     .launch_calls
                     .defer(request, method, message, false, false, None);
@@ -288,6 +295,7 @@ pub(crate) fn apply_owned_shared_codex_notification(
                 shared.active_turn_generation,
                 method,
                 message,
+                false,
             );
         }
     }
