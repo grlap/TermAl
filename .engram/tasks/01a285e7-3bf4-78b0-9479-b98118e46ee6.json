@@ -1,0 +1,29 @@
+{
+  "id": "01a285e7-3bf4-78b0-9479-b98118e46ee6",
+  "external_ref": null,
+  "title": "Move one DL560 Codex Coder and one Gemini Coder into reserve after their current TermAl work closes",
+  "outcome": "Coordinator manages a reversible reduction from six to four active TermAl coding assignments on DL560. Retain four active Coders, one Codex and three Gemini. Preserve all in-flight delivery, review, integration, acceptance and cleanup responsibilities.",
+  "acceptance": [
+    "Identify exactly one Codex and one Gemini in the live six-person TermAl DL560 coding group. Prevent new independent assignments and self-selection for the selected pair while they finish existing work. Preserve active claims, returns, evidence and necessary wakes.",
+    "For each selected owner record the check-in, completion of outstanding acceptance and cleanup, personal thanks and reserve instruction through the native route, and confirmation that the session is available in reserve. Keep the sessions intact. Record final active and reserve membership with the Coordinator."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 1,
+  "labels": [
+    "capacity",
+    "coordination",
+    "greg-directed"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
