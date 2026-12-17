@@ -18,6 +18,7 @@ fn uuid_control_work_binding(seed: u128, revision: i64) -> EngramControlWorkBind
     }
 }
 
+#[derive(Default)]
 struct ContinuationPersistControl {
     fail_durability: AtomicBool,
     fail_write_ahead: AtomicBool,
@@ -32,15 +33,7 @@ impl ContinuationPersistControl {
     fn attach(state: &mut AppState, progress: mpsc::Sender<()>) -> Arc<Self> {
         let (tx, rx) = mpsc::channel::<PersistRequest>();
         state.persist_tx = tx;
-        let control = Arc::new(Self {
-            fail_durability: AtomicBool::new(false),
-            fail_write_ahead: AtomicBool::new(false),
-            policy_write_refusal_gate: Mutex::new(None),
-            write_failure: OnceLock::new(),
-            hold_after_write_ahead: AtomicBool::new(false),
-            write_ahead_persisted: AtomicBool::new(false),
-            held_delta_tx: Mutex::new(None),
-        });
+        let control = Arc::new(Self::default());
         let worker_control = control.clone();
         let inner = state.inner.clone();
         let path = state.persistence_path.clone();
@@ -189,6 +182,15 @@ impl ContinuationFixture {
         let (progress_tx, progress_rx) = mpsc::channel();
         let persist_control =
             ContinuationPersistControl::attach(&mut turn.state, progress_tx.clone());
+        Self::with_turn(turn, persist_control, progress_tx, progress_rx)
+    }
+
+    fn with_turn(
+        turn: EOCheckedTurn,
+        persist_control: Arc<ContinuationPersistControl>,
+        progress_tx: mpsc::Sender<()>,
+        progress_rx: mpsc::Receiver<()>,
+    ) -> Self {
         let binding = uuid_control_work_binding(1, 1);
         turn.record_mut(|record| {
             record.engram.work_binding = Some(binding.clone());
@@ -515,7 +517,10 @@ impl ContinuationFixture {
     }
 
     fn present_sighting_from_observed(observed: &Value) -> Value {
-        let source_id = &observed["occurrence"]["source_basis"]["source_id"];
+        Self::present_sighting(&observed["occurrence"]["source_basis"]["source_id"])
+    }
+
+    fn present_sighting(source_id: &Value) -> Value {
         json!({
             "state": "present",
             "record": "fixture-observed-sighting",
@@ -904,42 +909,223 @@ fn real_naming_turn_pending_advances_through_host_continuation_and_admits_evalua
     );
 }
 
-#[test]
-fn claim_switch_naming_opens_in_named_root_settles_sighting_once_and_never_loops() {
-    let fixture = ContinuationFixture::new("claim-switch-settle-no-loop");
-    let claim_a = fixture.focused_claim();
+// test_app_state seeds a SQLite file and its disconnected channel makes
+// commits write synchronously. Start with only a channel, as in the private
+// live-channel fixture in persist.rs. No SQLite seed, writer or final flush.
+fn claim_switch_queue_state() -> (AppState, mpsc::Receiver<PersistRequest>) {
+    let (persist_tx, persist_rx) = mpsc::channel::<PersistRequest>();
+    let test_temp_root = Arc::new(TestTempRoot::create("termal-claim-queue"));
+    let default_workdir = test_temp_root.path().to_string_lossy().into_owned();
+    let persistence_path = test_temp_root.path().join("termal.sqlite");
+    let mailbox_store = Arc::new(MailboxStore::disabled_for_tests());
+    let coordination_board_store = Arc::new(CoordinationBoardStore::disabled_for_tests());
+    let persist_observer = Arc::new(PersistObserver::default());
+    let mut inner = StateInner::new();
+    inner.engram_host_adapter = Arc::new(EngramHostAdapter::new(
+        engram_host_workdir(&persistence_path).unwrap(),
+    ));
+    persist_observer.attach_state_inner(&mut inner);
+    let delegation_inventory_ready = Arc::new(std::sync::atomic::AtomicBool::new(
+        inner.delegation_inventory_complete(),
+    ));
+    let state = AppState {
+        server_instance_id: Uuid::new_v4().to_string(),
+        federation_peer_handles: FederationPeerHandles::default(),
+        host_utilization: Arc::default(),
+        federation_executor_wake_signal: Arc::default(),
+        test_run_phase_traces: TestRunPhaseTraces::default(),
+        default_workdir: default_workdir.clone(),
+        local_http_base_url: Arc::default(),
+        persistence_path: Arc::new(persistence_path),
+        mailbox_store,
+        coordination_board_store,
+        orchestrator_templates_path: Arc::new(test_temp_root.path().join("orchestrators.json")),
+        orchestrator_templates_lock: Arc::default(),
+        engram_carried_poll_lock: Arc::default(),
+        runtime_retry_slots: RuntimeRetrySlots::default(),
+        state_broadcast_senders: StateBroadcastSenders {
+            stream_events: broadcast::channel(16).0,
+            native_stream_events: broadcast::channel(16).0,
+            legacy_state_subscribers: Arc::default(),
+            native_only_subscribers: Arc::default(),
+            full_state_request_generation: Arc::default(),
+            diff_counters: Arc::default(),
+            state_events: broadcast::channel(16).0,
+            delta_events: broadcast::channel(16).0,
+            state_diff_events: broadcast::channel(16).0,
+        },
+        file_events: broadcast::channel(16).0,
+        file_events_revision: Arc::new(AtomicU64::new(0)),
+        persist_tx,
+        persist_observer,
+        persist_thread_handle: Arc::default(),
+        persist_worker_alive: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        shutdown_signal_tx: Arc::new(tokio::sync::watch::channel(false).0),
+        runtime_observation_lifetime: Arc::default(),
+        persist_settlement_lifetime: Arc::default(),
+        capture_lifetime: Arc::new(CaptureLifetime::with_test_root(Some(
+            test_temp_root.clone(),
+        ))),
+        state_broadcast_mailbox: None,
+        state_broadcast_worker: None,
+        telegram_relay_runtime: Arc::new(Mutex::new(TelegramRelayRuntime::default())),
+        shared_codex_runtime: Arc::default(),
+        shared_codex_read_only_runtime: Arc::default(),
+        shared_codex_workspace_write_runtime: Arc::default(),
+        owned_codex_servers: OwnedCodexServerRegistry::default(),
+        codex_account: Arc::default(),
+        codex_token_usage: Arc::default(),
+        shared_codex_exit_claims: Arc::default(),
+        agent_runtime_spawning_enabled: false,
+        test_acp_runtime_overrides: Arc::default(),
+        test_agent_setup_failures: Arc::default(),
+        test_federation_durability_clock: EngramBudgetClock::Real,
+        agent_readiness_cache: Arc::new(RwLock::new(fresh_agent_readiness_cache(&default_workdir))),
+        agent_readiness_refresh_lock: Arc::default(),
+        remote_registry: test_remote_registry(),
+        remote_sse_fallback_resynced_revision: Arc::default(),
+        remote_delta_replay_cache: Arc::new(Mutex::new(RemoteDeltaReplayCache::default())),
+        remote_delta_hydrations_in_flight: Arc::default(),
+        remote_lifecycle_actions_in_flight: Arc::default(),
+        terminal_local_command_semaphore: Arc::new(tokio::sync::Semaphore::new(
+            TERMINAL_LOCAL_COMMAND_CONCURRENCY_LIMIT,
+        )),
+        terminal_remote_command_semaphore: Arc::new(tokio::sync::Semaphore::new(
+            TERMINAL_REMOTE_COMMAND_CONCURRENCY_LIMIT,
+        )),
+        acceptance_evaluation_submit_permits: Arc::new(tokio::sync::Semaphore::new(
+            ACCEPTANCE_EVALUATION_SUBMIT_CONCURRENCY,
+        )),
+        stopping_orchestrator_ids: Arc::default(),
+        stopping_orchestrator_session_ids: Arc::default(),
+        delegation_inventory_ready,
+        inner: Arc::new(StateMutex::new(inner)),
+        test_temp_root: Some(test_temp_root),
+    };
+    (state, persist_rx)
+}
+
+fn claim_switch_queue_fixture(state: AppState) -> ContinuationFixture {
+    use super::super::turn_checks::owner_sources::EOOwnerSources;
+    use crate::tests::engram_source_owner::{
+        source_owner_fixture_binary, source_owner_output, source_owner_reply,
+    };
+
+    state.select_test_scripted_engram_budget_clock();
+    let (runtime, rx, _process) = test_shared_codex_runtime("claim-queue");
+    install_single_wire_codex_fixture(&state, Some(runtime));
+    let temp = state.test_temp_root.as_ref().unwrap().path();
+    let root = temp.join("project");
+    fs::create_dir(&root).unwrap();
+    init_git_document_test_repo(&root);
+    run_git_test_command(
+        &root,
+        &["commit", "--quiet", "--allow-empty", "-m", "fixture"],
+    );
+    let project = {
+        let mut inner = state.inner.lock().unwrap();
+        inner
+            .create_project(
+                None,
+                resolve_project_root_path(&root.to_string_lossy()).unwrap(),
+                default_local_remote_id(),
+            )
+            .id
+    };
+    let session = create_test_project_session(&state, Agent::Codex, &project, &root);
+    let project_id = "github.com/example/source-root";
+    fs::write(root.join(".engram-project"), project_id).unwrap();
+    let sources = EOOwnerSources::default();
+    let binary = source_owner_fixture_binary(temp);
+    {
+        let mut inner = state.inner.lock().unwrap();
+        inner.engram_declared_project_ids.insert(project.clone());
+        inner
+            .engram_declaration_checked_project_ids
+            .insert(project.clone());
+        let project = inner.projects.iter_mut().find(|p| p.id == project).unwrap();
+        project.engram = Some(EngramProjectSettings {
+            acceptance_evaluation: None,
+            enabled: true,
+            execution_observability: true,
+            binary_path: Some(binary.to_string_lossy().into_owned()),
+            home: Some(root.to_string_lossy().into_owned()),
+            authority_store_key: Some(EngramAuthorityStoreKey {
+                database_path: root.join("engram.db"),
+                project_id: project_id.to_owned(),
+            }),
+            deadline_ms: Some(250),
+        });
+        let replies = sources.clone();
+        inner.test_observation_source_owner = Some(Arc::new(move |_, _, args, _, _| {
+            if args[0] == "--version" {
+                return Ok(source_owner_reply(args));
+            }
+            Ok(source_owner_output(
+                0,
+                serde_json::to_vec(&replies.envelope(FsPath::new(&args[2]))).unwrap(),
+            ))
+        }));
+        inner
+            .session_mut(&session)
+            .unwrap()
+            .engram
+            .context_nudge_pending = false;
+    }
+    let transport = ScriptedEngramControlTransport::new([]);
+    transport.enable_named_roots(&session, &uuid_control_work_binding(1, 1));
+    transport
+        .named_roots
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .work_session_read_reply = Some(Ok(json!({
+        "project_id":project_id, "session_id":session, "work_session":true, "capabilities":["host_work_v1"],
+    })));
+    state.install_control_test_transport(transport.clone());
+    let turn = EOCheckedTurn::from_session(
+        state,
+        session,
+        root,
+        transport,
+        Arc::new(Mutex::new(rx)),
+        sources,
+    );
+    let (tx, rx) = mpsc::channel();
+    ContinuationFixture::with_turn(turn, Arc::default(), tx, rx)
+}
+
+fn claim_b() -> (EngramControlWorkBinding, EngramHeldClaim) {
     let binding_b = uuid_control_work_binding(2, 1);
-    let work_ref_b = "w-cont-b".to_owned();
     let claim_b = EngramHeldClaim {
         work_id: binding_b.work_id.clone(),
-        short_ref: work_ref_b.clone(),
+        short_ref: "w-cont-b".to_owned(),
         claim_id: binding_b.claim_id.clone(),
         claim_fence: binding_b.claim_fence,
         focused: true,
         control_binding: Some(binding_b.clone()),
     };
-    fixture.turn.transport.register_named_root_run(&binding_b);
+    (binding_b, claim_b)
+}
 
-    // Turn 1 opens under Claim A.
-    fixture.set_held_claims(vec![claim_a.clone()]);
-    fixture.turn.begin("Turn 1 under claim A.");
-    let turn1_ref = observed_turn_ref(&fixture.turn);
+fn hold_b(fixture: &ContinuationFixture, claim_b: &EngramHeldClaim) -> Value {
+    let mut claim_a = fixture.focused_claim();
+    claim_a.focused = false;
+    let claims = vec![claim_b.clone(), claim_a];
+    fixture.set_held_claims(claims.clone());
+    ContinuationFixture::held_json_for(&claims)
+}
 
-    // Mid-Turn 1, focus moves to Claim B and names a clean worktree for B.
-    let mut claim_a_unfocused = claim_a.clone();
-    claim_a_unfocused.focused = false;
-    fixture.set_held_claims(vec![claim_b.clone(), claim_a_unfocused.clone()]);
-    let worktree_b = fixture.add_clean_worktree("wt-claim-b");
-    let named_b = fixture.name_root(&binding_b.work_id, Some(&worktree_b));
-    let root_b = named_b.root.clone().expect("named root B");
-    let held_b_json =
-        ContinuationFixture::held_json_for(&[claim_b.clone(), claim_a_unfocused.clone()]);
-
-    // Same-turn acceptance on focused Claim B hits named_root_turn_pending and
-    // queues an OpenNamedRoot continuation.
+fn assert_open_b_queued(
+    fixture: &ContinuationFixture,
+    binding_b: &EngramControlWorkBinding,
+    held_b_json: &Value,
+    generation: u64,
+) -> String {
     let err1 = fixture.refuse_evaluation(
-        &work_ref_b,
-        &binding_b,
+        "w-cont-b",
+        binding_b,
         held_b_json.clone(),
         "Turn 1 must refuse Claim B before a turn opens in root B",
     );
@@ -949,7 +1135,9 @@ fn claim_switch_naming_opens_in_named_root_settles_sighting_once_and_never_loops
         "unexpected refusal: {}",
         err1.message
     );
+    fixture.wait_for_queued_durability_settled();
     fixture.turn.record(|record| {
+        assert_eq!(record.engram.named_root_continuations.len(), 1);
         assert_eq!(record.queued_prompts.len(), 1);
         let cont = record
             .engram
@@ -958,15 +1146,22 @@ fn claim_switch_naming_opens_in_named_root_settles_sighting_once_and_never_loops
             .unwrap();
         assert_eq!(cont.kind, EngramNamedRootContinuationKind::OpenNamedRoot);
         assert_eq!(cont.claim_id, binding_b.claim_id);
+        assert_eq!(cont.generation, generation);
         assert_eq!(cont.wait_for_turn_ref, None);
-    });
+        let id = &record.queued_prompts[0].pending_prompt.id;
+        assert!(record.queued_prompt_durability_holds[id].acknowledged);
+        id.clone()
+    })
+}
 
-    // End Turn 1 -> Turn 1 closes under Claim A; once durable, Turn 2 opens
-    // automatically under Claim B in root B.
-    fixture.turn.end();
-    let _ = fixture.wait_for_turn_report_settled(&turn1_ref);
-    let _turn2_prompt = fixture.receive_next_prompt("Turn 2 opens in Claim B named root");
-    let turn2_ref = observed_turn_ref(&fixture.turn);
+fn assert_opened_b(
+    fixture: &ContinuationFixture,
+    binding_b: &EngramControlWorkBinding,
+    named_b: &EngramSourceRootResponse,
+    id: &str,
+) {
+    let prompt = fixture.receive_next_prompt("B opens in its named worktree");
+    assert_eq!(prompt.delivery_receipt.unwrap().prompt_id, id);
     fixture.turn.record(|record| {
         let opening = record
             .engram
@@ -974,10 +1169,267 @@ fn claim_switch_naming_opens_in_named_root_settles_sighting_once_and_never_loops
             .as_ref()
             .and_then(|trace| trace.opening_root.as_ref())
             .expect("Turn 2 opened in Claim B");
-        assert_eq!(opening.binding.claim_id, binding_b.claim_id);
-        assert_eq!(opening.source_root.as_ref().unwrap().root, root_b);
+        assert_eq!(&opening.binding, binding_b);
+        let root = opening.source_root.as_ref().unwrap();
+        assert_eq!(&root.root, named_b.root.as_ref().unwrap());
+        assert_eq!(root.generation, named_b.generation);
     });
+}
 
+#[test]
+fn claim_switch_naming_closes_a_then_reports_the_bound_source_for_b() {
+    let fixture = ContinuationFixture::new("claim-switch-closing");
+    let (binding_b, claim_b) = claim_b();
+    fixture.turn.transport.register_named_root_run(&binding_b);
+    fixture.turn.begin("Turn 1 under claim A.");
+    let turn1_ref = observed_turn_ref(&fixture.turn);
+    let held = hold_b(&fixture, &claim_b);
+    let worktree_b = fixture.add_clean_worktree("wt-claim-b");
+    // The two clean worktrees otherwise have the same fixture identity.
+    let mut source_b = fixture.turn.sources.get(&worktree_b);
+    source_b.commit = "c".repeat(40);
+    source_b.tree = "d".repeat(40);
+    fixture.turn.set_source_id(&worktree_b, source_b.clone());
+    let named_b = fixture.name_root(&binding_b.work_id, Some(&worktree_b));
+    let id = assert_open_b_queued(&fixture, &binding_b, &held, named_b.generation);
+    // Park the observation worker after A's report replaces its closing job
+    // but before the worker can confirm that report by reading it from SQLite.
+    // A buffered provider prompt would otherwise hide an early dispatch of B.
+    let observer = &fixture.turn.state.runtime_observation_lifetime;
+    let progress = observer.install_hook.lock().unwrap().take().unwrap();
+    let release = phase_sync::ReleaseGateOnDrop::new();
+    let gate = release.gate();
+    let (arrived, waiting) = mpsc::channel();
+    let inner = fixture.turn.state.inner.clone();
+    let session = fixture.turn.session_id.clone();
+    let closing_a = turn1_ref.clone();
+    *observer.install_hook.lock().unwrap() = Some(Arc::new(move |phase| {
+        if phase != "retry_claimed" {
+            return;
+        }
+        let has_report = {
+            let state = inner.lock().unwrap();
+            let index = state.find_session_index(&session).unwrap();
+            state.sessions[index]
+                .engram
+                .unadmitted_reports
+                .iter()
+                .any(|report| report.host_turn_ref == closing_a)
+        };
+        if has_report {
+            arrived.send(()).unwrap();
+            phase_sync::wait_for_gate(&gate, true);
+        }
+    }));
+    fixture.turn.end();
+    receive(&waiting, "A's closing report awaits durable readback");
+    *observer.install_hook.lock().unwrap() = Some(progress);
+    fixture.turn.record(|record| {
+        assert_eq!(record.queued_prompts.len(), 1);
+        assert_eq!(record.queued_prompts[0].pending_prompt.id, id);
+        assert!(
+            engram_named_predecessor_status(record, &turn1_ref)
+                .unwrap()
+                .pending
+        );
+    });
+    fixture.assert_no_provider_prompt_dispatched();
+    release.release();
+    let turn1_requests = fixture.wait_for_turn_report_settled(&turn1_ref);
+    let close_a = turn1_requests
+        .iter()
+        .find(|request| request["occurrence"]["kind"] == "unadmitted_turn")
+        .expect("A's closing observation was retained");
+    assert_eq!(close_a["occurrence"]["host_turn_ref"], turn1_ref);
+    assert_eq!(close_a["binding"], json!(fixture.binding));
+    assert_opened_b(&fixture, &binding_b, &named_b, &id);
+    let turn2_ref = observed_turn_ref(&fixture.turn);
+    fixture
+        .turn
+        .transport
+        .set_current_work_binding(Some(binding_b.clone()));
+    fixture
+        .turn
+        .transport
+        .enable_named_roots(&fixture.turn.session_id, &binding_b);
+    fixture.turn.end();
+    let turn2_requests = fixture.wait_for_turn_report_settled(&turn2_ref);
+    let sighting_b = turn2_requests
+        .iter()
+        .find(|request| request["occurrence"]["kind"] == "source_sighting")
+        .unwrap_or_else(|| {
+            panic!("Turn 2 close must emit a source_sighting for Claim B: {turn2_requests:#?}")
+        });
+    fixture.turn.record(|record| {
+        let envelope = record
+            .engram
+            .unadmitted_reports
+            .iter()
+            .find(|report| report.host_turn_ref == turn2_ref)
+            .unwrap()
+            .envelopes
+            .iter()
+            .find(|item| &item.request == sighting_b)
+            .unwrap();
+        assert!(
+            matches!(&envelope.delivery, EngramRuntimeObservationDelivery::Recorded { receipt }
+            if receipt["accounting"]["kind"] == "sighting"),
+            "{:?}",
+            envelope.delivery
+        );
+    });
+    assert_eq!(sighting_b["binding"], json!(binding_b));
+    let basis = &sighting_b["occurrence"]["source_basis"];
+    assert_eq!(basis["source_root_state"], "named");
+    assert_eq!(
+        basis["workspace_id"],
+        named_b.root.as_ref().unwrap().as_str()
+    );
+    assert_eq!(basis["source_root_generation"], named_b.generation);
+    assert_eq!(basis["source_id"], json!(source_b));
+}
+
+// The integration case owns the durable predecessor read. Supply its output
+// here, leaving selection validation, opening and dispatch to the host.
+fn stage_acknowledged_b(
+    fixture: &ContinuationFixture,
+    binding_b: &EngramControlWorkBinding,
+    claim_b: &EngramHeldClaim,
+) -> EngramSourceRootResponse {
+    let turn = &fixture.turn;
+    let tree = fixture.add_clean_worktree("wt-queue");
+    let previous_root = turn.record_mut(|record| {
+        record.engram.set_confirmed_work_binding(binding_b.clone());
+        record.engram.named_root.take()
+    });
+    turn.transport
+        .set_current_work_binding(Some(binding_b.clone()));
+    turn.transport
+        .enable_named_roots(&turn.session_id, binding_b);
+    fixture.set_held_claims(vec![claim_b.clone()]);
+    let named = fixture.name_root(&binding_b.work_id, Some(&tree));
+    let root = turn.record_mut(|record| {
+        record
+            .engram
+            .set_confirmed_work_binding(fixture.binding.clone());
+        std::mem::replace(&mut record.engram.named_root, previous_root).expect("bound root B")
+    });
+    turn.transport
+        .set_current_work_binding(Some(fixture.binding.clone()));
+    turn.transport
+        .enable_named_roots(&turn.session_id, &fixture.binding);
+    fixture.set_held_claims(vec![fixture.focused_claim()]);
+    turn.begin("Turn under claim A");
+    let store = fixture.store_key();
+    let mut inner = turn.state.inner.lock().unwrap();
+    let connection = AppState::engram_source_root_target_locked(&inner, &turn.session_id)
+        .unwrap()
+        .unwrap()
+        .connection;
+    let entry = engram_work_source_root_for_claim(
+        &inner.engram_work_source_roots,
+        &store,
+        &binding_b.work_id,
+        &binding_b.claim_id,
+    )
+    .unwrap()
+    .clone();
+    let record = inner.session_mut(&turn.session_id).unwrap();
+    let named_turn_ref = record.engram.observed_turn_ref().unwrap().to_owned();
+    record_engram_root_named_in_turn(
+        &mut record.engram,
+        &entry,
+        EngramNamedRootKind::Bound,
+        Some(named_turn_ref.clone()),
+    );
+    record.engram.pending_naming_selection = Some(EngramPendingNamingSelection {
+        store,
+        connection,
+        previous: record.engram.work_binding.clone(),
+        previous_root: record.engram.named_root.clone(),
+        binding: binding_b.clone(),
+        root,
+        named_in_generation: record.active_turn_generation,
+        named_turn_ref: Some(named_turn_ref),
+        predecessors: Vec::new(),
+        applied_in_generation: None,
+    });
+    named
+}
+
+// Supply a settled observation boundary. Never clear a continuation's wait
+// or select a queue head here. The normal terminal path drains the queue.
+fn finish_queue_turn(turn: &EOCheckedTurn) {
+    turn.record_mut(|record| {
+        record
+            .engram
+            .unadmitted_active_turn
+            .take()
+            .expect("active turn");
+        assert!(record.engram.unadmitted_closing_jobs.is_empty());
+    });
+    turn.end();
+}
+
+#[test]
+fn claim_switch_naming_preserves_fifo_coalesces_retries_and_never_loops() {
+    let (state, requests) = claim_switch_queue_state();
+    let path = state.persistence_path.clone();
+    let _keep_root_until_assertion = state.test_temp_root.clone();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            while let Ok(request) = requests.recv() {
+                match request {
+                    PersistRequest::Fence(fence) => fence.finish(Ok(())),
+                    PersistRequest::Shutdown => break,
+                    PersistRequest::Delta => {}
+                }
+            }
+        });
+        let fixture = claim_switch_queue_fixture(state);
+        assert!(
+            fixture
+                .turn
+                .state
+                .persist_thread_handle
+                .lock()
+                .unwrap()
+                .is_none()
+        );
+        check_claim_switch_queue(&fixture);
+        fixture.turn.state.trigger_shutdown_signal();
+        fixture.turn.state.shutdown_persist_blocking();
+        fixture
+            .turn
+            .state
+            .persist_tx
+            .send(PersistRequest::Shutdown)
+            .unwrap();
+    });
+    assert!(
+        !path.try_exists().unwrap(),
+        "logic must not create a SQLite store"
+    );
+}
+
+fn check_claim_switch_queue(fixture: &ContinuationFixture) {
+    let (binding_b, claim_b) = claim_b();
+    let work_ref_b = claim_b.short_ref.clone();
+    let named_b = stage_acknowledged_b(fixture, &binding_b, &claim_b);
+    let root_b = named_b.root.clone().unwrap();
+    let held_b_json = hold_b(fixture, &claim_b);
+    let open_id = assert_open_b_queued(fixture, &binding_b, &held_b_json, named_b.generation);
+    fixture
+        .turn
+        .transport
+        .set_current_work_binding(Some(binding_b.clone()));
+    fixture
+        .turn
+        .transport
+        .enable_named_roots(&fixture.turn.session_id, &binding_b);
+    finish_queue_turn(&fixture.turn);
+    assert_opened_b(fixture, &binding_b, &named_b, &open_id);
+    let turn2_ref = observed_turn_ref(&fixture.turn);
     // Queue an older FIFO prompt ahead of SettleSighting so we prove BOTH
     // same-turn deduplication AND cross-turn pending deduplication while an
     // intervening FIFO turn runs in the same named root.
@@ -1037,7 +1489,8 @@ fn claim_switch_naming_opens_in_named_root_settles_sighting_once_and_never_loops
         "{}",
         err2_retry.message
     );
-    fixture.turn.record(|record| {
+    fixture.wait_for_queued_durability_settled();
+    let settle_id = fixture.turn.record(|record| {
         assert_eq!(record.queued_prompts.len(), 2);
         assert_eq!(record.engram.named_root_continuations.len(), 1);
         let cont = record
@@ -1047,27 +1500,10 @@ fn claim_switch_naming_opens_in_named_root_settles_sighting_once_and_never_loops
             .unwrap();
         assert_eq!(cont.kind, EngramNamedRootContinuationKind::SettleSighting);
         assert_eq!(cont.wait_for_turn_ref.as_deref(), Some(turn2_ref.as_str()));
+        record.queued_prompts[1].pending_prompt.id.clone()
     });
 
-    // Configure observation transport for Claim B before Turn 2 closes so Turn 2
-    // produces a real source_sighting for Claim B and advances the older FIFO
-    // prompt first (Turn 2.5) while SettleSighting stays pending behind it.
-    fixture
-        .turn
-        .transport
-        .set_current_work_binding(Some(binding_b.clone()));
-    fixture
-        .turn
-        .transport
-        .enable_named_roots(&fixture.turn.session_id, &binding_b);
-    fixture.turn.end();
-    let turn2_requests = fixture.wait_for_turn_report_settled(&turn2_ref);
-    let sighting_b = turn2_requests
-        .iter()
-        .find(|request| request["occurrence"]["kind"] == "source_sighting")
-        .unwrap_or_else(|| {
-            panic!("Turn 2 close must emit a source_sighting for Claim B: {turn2_requests:#?}")
-        });
+    finish_queue_turn(&fixture.turn);
     let intervening_prompt =
         fixture.receive_next_prompt("older FIFO prompt runs before pending SettleSighting");
     assert!(
@@ -1105,27 +1541,28 @@ fn claim_switch_naming_opens_in_named_root_settles_sighting_once_and_never_loops
             "cross-turn pending SettleSighting dedupe must not enqueue a second entry"
         );
         assert_eq!(record.engram.named_root_continuations.len(), 1);
-    });
-
-    // Finish the intervening FIFO turn -> the single SettleSighting continuation
-    // promotes as Turn 3.
-    fixture.turn.end();
-    let _ = fixture.wait_for_turn_report_settled(&intervening_turn_ref);
-    let _turn3_prompt = fixture.receive_next_prompt("Turn 3 opens after intervening FIFO turn");
-
-    // Verify durable one-shot fence survived promotion and blocks looping.
-    fixture.turn.record(|record| {
-        assert_eq!(record.engram.settled_named_root_continuations.len(), 1);
+        assert_eq!(record.queued_prompts[0].pending_prompt.id, settle_id);
         assert_eq!(
-            record.engram.settled_named_root_continuations[0].claim_id,
-            binding_b.claim_id
-        );
-        assert_eq!(
-            record.engram.settled_named_root_continuations[0].generation,
-            named_b.generation
+            record.engram.named_root_continuations[&settle_id].origin_turn_ref,
+            turn2_ref
         );
     });
-    let persisted = fixture.turn.record(PersistedSessionRecord::from_record);
+
+    finish_queue_turn(&fixture.turn);
+    let prompt = fixture.receive_next_prompt("single settlement after older FIFO turn");
+    assert_eq!(prompt.delivery_receipt.unwrap().prompt_id, settle_id);
+    let key = EngramNamedRootSettledKey {
+        store: fixture.store_key(),
+        claim_id: binding_b.claim_id.clone(),
+        generation: named_b.generation,
+    };
+    let persisted = fixture.turn.record(|record| {
+        assert_eq!(
+            record.engram.settled_named_root_continuations,
+            std::slice::from_ref(&key)
+        );
+        PersistedSessionRecord::from_record(record)
+    });
     let restored: PersistedSessionRecord =
         serde_json::from_value(serde_json::to_value(&persisted).unwrap()).unwrap();
     assert_eq!(
@@ -1133,10 +1570,8 @@ fn claim_switch_naming_opens_in_named_root_settles_sighting_once_and_never_loops
             .into_record()
             .unwrap()
             .engram
-            .settled_named_root_continuations
-            .len(),
-        1,
-        "consumed SettleSighting fence must survive persistence roundtrip"
+            .settled_named_root_continuations,
+        [key]
     );
 
     // If Engram STILL returns absent in Turn 3, TermAl refuses cleanly and
@@ -1167,12 +1602,13 @@ fn claim_switch_naming_opens_in_named_root_settles_sighting_once_and_never_loops
         );
     });
 
-    // Now return the real Claim B sighting: evaluation is admitted on root B.
+    fixture.assert_no_provider_prompt_dispatched();
+    let source = owner_source_of(&fixture.turn, FsPath::new(&root_b));
     let present_b = fixture.sighting_reply(
         &binding_b,
         &root_b,
         named_b.generation,
-        ContinuationFixture::present_sighting_from_observed(sighting_b),
+        ContinuationFixture::present_sighting(&source),
     );
     fixture
         .turn
