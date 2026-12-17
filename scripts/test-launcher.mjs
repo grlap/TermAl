@@ -55,7 +55,8 @@ import {
 import { cargoConfigTexts, focusedCountSummaryLines, focusedTestCounts, focusedTestThreads } from "./test-counts.mjs";
 import { runOwnedCommand, recoveredPosixCleanup, OwnerCleanupPending, OWNER_RESPONSE_CHARACTER_LIMIT, OWNER_STDERR_CHARACTER_LIMIT } from "./test-process-owner.mjs";
 import { watchCommandProgress } from "./test-command-progress.mjs";
-import { cancelKeyEnvironment, requestRunCancellation, scrubCancellationEnvironment, watchRunCancellation } from "./test-run-cancellation.mjs";
+import { cancelKeyEnvironment, requestPrivateCancellation, requestRunCancellation, scrubCancellationEnvironment,
+  usesPrivateCancellation, watchRunCancellation } from "./test-run-cancellation.mjs";
 import { bootstrapUiDependencies } from "./test-ui-bootstrap.mjs";
 import {
   captureSourceMetadata,
@@ -3016,8 +3017,13 @@ async function main(args) {
     if (realpathSync.native(gitRunDirectory(request.root, isolatedGitEnvironment(process.env))) !== dirname(runDir)) {
       throw new Error("run directory does not belong to the recorded checkout");
     }
-    requestRunCancellation(runDir, request, readJson(join(runDir, "results.json")),
-      cancellationKey, stalledOnly);
+    if (!cancellationKey && stalledOnly && request.full && request.detached &&
+        usesPrivateCancellation()) {
+      await requestPrivateCancellation(request.runId, { action: "stop" });
+    } else {
+      requestRunCancellation(runDir, request, readJson(join(runDir, "results.json")),
+        cancellationKey, stalledOnly);
+    }
     console.log(`Cancellation requested; the owner will record the outcome. ${runDir}`);
     return;
   }
@@ -3114,7 +3120,8 @@ async function main(args) {
     onRunCreated: (directory) => console.log(`RUN ${directory}`),
   });
   const cancellationKey = randomBytes(32).toString("hex");
-  console.log(`CANCEL_KEY ${cancellationKey}`);
+  const privateCancellation = mode === "full" && options.detach && usesPrivateCancellation();
+  if (!privateCancellation) console.log(`CANCEL_KEY ${cancellationKey}`);
   if (!options.detach) {
     // The run directory is known before any stage executes, so an interrupted
     // host wait can still inspect or settle this run without rerunning it.
@@ -3128,6 +3135,21 @@ async function main(args) {
     console.log("Detached focused launch. See the run summary for the worker's verification status at completion.");
   }
   console.log(`STARTED ${runDir}\npid=${detached.pid} completion=mailbox:${options.notifyTo.trim()} basis=source_id input=${join(runDir, "input.json")}\nEnd your turn; do not poll. Missing terminal results mean running/interrupted, not PASS.`);
+  if (privateCancellation) {
+    // A provider can deliver RUN only with the final tool result. The host
+    // accepts pending custody without making worker readiness wait for it.
+    try {
+      const { runId } = readJson(join(runDir, "request.json"));
+      const available = await requestPrivateCancellation(runId, {
+        action: "retain", key: cancellationKey, workerPid: detached.pid,
+      });
+      console.log(available
+        ? "Private stalled cancellation is available to the original owner."
+        : "Private stalled cancellation is pending the host's original RUN observation.");
+    } catch (error) {
+      console.error(`Private stalled cancellation unavailable: ${error.message}`);
+    }
+  }
 }
 
 // Node resolves this module's own path through links (macOS /var is a link

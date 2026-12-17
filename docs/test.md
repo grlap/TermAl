@@ -942,10 +942,28 @@ uses a separate idempotency key and a bounded notification attempt; it never
 consumes the eventual completion key. A stall is advisory. It never sets a
 failure deadline, reruns a stage, or declares a result.
 
-The launcher prints a per-run `CANCEL_KEY` in the launching session's output.
-The owner can use it or share it privately with the coordinator. Set
-`TERMAL_LAUNCHER_CANCEL_KEY` in the cancelling command's environment to that
-value and run one of the following on the same host:
+For a new detached FULL launched by Codex through the local Windows TermAl
+host, `STARTED` confirms worker readiness. The host can confirm private
+cancellation as soon as it has matched the original invocation's `RUN`
+line, including when that line arrives with the completed tool output. The
+original session can then request a stop without a key:
+
+```sh
+node scripts/test-launcher.mjs cancel --stalled RUN_DIRECTORY
+```
+
+The host keeps the signing key in memory for that registered attempt. The
+stop command must be observed in the same native session instance. Compaction
+or a later turn in that instance preserves custody. A host restart or session
+replacement clears access to the key. If the original launch cannot be
+confirmed, the stop command reports why private cancellation is unavailable.
+A stop request only asks the worker to act.
+Use the worker's `CANCELLED` result to confirm that it reaped the stalled
+command and its descendants. A cancelled run cannot verify a FULL gate.
+
+In the existing key-based modes the launcher prints `CANCEL_KEY` in the
+launching session's output. Set `TERMAL_LAUNCHER_CANCEL_KEY` privately in the
+cancelling command's environment and run one of the following on the same host:
 
 ```sh
 node scripts/test-launcher.mjs cancel RUN_DIRECTORY

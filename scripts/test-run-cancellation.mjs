@@ -4,12 +4,68 @@ import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto
 import { closeSync, constants, fstatSync, linkSync, lstatSync, openSync, readSync,
   statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { registrationBudgetMs } from "./test-run-registration.mjs";
 
 const controlFile = "cancel-request.json";
 const pollIntervalMs = 250;
 const maxRequestBytes = 2048;
+const privateRefusalReasons = new Set([
+  "invalid private cancellation request",
+  "live Codex cancellation evidence is unavailable",
+  "private cancellation has no matching live owner, attempt, or custody",
+  "host has no original launcher RUN observation for this attempt",
+  "original launcher RUN evidence is conflicting or incomplete",
+  "original launcher RUN locator does not match this attempt",
+  "the running worker does not match private cancellation custody",
+  "this run is no longer active",
+  "no unique current stalled command",
+  "this run already has a pending cancellation request",
+  "cancellation request could not be staged",
+  "cancellation request could not be published",
+]);
 
 export const cancelKeyEnvironment = "TERMAL_LAUNCHER_CANCEL_KEY";
+
+export function usesPrivateCancellation(env = process.env, platform = process.platform) {
+  return platform === "win32" &&
+    Boolean(env.TERMAL_SESSION_ID && (env.CODEX_THREAD_ID || env.CODEX_TOOL_CALL_ID));
+}
+
+export async function requestPrivateCancellation(runId, request, env = process.env) {
+  if (!env.CODEX_THREAD_ID || !env.CODEX_TOOL_CALL_ID) {
+    throw new Error("private cancellation requires the native Codex tool identity");
+  }
+  const host = new URL(env.TERMAL_BASE_URL);
+  if (!["http:", "https:"].includes(host.protocol) ||
+      !["localhost", "127.0.0.1", "[::1]"].includes(host.hostname) ||
+      host.username || host.password || host.search || host.hash) {
+    throw new Error("private cancellation requires the local TermAl host");
+  }
+  const session = encodeURIComponent(env.TERMAL_SESSION_ID);
+  const path = `/api/sessions/${session}/test-runs/${encodeURIComponent(runId)}/private-cancellation`;
+  const response = await fetch(new URL(path, host), {
+    method: "POST",
+    redirect: "error",
+    signal: AbortSignal.timeout(registrationBudgetMs),
+    headers: {
+      "accept-encoding": "identity",
+      "content-type": "application/json",
+      "x-termal-codex-thread": env.CODEX_THREAD_ID,
+      "x-termal-codex-call": env.CODEX_TOOL_CALL_ID,
+    },
+    body: JSON.stringify(request),
+  });
+  if (response.status === 204) return true;
+  if (request.action === "retain" && response.status === 202) return false;
+  const length = Number(response.headers.get("content-length"));
+  if (length > 0 && length <= 512 && !response.headers.has("content-encoding")) {
+    const refusal = await response.json().catch(() => undefined);
+    if (privateRefusalReasons.has(refusal?.error)) throw new Error(refusal.error);
+  } else {
+    await response.body?.cancel();
+  }
+  throw new Error(`private cancellation refused by the local host (HTTP ${response.status})`);
+}
 
 export function scrubCancellationEnvironment(env) {
   for (const key of Object.keys(env)) {

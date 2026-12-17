@@ -380,23 +380,7 @@ fn engram_parse_focused_launch(
 ) -> Option<EngramCheckCommand> {
     let (line, wrapper) = engram_unwrap_shell_command(command);
     let dialect = engram_focused_launch_dialect(wrapper, runtime);
-    // Dollar and backtick expansions can also occur inside double quotes.
-    if line.contains(['$', '`', '\n', '\r'])
-        || (matches!(
-            dialect,
-            EngramShellDialect::Cmd | EngramShellDialect::Unknown
-        ) && line.contains(['%', '!']))
-    {
-        return None;
-    }
-    let scan = engram_scan_shell_words(&line, dialect)?;
-    if scan.unquoted_pipe
-        || scan.unquoted_command_operator
-        || scan.unquoted_expression
-        || scan.ambiguous_quote_escape
-    {
-        return None;
-    }
+    let scan = engram_literal_shell_scan(&line, dialect)?;
     let argv_start = engram_focused_launch_env_prefix_len(&line, dialect, &scan.words)?;
     let argv: Vec<_> = scan
         .words
@@ -416,6 +400,43 @@ fn engram_parse_focused_launch(
         dialect,
         directory: None,
     })
+}
+
+/// Decode a direct invocation with literal arguments. Quoted shell operators
+/// are data; expansions, ambiguous quoting and compound commands are refused.
+pub(crate) fn engram_literal_command_words(command: &str) -> Option<Vec<String>> {
+    let (line, dialect) = engram_unwrap_shell_command(command);
+    Some(
+        engram_literal_shell_scan(&line, dialect)?
+            .words
+            .into_iter()
+            .map(|(_, word)| word)
+            .collect(),
+    )
+}
+
+fn engram_literal_shell_scan(
+    line: &str,
+    dialect: EngramShellDialect,
+) -> Option<EngramShellWordScan> {
+    // Dollar and backtick expansions can also occur inside double quotes.
+    if line.contains(['$', '`', '\n', '\r'])
+        || (matches!(
+            dialect,
+            EngramShellDialect::Cmd | EngramShellDialect::Unknown
+        ) && line.contains(['%', '!']))
+    {
+        return None;
+    }
+    let scan = engram_scan_shell_words(line, dialect)?;
+    if scan.unquoted_pipe
+        || scan.unquoted_command_operator
+        || scan.unquoted_expression
+        || scan.ambiguous_quote_escape
+    {
+        return None;
+    }
+    Some(scan)
 }
 
 pub(crate) fn engram_is_launch_only_focused_command(program: &str, args: &[String]) -> bool {

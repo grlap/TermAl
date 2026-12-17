@@ -54,6 +54,109 @@ struct ActiveCodexCommand {
     generation: Option<u64>,
     invalid: bool,
     alive: Arc<AtomicBool>,
+    cancellation_proven: bool,
+    cancellation_locator: Option<Arc<Mutex<CodexLauncherLocator>>>,
+}
+
+pub(crate) struct CodexCancellationCall {
+    pub(crate) command: String,
+    pub(crate) cwd: String,
+    pub(crate) execution_id: String,
+    locator: Option<Arc<Mutex<CodexLauncherLocator>>>,
+    thread: String,
+    turn: String,
+    call: String,
+    token: RuntimeToken,
+    generation: u64,
+    alive: Arc<AtomicBool>,
+}
+
+impl CodexCancellationCall {
+    pub(crate) fn is_detached_full_start(&self) -> bool {
+        self.locator.is_some()
+    }
+
+    pub(crate) fn shares_runtime(&self, other: &Self) -> bool {
+        self.token == other.token
+    }
+
+    pub(crate) fn launcher_locator(&self) -> Result<Option<PathBuf>, ApiError> {
+        let Some(capture) = &self.locator else {
+            return Ok(None);
+        };
+        let capture = capture.lock().expect("cancellation locator mutex poisoned");
+        if capture.invalid {
+            return Err(ApiError::conflict(
+                "original launcher RUN evidence is conflicting or incomplete",
+            ));
+        }
+        Ok(capture.locator.clone())
+    }
+
+    /// An aggregate can arrive after the original command or turn has ended.
+    /// The already captured native start supplies the identity for this read.
+    pub(crate) fn observe_terminal(
+        &self,
+        runtime: &RuntimeToken,
+        thread: &str,
+        turn: &str,
+        item: &Value,
+    ) {
+        if &self.token != runtime
+            || self.thread != thread
+            || self.turn != turn
+            || item.get("id").and_then(Value::as_str) != Some(self.call.as_str())
+        {
+            return;
+        }
+        let Some(capture) = &self.locator else {
+            return;
+        };
+        let mut capture = capture.lock().expect("cancellation locator mutex poisoned");
+        if item.get("command").and_then(Value::as_str) != Some(self.command.as_str())
+            || item
+                .get("cwd")
+                .and_then(Value::as_str)
+                .map(test_run_path_key)
+                != Some(test_run_path_key(&self.cwd))
+            || !matches!(
+                EngramHost::codex_command_exit(item),
+                EngramCommandExit::Code(0) | EngramCommandExit::ReportedSuccess
+            )
+        {
+            capture.invalid = true;
+            return;
+        }
+        if let Some(aggregate) = item.get("aggregatedOutput").and_then(Value::as_str) {
+            let mut terminal = CodexLauncherLocator::default();
+            terminal.append(aggregate, true);
+            terminal.append("\n", true);
+            if terminal.invalid {
+                capture.invalid = true;
+            } else if let Some(path) = terminal.locator {
+                if capture.locator.as_ref().is_some_and(|prior| prior != &path) {
+                    capture.invalid = true;
+                } else {
+                    capture.locator = Some(path);
+                    capture.saw_run = true;
+                    capture.line.clear();
+                }
+            }
+        }
+    }
+
+    pub(crate) fn is_live(&self, inner: &StateInner, session: &str) -> bool {
+        self.alive.load(Ordering::Acquire)
+            && inner
+                .find_session_index(session)
+                .map(|index| &inner.sessions[index])
+                .is_some_and(|record| {
+                    record.session.status == SessionStatus::Active
+                        && !record.runtime_stop_in_progress
+                        && record.active_turn_generation == self.generation
+                        && record.runtime.matches_runtime_token(&self.token)
+                })
+    }
 }
 
 impl Drop for ActiveCodexCommand {
@@ -85,6 +188,8 @@ pub(crate) struct CodexLaunchCalls {
     retired_limit_override: Option<usize>,
     handled_earlier_locators: HashSet<(String, String)>,
     changed: Arc<tokio::sync::Notify>,
+    #[cfg(test)]
+    pub(crate) cancellation_start_wait: Arc<tokio::sync::Notify>,
     pub(crate) pending: Arc<Mutex<CodexLaunchQueue>>,
 }
 
@@ -617,7 +722,12 @@ impl CodexLaunchCalls {
             .flatten()
     }
 
-    pub(crate) fn record_active_start(&mut self, generation: Option<u64>, item: &Value) {
+    pub(crate) fn record_active_start(
+        &mut self,
+        generation: Option<u64>,
+        item: &Value,
+        native_turn_proven: bool,
+    ) {
         let Some(key) = item
             .get("id")
             .and_then(Value::as_str)
@@ -643,6 +753,14 @@ impl CodexLaunchCalls {
             if prior.command != command || prior.cwd != cwd || prior.generation != generation {
                 prior.invalid = true;
                 prior.alive.store(false, Ordering::Release);
+                if let Some(capture) = &prior.cancellation_locator {
+                    capture
+                        .lock()
+                        .expect("cancellation locator mutex poisoned")
+                        .invalid = true;
+                }
+            } else {
+                prior.cancellation_proven |= native_turn_proven;
             }
             self.changed.notify_waiters();
         } else if generation.is_some()
@@ -657,6 +775,16 @@ impl CodexLaunchCalls {
         {
             self.changed.notify_waiters();
         } else if self.active.len() < 256 {
+            let cancellation_locator = command
+                .as_deref()
+                .filter(|_| cfg!(windows))
+                .and_then(EngramHost::recognized_check)
+                .filter(|command| {
+                    command.simple
+                        && EngramHost::is_full_launcher(command)
+                        && EngramHost::is_launch_only(command, EngramCommandExit::Code(0))
+                })
+                .map(|_| Arc::new(Mutex::new(CodexLauncherLocator::default())));
             self.active.insert(
                 key.to_owned(),
                 ActiveCodexCommand {
@@ -665,9 +793,25 @@ impl CodexLaunchCalls {
                     generation,
                     invalid: false,
                     alive: Arc::new(AtomicBool::new(true)),
+                    cancellation_proven: native_turn_proven,
+                    cancellation_locator,
                 },
             );
             self.changed.notify_waiters();
+        }
+    }
+
+    /// Record the initial RUN locator for an observed detached FULL, even
+    /// when the command does not have an Engram check or a selected wake.
+    fn observe_cancellation_locator(&mut self, key: &str, generation: Option<u64>, delta: &str) {
+        if let Some(active) = self.active.get(key)
+            && !active.invalid
+            && active.cancellation_proven
+            && active.generation == generation
+            && let Some(locator) = &active.cancellation_locator
+        {
+            let mut locator = locator.lock().expect("cancellation locator mutex poisoned");
+            locator.append(delta, true);
         }
     }
 
@@ -681,6 +825,14 @@ impl CodexLaunchCalls {
         frame: &Value,
         retire_completions: bool,
     ) {
+        if method == "item/commandExecution/outputDelta"
+            && let (Some(key), Some(delta)) = (
+                frame.pointer("/params/itemId").and_then(Value::as_str),
+                frame.pointer("/params/delta").and_then(Value::as_str),
+            )
+        {
+            self.observe_cancellation_locator(key, generation, delta);
+        }
         let item = match method {
             "item/started" | "item/completed" => frame.pointer("/params/item").filter(|item| {
                 item.get("type").and_then(Value::as_str) == Some("commandExecution")
@@ -692,7 +844,7 @@ impl CodexLaunchCalls {
         };
         if let Some(item) = item {
             match method {
-                "item/started" => self.record_active_start(generation, item),
+                "item/started" => self.record_active_start(generation, item, true),
                 "item/completed" | "codex/event/item_completed" if retire_completions => {
                     if let Some(key) = item
                         .get("id")
@@ -1561,6 +1713,112 @@ impl AppState {
                 .test_run_observations
                 .get(execution_id)
                 .is_some_and(|row| typed_registration_matches_observation(expected, row))
+    }
+}
+
+impl AppState {
+    /// Select a live provider invocation. Headers select an observation; they
+    /// cannot create one. This path does not attach a test or a causal request.
+    pub(crate) async fn codex_cancellation_call(
+        &self,
+        session: String,
+        thread: String,
+        call: String,
+    ) -> Result<CodexCancellationCall, ApiError> {
+        let unavailable = || ApiError::conflict("live Codex cancellation evidence is unavailable");
+        let (shared, token, generation) = {
+            let inner = self.inner.lock().expect("state mutex poisoned");
+            let record = inner
+                .find_session_index(&session)
+                .map(|index| &inner.sessions[index])
+                .ok_or_else(unavailable)?;
+            let SessionRuntime::Codex(handle) = &record.runtime else {
+                return Err(unavailable());
+            };
+            let shared = handle.shared_session.as_ref().ok_or_else(unavailable)?;
+            (
+                shared.runtime.sessions.clone(),
+                RuntimeToken::Codex(handle.runtime_id.clone()),
+                record.active_turn_generation,
+            )
+        };
+        tokio::time::timeout(TEST_RUN_REGISTRATION_DURABILITY_BUDGET, async {
+            loop {
+                let shared = shared.clone();
+                let state = self.clone();
+                let (session, thread, call, token) =
+                    (session.clone(), thread.clone(), call.clone(), token.clone());
+                let outcome = run_blocking_api(move || {
+                    let sessions = shared.lock().expect("shared Codex session mutex poisoned");
+                    let turn = sessions
+                        .get(&session)
+                        .filter(|turn| {
+                            turn.thread_id.as_deref() == Some(thread.as_str())
+                                && turn.active_turn_generation == Some(generation)
+                                && !turn.terminal_identity_unresolved
+                        })
+                        .ok_or_else(unavailable)?;
+                    let inner = state.inner.lock().expect("state mutex poisoned");
+                    let index = inner.find_session_index(&session).ok_or_else(unavailable)?;
+                    let record = &inner.sessions[index];
+                    if record.session.status != SessionStatus::Active
+                        || record.runtime_stop_in_progress
+                        || record.active_turn_generation != generation
+                        || !record.runtime.matches_runtime_token(&token)
+                    {
+                        return Err(unavailable());
+                    }
+                    if turn.selected_turn_confirmed()
+                        && let Some(native_turn) = turn.turn_id.as_ref()
+                        && let Some(active) = turn.launch_calls.active.get(&call)
+                    {
+                        if active.invalid || active.generation != Some(generation) {
+                            return Err(unavailable());
+                        }
+                        let command = active.command.clone().ok_or_else(unavailable)?;
+                        let cwd = active.cwd.clone().ok_or_else(unavailable)?;
+                        if active.cancellation_proven {
+                            let execution_id = TestRunCommandOrigin::capture(
+                                &inner,
+                                index,
+                                &EngramObservationProvenance::Runtime {
+                                    token: token.clone(),
+                                    turn_generation: generation,
+                                },
+                                &call,
+                            )
+                            .execution_id();
+                            return Ok(std::ops::ControlFlow::Break(CodexCancellationCall {
+                                command,
+                                cwd,
+                                execution_id,
+                                locator: active.cancellation_locator.clone(),
+                                thread,
+                                turn: native_turn.clone(),
+                                call,
+                                token,
+                                generation,
+                                alive: active.alive.clone(),
+                            }));
+                        }
+                    }
+                    // Startup uses this only after worker readiness. Wait for
+                    // provider start proof, independently of any RUN output.
+                    let mut changed = Box::pin(turn.launch_calls.changed.clone().notified_owned());
+                    changed.as_mut().enable();
+                    #[cfg(test)]
+                    turn.launch_calls.cancellation_start_wait.notify_one();
+                    Ok(std::ops::ControlFlow::Continue(changed))
+                })
+                .await?;
+                match outcome {
+                    std::ops::ControlFlow::Break(proof) => return Ok(proof),
+                    std::ops::ControlFlow::Continue(changed) => changed.await,
+                }
+            }
+        })
+        .await
+        .map_err(|_| unavailable())?
     }
 }
 

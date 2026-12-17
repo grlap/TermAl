@@ -594,6 +594,26 @@ pub(crate) fn handle_shared_codex_app_server_message(
         return Ok(());
     }
 
+    if cfg!(windows)
+        && method == "item/completed"
+        && let (Some(thread), Some(turn), Some(item)) = (
+            message_thread_id,
+            event_turn_id,
+            message.pointer("/params/item"),
+        )
+        && item.get("type").and_then(Value::as_str) == Some("commandExecution")
+    {
+        // The cancellation attempt already holds its independently observed
+        // start. Accept its exact aggregate even across a later native turn.
+        state.observe_private_cancellation_terminal(
+            &session_id,
+            &runtime_token,
+            thread,
+            turn,
+            item,
+        );
+    }
+
     if method == "mcpServer/startupStatus/updated" {
         if message.pointer("/params/name").and_then(Value::as_str)
             == Some(TERMAL_DELEGATION_MCP_SERVER_NAME)
@@ -1543,7 +1563,7 @@ pub(crate) fn handle_shared_codex_app_server_notification(
                     && item.get("type").and_then(Value::as_str) == Some("commandExecution")
                     && (!turn_id_provisional || scoped_launcher || selected_launcher)
                 {
-                    launch_calls.record_active_start(runtime_generation, item);
+                    launch_calls.record_active_start(runtime_generation, item, false);
                 }
                 if let (Some(key), Some(thread), Some(active_turn)) = (
                     item.get("id").and_then(Value::as_str),

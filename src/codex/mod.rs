@@ -110,6 +110,7 @@ mod home;
 #[cfg(target_os = "linux")]
 mod keeper;
 mod launcher_output;
+pub(crate) use self::launcher_output::CodexCancellationCall;
 mod mcp;
 mod notices;
 pub(crate) mod owned_server;

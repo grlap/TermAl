@@ -3,18 +3,21 @@ import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmdirSync, symlinkSync, writeFileSync, unlinkSync } from "node:fs";
+import { createServer } from "node:http";
 import { basename, dirname, join, resolve } from "node:path";
 import test, { describe } from "node:test";
 import { promisify } from "node:util";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { gzipSync } from "node:zlib";
 import { createRun, executeRun, notifyStall, recoverRun, requiredStages, startDetachedRun, summarize, saveProgressObservation } from "./test-launcher.mjs";
 import { runOwnedCommand } from "./test-process-owner.mjs";
 import { startPosixOwner } from "./test-process-owner-posix.mjs";
 import { watchCommandProgress } from "./test-command-progress.mjs";
 import { registrationHost } from "./test-launcher-registration-fixtures.mjs";
 import { cancelKeyEnvironment, requestRunCancellation } from "./test-run-cancellation.mjs";
+import { writeUiBootstrapFixture } from "./test-ui-bootstrap-fixtures.mjs";
 
 const gone = (pid) => {
   try { process.kill(pid, 0); return false; }
@@ -1775,7 +1778,7 @@ export function registerLauncherLifecycleTests({ repository, stage, json, isolat
   });
 
   const cancellationWitnesses = [
-    ["launcher cancel ends a real stalled child tree and records cancellation", true],
+    ["launcher cancel ends a real stalled FULL child tree and leaves the next stage unrun", true],
     ["launcher plain cancel ends a live child tree without waiting for a stall", false],
   ];
   const settledWitnesses = [
@@ -1871,10 +1874,13 @@ export function registerLauncherLifecycleTests({ repository, stage, json, isolat
     await lifecycleRepository(t, async (root, sourceEnv) => {
       const env = { ...sourceEnv };
       delete env.NODE_TEST_CONTEXT;
+      if (useStall) Object.assign(env, writeUiBootstrapFixture(root, join(root, ".git")));
       const tree = processTree(t, root, env);
-      const runDir = await createRun({ root, stages: [{
+      const stages = [{
         name: "cancellation-witness", command: process.execPath, args: tree.commandArgs,
-      }] }, env);
+      }];
+      if (useStall) stages.push(stage("next"));
+      const runDir = await createRun({ root, full: useStall, detached: useStall, stages }, env);
       const launcher = fileURLToPath(new URL("./test-launcher.mjs", import.meta.url));
       const key = randomBytes(32).toString("hex");
       const probe = tree.path("check-cancel-git-env.mjs");
@@ -1907,6 +1913,7 @@ export function registerLauncherLifecycleTests({ repository, stage, json, isolat
       const running = executeRun(runDir, env, {
         cancellationController: controller,
         cancellationKey: key,
+        ...(useStall ? { diskSpace: { statfs: () => ({ bavail: 200n * 1024n ** 3n, bsize: 1n }) } } : {}),
         progress: {
           now: () => clock, stallAfterMs: 5000, pollMs: 1000,
           onWatching: markWatching, notify: () => {},
@@ -1954,14 +1961,76 @@ export function registerLauncherLifecycleTests({ repository, stage, json, isolat
           clock = 12000;
           t.mock.timers.tick(5000);
         }
-        const accepted = request(key, ...(useStall ? ["--stalled"] : []));
-        assert.equal(accepted.status, 0, accepted.stderr);
+        if (useStall && process.platform === "win32") {
+          const original = json(join(runDir, "request.json"));
+          let firstRequest = true;
+          const server = createServer(async (incoming, response) => {
+            try {
+              assert.equal(incoming.method, "POST");
+              assert.equal(incoming.url,
+                `/api/sessions/owner/test-runs/${original.runId}/private-cancellation`);
+              assert.equal(incoming.headers["x-termal-codex-thread"], "owner-thread");
+              assert.equal(incoming.headers["x-termal-codex-call"], "owner-stop");
+              let body = "";
+              for await (const chunk of incoming) body += chunk;
+              assert.deepEqual(JSON.parse(body), { action: "stop" });
+              if (firstRequest) {
+                firstRequest = false;
+                const refusal = JSON.stringify({ error: "no unique current stalled command" });
+                // Match the host's compression negotiation for JSON refusals.
+                if (incoming.headers["accept-encoding"]?.includes("gzip")) {
+                  response.writeHead(409, { "content-type": "application/json", "content-encoding": "gzip" });
+                  response.end(gzipSync(refusal));
+                } else {
+                  response.writeHead(409, { "content-type": "application/json",
+                    "content-length": Buffer.byteLength(refusal) });
+                  response.end(refusal);
+                }
+                return;
+              }
+              // The native Rust test covers real custody and signing. This
+              // loopback fixture applies that same control-file wire protocol.
+              requestRunCancellation(runDir, original, json(join(runDir, "results.json")), key, true);
+              response.writeHead(204).end();
+            } catch (error) {
+              response.writeHead(500).end();
+              t.diagnostic(error.message);
+            }
+          });
+          await new Promise((resolve, reject) => {
+            server.once("error", reject);
+            server.listen(0, "127.0.0.1", resolve);
+          });
+          try {
+            const ownerEnv = { ...env, TERMAL_SESSION_ID: "owner",
+              TERMAL_BASE_URL: `http://127.0.0.1:${server.address().port}`,
+              CODEX_THREAD_ID: "owner-thread", CODEX_TOOL_CALL_ID: "owner-stop" };
+            delete ownerEnv[cancelKeyEnvironment];
+            const stop = () => promisify(execFile)(process.execPath,
+              [launcher, "cancel", "--stalled", runDir], { cwd: root, env: ownerEnv, windowsHide: true });
+            await assert.rejects(stop(), (error) => {
+              assert.match(error.stderr, /no unique current stalled command/u);
+              return true;
+            });
+            assert.equal(existsSync(join(runDir, "cancel-request.json")), false);
+            const { stdout, stderr } = await stop();
+            assert.match(stdout, /Cancellation requested/u);
+            assert.equal(stderr, "");
+            assert.doesNotMatch(stdout, /CANCEL_KEY/u);
+          } finally {
+            await new Promise((resolve) => server.close(resolve));
+          }
+        } else {
+          const accepted = request(key, ...(useStall ? ["--stalled"] : []));
+          assert.equal(accepted.status, 0, accepted.stderr);
+        }
         assert.match(readFileSync(gitSeen, "utf8"), /git/u);
         t.mock.timers.tick(250);
         const result = await running;
         assert.equal(result.cancelled, true);
         assert.equal(result.reason, "cancelled");
         assert.equal(result.stages[0].cleanup.state, "reaped");
+        if (useStall) assert.equal(result.stages[1].state, "unrun");
         assert.equal(tree.state("command", pids.command), "gone");
         assert.equal(tree.state("grandchild", pids.grandchild), "gone");
         assert.equal(tree.state("sibling", pids.sibling), "alive");

@@ -82,7 +82,7 @@ pub(crate) use self::recognition::{
     engram_check_fingerprint, engram_check_result_lines, engram_check_showed_passing_tests,
     engram_claude_command_exit, engram_codex_command_exit, engram_collapse_whitespace,
     engram_detached_focused_writer, engram_focused_launcher, engram_focused_launcher_words,
-    engram_is_launch_only_focused_command, engram_is_test_command,
+    engram_is_launch_only_focused_command, engram_is_test_command, engram_literal_command_words,
     engram_normalized_check_fingerprint, engram_observed_focused_launch,
     engram_possible_absolute_launchers, engram_program_name, engram_shell_words,
     engram_truncate_utf8, engram_unwrap_shell_command, engram_wrapper_sets_directory,

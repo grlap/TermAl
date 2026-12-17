@@ -115,7 +115,7 @@ fn attach_codex_turn(
     runner: &str,
     label: &str,
     thread: &str,
-    turn: &str,
+    turn: Option<&str>,
 ) -> (
     SharedCodexRuntime,
     std::sync::mpsc::Receiver<CodexRuntimeCommand>,
@@ -152,16 +152,18 @@ fn attach_codex_turn(
         },
     );
     let pending = Arc::new(Mutex::new(HashMap::new()));
-    handle_shared_codex_app_server_message(
-        &json!({"method": "turn/started", "params": {"threadId": thread, "turn": {"id": turn}}}),
-        &fixture.state,
-        &runtime_id,
-        &pending,
-        &runtime.sessions,
-        &runtime.thread_sessions,
-        &runtime.input_tx,
-    )
-    .unwrap();
+    if let Some(turn) = turn {
+        handle_shared_codex_app_server_message(
+            &json!({"method": "turn/started", "params": {"threadId": thread, "turn": {"id": turn}}}),
+            &fixture.state,
+            &runtime_id,
+            &pending,
+            &runtime.sessions,
+            &runtime.thread_sessions,
+            &runtime.input_tx,
+        )
+        .unwrap();
+    }
     (runtime, input_rx, pending)
 }
 
@@ -195,6 +197,477 @@ async fn post_selected_registration(
     .await
 }
 
+#[cfg(windows)]
+#[tokio::test]
+async fn private_cancellation_ordinary_detached_full_needs_the_current_owner_tool() {
+    private_cancellation_detached_full(CancellationRunOutput::SplitBeforeRegistration).await;
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn private_cancellation_selected_detached_full_needs_the_current_owner_tool() {
+    private_cancellation_detached_full(CancellationRunOutput::SelectedAfterRegistration).await;
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn private_cancellation_ordinary_accepts_aggregate_after_worker_readiness() {
+    private_cancellation_detached_full(CancellationRunOutput::Terminal).await;
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn private_cancellation_accepts_ready_before_confirmed_provider_start() {
+    private_cancellation_detached_full(CancellationRunOutput::ReadyBeforeStart).await;
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn private_cancellation_delayed_aggregate_cannot_authorize_reused_other_call() {
+    private_cancellation_detached_full(CancellationRunOutput::Delayed).await;
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn private_cancellation_without_run_leaves_the_worker_running() {
+    private_cancellation_detached_full(CancellationRunOutput::Missing).await;
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn private_cancellation_rejects_conflicting_run_observations() {
+    private_cancellation_detached_full(CancellationRunOutput::Conflicting).await;
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn private_cancellation_rejects_an_incomplete_run_locator() {
+    private_cancellation_detached_full(CancellationRunOutput::Incomplete).await;
+}
+
+#[cfg(windows)]
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum CancellationRunOutput {
+    SplitBeforeRegistration,
+    SelectedAfterRegistration,
+    Terminal,
+    ReadyBeforeStart,
+    Delayed,
+    Missing,
+    Conflicting,
+    Incomplete,
+}
+
+#[cfg(windows)]
+async fn private_cancellation_detached_full(output: CancellationRunOutput) {
+    use crate::engram::host_adapter::sha256_hex;
+    use hmac::{Hmac, Mac};
+    use sha2::Sha256;
+
+    use CancellationRunOutput::*;
+    let selected = output == SelectedAfterRegistration;
+    let label = match output {
+        SplitBeforeRegistration => "private & ordinary",
+        SelectedAfterRegistration => "private-selected",
+        Terminal => "private-terminal",
+        ReadyBeforeStart => "private-early-ready",
+        Delayed => "private-delayed",
+        Missing => "private-missing",
+        Conflicting => "private-conflicting",
+        Incomplete => "private-incomplete",
+    };
+    let (fixture, foreign, owner, selector, linked) =
+        linked_worktree_fixture_with_sender(label, MailboxTestMode::Full, label);
+    fs::create_dir(linked.join("scripts")).unwrap();
+    fs::write(linked.join("scripts/test-launcher.mjs"), "").unwrap();
+    let thread = "private-thread";
+    let launch_turn = "private-launch-turn";
+    let stop_turn = "private-stop-turn";
+    let early_ready = output == ReadyBeforeStart;
+    let (runtime, _rx, pending) = attach_codex_turn(
+        &fixture,
+        &owner,
+        label,
+        thread,
+        (!early_ready).then_some(launch_turn),
+    );
+    let dispatch = |message: Value| {
+        handle_shared_codex_app_server_message(
+            &message,
+            &fixture.state,
+            &runtime.runtime_id,
+            &pending,
+            &runtime.sessions,
+            &runtime.thread_sessions,
+            &runtime.input_tx,
+        )
+        .unwrap();
+    };
+    let cwd = test_run_display_path(&linked);
+    let start = |turn: &str, call: &str, command: &str, cwd: &str| {
+        dispatch(json!({
+            "method": "item/started",
+            "params": {"threadId": thread, "turnId": turn,
+                "item": {"type": "commandExecution", "id": call, "cwd": cwd,
+                    "command": command, "status": "inProgress"}}
+        }));
+    };
+    let delta = |turn: &str, call: &str, text: &str| {
+        dispatch(json!({
+            "method": "item/commandExecution/outputDelta",
+            "params": {"threadId": thread, "turnId": turn, "itemId": call, "delta": text}
+        }));
+    };
+    let key = "a".repeat(64);
+    let launch_call = "private-launch-call";
+    let mut launch_command =
+        format!("node scripts/test-launcher.mjs full --input commit --detach --notify {foreign}");
+    let launch_cwd = if selected {
+        launch_command =
+            format!("pushd \"{cwd}\" && {launch_command} --request-message-id {selector}");
+        test_run_display_path(&fixture.root)
+    } else {
+        cwd.clone()
+    };
+    let complete_launch = |text: &str| {
+        dispatch(json!({
+            "method": "item/completed",
+            "params": {"threadId": thread, "turnId": launch_turn,
+                "item": {"type": "commandExecution", "id": launch_call, "cwd": launch_cwd,
+                    "command": launch_command, "status": "completed",
+                    "exitCode": 0, "aggregatedOutput": text}}
+        }));
+    };
+    let attempt = format!("test-{}", Uuid::new_v4());
+    let other = format!("test-{}", Uuid::new_v4());
+    let stall = json!({"state": "stalled", "episode": 2, "pid": 717});
+    let worker_pid = 716;
+    let mut results = json!({
+        "state": "running",
+        "pid": worker_pid,
+        "cancellationKeyDigest": sha256_hex(key.as_bytes()),
+        "stages": [
+            {"name": "cargo-check", "state": "running", "stall": stall},
+            {"name": "rust-tests", "state": "unrun"}
+        ]
+    });
+    let mut request = full_request(&linked, &test_run_timestamp());
+    request["owner"] = json!(owner);
+    request["creatorPid"] = json!(std::process::id());
+    request["detached"] = json!(true);
+    request["input"] = json!("commit");
+    let runs = linked_runs_dir(&linked);
+    let other_dir = write_run(&runs, &other, request.clone(), Some(results.clone()));
+    fixture
+        .state
+        .register_test_run(&owner, registration_request(&other, &other_dir))
+        .unwrap();
+    if selected {
+        request["requestMessageId"] = json!(selector);
+    }
+    let directory = write_run(&runs, &attempt, request, Some(json!({"state": "running"})));
+    let locator = test_run_display_path(&directory);
+    let run_output = format!("RUN {locator}\n");
+    if !early_ready {
+        start(launch_turn, launch_call, &launch_command, &launch_cwd);
+    }
+    if output == SplitBeforeRegistration {
+        delta(launch_turn, launch_call, "RU");
+        delta(launch_turn, launch_call, &run_output[2..]);
+    }
+    if selected {
+        let (status, registration) =
+            post_selected_registration(&fixture, &owner, &attempt, &directory, &selector).await;
+        assert_eq!(status, StatusCode::CREATED, "{registration}");
+    } else {
+        fixture
+            .state
+            .register_test_run(&owner, registration_request(&attempt, &directory))
+            .unwrap();
+        assert!(
+            fixture.state.inner.lock().unwrap().test_run_registrations[&attempt]
+                .causal_binding
+                .is_none()
+        );
+    }
+    if matches!(output, SelectedAfterRegistration | Conflicting) {
+        delta(launch_turn, launch_call, &run_output);
+    }
+    let router = app_router(fixture.state.clone());
+    let post = |session: &str, run: &str, call: &str, body: Value| {
+        let request = Request::builder()
+            .method("POST")
+            .uri(format!(
+                "/api/sessions/{session}/test-runs/{run}/private-cancellation"
+            ))
+            .header("content-type", "application/json")
+            .header("accept-encoding", "identity")
+            .header("x-termal-codex-thread", thread)
+            .header("x-termal-codex-call", call)
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        request_response(&router, request)
+    };
+    let retain = json!({"action": "retain", "key": key, "workerPid": worker_pid});
+    if !early_ready {
+        assert_eq!(
+            post(&owner, &attempt, launch_call, retain.clone())
+                .await
+                .status(),
+            StatusCode::CONFLICT
+        );
+    }
+    let results_path = directory.join("results.json");
+    results["runId"] = json!(attempt);
+    fs::write(&results_path, results.to_string()).unwrap();
+    let retained = if early_ready {
+        let waiting = runtime.sessions.lock().unwrap()[&owner]
+            .launch_calls
+            .cancellation_start_wait
+            .clone();
+        let request = post(&owner, &attempt, launch_call, retain.clone());
+        tokio::pin!(request);
+        tokio::select! {
+            response = &mut request => panic!("retain returned {} before provider start", response.status()),
+            () = waiting.notified() => {}
+        }
+        assert!(
+            !fixture
+                .state
+                .inner
+                .lock()
+                .unwrap()
+                .test_runs
+                .cancellation_custody
+                .contains_key(&attempt)
+        );
+        dispatch(json!({
+            "method": "turn/started",
+            "params": {"threadId": thread, "turn": {"id": launch_turn}}
+        }));
+        start(launch_turn, launch_call, &launch_command, &launch_cwd);
+        request.await
+    } else {
+        post(&owner, &attempt, launch_call, retain.clone()).await
+    };
+    assert_eq!(
+        retained.status(),
+        if matches!(
+            output,
+            SplitBeforeRegistration | SelectedAfterRegistration | Conflicting
+        ) {
+            StatusCode::NO_CONTENT
+        } else {
+            StatusCode::ACCEPTED
+        }
+    );
+    assert!(
+        to_bytes(retained.into_body(), 4096)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(!directory.join("cancel-request.json").exists());
+    let stop = json!({"action": "stop"});
+    assert_eq!(
+        post(&owner, &attempt, launch_call, stop.clone())
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    match output {
+        Terminal | ReadyBeforeStart => complete_launch(&run_output),
+        Missing => complete_launch("worker ready; no locator was reported\n"),
+        Conflicting => complete_launch(&format!("RUN {}\n", test_run_display_path(&other_dir))),
+        Incomplete => complete_launch(&run_output[..run_output.len() - 12]),
+        _ => {}
+    }
+
+    dispatch(json!({
+        "method": "turn/completed",
+        "params": {"threadId": thread, "turn": {"id": launch_turn, "status": "completed"}}
+    }));
+    let generation = {
+        let mut inner = fixture.state.inner.lock().unwrap();
+        let record = inner.session_mut(&owner).unwrap();
+        record.active_turn_generation += 1;
+        record.session.status = SessionStatus::Active;
+        record.active_turn_generation
+    };
+    {
+        let mut sessions = runtime.sessions.lock().unwrap();
+        let shared = sessions.get_mut(&owner).unwrap();
+        crate::codex::clear_shared_codex_turn_session_state(shared);
+        shared.active_turn_generation = Some(generation);
+    }
+    dispatch(json!({
+        "method": "turn/started",
+        "params": {"threadId": thread, "turn": {"id": stop_turn}}
+    }));
+    if output == Delayed {
+        start(stop_turn, launch_call, &launch_command, &launch_cwd);
+        let second = post(&owner, &other, launch_call, retain).await;
+        let status = second.status();
+        let details = to_bytes(second.into_body(), 4096).await.unwrap();
+        assert_eq!(
+            status,
+            StatusCode::ACCEPTED,
+            "{}",
+            String::from_utf8_lossy(&details)
+        );
+        complete_launch(&run_output);
+        start(
+            stop_turn,
+            "other-stop-call",
+            &format!(
+                "node scripts/test-launcher.mjs cancel --stalled \"{}\"",
+                test_run_display_path(&other_dir)
+            ),
+            &cwd,
+        );
+        assert_eq!(
+            post(&owner, &other, "other-stop-call", stop.clone())
+                .await
+                .status(),
+            StatusCode::CONFLICT
+        );
+        assert!(!other_dir.join("cancel-request.json").exists());
+    }
+    let stop_call = "private-stop-call";
+    start(
+        stop_turn,
+        stop_call,
+        &format!("node scripts/test-launcher.mjs cancel --stalled \"{locator}\""),
+        &cwd,
+    );
+    assert_eq!(
+        post(&foreign, &attempt, stop_call, stop.clone())
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        post(&owner, &other, stop_call, stop.clone()).await.status(),
+        StatusCode::CONFLICT
+    );
+    if matches!(output, Missing | Conflicting | Incomplete) {
+        assert_eq!(
+            post(&owner, &attempt, stop_call, stop).await.status(),
+            StatusCode::CONFLICT
+        );
+        assert!(!directory.join("cancel-request.json").exists());
+        assert!(!other_dir.join("cancel-request.json").exists());
+        return;
+    }
+    if output == Terminal {
+        let (creation_id, host_generation) = {
+            let mut inner = fixture.state.inner.lock().unwrap();
+            let record = inner.session_mut(&owner).unwrap();
+            let creation_id = std::mem::replace(
+                &mut record.federation_native_creation_id,
+                Uuid::new_v4().to_string(),
+            );
+            let generation = inner.federation.local.as_ref().unwrap().host_generation;
+            (creation_id, generation)
+        };
+        assert_eq!(
+            post(&owner, &attempt, stop_call, stop.clone())
+                .await
+                .status(),
+            StatusCode::CONFLICT
+        );
+        {
+            let mut inner = fixture.state.inner.lock().unwrap();
+            inner
+                .session_mut(&owner)
+                .unwrap()
+                .federation_native_creation_id = creation_id;
+            inner.federation.local.as_mut().unwrap().host_generation += 1;
+        }
+        assert_eq!(
+            post(&owner, &attempt, stop_call, stop.clone())
+                .await
+                .status(),
+            StatusCode::CONFLICT
+        );
+        fixture
+            .state
+            .inner
+            .lock()
+            .unwrap()
+            .federation
+            .local
+            .as_mut()
+            .unwrap()
+            .host_generation = host_generation;
+    }
+    let stalled = fs::read_to_string(&results_path).unwrap();
+    let mut resumed: Value = serde_json::from_str(&stalled).unwrap();
+    resumed["stages"][0]["stall"]["state"] = json!("resumed");
+    fs::write(&results_path, resumed.to_string()).unwrap();
+    let refusal = post(&owner, &attempt, stop_call, stop.clone()).await;
+    assert_eq!(refusal.status(), StatusCode::CONFLICT);
+    assert!(!refusal.headers().contains_key("content-encoding"));
+    let reason: Value =
+        serde_json::from_slice(&to_bytes(refusal.into_body(), 512).await.unwrap()).unwrap();
+    assert_eq!(reason["error"], "no unique current stalled command");
+    assert!(!directory.join("cancel-request.json").exists());
+    fs::write(&results_path, stalled).unwrap();
+    let accepted = post(&owner, &attempt, stop_call, stop.clone()).await;
+    assert_eq!(accepted.status(), StatusCode::NO_CONTENT);
+    assert!(
+        to_bytes(accepted.into_body(), 4096)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(!other_dir.join("cancel-request.json").exists());
+    let other_after: Value =
+        serde_json::from_slice(&fs::read(other_dir.join("results.json")).unwrap()).unwrap();
+    assert_eq!(other_after["state"], "running");
+    let control = fs::read_to_string(directory.join("cancel-request.json")).unwrap();
+    assert!(!control.contains(&key));
+    let control: Value = serde_json::from_str(&control).unwrap();
+    assert_eq!(
+        control["stall"],
+        json!({"stage": "cargo-check", "episode": 2, "pid": 717})
+    );
+    let mut mac = Hmac::<Sha256>::new_from_slice(key.as_bytes()).unwrap();
+    mac.update(
+        format!("[\"{attempt}\",{{\"stage\":\"cargo-check\",\"episode\":2,\"pid\":717}}]")
+            .as_bytes(),
+    );
+    assert_eq!(control["mac"], format!("{:x}", mac.finalize().into_bytes()));
+    if output == Terminal {
+        assert_js_worker_accepts_private_cancellation(&directory, &attempt);
+    }
+    let mut terminal = passed_results();
+    terminal["runId"] = json!(attempt);
+    terminal["ended"] = json!(test_run_timestamp());
+    terminal["state"] = json!("failed");
+    terminal["exitCode"] = json!(1);
+    terminal["interrupted"] = json!(true);
+    terminal["cancelled"] = json!(true);
+    terminal["reason"] = json!("cancelled");
+    terminal["stages"] = json!([
+        {"name": "cargo-check", "state": "failed", "interrupted": true},
+        {"name": "rust-tests", "state": "unrun"}
+    ]);
+    fs::write(&results_path, terminal.to_string()).unwrap();
+    fixture.refresh(&[]);
+    assert_eq!(
+        post(&owner, &attempt, stop_call, stop).await.status(),
+        StatusCode::CONFLICT
+    );
+    let inner = fixture.state.inner.lock().unwrap();
+    assert!(!inner.test_runs.cancellation_custody.contains_key(&attempt));
+    assert!(
+        inner.test_run_registrations[&attempt]
+            .verification_record
+            .is_none()
+    );
+}
+
 fn write_terminal_source_results(
     directory: &FsPath,
     id: &str,
@@ -222,6 +695,46 @@ fn write_terminal_source_results(
     fs::write(directory.join("results.json"), results.to_string()).unwrap();
 }
 
+#[cfg(windows)]
+fn assert_js_worker_accepts_private_cancellation(directory: &FsPath, run_id: &str) {
+    let worker_module =
+        FsPath::new(env!("CARGO_MANIFEST_DIR")).join("scripts/test-run-cancellation.mjs");
+    let witness = r#"
+        import assert from "node:assert/strict";
+        import { writeFileSync } from "node:fs";
+        import { join } from "node:path";
+        import { pathToFileURL } from "node:url";
+        const [workerModule, runDir, runId] = process.argv.slice(1);
+        const { watchRunCancellation } = await import(pathToFileURL(workerModule));
+        const log = join(runDir, "fixture-stage.log");
+        writeFileSync(log, "");
+        const controller = new AbortController();
+        const worker = watchRunCancellation(runDir, { runId }, {}, controller, "a".repeat(64));
+        try {
+          const command = worker.startCommand();
+          worker.observe({ stage: "cargo-check", episode: 2, pid: 717, state: "stalled", log, logBytes: 0 });
+          worker.check();
+          assert.equal(command.aborted, true);
+          worker.settleCommand({ interrupted: true });
+          assert.equal(worker.wasRequested(), true);
+        } finally {
+          worker.close();
+        }
+    "#;
+    let result = std::process::Command::new("node")
+        .args(["--input-type=module", "--eval", witness])
+        .arg(worker_module)
+        .arg(directory)
+        .arg(run_id)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "the worker must accept the Rust-published request: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
 #[tokio::test]
 async fn remote_typed_full_and_focused_in_linked_worktree_preserve_provider_observation_and_native_completion()
  {
@@ -236,7 +749,8 @@ async fn remote_typed_full_and_focused_in_linked_worktree_preserve_provider_obse
             linked_worktree_fixture(label, mode, &format!("wt-{label}"));
         let thread = format!("thread-{label}");
         let turn = format!("turn-{label}");
-        let (runtime, _rx, pending) = attach_codex_turn(&fixture, &runner, label, &thread, &turn);
+        let (runtime, _rx, pending) =
+            attach_codex_turn(&fixture, &runner, label, &thread, Some(&turn));
         let dispatch = |message: Value| {
             handle_shared_codex_app_server_message(
                 &message,
@@ -484,7 +998,7 @@ async fn remote_typed_full_in_linked_worktree_with_unrelated_local_claim_keeps_l
     let thread = "thread-unrelated-claim";
     let turn = "turn-unrelated-claim";
     let (runtime, _rx, pending) =
-        attach_codex_turn(&fixture, &runner, "unrelated-claim", thread, turn);
+        attach_codex_turn(&fixture, &runner, "unrelated-claim", thread, Some(turn));
     let dispatch = |message: Value| {
         handle_shared_codex_app_server_message(
             &message,

@@ -1585,6 +1585,8 @@ pub(crate) struct TestRunIndex {
     pub(crate) unclassified_commands: BTreeMap<String, TestRunUnclassifiedCommand>,
     pub(crate) deferred_exposures: Vec<super::observations::DeferredExposure>,
     pub(crate) typed_launch_turns: HashMap<String, TypedTestLaunchTurn>,
+    pub(crate) cancellation_custody:
+        HashMap<String, super::private_cancellation::CancellationCustody>,
     // Original native executions that may outlive their prompt. Retain the
     // same job (including identity refusal and pending registration), never
     // reconstruct an execution from a later task notification.
@@ -4122,6 +4124,7 @@ impl AppState {
                 let cards_stamp_before_tail = inner.test_run_cards.stamp();
                 let registrations_stamp_before_tail = inner.test_run_registrations.stamp();
                 let observations_stamp_before_tail = inner.test_run_observations.stamp();
+                super::private_cancellation::retire_cancellation_custody(&mut inner);
                 let mut retained_projects = HashSet::new();
                 self.retain_test_command_artifact_terminals_for_projects_locked(
                     &mut inner,
@@ -4829,6 +4832,7 @@ impl AppState {
                     entries_replaced_all = true;
                 }
             }
+            super::private_cancellation::retire_cancellation_custody(&mut inner);
             points.mark("index_installed");
             self.retain_test_command_artifact_terminals_for_projects_locked(
                 &mut inner,

@@ -63,6 +63,15 @@ pub(crate) fn selected_codex_process_identity(thread: &str, call: &str) -> Strin
     sha256_hex(format!("codex-selected-process:{}:{thread}:{call}", thread.len()).as_bytes())
 }
 
+pub(super) fn canonical_launcher_cwd(cwd: &str, command: &EngramCheckCommand) -> Option<PathBuf> {
+    let effective = match command.directory.as_deref() {
+        Some(directory) if !engram_network_path(directory) => FsPath::new(cwd).join(directory),
+        Some(_) => return None,
+        None => PathBuf::from(cwd),
+    };
+    fs::canonicalize(effective).ok()
+}
+
 pub(crate) fn stale_selected_launch() -> ApiError {
     ApiError::conflict("original selected launch authority is no longer active; no tests started")
 }
@@ -302,14 +311,7 @@ impl SelectedLauncherEvidence {
                 "selected launcher cwd or checkout differs from its request; no tests started",
             )
         };
-        let effective_cwd = match &self.command.directory {
-            Some(directory) if !engram_network_path(directory) => {
-                FsPath::new(&self.cwd).join(directory)
-            }
-            Some(_) => return Err(wrong_place()),
-            None => PathBuf::from(&self.cwd),
-        };
-        let cwd = fs::canonicalize(&effective_cwd).map_err(|_| wrong_place())?;
+        let cwd = canonical_launcher_cwd(&self.cwd, &self.command).ok_or_else(wrong_place)?;
         let checkout_root = if self.spec.script_is_absolute {
             fs::canonicalize(engram_worktree_root_path(&cwd)).map_err(|_| wrong_place())?
         } else {

@@ -570,6 +570,10 @@ fn app_router_with_acceptance_policy_limiter(
             get(get_project_work_detail),
         )
         .route("/api/test-runs", get(get_test_runs))
+        .route(
+            "/api/sessions/{id}/test-runs/{run_id}/private-cancellation",
+            post(private_test_run_cancellation),
+        )
         .route("/api/test-run-diagnostics", get(get_test_run_phase_traces))
         .route(
             "/api/sessions/{id}/test-runs",
@@ -1025,7 +1029,7 @@ use test_run::*;
 use test_run::{
     create_test_run_wait, get_test_run, get_test_run_phase_traces, get_test_run_results,
     get_test_run_stage_log, get_test_runs, interrupt_test_run_monitoring,
-    register_session_test_run,
+    private_test_run_cancellation, register_session_test_run,
 };
 mod remote_prompt;
 #[cfg(test)]

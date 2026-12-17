@@ -83,6 +83,7 @@ mod observations;
 mod overview;
 mod phase_trace;
 mod plain_writer;
+mod private_cancellation;
 mod registration;
 mod registration_target;
 mod remote_waits;
@@ -92,6 +93,7 @@ mod selected_launch;
 mod transport_projection;
 mod typed_launch;
 mod waits;
+pub(crate) use self::private_cancellation::private_test_run_cancellation;
 
 pub(crate) use self::artifacts::is_canonical_test_run_id;
 pub(crate) use self::cards::{
