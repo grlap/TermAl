@@ -1,0 +1,30 @@
+{
+  "id": "01a28282-e2d4-7d52-995b-4ce6a12d5ca2",
+  "external_ref": null,
+  "title": "Qualify native engram-use discovery in a real TermAl client against Engram Skills",
+  "outcome": "Determine native support or an exact gap before any switch. Engram 146719cf docs/features/cli-mcp-and-work-protocols.md, Architect mailbox #91. Coordination backlog after critical paths. Preserve local import, role pilot and existing per-host adoption criteria. No activation, deployment, config changes or new product surface authorized.",
+  "acceptance": [
+    "Identify the actual TermAl client, session, transport, server and negotiated capabilities. In an isolated client context without a local skill copy, distinguish native SEP-2640 discovery from tools-only adaptation. Report a specific unsupported step if unavailable. Server-only probes are insufficient.",
+    "For native support demonstrate required per-request metadata, server/discover, skills/list, skills/get and resources/read for SKILL.md and references/task-sync-manual.md under one server and revision. Check in-memory response sizes and digests against manifest, reject mixed revisions, restart both reads on stale URI. No disk hashing.",
+    "Verify explicit operator choice on name collision, visible server identity and renewed approval on manifest change, or identify missing client functionality. Discovery does not activate skills or confer permissions. Record adoption decision or remaining gap, retain local fallback."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "research",
+  "priority": 2,
+  "labels": [
+    "coordination",
+    "cross-project",
+    "mcp"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
