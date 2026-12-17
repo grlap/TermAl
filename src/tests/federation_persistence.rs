@@ -201,12 +201,16 @@ fn federation_partial_identity_is_corruption_not_permission_to_mint_another_host
 fn federation_production_writer_confirms_the_exact_committed_domain_and_meta_identity() {
     let root = TestTempRoot::create("federation-real-writer");
     let path = root.path().join("termal.sqlite");
-    let state = AppState::new_with_paths(
+    let mut state = AppState::new_with_paths(
         root.path().to_string_lossy().into_owned(),
         path.clone(),
         root.path().join("orchestrators.json"),
     )
     .unwrap();
+    // Keep the real termal-persist writer, SQLite database, durability fence,
+    // and shared deadlock guard while decoupling fence expiry from busy-host
+    // commit latency.
+    state.test_federation_durability_clock = EngramBudgetClock::scripted();
     let local = state
         .inner
         .lock()
