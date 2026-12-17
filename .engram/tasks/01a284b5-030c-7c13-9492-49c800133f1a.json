@@ -1,0 +1,29 @@
+{
+  "id": "01a284b5-030c-7c13-9492-49c800133f1a",
+  "external_ref": null,
+  "title": "Observe actual recovery-guard contention in concurrent review-result append regression test",
+  "outcome": "Strengthen the concurrent review-result append/recovery regression so it observes actual contention on `delegation_review_recovery_guard` before releasing the writer's generation bump, deterministically catching a pre-lock negative-cache mutant.",
+  "acceptance": [
+    "Make `concurrent_review_append_between_sqlite_commit_and_generation_bump_does_not_hide_envelope` wait deterministically on observed contention at `delegation_review_recovery_guard` (e.g. a counted waiter + Condvar matching `internal_writer_waiters`) rather than `result_rx.try_recv().is_err()`, so a guard-bypassing mutant deterministically fails.",
+    "Focused `delegation_review_results::` tests pass with zero sleeps or elapsed-time assertions."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 4,
+  "labels": [
+    "delegations",
+    "review-low",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
