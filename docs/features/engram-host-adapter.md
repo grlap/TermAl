@@ -2147,11 +2147,13 @@ counts and what fences it, and so what a turn's report says about a check.
   pending in between), nor a PowerShell wrapper told to start elsewhere. A
   command TermAl cannot place counts where its session works: its workdir's
   worktree and the named source root its turn works in, beside the places
-  it is known to be among. It does not count in every worktree. Read that
-  way, one session with a command running from a lost shell (a Claude
-  background call counts as running for the rest of its turn) marked every
-  check on the host, and no check was attributed while several sessions
-  worked. What this leaves unseen: a session that went into another
+  it is known to be among. For other sessions' checks and ordinary checks,
+  it does not count in every worktree (for the holder's own carried checks,
+  an unplaced writing command still fences every open carried check of the
+  holder, below). Read that way, one session with a command running from a
+  lost shell (a Claude background call counts as running for the rest of its
+  turn) marked every check on the host, and no check was attributed while
+  several sessions worked. What this leaves unseen: a session that went into another
   session's worktree by a `cd` TermAl could not follow, and wrote there
   only transiently or only in a directory Git ignores. A write that stays
   changes the source snapshots of the check it landed under, and for a
@@ -2290,12 +2292,14 @@ that registration earns none.
   where that session works (its workdir's worktree, resolved before its turn
   starts, and its claim's named source root); a write through TermAl;
   a command of the holder's own whose place may be that worktree, including
-  one a later description places there, unless the holder is a Claude
-  session and the command only reads (what the read-only reviewer policy
-  allows, such as `git status` or `git diff`, or the repository's own
-  `node scripts/test-launcher.mjs summary RUN` run from its root; the line is
-  read by the Bash rules Claude's commands follow, so another runtime's
-  commands always fence), named by its program (after any leading
+  one a later description places there, or any writing command of the
+  holder's own that TermAl cannot place (which fences every open carried
+  check of the holder, as a path-less edit does, and records that it could
+  not be placed), unless the holder is a Claude session and the command only
+  reads (what the read-only reviewer policy allows, such as `git status` or
+  `git diff`, or the repository's own `node scripts/test-launcher.mjs
+  summary RUN` run from its root; the line is read by the Bash rules
+  Claude's commands follow, so another runtime's commands always fence), named by its program (after any leading
   `NAME=value` assignments) and a fingerprint of its line, never the line,
   which can carry a secret; and any file edit the holder
   reports, since an edit report names no path. Workspace watcher events

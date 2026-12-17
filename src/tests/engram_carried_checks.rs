@@ -671,6 +671,13 @@ fn a_fence_names_the_holders_command_without_its_line() {
         let cause = engram_own_command_cause(line);
         assert!(cause.contains(program), "{cause}");
         assert!(!cause.contains(secret), "{cause}");
+        let unplaced = engram_own_unplaced_command_cause(line);
+        assert!(unplaced.contains(program), "{unplaced}");
+        assert!(
+            unplaced.contains("that TermAl could not place"),
+            "{unplaced}"
+        );
+        assert!(!unplaced.contains(secret), "{unplaced}");
     }
 }
 
@@ -1674,6 +1681,183 @@ fn an_unplaced_command_refuses_a_carried_gate_where_its_session_works() {
     assert_carried_fence_custody(
         &turn,
         "ran a `cd` command that TermAl could not place and that may have run there (line ",
+    );
+}
+
+#[test]
+fn a_holders_unplaced_command_fences_carried_gates_outside_its_workdir_and_named_root() {
+    fn wait_for_ordinary_turn_to_settle(turn: &EOCheckedTurn) {
+        let guard = phase_sync::PollGuard::new();
+        loop {
+            if turn.record(|record| {
+                record.engram.unadmitted_active_turn.is_none()
+                    && !record.engram.unadmitted_worker_running
+            }) {
+                break;
+            }
+            guard.wait("the predecessor observation completes before the next turn");
+        }
+    }
+
+    fn bind_other_claim(turn: &EOCheckedTurn, branch: &str) -> PathBuf {
+        let other_root = turn.root.join(".worktrees").join(branch);
+        run_git_test_command(
+            &turn.root,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "-b",
+                branch,
+                other_root.to_str().unwrap(),
+            ],
+        );
+        let other_binding = test_control_work_binding(&format!("eo-check-{branch}"), 1);
+        turn.transport
+            .enable_named_roots(&turn.session_id, &other_binding);
+        turn.transport
+            .set_current_work_binding(Some(other_binding.clone()));
+        turn.transport.replace_held_claims([Ok(EngramHeldClaims {
+            items: vec![EngramHeldClaim {
+                work_id: other_binding.work_id.clone(),
+                short_ref: other_binding.work_id.clone(),
+                claim_id: other_binding.claim_id.clone(),
+                claim_fence: other_binding.claim_fence,
+                focused: true,
+                control_binding: Some(other_binding.clone()),
+            }],
+            omitted: 0,
+        })]);
+        turn.state
+            .name_engram_source_root(
+                &turn.session_id,
+                EngramSourceRootRequest {
+                    work: other_binding.work_id.clone(),
+                    path: Some(Some(other_root.to_string_lossy().into_owned())),
+                },
+            )
+            .expect("the second claim names its own root");
+        other_root
+    }
+
+    // 1. In a turn without a grant, when the carried gate lives outside the
+    // holder's workdir.
+    let (turn, worktree) = ordinary_carried_turn("carried-own-unplaced-no-grant");
+    assert_ne!(engram_path_key(&turn.root), engram_path_key(&worktree));
+    ordinary_launch_gate(&turn, &worktree, false);
+    assert_ordinary_observation_has_no_native_credit(&turn, &turn.finish());
+    wait_for_ordinary_turn_to_settle(&turn);
+    turn.record_mut(|record| record.engram.work_binding = None);
+    turn.transport.set_current_work_binding(None);
+    turn.transport
+        .named_roots
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .bindings
+        .remove(&turn.session_id);
+    turn.transport.replace_held_claims([Ok(EngramHeldClaims {
+        items: Vec::new(),
+        omitted: 0,
+    })]);
+    turn.begin("Run an unplaced writing command without a grant.");
+    turn.record(|record| {
+        assert!(runtime_observation_check_owner(record).is_none());
+        assert_eq!(engram_turn_named_root_key(record), None);
+        assert_eq!(record.engram.carried_checks.len(), 1);
+        assert_eq!(record.engram.carried_checks[0].fence, None);
+    });
+    turn.recorder()
+        .command_started("placed-workdir", "touch notes.txt")
+        .expect("the holder's placed command in workdir should record");
+    assert_eq!(
+        carried_fence(&turn),
+        None,
+        "a placed command in workdir leaves a carried gate elsewhere unfenced"
+    );
+    turn.recorder()
+        .command_started("lost-no-grant", UNPLACED_WRITE)
+        .expect("the holder's unplaced command should record");
+    finish_run(&worktree, "passed", &"f".repeat(64));
+    let cause = carried_fence(&turn).expect("the unplaced command fences the carried gate");
+    assert!(
+        cause.contains("this session ran a `cd` command that TermAl could not place (line "),
+        "{cause}"
+    );
+    turn.end();
+    assert_eq!(carried_fence(&turn).as_deref(), Some(cause.as_str()));
+
+    // 2. Under another claim's named root, outside both the holder's workdir
+    // and the new claim's root.
+    let (turn, worktree) = ordinary_carried_turn("carried-own-unplaced-other-claim");
+    ordinary_launch_gate(&turn, &worktree, false);
+    assert_ordinary_observation_has_no_native_credit(&turn, &turn.finish());
+    wait_for_ordinary_turn_to_settle(&turn);
+    let other_root = bind_other_claim(&turn, "other-claim");
+    assert_ne!(engram_path_key(&turn.root), engram_path_key(&worktree));
+    assert_ne!(engram_path_key(&other_root), engram_path_key(&worktree));
+    turn.begin("Run an unplaced writing command under another claim's named root.");
+    let other_root_key = engram_path_key(&other_root);
+    turn.record(|record| {
+        assert_eq!(
+            engram_turn_named_root_key(record),
+            Some(other_root_key.clone())
+        );
+        assert_eq!(record.engram.carried_checks.len(), 1);
+        assert_eq!(record.engram.carried_checks[0].fence, None);
+    });
+    turn.recorder()
+        .command_started("lost-other-claim", UNPLACED_WRITE)
+        .expect("the holder's unplaced command should record");
+    finish_run(&worktree, "passed", &"f".repeat(64));
+    assert_carried_fence_custody(
+        &turn,
+        "this session ran a `cd` command that TermAl could not place (line ",
+    );
+
+    // 3. A later description that turns an already-running command in another
+    // claim's root into an unplaced writing command fences the carried gate.
+    let (turn, worktree) = ordinary_carried_turn("carried-own-unplaced-described");
+    ordinary_launch_gate(&turn, &worktree, false);
+    assert_ordinary_observation_has_no_native_credit(&turn, &turn.finish());
+    wait_for_ordinary_turn_to_settle(&turn);
+    let other_root = bind_other_claim(&turn, "other-claim-described");
+    turn.begin("Describe a running command as unplaced under another claim's named root.");
+    let other_cwd = fs::canonicalize(&other_root)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let mut recorder = turn.recorder();
+    recorder
+        .command_started_in("late-unplaced", "pending command", None, Some(&other_cwd))
+        .expect("the placed start should record");
+    assert_eq!(
+        carried_fence(&turn),
+        None,
+        "placed in another claim's root before description"
+    );
+    recorder
+        .command_described("late-unplaced", Some(UNPLACED_WRITE), Some(&other_cwd))
+        .expect("the late unplaced description should record");
+    finish_run(&worktree, "passed", &"f".repeat(64));
+    assert_carried_fence_custody(
+        &turn,
+        "this session ran a `cd` command that TermAl could not place (line ",
+    );
+
+    // 4. An unplaced command of the holder whose line TermAl was not told
+    // fences carried gates outside the narrowed worktrees with the no-line cause.
+    let (turn, worktree) = ordinary_carried_turn("carried-own-unplaced-no-line");
+    ordinary_launch_gate(&turn, &worktree, false);
+    let narrowed_other = vec![Some(engram_path_key(&turn.root))];
+    turn.record_mut(|record| {
+        engram_fence_carried_for_own_command(record, &narrowed_other, None, true);
+    });
+    finish_run(&worktree, "passed", &"f".repeat(64));
+    assert_carried_fence_custody(
+        &turn,
+        "this session ran a command that TermAl could not place (its line TermAl was not told)",
     );
 }
 

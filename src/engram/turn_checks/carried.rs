@@ -29,7 +29,6 @@ use crate::state::{AppState, SessionRecord, StateInner};
 use crate::test_run::test_run_process_writer_may_be_alive;
 #[cfg(test)]
 use crate::test_run::{test_run_source_id, test_run_source_input_matches};
-use crate::wire::Agent;
 #[cfg(test)]
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -436,9 +435,10 @@ pub(crate) fn engram_dropped_launch_line(check: &EngramCheckCommand, why: &str) 
 }
 
 /// Fences the carried checks of `record` for one of its own commands, which
-/// may write in `worktrees`, unless the command only reads. Only a Claude
+/// may write in `worktrees` (or anywhere when `unplaced`, as a path-less edit
+/// of the holder already does), unless the command only reads. Only a Claude
 /// session's lines, which its Bash tool runs, are read as Bash
-/// (`engram_command_reads_only`); another runtime's line may run under
+/// (`engram_session_command_reads_only`); another runtime's line may run under
 /// PowerShell or a wrapper whose reading differs, so it always fences, as
 /// does a command whose line TermAl was not told. The cause names the command
 /// by its program and a fingerprint of its line, never the line itself, which
@@ -447,26 +447,40 @@ pub(crate) fn engram_fence_carried_for_own_command(
     record: &mut SessionRecord,
     worktrees: &[Option<String>],
     ran: Option<&str>,
+    unplaced: bool,
 ) {
     if record.engram.carried_checks.is_empty() {
         return;
     }
-    let reads_only = record.session.agent == Agent::Claude
-        && ran.is_some_and(|ran| engram_command_reads_only(ran, &record.session.workdir));
-    if reads_only {
+    if engram_session_command_reads_only(record, ran) {
         return;
     }
-    let cause = match ran {
-        Some(ran) => engram_own_command_cause(ran),
-        None => "this session ran a command there whose line TermAl was not told".to_owned(),
+    let unplaced = unplaced || worktrees.iter().any(Option::is_none);
+    let cause = match (ran, unplaced) {
+        (Some(ran), false) => engram_own_command_cause(ran),
+        (Some(ran), true) => engram_own_unplaced_command_cause(ran),
+        (None, false) => {
+            "this session ran a command there whose line TermAl was not told".to_owned()
+        }
+        (None, true) => {
+            "this session ran a command that TermAl could not place (its line TermAl was not told)"
+                .to_owned()
+        }
     };
-    engram_fence_carried_checks(record, worktrees, engram_path_key, &cause);
+    let scope = if unplaced { &[None][..] } else { worktrees };
+    engram_fence_carried_checks(record, scope, engram_path_key, &cause);
 }
 
-/// How a fence names the holder's command `ran` (`engram_command_name`).
+/// How a fence names the holder's placed command `ran` (`engram_command_name`).
 pub(crate) fn engram_own_command_cause(ran: &str) -> String {
     let (command, line) = engram_command_name(ran);
     format!("this session ran {command} there {line}")
+}
+
+/// How a fence names the holder's unplaced command `ran` (`engram_command_name`).
+pub(crate) fn engram_own_unplaced_command_cause(ran: &str) -> String {
+    let (command, line) = engram_command_name(ran);
+    format!("this session ran {command} that TermAl could not place {line}")
 }
 
 /// How a fence names the command line `ran`, as "a `PROGRAM` command" and

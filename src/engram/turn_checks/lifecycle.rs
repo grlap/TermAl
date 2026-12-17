@@ -885,7 +885,10 @@ pub(crate) fn engram_turn_named_root_key(record: &SessionRecord) -> Option<Strin
 /// beside the places the command is known to be among (a lost shell's).
 /// Also whether there was such a place. A session whose own workdir was
 /// never resolved still counts anywhere (`None`): nothing says where it
-/// works.
+/// works. The narrowing applies to other sessions' checks and ordinary
+/// checks; `engram_fence_carried_for_own_command` reads the returned
+/// `unplaced` flag so a holder's own unplaced writing command still fences
+/// every open carried check of the holder, as a path-less edit already does.
 ///
 /// What this leaves unseen: a session that went into another session's
 /// worktree by a `cd` TermAl could not follow, and wrote there only
@@ -2234,9 +2237,10 @@ impl AppState {
             },
             (!already_running).then_some(observed_interference_tick),
         );
-        // The holder's own command where one of its carried checks runs
-        // fences it, unless it only reads.
-        engram_fence_carried_for_own_command(record, &worktrees, ran);
+        // The holder's own command where one of its carried checks runs, or
+        // any writing command TermAl cannot place, fences its open carried
+        // checks, unless it only reads.
+        engram_fence_carried_for_own_command(record, &worktrees, ran, unplaced);
         // Outstanding Claude work keeps every place its command was placed,
         // and what it may have written under there since it was registered is
         // reconciled with it (`claude_interference.rs`).
@@ -2999,7 +3003,7 @@ impl AppState {
                 },
                 None,
             );
-            engram_fence_carried_for_own_command(record, &worktrees, ran);
+            engram_fence_carried_for_own_command(record, &worktrees, ran, unplaced);
             engram_mark_own_checks_for_command(
                 record,
                 key,
