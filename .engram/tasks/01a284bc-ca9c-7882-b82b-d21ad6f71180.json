@@ -1,0 +1,26 @@
+{
+  "id": "01a284bc-ca9c-7882-b82b-d21ad6f71180",
+  "external_ref": "engram:w-8169905ed90b",
+  "title": "Adopt the canonical Engram sync guidance in TermAl without manual URL checks",
+  "outcome": "Ordinary TermAl task-data sync uses the configured tool and its typed refusal directly. Operator-only manual publication and recovery remain separately documented.",
+  "acceptance": [
+    "The canonical Engram guidance is adopted in TermAl and discoverable from the Claude skill entry. Ordinary sync, retry and resume use the existing configured route and the tool outcome without manual URL comparison or replacement script.",
+    "A refusal stops the affected operation and the instructions route its stage, reason and ID without exchanged content. Operator-only manual routes retain working links and existing scope.",
+    "The exact authority-text disposition and published consumer guidance are recorded using the existing procedure. Product implementation of better sync diagnostics is tracked separately."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
