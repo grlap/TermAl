@@ -8,8 +8,8 @@
 // `engram/host_adapter/work_session.rs`.
 
 use crate::delegation_mcp::{
-    TERMAL_AGENT_PROCESS_ENV_NAMES, TERMAL_OWNED_AGENT_PROCESS_ENV_NAMES, TERMAL_SESSION_ROLE_ENV,
-    TermalDelegationMcpStdioConfig,
+    CODEX_TOOL_LAUNCH_ENV_NAMES, TERMAL_AGENT_PROCESS_ENV_NAMES,
+    TERMAL_OWNED_AGENT_PROCESS_ENV_NAMES, TERMAL_SESSION_ROLE_ENV, TermalDelegationMcpStdioConfig,
 };
 use crate::engram::host_adapter::engram_host_command;
 #[cfg(test)]
@@ -161,14 +161,18 @@ pub(crate) struct EngramMcpRuntimeConfig {
 /// Applies the base-tier identity to a per-session agent process.
 ///
 /// Clear inherited values even when Engram is ineligible. The TermAl server may
-/// itself have `ENGRAM_*` variables (for example during an operator smoke test),
-/// but an undeclared or disabled project must not inherit that unrelated identity.
+/// itself have `ENGRAM_*` or parent-shell `CODEX_THREAD_ID`/`CODEX_TOOL_CALL_ID`
+/// variables (for example when started from a Codex shell or during an operator
+/// smoke test), which must not leak into spawned agent sessions.
 pub(crate) fn apply_agent_process_env(
     command: &mut Command,
     termal: Option<&BTreeMap<String, String>>,
     engram: Option<&TermalDelegationMcpStdioConfig>,
 ) -> Result<()> {
-    for name in TERMAL_OWNED_AGENT_PROCESS_ENV_NAMES {
+    for name in TERMAL_OWNED_AGENT_PROCESS_ENV_NAMES
+        .into_iter()
+        .chain(CODEX_TOOL_LAUNCH_ENV_NAMES)
+    {
         command.env_remove(name);
     }
     if let Some(termal) = termal {

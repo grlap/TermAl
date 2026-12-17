@@ -740,6 +740,211 @@ fn apply_agent_process_env_sets_termal_identity_and_clears_ineligible_engram_ide
 }
 
 #[test]
+fn apply_agent_process_env_scrubs_inherited_codex_launch_identity() {
+    let termal = termal_agent_process_env_with_command(
+        "C:/TermAl/termal.exe",
+        "session-non-codex",
+        "http://127.0.0.1:9876/",
+    );
+    let descriptor = TermalDelegationMcpStdioConfig {
+        command: "engram".to_owned(),
+        args: Vec::new(),
+        env: BTreeMap::from([
+            (ENGRAM_HOME_ENV.to_owned(), "C:/engram-home".to_owned()),
+            (ENGRAM_ACTOR_ID_ENV.to_owned(), "dev/claude".to_owned()),
+            (
+                ENGRAM_SESSION_ID_ENV.to_owned(),
+                "session-non-codex".to_owned(),
+            ),
+        ]),
+    };
+    let explicit_env = |command: &Command, name: &str| {
+        command
+            .get_envs()
+            .find(|(key, _)| *key == std::ffi::OsStr::new(name))
+            .map(|(_, value)| value.map(|value| value.to_string_lossy().into_owned()))
+    };
+
+    for (label, termal_arg, engram_arg) in [
+        ("eligible-non-codex", Some(&termal), Some(&descriptor)),
+        ("ineligible-non-codex", Some(&termal), None),
+        ("shared-agent-process", None, None),
+    ] {
+        let mut command = Command::new(label);
+        command.env("CODEX_THREAD_ID", "outer-codex-thread");
+        command.env("CODEX_TOOL_CALL_ID", "outer-codex-call");
+        apply_agent_process_env(&mut command, termal_arg, engram_arg)
+            .expect("agent process env should apply");
+        for name in ["CODEX_THREAD_ID", "CODEX_TOOL_CALL_ID"] {
+            assert_eq!(
+                explicit_env(&command, name),
+                Some(None),
+                "{label}: inherited `{name}` must be explicitly removed on agent spawn"
+            );
+        }
+    }
+
+    // Project settings must reject provider-owned Codex launch names and filter
+    // any already-persisted stale entries before applying to spawned processes.
+    for stale_name in ["CODEX_THREAD_ID", "codex_tool_call_id"] {
+        let invalid = ProjectEnvironment(BTreeMap::from([(
+            stale_name.to_owned(),
+            "stale-setting".to_owned(),
+        )]));
+        assert!(
+            invalid.validate().is_err(),
+            "project environment must reject `{stale_name}`"
+        );
+        assert!(
+            invalid.runtime_selection().is_empty(),
+            "runtime_selection must filter stale `{stale_name}`"
+        );
+    }
+
+    // Exercise the real ACP (Gemini) runtime spawn path with an inspector to
+    // prove non-Codex ACP spawns scrub inherited and stale-project Codex env vars.
+    let _scope = TestTempRootDirectoryScope::repository_local();
+    let root = TestTempRoot::create("acp-codex-scrub");
+    let mut state = test_app_state();
+    state.agent_runtime_spawning_enabled = true;
+    let stale_project_env = AppliedProjectEnvironment {
+        values: ProjectEnvironment(BTreeMap::from([
+            (
+                "CODEX_THREAD_ID".to_owned(),
+                "stale-project-thread".to_owned(),
+            ),
+            (
+                "CODEX_TOOL_CALL_ID".to_owned(),
+                "stale-project-call".to_owned(),
+            ),
+            ("ALLOWED_PROJECT_VAR".to_owned(), "kept".to_owned()),
+        ])),
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    TEST_DEDICATED_COMMAND.with(|slot| {
+        let mut fake = Command::new("fake-acp-agent");
+        fake.env("CODEX_THREAD_ID", "outer-codex-thread");
+        fake.env("CODEX_TOOL_CALL_ID", "outer-codex-call");
+        *slot.borrow_mut() = Some(fake);
+    });
+    TEST_DEDICATED_COMMAND_INSPECTOR.with(|slot| {
+        *slot.borrow_mut() = Some(Box::new(move |command| {
+            let envs: BTreeMap<String, Option<String>> = command
+                .get_envs()
+                .map(|(k, v)| {
+                    (
+                        k.to_string_lossy().into_owned(),
+                        v.map(|v| v.to_string_lossy().into_owned()),
+                    )
+                })
+                .collect();
+            let _ = tx.send(envs);
+            bail!("fixture stopped before ACP process launch")
+        }));
+    });
+    let spawn_result = crate::acp::spawn_acp_runtime_with_environment(
+        state,
+        "session-gemini-scrub".to_owned(),
+        root.path().to_string_lossy().into_owned(),
+        AcpAgent::Gemini,
+        None,
+        None,
+        &stale_project_env,
+        false,
+        None,
+    );
+    TEST_DEDICATED_COMMAND.with(|slot| slot.borrow_mut().take());
+    TEST_DEDICATED_COMMAND_INSPECTOR.with(|slot| slot.borrow_mut().take());
+    assert!(spawn_result.is_err());
+    let envs = rx
+        .try_recv()
+        .expect("ACP spawn must reach the command inspector");
+    for name in ["CODEX_THREAD_ID", "CODEX_TOOL_CALL_ID"] {
+        assert_eq!(
+            envs.get(name),
+            Some(&None),
+            "ACP spawn must explicitly remove inherited/stale `{name}`"
+        );
+    }
+    assert_eq!(
+        envs.get("ALLOWED_PROJECT_VAR"),
+        Some(&Some("kept".to_owned())),
+        "unrelated project environment values must still apply"
+    );
+}
+
+#[tokio::test]
+async fn non_codex_selected_launch_admission_accepts_scrubbed_env_and_refuses_codex_headers() {
+    let state = test_app_state();
+    for agent in [Agent::Claude, Agent::Gemini] {
+        let session_id = {
+            let mut inner = state.inner.lock().unwrap();
+            let session = inner
+                .create_session(agent, None, state.default_workdir.clone(), None, None)
+                .session
+                .id;
+            let index = inner.find_session_index(&session).unwrap();
+            inner.sessions[index].session.status = SessionStatus::Active;
+            session
+        };
+        assert!(
+            state
+                .codex_selected_launch_for_process(&session_id, "mailbox-message-1", None)
+                .await
+                .expect("scrubbed non-Codex launch omits Codex headers")
+                .is_none()
+        );
+        let forged = state
+            .codex_selected_launch_for_process(
+                &session_id,
+                "mailbox-message-1",
+                Some((
+                    "outer-codex-thread".to_owned(),
+                    "outer-codex-call".to_owned(),
+                )),
+            )
+            .await
+            .expect_err("forged Codex headers on non-Codex session must fail closed");
+        assert_eq!(forged.status, StatusCode::CONFLICT);
+        assert!(
+            forged
+                .message
+                .contains("Codex launch headers require a Codex session"),
+            "{}",
+            forged.message
+        );
+    }
+
+    // Codex sessions continue to fail closed when selected or startup launches
+    // lack valid original Codex thread/call admission.
+    let codex_session = {
+        let mut inner = state.inner.lock().unwrap();
+        let session = inner
+            .create_session(
+                Agent::Codex,
+                None,
+                state.default_workdir.clone(),
+                None,
+                None,
+            )
+            .session
+            .id;
+        let index = inner.find_session_index(&session).unwrap();
+        inner.sessions[index].session.status = SessionStatus::Active;
+        session
+    };
+    let codex_err = state
+        .codex_selected_launch_for_process(
+            &codex_session,
+            "mailbox-message-1",
+            Some(("wrong-thread".to_owned(), "wrong-call".to_owned())),
+        )
+        .await
+        .expect_err("Codex session without matching runtime/call must fail closed");
+    assert_eq!(codex_err.status, StatusCode::CONFLICT);
+}
+
+#[test]
 fn claude_control_failure_terminates_the_child_and_preserves_the_waiter_reason() {
     let process_owner = phase_sync::ParkedProcess::spawn();
     let process = process_owner.process.clone();

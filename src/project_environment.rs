@@ -8,6 +8,7 @@ use crate::acp::spawn_acp_runtime_with_environment;
 use crate::api::run_blocking_api;
 #[cfg(test)]
 use crate::claude::spawn_claude_runtime_with_environment;
+use crate::delegation_mcp::CODEX_TOOL_LAUNCH_ENV_NAMES;
 #[cfg(test)]
 use crate::delegation_mcp::TermalDelegationMcpStdioConfig;
 use crate::engram::check::engram_worktree_root_path;
@@ -98,6 +99,7 @@ impl ProjectEnvironment {
         Self(
             self.0
                 .iter()
+                .filter(|(name, _)| project_environment_name(name))
                 .map(|(name, value)| (project_environment_key(name), value.clone()))
                 .collect(),
         )
@@ -120,6 +122,9 @@ pub(crate) fn project_environment_name(name: &str) -> bool {
         // These are owned by provider/host launch, never project settings.
         && !name.to_ascii_uppercase().starts_with("TERMAL_")
         && !name.to_ascii_uppercase().starts_with("ENGRAM_")
+        && !CODEX_TOOL_LAUNCH_ENV_NAMES
+            .iter()
+            .any(|reserved| name.eq_ignore_ascii_case(reserved))
 }
 
 #[derive(Clone, Debug, Default)]
@@ -130,6 +135,9 @@ pub(crate) struct AppliedProjectEnvironment {
 impl AppliedProjectEnvironment {
     pub(crate) fn apply(&self, command: &mut Command) {
         for (name, value) in &self.values.0 {
+            if !project_environment_name(name) {
+                continue;
+            }
             command.env(name, value);
         }
     }

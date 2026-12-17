@@ -30,6 +30,11 @@ pub(crate) const TERMAL_OWNED_AGENT_PROCESS_ENV_NAMES: [&str; 4] = [
     TERMAL_CLI_ENV,
     TERMAL_SESSION_ROLE_ENV,
 ];
+/// Per-command Codex launch identity injected by Codex itself for each tool
+/// call. Scrubbed when spawning agent processes so a TermAl server started
+/// from an outer Codex shell cannot leak stale Codex launch identity into
+/// non-Codex agent sessions or nested Codex app-servers.
+pub(crate) const CODEX_TOOL_LAUNCH_ENV_NAMES: [&str; 2] = ["CODEX_THREAD_ID", "CODEX_TOOL_CALL_ID"];
 
 pub(crate) fn default_termal_http_base_url() -> String {
     if let Ok(value) = std::env::var(TERMAL_BASE_URL_ENV) {

@@ -97,7 +97,7 @@ mod wait_tools;
 
 // What the rest of termal uses from the child modules.
 pub(crate) use self::agent_config::{
-    TERMAL_AGENT_PROCESS_ENV_NAMES, TERMAL_DELEGATION_MCP_SERVER_NAME,
+    CODEX_TOOL_LAUNCH_ENV_NAMES, TERMAL_AGENT_PROCESS_ENV_NAMES, TERMAL_DELEGATION_MCP_SERVER_NAME,
     TERMAL_OWNED_AGENT_PROCESS_ENV_NAMES, TERMAL_SESSION_ID_ENV, TERMAL_SESSION_ROLE_ENV,
     TermalDelegationMcpStdioConfig, default_termal_http_base_url,
     merge_owned_agent_shell_env_into_codex_config, normalize_termal_http_base_url,

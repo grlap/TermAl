@@ -239,6 +239,13 @@ fn assert_claude_launch(
         environment["TERMAL_SESSION_ID"].as_deref(),
         Some(session_id)
     );
+    for key in ["CODEX_THREAD_ID", "CODEX_TOOL_CALL_ID"] {
+        assert_eq!(
+            environment.get(key),
+            Some(&None),
+            "Claude spawn must explicitly remove inherited `{key}`"
+        );
+    }
 
     let Some(engram) = servers.get(ENGRAM_MCP_SERVER_NAME) else {
         assert!(
