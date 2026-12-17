@@ -1,0 +1,28 @@
+{
+  "id": "01a27eb5-7519-7950-929d-a7f9ef12bea4",
+  "external_ref": null,
+  "title": "Assert shifted surviving proxy index in retain_sessions remote snapshot regression test",
+  "outcome": "The remote snapshot session-ID-index regression test also pins index remapping for a surviving proxy whose vector position shifts left after pruning.",
+  "acceptance": [
+    "In `routine_remote_snapshot_sync_skips_session_id_index_rebuild_when_no_rows_removed` (`src/tests/remote.rs`), record `remote-session-3`'s pre-removal index and assert after pruning `remote-session-2` that `inner.indexed_session(&mirrored_3)` resolves to its new shifted index while preserving the exact O(1) lookup visit count."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "remote-sync",
+    "review-low",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

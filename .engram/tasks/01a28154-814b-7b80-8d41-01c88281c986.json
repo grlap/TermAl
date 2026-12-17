@@ -1,0 +1,27 @@
+{
+  "id": "01a28154-814b-7b80-8d41-01c88281c986",
+  "external_ref": null,
+  "title": "Add DirtyIndexLog ring-buffer eviction fallback regression test for PersistTrackedVec",
+  "outcome": "PersistTrackedVec bounded dirty-log eviction fallback is explicitly covered by a minimal two-row regression test asserting both updated rows survive durably in SQLite.",
+  "acceptance": [
+    "Extend the stage2_c2 vector fallback fixture in src/tests/persist_metadata_units.rs to cross DirtyIndexLog capacity eviction (e.g., update row A once then update row B enough times to evict row A's ordinal from the bounded log) and assert full fallback commits both updated rows durably in SQLite."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "host-persistence",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,28 @@
+{
+  "id": "01a27e71-8fec-77a3-b694-2150c63c4712",
+  "external_ref": null,
+  "title": "Explain unknown shell placement for a resolved absolute focused launcher",
+  "outcome": "An absolute focused launcher with a confirmed script root and an unconfirmed shell origin reports why placement failed and how to recover. Preserve existing refusal of credit and the separate advice for stage arguments escaping the checkout.",
+  "acceptance": [
+    "When an absolute focused launcher matches the named checkout but the shell origin is missing, ambiguous or from a third checkout, a contained cargo test yields placement guidance and no credit.",
+    "Known shell placement with an escaping manifest still gives argument guidance. Deterministic regressions cover both outcomes."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "diagnostics",
+    "gemini"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

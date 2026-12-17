@@ -1,0 +1,27 @@
+{
+  "id": "01a280f4-3a94-7fa2-97c8-063a331fdc34",
+  "external_ref": null,
+  "title": "Split multi-part selected-provider and causal-request scenario tests into independent tests",
+  "outcome": "Improve maintainability and failure isolation in the selected-provider and causal-request test suites by splitting long multi-part scenario tests into independent tests across smaller modules with a shared fixture builder.",
+  "acceptance": [
+    "Split the multi-part scenario tests in src/tests/test_run_selected_provider.rs and the newly added multi-part tests in src/tests/test_run_causal_request.rs into focused independent tests sharing a reusable fixture builder, keeping each test file well below the 5,000-line architecture threshold without changing production behavior or dropping assertions."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "cleanup",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

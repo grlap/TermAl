@@ -21,12 +21,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Diagnosed WinB causal FULL observation loss (`505800843b0a4a6ba41290067603a830`) and landed atomic selected-launch causal binding, Codex reused-item terminal ownership, and native completion preservation on `origin/master` at `2d27787761840b9943fb94e02764bf9f81486f60` (tree `e104e3c014f7d61a0b61815eba8c33242089a86a`), gated by Central Windows FULL `test-1ab8583a-275e-42a0-a6fd-2fb14ddd37da` (PASS 6/6) and installed on Central at `2026-12-17T06:53:51Z` after release `test-9d722e3f-59d0-46ee-b1a6-43417fc75e36` PASS (`7b40711405aa4991abf3f591fa0f054b`). Local clean named root aligned to `2d277877` with host-minted verification `3cdda5d5e686456dbb86d75c749ad1d8` (`test-514cc769-4f1f-4a6b-b1f8-4997e72bef9e`). Folded `w-1d4464b022a9` reconciled (`7c4aa21a303f428e8d90bcedc2ba553d`); 11 follow-ups separately tracked.",
+    "completed_at": "2026-12-17T06:56:53.998565892Z",
+    "actor": {
+      "actor_id": "dev/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

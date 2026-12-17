@@ -1,0 +1,27 @@
+{
+  "id": "01a28231-c8f2-7b42-98ec-518d15557eaa",
+  "external_ref": null,
+  "title": "Extract selected-launch observation helpers from src/test_run/observations.rs",
+  "outcome": "Split selected-launch observation helpers out of src/test_run/observations.rs into a sibling module so observations.rs stays under 3,000 lines",
+  "acceptance": [
+    "Extract selected-launch observation helpers from src/test_run/observations.rs is done"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "review-followup",
+    "test-runs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

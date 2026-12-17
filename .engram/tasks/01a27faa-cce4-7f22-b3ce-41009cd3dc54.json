@@ -1,0 +1,31 @@
+{
+  "id": "01a27faa-cce4-7f22-b3ce-41009cd3dc54",
+  "external_ref": null,
+  "title": "Keep incremental resident byte accounting synchronized on retry, stop, and failure notice appends",
+  "outcome": "Route retry, stop, and failure notice appends in src/turn/turn_lifecycle.rs through accounting-aware message append helpers while preserving existing notice and body-delta semantics.",
+  "acceptance": [
+    "Retry, stop, and failure notice appends in src/turn/turn_lifecycle.rs update ResidentMessageBytes incrementally without triggering full resident-body remeasurement on the next insert.",
+    "A deterministic unit test verifies that appending a retry/stop/failure notice followed by a streamed append preserves incremental byte accounting and existing notice/body-delta behavior."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "Critical",
+    "greg-reported",
+    "low-followup",
+    "memory",
+    "performance"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a27d57-0d92-7f40-a90e-d773d1a74d26",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

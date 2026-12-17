@@ -1,0 +1,27 @@
+{
+  "id": "01a281ce-530c-7720-b0dd-0d628390a763",
+  "external_ref": null,
+  "title": "Limit disjoint-worktree advice in the agent-exit and host-restart recovery table to active detached plain protection",
+  "outcome": "Keep recovery advice consistent with docs/test.md for foreground and committed-input runs as well as registered detached plain focused workers.",
+  "acceptance": [
+    "The agent-exit and host-restart rows in docs/features/test-runs.md direct users to a disjoint worktree when unresolved registered detached plain focused protection still covers the checkout. A refused recovery alone does not imply that other modes need another checkout."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "docs",
+    "test-runs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

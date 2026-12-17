@@ -18,12 +18,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Registered full and exact run summaries now report admitted bindings and exact work evidence without adding an unrelated ambient claim. Preserved execution identity, request and verification truth. Documented the missing original observation, reproduced the mechanism, and confirmed the fix on the installed input. Author refs removed dfbda82b50ba41d59ce8c6287d3c2769.",
+    "completed_at": "2026-12-16T17:43:20.304600054Z",
+    "actor": {
+      "actor_id": "dev/codex",
+      "actor_kind": "agent"
+    }
+  }
 }

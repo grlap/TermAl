@@ -1,0 +1,27 @@
+{
+  "id": "01a27e85-5e68-7c73-ac52-c152240d1d1d",
+  "external_ref": null,
+  "title": "Replace fn() signature checks in src/tests/cli.rs with runtime-factory call count assertion",
+  "outcome": "Replace signature-only fn() checks in src/tests/cli.rs with a runtime-factory boundary assertion confirming zero Tokio runtime builds for non-server modes and one for server mode.",
+  "acceptance": [
+    "Replace the signature-only fn() coercions in src/tests/cli.rs non_server_modes_dispatch_synchronously_without_tokio_runtime with a deterministic behavioral assertion at the runtime-creation boundary verifying zero Tokio runtime builds for non-server modes and one for server mode."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "review-low",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,28 @@
+{
+  "id": "01a27ddd-c680-70d1-ad03-44fee4905922",
+  "external_ref": null,
+  "title": "Scrub inherited CODEX_THREAD_ID/CODEX_TOOL_CALL_ID on non-Codex agent spawns to avoid spurious selected-launch 409",
+  "outcome": "Non-Codex agent sessions do not inherit stray CODEX_THREAD_ID/CODEX_TOOL_CALL_ID from a parent Codex shell or fail selected test-run registration because of them, while Codex sessions remain fail-closed.",
+  "acceptance": [
+    "Non-Codex agent sessions spawned by a TermAl server started from a Codex shell do not spuriously fail selected --request-message-id test-run registration due to inherited CODEX_THREAD_ID/CODEX_TOOL_CALL_ID environment variables.",
+    "Codex sessions continue to fail closed when selected --request-message-id launches lack valid original Codex thread/call admission or confirmation."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "codex-env",
+    "review-followup"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

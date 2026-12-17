@@ -1,0 +1,27 @@
+{
+  "id": "01a27de9-3d6c-75a0-b045-25c61c441bcc",
+  "external_ref": null,
+  "title": "Keep factual main-checkout artifact association for validated absolute launcher observations",
+  "outcome": "An absolute launcher that resolves to the actual session checkout can retain its own artifact observation when the turn names a different linked worktree. Keep verification credit restricted to the confirmed named root.",
+  "acceptance": [
+    "An absolute focused launch in the session checkout with a different named worktree keeps its actual main-checkout artifact association without gaining named-root verification credit. Foreign, missing, nested, ambiguous and escaping launcher invocations remain unassociated."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 4,
+  "labels": [
+    "gemini",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

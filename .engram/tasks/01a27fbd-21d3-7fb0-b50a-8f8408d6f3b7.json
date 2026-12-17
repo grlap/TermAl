@@ -1,0 +1,27 @@
+{
+  "id": "01a27fbd-21d3-7fb0-b50a-8f8408d6f3b7",
+  "external_ref": null,
+  "title": "Cover the work hint from an evidence-free observation on a discovery-only test artifact",
+  "outcome": "Protect the existing display-only work hint for an artifact discovered without a registration when it merges a matching provider observation.",
+  "acceptance": [
+    "A deterministic projection test shows that an unregistered discovered artifact merged with an observation carrying a work binding and no evidence displays that work ID without creating verification or an admitted registration."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "check-credit",
+    "test-coverage"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

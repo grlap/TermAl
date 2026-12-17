@@ -17,12 +17,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Landed and installed exact commit c9bdc1dc7ae1cfa6347fe585abdf410ea09f24d5 (tree 634e5371b44e8f69ebad4680864cf9e74348c6e0) on origin/master: warns in naming notices when sharing a worktree, narrows launcher committed-input registration to ignore proven-unheld own retained names while strictly refusing ambiguity (409, never guessing) with bounded applicable remedies; verified by DL560 focused 34/34 PASS (e0a9a827fb174aadb00745c481ccf549), clean independent R2 review pair (Codex + Claude, 0 Medium+), WinB FULL PASS (test-e3e19437-81d3-4761-be64-34ae89edb8cb / db1d7f03762146989c221eeaf9b58e45), Central binary install (d9dc450441414826859b4aac9295bab4), and deleted integration test ref.",
+    "completed_at": "2026-12-16T10:39:05.264264088Z",
+    "actor": {
+      "actor_id": "dev/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

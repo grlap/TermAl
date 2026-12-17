@@ -1,0 +1,28 @@
+{
+  "id": "01a2816e-fa4f-7821-9279-7ccb3136c045",
+  "external_ref": null,
+  "title": "Clarify historical host-wide lost-shell wording in docs/features/engram-host-adapter.md",
+  "outcome": "Clarify in docs/features/engram-host-adapter.md that host-wide lost-shell marking was the earlier behavior superseded by the narrowed rule, and polish wrap width and wording on the surrounding carried-check fence lines.",
+  "acceptance": [
+    "docs/features/engram-host-adapter.md explicitly identifies host-wide lost-shell overlap marking as the earlier behavior rather than the narrowed current rule, and wraps the edited paragraphs cleanly."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "carried-checks",
+    "docs",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

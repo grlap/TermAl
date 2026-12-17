@@ -1,0 +1,29 @@
+{
+  "id": "01a27f95-fae3-7253-8c4d-49387ea981e6",
+  "external_ref": null,
+  "title": "Seed complete oversized prefixed --rationale argv in acceptance open-write replay test",
+  "outcome": "The pre-upgrade open-write replay test in src/tests/acceptance_evaluation_refresh.rs verifies that an oversized prefixed --rationale in stored original.args reaches the runner verbatim.",
+  "acceptance": [
+    "acceptance_submit_legacy_without_prefix_and_open_write_replay_remain_accepted seeds a complete pre-change open-write argv containing an oversized prefixed --rationale argument and asserts that the exact stored --rationale argument reaches the runner verbatim on replay.",
+    "The exact changed input has a passing full gate and clean independent review pair."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "engram-host",
+    "review-low",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,28 @@
+{
+  "id": "01a27e49-21f1-71d1-81ab-4ef58fb1a23c",
+  "external_ref": null,
+  "title": "Shared-worktree retained-name note overstates declared-command ambiguity for a kept inherited name",
+  "outcome": "Scope the shared-worktree declared-command ambiguity note to caller-named entries so an inherited kept name beside a retained own name accurately describes declared-command original-namer behavior.",
+  "acceptance": [
+    "The retained-own-name note in `engram_shared_worktree_warning_locked` accounts for whether the current named root is caller-named or inherited (kept with an earlier original namer) and promises declared-command ambiguity only when both names count for that route.",
+    "A deterministic behavior test covers a kept inherited name beside a retained own name on the same worktree."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "engram-host-adapter",
+    "named-root"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

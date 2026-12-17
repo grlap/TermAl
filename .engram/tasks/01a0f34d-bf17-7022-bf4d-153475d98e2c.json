@@ -26,12 +26,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Holder's own unplaced writing command now fences every active carried check of the holder across worktrees while keeping other sessions' unplaced commands scoped to where those sessions work; landed & installed on origin/master as 0f02d8edb865971b801c4e972efd4717cb3677ab (WinB FULL test-ff9bb72a PASS 6/6, R3 reviews clean, Coordinator #183 conditions met).",
+    "completed_at": "2026-12-17T05:30:58.123529174Z",
+    "actor": {
+      "actor_id": "dev/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

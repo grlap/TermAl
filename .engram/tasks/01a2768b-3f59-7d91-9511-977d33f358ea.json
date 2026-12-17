@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Delivered Persistence Stage 2 across C1 (ea808b79), C3 (7f4490a3), and C2 (fb87e310) on origin/master with WinB FULL 6/6 PASS, Central exact release installs, 2-vendor clean reviews, and settled post-landing DL560 verification 30c6f1644f284925aa54ecdc1924195b (73/73 PASS).",
+    "completed_at": "2026-12-17T02:32:57.235279238Z",
+    "actor": {
+      "actor_id": "dev/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

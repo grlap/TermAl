@@ -1,0 +1,30 @@
+{
+  "id": "01a27fd0-cdb5-7b53-93bd-95df9ba496df",
+  "external_ref": null,
+  "title": "Decouple passing helper test verdicts from Windows fixture teardown wall-clock budget in scripts/test-fixture-cleanup.mjs",
+  "outcome": "Remove the pre-existing dependence of a passing helper test's verdict on the Windows fixture cleanup wall-clock budget in scripts/test-fixture-cleanup.mjs",
+  "acceptance": [
+    "Passing helper tests using `removeFixtureOnPass` in `scripts/test-fixture-cleanup.mjs` do not fail their test verdict due to a wall-clock retry budget (`REMOVE_BUDGET_MS` / `performance.now()` / `Atomics.wait()`) during Windows fixture teardown.",
+    "`node --test scripts/export-review-attempt.test.mjs` and helper cleanup unit tests pass deterministically on Windows and POSIX without wall-clock teardown flakes."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "pre-existing",
+    "review-followup",
+    "test-quality",
+    "windows"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

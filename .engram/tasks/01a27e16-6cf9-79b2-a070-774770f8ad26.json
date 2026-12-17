@@ -1,0 +1,27 @@
+{
+  "id": "01a27e16-6cf9-79b2-a070-774770f8ad26",
+  "external_ref": null,
+  "title": "Drain full HTTP request bodies in action_response_off_lock_snapshot loopback test fixture",
+  "outcome": "Drain full HTTP request bodies cleanly in the action_response_off_lock_snapshot loopback test server using shared HTTP test helpers so unread POST body bytes cannot cause TCP reset flakes.",
+  "acceptance": [
+    "The loopback HTTP server in src/tests/action_response_off_lock_snapshot.rs drains the full HTTP request body (using the shared read_test_http_request and write_test_http_response helpers) before closing the connection, and focused deferred_state_snapshot tests pass."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "review-low",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

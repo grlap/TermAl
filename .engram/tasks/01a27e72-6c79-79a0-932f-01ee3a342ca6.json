@@ -1,0 +1,27 @@
+{
+  "id": "01a27e72-6c79-79a0-932f-01ee3a342ca6",
+  "external_ref": null,
+  "title": "List delegation creation as an invalidate-and-pre-refresh path in immutable_state_snapshot_locked docs",
+  "outcome": "List delegation creation alongside local create_session and update_app_settings as an invalidate-and-pre-refresh path in immutable_state_snapshot_locked docs.",
+  "acceptance": [
+    "AppState::immutable_state_snapshot_locked() rustdoc in src/state/broadcast_worker.rs accurately lists delegation creation (src/delegations/create.rs) among the paths that invalidate and pre-refresh the agent-readiness cache before entering the critical section."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "docs",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

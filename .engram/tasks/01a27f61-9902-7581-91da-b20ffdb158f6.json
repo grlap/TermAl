@@ -1,0 +1,29 @@
+{
+  "id": "01a27f61-9902-7581-91da-b20ffdb158f6",
+  "external_ref": null,
+  "title": "Refine pre-first-scan wait projection for record follow-up waits and skip duplicate first-scan reprojection",
+  "outcome": "Avoid masking terminal unknown record verdicts on record-follow-up waits before the first scan and skip duplicate wait reprojection on normal first scans.",
+  "acceptance": [
+    "Pre-first-scan pending fallback in src/session_waits.rs does not mask terminal unknown verification-record verdicts on record_follow_up waits (or documents and tests the intended projection explicitly without forcing scanned_once = true in the follow-up fixture).",
+    "The first startup scan in src/test_run/index.rs avoids running publish_session_waits_for_test_run_wait_owners_locked a second time under StateInner when publish_state_locked already ran during the same scan.",
+    "Focused deterministic regression tests cover both behaviors."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "review-low",
+    "session-waits"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

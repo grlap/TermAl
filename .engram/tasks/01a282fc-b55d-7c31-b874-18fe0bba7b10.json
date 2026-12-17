@@ -1,0 +1,29 @@
+{
+  "id": "01a282fc-b55d-7c31-b874-18fe0bba7b10",
+  "external_ref": null,
+  "title": "Document reserved Codex launch env names and narrow helper test wording",
+  "outcome": "Project environment and declared-test docs describe the case-insensitive CODEX_THREAD_ID/CODEX_TOOL_CALL_ID reservation, and the selected-launch helper test in src/tests/session_lifecycle.rs has an accurate name and comments.",
+  "acceptance": [
+    "Document CODEX_THREAD_ID and CODEX_TOOL_CALL_ID case-insensitive reservation (including PATCH rejection, runtime_selection/apply filtering of persisted values, and declared-test validation effects) in docs/features/declared-test-commands.md.",
+    "Narrow the test name and comments on non_codex_selected_launch_admission_accepts_scrubbed_env_and_refuses_codex_headers in src/tests/session_lifecycle.rs to accurately reflect the helper-level assertions it exercises."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "docs",
+    "review-followup",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

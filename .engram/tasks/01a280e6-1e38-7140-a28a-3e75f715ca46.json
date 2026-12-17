@@ -1,0 +1,25 @@
+{
+  "id": "01a280e6-1e38-7140-a28a-3e75f715ca46",
+  "external_ref": null,
+  "title": "Avoid duplicate SharedSequence dirty-log update in session_mut and session_mut_by_index",
+  "outcome": "StateInner::set_session_mutation_stamp_at_index returns the stamped mutable SessionRecord so session_mut and session_mut_by_index perform only one sessions.get_mut call per mutation.",
+  "acceptance": [
+    "StateInner::session_mut and StateInner::session_mut_by_index advance the SharedSequence generation once per call instead of twice via set_session_mutation_stamp_at_index + sessions.get_mut.",
+    "Focused unit test confirms single SharedSequence generation bump and consistent dirty-stamp index update without regressing persist-delta selection."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,30 @@
+{
+  "id": "01a27eeb-d614-7000-b56c-20719717e303",
+  "external_ref": null,
+  "title": "Repair byte-evicted parent acceptance card after transient replay hydration conflict",
+  "outcome": "Repair a byte-evicted parent acceptance card after a transient replay hydration conflict while keeping receipt settlement independent.",
+  "acceptance": [
+    "After a transient parent transcript hydration conflict during acceptance replay, the original byte-evicted parent acceptance card is repaired to reflect the recorded Completed result while authoritative Engram receipt settlement remains independent of presentation hydration failures.",
+    "A deterministic focused test covers a transient parent hydration conflict during acceptance replay and verifies both independent receipt settlement and the repaired parent acceptance card via transcript paging."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "Critical",
+    "greg-reported",
+    "memory",
+    "performance"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a27d57-0d92-7f40-a90e-d773d1a74d26",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

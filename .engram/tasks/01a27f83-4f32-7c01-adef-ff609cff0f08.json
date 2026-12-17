@@ -1,0 +1,30 @@
+{
+  "id": "01a27f83-4f32-7c01-adef-ff609cff0f08",
+  "external_ref": null,
+  "title": "Windows FULL rust-tests abort (0xc0000409) on slice::from_raw_parts precondition check in termal-state-broadcast during tests::state_lock_parallel",
+  "outcome": "Windows FULL rust-tests no longer abort with 0xc0000409 (slice::from_raw_parts unsafe precondition violation) in thread 'termal-state-broadcast' while running tests::state_lock_parallel.",
+  "acceptance": [
+    "The root cause of the Windows Rust test-binary abort (0xc0000409 STATUS_STACK_BUFFER_OVERRUN, core::slice::raw::from_raw_parts::precondition_check on thread 'termal-state-broadcast' during tests::state_lock_parallel) is identified from retained artifacts and source, separating observed facts from hypotheses.",
+    "A deterministic fix prevents the non-unwinding panic/abort during Windows FULL rust-tests, with regression coverage and a passing Windows FULL gate on the exact reviewed tree."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "abort",
+    "state-broadcast",
+    "test-gate",
+    "windows"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

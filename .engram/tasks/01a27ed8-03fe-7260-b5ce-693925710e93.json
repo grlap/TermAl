@@ -1,0 +1,30 @@
+{
+  "id": "01a27ed8-03fe-7260-b5ce-693925710e93",
+  "external_ref": null,
+  "title": "Bound held-candidate byte-trim rechecks to candidate-local cards and delegation links",
+  "outcome": "Avoid full test_run_cards and delegations scans during held-candidate byte-trim persistence rechecks under StateInner.",
+  "acceptance": [
+    "Live-work checks during persistence candidate rechecks inspect only candidate-local resident cards and candidate-local delegation links rather than scanning the full test_run_cards or delegations inventories under StateInner.",
+    "Deterministic operation-count focused tests verify that persistence candidate rechecks on held over-budget parents stay bounded regardless of unrelated historical cards and delegations."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 2,
+  "labels": [
+    "Critical",
+    "greg-reported",
+    "memory",
+    "performance"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a27d57-0d92-7f40-a90e-d773d1a74d26",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

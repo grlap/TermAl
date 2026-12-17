@@ -1,0 +1,27 @@
+{
+  "id": "01a28125-5bba-7833-aa88-0977ff9293be",
+  "external_ref": null,
+  "title": "Extract scoped Runtime observation_provenance helper in src/codex/events.rs",
+  "outcome": "Extract one scoped Runtime observation_provenance helper in src/codex/events.rs replacing the five open-coded std::mem::replace/restore sites so provenance is always restored on every exit path.",
+  "acceptance": [
+    "A single scoped helper in src/codex/events.rs replaces the open-coded std::mem::replace/restore Runtime observation_provenance pairs and restores the previous provenance on every exit path without changing behavior."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "codex",
+    "maintainability"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

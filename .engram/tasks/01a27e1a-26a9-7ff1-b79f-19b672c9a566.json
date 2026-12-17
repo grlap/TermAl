@@ -1,0 +1,29 @@
+{
+  "id": "01a27e1a-26a9-7ff1-b79f-19b672c9a566",
+  "external_ref": null,
+  "title": "Check Gemini transcript cards when a permission request precedes an unmatched tool update",
+  "outcome": "Verify agy’s actual sequence and retain command card and output where the provider sends a terminal update without a preceding session/update create. Do not infer execution or grant verification from a permission request or an unmatched end.",
+  "acceptance": [
+    "Check the Default permission flow against sanitized provider evidence for whether session/request_permission can be the only introduction of a call.",
+    "If supported, cover transcript visibility for the unmatched terminal update without creating a start, verification evidence or reopening retired calls. Otherwise document evidence excluding this sequence. Align the misleading unmatched-end comment with actual behavior."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "acp",
+    "gemini",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

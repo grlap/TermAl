@@ -1,0 +1,27 @@
+{
+  "id": "01a27f18-53af-7d10-a44d-1d4464b022a9",
+  "external_ref": null,
+  "title": "Scope selected reused-item outputless fallback to command-matching selectors",
+  "outcome": "Scope selected reused-item outputless fallback to command-matching selectors",
+  "acceptance": [
+    "When two selected Codex executions with distinct --request-message-id selectors share a reused item ID and one is already settled, an out-of-turn outputless terminal uniquely matching the open execution's command identity settles that execution without touching the other execution or reopening same-command collisions."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "causal-full",
+    "codex"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "superseded",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": "01a2699a-9782-7982-9f9c-24134e413b55",
+  "disposal_reason": "Folded into w-24134e413b55 per Architect R15 ruling (cc2a860d7ff045c98b4617cf2e6be3ef / Central c8e8fb9bfe844c88ae353917a8052150); landed on origin/master at 2d27787761840b9943fb94e02764bf9f81486f60 and sealed (d250ab6055fd4885bdc3c0b5f7a6a485).",
+  "completion": null
+}

@@ -1,0 +1,37 @@
+{
+  "id": "01a27da0-6795-7a61-bd63-0e00b756687b",
+  "external_ref": "Central TermAl w-76e15a576119",
+  "title": "Run exact DL560 focused mailbox discovery on author candidate 43712e1f",
+  "outcome": "Return one exact Linux focused launcher result and verification disposition to Coordinator and Merger Central for the existing author READY package.",
+  "acceptance": [
+    "Record exact requested commit, base and complete source identity in an isolated clean worktree and the original admitted focused run.",
+    "Return the original terminal verdict, request and boundary source identities, stage, eligibility, verification disposition and owner terminality to both authorized recipients."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 0,
+  "labels": [
+    "author-test",
+    "dl560",
+    "greg-directed",
+    "native-verification"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "DL560 exact committed mailbox_relay focused PASS for 43712e1f (96 passing), native verification settled, and original result and receipt sent to Coordinator and Merger Central. Named worktree and raw evidence remain in runner custody for the open author READY handoff until Central confirms consumption and releases them.",
+    "completed_at": "2026-12-16T07:02:48.838565534Z",
+    "actor": {
+      "actor_id": "dev/codex",
+      "actor_kind": "agent"
+    }
+  }
+}

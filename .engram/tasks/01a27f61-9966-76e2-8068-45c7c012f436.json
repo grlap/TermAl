@@ -1,0 +1,29 @@
+{
+  "id": "01a27f61-9966-76e2-8068-45c7c012f436",
+  "external_ref": null,
+  "title": "Document pre-first-scan pending state and release condition in session-wait wire docs",
+  "outcome": "Document the pre-first-scan pending condition and first-scan release transition in session-wait wire documentation.",
+  "acceptance": [
+    "docs/features/test-runs.md documents when an unindexed local test-run wait member carries reason `pending` (before the first startup scan completes) and when it transitions to `running` or `recordMissing`.",
+    "docs/features/agent-delegation-sessions.md aligns its missing-run-record truth rule with the pre-first-scan pending distinction, and node scripts/check-doc-links.mjs passes with 0 unresolved links."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "docs",
+    "review-low",
+    "session-waits"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

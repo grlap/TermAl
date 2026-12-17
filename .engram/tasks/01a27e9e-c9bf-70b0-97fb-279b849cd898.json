@@ -1,0 +1,28 @@
+{
+  "id": "01a27e9e-c9bf-70b0-97fb-279b849cd898",
+  "external_ref": null,
+  "title": "Split observation-backed session wait tests out of src/tests/session_waits.rs into a submodule",
+  "outcome": "`src/tests/session_waits.rs` is split into maintainable submodules under 5,000 lines with unchanged test coverage.",
+  "acceptance": [
+    "Observation-backed session wait tests (including V20–V22) are moved out of `src/tests/session_waits.rs` into a `src/tests/session_waits/` submodule so `src/tests/session_waits.rs` stays under the ~5,000-line test file threshold, with all existing tests passing unchanged."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "review-low",
+    "session-waits",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

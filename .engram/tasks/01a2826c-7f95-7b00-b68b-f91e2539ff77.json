@@ -1,0 +1,31 @@
+{
+  "id": "01a2826c-7f95-7b00-b68b-f91e2539ff77",
+  "external_ref": null,
+  "title": "Split test-run card-index and hydration-retry bookkeeping out of src/test_run/index.rs",
+  "outcome": "Extract test-run card-index and hydration-retry bookkeeping from src/test_run/index.rs into a dedicated sibling module under src/test_run/ without changing behavior.",
+  "acceptance": [
+    "Split test-run card-index and hydration-retry bookkeeping out of src/test_run/index.rs is done"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 4,
+  "labels": [
+    "Critical",
+    "cleanup",
+    "greg-reported",
+    "maintainability",
+    "memory",
+    "performance"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a27d57-0d92-7f40-a90e-d773d1a74d26",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

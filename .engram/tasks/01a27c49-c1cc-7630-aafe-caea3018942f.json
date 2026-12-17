@@ -17,12 +17,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Landed on origin/master a06b355d0af14c9571e182e3b95ff5a72f023ddf (tree 209b3d8851faad321d50b5559ddf4e7507a01a98), Central FULL PASS test-fc4cf2d3-831c-4cca-94c9-b1460fca0426, Central release PASS test-ceba8ede-dc13-40dd-98cd-29537c060a2f & installed 2026-12-16T12:30:30.0913387Z (.evidence/install-a06b355d.json). Exact contribution verified byte-for-byte on a06b355d; remote author-test ref deleted; 2/2 acceptance criteria met (provenance 0c7a968891184a08ae4f97e0ce9ac23f).",
+    "completed_at": "2026-12-16T12:42:50.318990919Z",
+    "actor": {
+      "actor_id": "dev/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

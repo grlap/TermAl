@@ -1,0 +1,28 @@
+{
+  "id": "01a27e49-2198-7cc1-b3c5-4430b5ab174d",
+  "external_ref": null,
+  "title": "Shared-worktree naming warning treats siblings published after the held-claims read as proven unheld",
+  "outcome": "Preserve uncertainty in the shared-worktree naming notice when a sibling named root is published after the held-claims read, rather than describing it as a claim the caller no longer holds.",
+  "acceptance": [
+    "Shared-worktree naming and duplicate exact-recovery warnings compare siblings against a pre-held-read snapshot of `engram_work_source_roots` so any sibling published after the held-claims read is reported as uncertain rather than proven unheld.",
+    "A deterministic behavior test using the existing held-read hook covers a concurrent same-session sibling named after the held read and asserts the notice reports uncertain ownership."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "engram-host-adapter",
+    "named-root"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

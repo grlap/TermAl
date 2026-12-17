@@ -1,0 +1,28 @@
+{
+  "id": "01a27f77-dcda-75a2-a9dd-885922069bf4",
+  "external_ref": null,
+  "title": "Split src/engram/turn_checks/lifecycle.rs along existing ownership seams",
+  "outcome": "src/engram/turn_checks/lifecycle.rs is split into focused submodules along existing ownership boundaries without changing behavior.",
+  "acceptance": [
+    "src/engram/turn_checks/lifecycle.rs is split along existing ownership boundaries so resulting production modules remain under the Rust module size guideline with explicit imports preserved.",
+    "Existing engram turn-check behavior and tests remain green, and the exact changed input has a passing full gate and clean independent review pair."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 4,
+  "labels": [
+    "refactor",
+    "review-note"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

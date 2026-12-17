@@ -1,0 +1,27 @@
+{
+  "id": "01a28201-7eeb-7200-aa4e-178f01e8d741",
+  "external_ref": null,
+  "title": "Use FIFO eviction for bounded handled_earlier_locators in CodexLaunchCalls",
+  "outcome": "Replace saturation at 256 in CodexLaunchCalls::handled_earlier_locators with bounded FIFO eviction or safe turn-boundary clearing without lifting the cap",
+  "acceptance": [
+    "Use FIFO eviction for bounded handled_earlier_locators in CodexLaunchCalls is done"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "codex",
+    "review-followup"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

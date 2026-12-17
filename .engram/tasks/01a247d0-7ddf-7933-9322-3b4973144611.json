@@ -19,12 +19,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Gemini Windows command-tool checks can associate an exact committed focused run from the session checkout to a confirmed named linked worktree. Preserved fail-closed placement and execution checks, direct PowerShell guidance and unowned launcher isolation. Landed on master and installed on Central.",
+    "completed_at": "2026-12-16T11:24:57.720139355Z",
+    "actor": {
+      "actor_id": "dev/codex",
+      "actor_kind": "agent"
+    }
+  }
 }

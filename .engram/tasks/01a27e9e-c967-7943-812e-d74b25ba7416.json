@@ -1,0 +1,28 @@
+{
+  "id": "01a27e9e-c967-7943-812e-d74b25ba7416",
+  "external_ref": null,
+  "title": "Register remote member via host-qualified mixed-wait path in session wait project-deletion test",
+  "outcome": "The project-deletion mixed-wait regression test exercises real host-qualified mixed-wait admission alongside snapshot and SSE delta assertions.",
+  "acceptance": [
+    "The `v22_deleting_owning_project_projects_observation_member_as_record_missing_in_snapshot_and_sse` regression test registers its remote member using a host-qualified run reference through the production `create_test_run_wait` mixed-wait admission path while retaining all snapshot, SSE delta, and refresh assertions."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "review-low",
+    "session-waits",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

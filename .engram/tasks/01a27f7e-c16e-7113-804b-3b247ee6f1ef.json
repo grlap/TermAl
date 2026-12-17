@@ -1,0 +1,25 @@
+{
+  "id": "01a27f7e-c16e-7113-804b-3b247ee6f1ef",
+  "external_ref": null,
+  "title": "Give the single-worker HTTP 409 remedy during replay of one deferred Codex launcher",
+  "outcome": "Count the original exposed execution once during Running card publication, preserving interference throughout measured check installation.",
+  "acceptance": [
+    "With a single tagged detached focused start buffered across plain worker settlement, a phase-controlled matching POST during the replayed Running card upsert returns 409 with the single-worker remedy and creates no row.",
+    "Preserve refusal for genuinely ambiguous launches, exact RUN precedence and overlap at measured check installation."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

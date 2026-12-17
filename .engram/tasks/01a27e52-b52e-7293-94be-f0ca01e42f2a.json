@@ -1,0 +1,32 @@
+{
+  "id": "01a27e52-b52e-7293-94be-f0ca01e42f2a",
+  "external_ref": null,
+  "title": "Allow settled Unknown(ResultsUnreadable) test-run cards to release resident byte-budget hold",
+  "outcome": "Release the resident transcript byte-budget hold for settled indexed Unknown(ResultsUnreadable) test-run cards while preserving reconciliation if results later become readable again.",
+  "acceptance": [
+    "A settled indexed Unknown(ResultsUnreadable) test-run card does not indefinitely hold its owner session above the resident byte budget, while still hydrating and updating if the run's results later recover within the 64-message tail.",
+    "Deterministic focused tests cover byte eviction of a settled Unknown(ResultsUnreadable) card and subsequent recovery when results become readable again."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "Critical",
+    "follow-up",
+    "greg-reported",
+    "memory",
+    "performance",
+    "transcript-memory"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a27d57-0d92-7f40-a90e-d773d1a74d26",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

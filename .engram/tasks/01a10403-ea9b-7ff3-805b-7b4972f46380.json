@@ -16,12 +16,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Rejected unusable Canceled or Held acceptance evaluators before minting a reuse attempt, landed and installed on origin/master as 3dfda78e9fe54f713736f3c462b33687541eb0b8 (tree 08041dccf439bc00312a6f7a8a8daa6c160c0595).",
+    "completed_at": "2026-12-17T04:48:18.301507549Z",
+    "actor": {
+      "actor_id": "dev/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

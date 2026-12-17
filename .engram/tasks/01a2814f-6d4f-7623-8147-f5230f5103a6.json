@@ -1,0 +1,27 @@
+{
+  "id": "01a2814f-6d4f-7623-8147-f5230f5103a6",
+  "external_ref": null,
+  "title": "Decide disposition of non-FULL contradictory terminals in provisional Codex window",
+  "outcome": "Decide whether finished non-FULL contradictory terminals on a reused Codex item ID in the provisional successor window should be settled by exact locator instead of DroppedContradiction, or record that dropping them is intended.",
+  "acceptance": [
+    "Non-FULL contradictory terminals arriving on a reused Codex item ID during a provisional successor turn have their disposition either settled by exact locator or explicitly documented and covered by a regression test."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "codex",
+    "test-runs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

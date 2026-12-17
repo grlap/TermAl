@@ -1,0 +1,30 @@
+{
+  "id": "01a27f77-dc7f-7b10-a3a9-38c39436e82c",
+  "external_ref": null,
+  "title": "Bind session A in cross-worktree evicted-live-key regression test",
+  "outcome": "The cross-worktree evicted-live-key regression test in src/tests/engram_overlap_cause.rs exercises a bound session A whose live command key is genuinely in running_command_keys and evicted_running_command_keys before re-report.",
+  "acceptance": [
+    "re_reporting_an_evicted_live_command_in_worktree_a_does_not_overlap_another_sessions_check_in_worktree_b binds session A with an Engram work binding and check-owning turn and asserts that the evicted key is present in both running_command_keys and evicted_running_command_keys before re-reporting it.",
+    "The regression fails against R6 synthetic-None injection semantics (where evicted live keys pushed None into running_command_worktrees) and passes on current master while keeping session B's check unmarked.",
+    "The misleading 'Keep an ACP command' comment in that test accurately reflects direct SessionRecorder invocation, and the exact changed input has a passing full gate and clean independent review pair."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "check-credit",
+    "review-low",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

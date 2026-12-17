@@ -18,12 +18,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Landed exact R7 commit bdc993627bcd8036b0df588d2f1772f23474cc0c (tree 1c513533943700e10b8463a732dffce04ec809b5) on origin/master, WinB FULL PASS test-efe312a4-7e08-4c92-9a12-b293ad2f495a, Central release PASS test-b133acc2-5bfb-4add-ad24-5806f189c095 & installed 2026-12-16T16:03:50.1368056Z (.evidence/install-bdc99362.json), clean R7 independent review pair (session-709 + session-710), remote author-test ref deleted, 3/3 acceptance criteria met (provenance e74fed9e7b0249f2ae508f184d414827).",
+    "completed_at": "2026-12-16T16:06:47.983554252Z",
+    "actor": {
+      "actor_id": "dev/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

@@ -1,0 +1,24 @@
+{
+  "id": "01a280e6-1f06-7610-9fe8-4e6054428612",
+  "external_ref": null,
+  "title": "Reattach stamp_session_at_index doc comment in src/state/inner_methods.rs",
+  "outcome": "Move the stamp_session_at_index doc block back onto stamp_session_at_index and document set_session_mutation_stamp_at_index accurately as the single writer of SessionRecord::mutation_stamp.",
+  "acceptance": [
+    "stamp_session_at_index carries its doc block and set_session_mutation_stamp_at_index documents its explicit-stamp and secondary dirty-stamp index contract accurately in src/state/inner_methods.rs."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,27 @@
+{
+  "id": "01a27fa0-0ec6-7fa0-a71d-e3698aa7d7fa",
+  "external_ref": null,
+  "title": "Preserve earlier detached focused launch card on reused item ID when terminal is retagged to successor detached focused launch",
+  "outcome": "Resolve a delayed locator-proven terminal from an earlier selected detached focused launch (carrying its durably bound RUN/STARTED directory and command) to its original launch-only capture and command card in `src/codex/events.rs:993` even when a successor selected detached focused launch reuses the same provider item ID and Codex tags the terminal with the successor turn, while preserving the successor's launch-only capture, card, and active call. Reproduction: (1) start selected detached focused launch A on item ID K and bind its run directory; (2) in a successor turn start selected detached focused launch B reusing item ID K (holding a launch-only capture on `(thread, successor_turn, K)`); (3) deliver launch A's terminal tagged with the successor turn carrying launch A's bound run directory and command — currently `src/codex/events.rs:993` (`!is_focused_launch`) drops the terminal so launch A's capture and card stay open until expiry. Origin: Codex R19 Low (`delegation-ca3dfc10-0096-4349-8f06-e305b1cc0ab5`, `session-731`, DL560 note `0fcd031ebed94965a287bcda85a916cd`) under Architect R20 ruling `0aa5cfa4f1384cd8a58eb13fceeb6da1` / DL560 `3aecc6a07ff44b1f9de972ea000181ef`.",
+  "acceptance": [
+    "Preserve earlier detached focused launch card on reused item ID when terminal is retagged to successor detached focused launch is done"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "causal-full",
+    "codex"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

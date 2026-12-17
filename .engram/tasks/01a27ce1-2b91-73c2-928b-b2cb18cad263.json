@@ -19,12 +19,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Landed P0 non-server synchronous dispatch (`3313d0eb0bda5e11b105ae8d93e560765d108cb9` on `origin/master`, tree `d719d8da819a7e69ba9ea82d3b184a1d4afe60a7`), passed exact WinB FULL (`test-c0c8684b-97dd-494e-8449-188faac8372d`), Central release (`test-0f3e997d-88ec-4820-a2b2-9802c76f9904`, installed `2026-12-16T12:05:03.6978611Z`), exact focused (`test-1a09ccea-032f-4cdc-b245-af26edb4b72f` 47/47, settled `4f5f02d03f7b43afa710b13c61b5c12e`), adopted clean R1 review pair, and deleted finished test refs (`test/w-b2cb18cad263-3f0a91fd` and `test/w-b2cb18cad263-3313d0eb`). Provenance: `204f0a47894642d7aab9faea1002169f`.",
+    "completed_at": "2026-12-16T12:20:16.622592973Z",
+    "actor": {
+      "actor_id": "dev/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

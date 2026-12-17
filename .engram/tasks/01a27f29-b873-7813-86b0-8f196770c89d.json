@@ -1,0 +1,31 @@
+{
+  "id": "01a27f29-b873-7813-86b0-8f196770c89d",
+  "external_ref": null,
+  "title": "Serialize Codex thread/rollback against concurrent prompts, account ops, and archive/compaction recovery",
+  "outcome": "Serialize Codex thread/rollback against concurrent prompts, account operations, and archive/compaction actions with safe timeout and commit-failure recovery.",
+  "acceptance": [
+    "Serialize in-flight Codex thread/rollback RPCs against concurrent prompts, account lifecycle operations, and overlapping archive/compaction actions without stranding paused Human Sends or losing account admission across the RPC.",
+    "Preserve rollback guard ownership across failed commits and pause automatic queue dispatch on unconfirmed rollback timeout/transport outcomes until recovery.",
+    "Reconcile or refuse rollback against an earlier Ambiguous archive outcome before starting thread/rollback.",
+    "Add deterministic channel-synchronized regression tests covering concurrent prompts, non-empty rollback preservation, account lifecycle, ambiguous archive, and timeout/JsonRpc error recovery."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "codex",
+    "review-followup",
+    "rollback"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

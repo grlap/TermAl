@@ -1,0 +1,28 @@
+{
+  "id": "01a27e68-8981-75e0-9db6-cc640bdce880",
+  "external_ref": null,
+  "title": "Handle general ordinary-to-ordinary Codex item.id reuse across turns without RUN locators",
+  "outcome": "Correctly disambiguate or park and settle general ordinary-to-ordinary Codex item.id reuse across turns without misattributing or stranding ordinary test observations and carried checks.",
+  "acceptance": [
+    "Reproduce ordinary-to-ordinary Codex item.id reuse across turns (without selected launch) where a carried check or open earlier observation shares item.id with a successor ordinary command and an untagged or successor-tagged terminal arrives without a RUN locator.",
+    "Define and implement bounded ownership/settlement handling for general ordinary-to-ordinary reused Codex item.id collisions so neither execution is misattributed nor left permanently unsettled."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "codex",
+    "test-runs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

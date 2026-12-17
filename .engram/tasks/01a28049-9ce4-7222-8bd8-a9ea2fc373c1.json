@@ -1,0 +1,28 @@
+{
+  "id": "01a28049-9ce4-7222-8bd8-a9ea2fc373c1",
+  "external_ref": null,
+  "title": "Decide how to recover a failed native wait queue write while automatic dispatch is paused",
+  "outcome": "Give the operator a safe recovery path for an unsent wait behind a pause without bypassing the pause or silently losing the promised report.",
+  "acceptance": [
+    "Obtain a scope decision for explicit Resume on the paused failed native head and document the supported recovery action.",
+    "Use controlled failure and acknowledgement ordering to show the agreed behavior, including stale ACK and Stop, without an unsolicited runtime start."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "delivery",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

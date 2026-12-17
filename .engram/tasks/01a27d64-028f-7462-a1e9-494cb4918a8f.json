@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a27d57-0cef-7721-8d94-25f372023659",
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Boxed three optional delegation payloads, reducing the inline record from 3168 to 704 bytes on DL560. Wire and SQLite round trips, residency, projection, broadcast and recovery coverage passed. Published on master and installed on Central.",
+    "completed_at": "2026-12-16T08:46:07.391311899Z",
+    "actor": {
+      "actor_id": "dev/codex",
+      "actor_kind": "agent"
+    }
+  }
 }

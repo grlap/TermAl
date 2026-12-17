@@ -1,0 +1,28 @@
+{
+  "id": "01a281a1-118b-7710-a264-b41ad8a37b41",
+  "external_ref": null,
+  "title": "Prevent same-generation duplicate Codex item/started from resetting finished command card to Running",
+  "outcome": "Base-existing Codex transcript bug surfaced as Low during Round 31 review of w-24134e413b55 (`ac398c6e`, Codex session-942): in `src/codex/events.rs:1511`, a same-generation duplicate `item/started` reaches `record_codex_item_start` (`src/turn/recorders.rs:1037`), which upserts the already-finished command card back to `Running` with empty output. Skip the start-recording side effects for a known retired same-generation execution and add a regression test verifying the terminal card status and output survive.",
+  "acceptance": [
+    "Given a completed Codex command item in the same turn generation whose terminal card and output are already recorded, when a duplicate item/started arrives for the same item ID and generation, the existing terminal card status and output remain preserved instead of resetting to Running with empty output."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "codex",
+    "follow-up",
+    "transcript"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

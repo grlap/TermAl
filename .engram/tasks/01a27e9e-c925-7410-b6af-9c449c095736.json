@@ -1,0 +1,29 @@
+{
+  "id": "01a27e9e-c925-7410-b6af-9c449c095736",
+  "external_ref": null,
+  "title": "Restrict session-wait project lookup to observation-backed waits and share project_removed helper",
+  "outcome": "Delegation-only and launcher-only wait projections avoid unnecessary project-list scans under the state lock, and wait projection shares a single project-removal helper with the wait producer.",
+  "acceptance": [
+    "Session wait projection only checks `find_project` for wait groups that actually contain an observation-backed test-run member, avoiding linear project-list scans under `StateInner` lock for delegation-only or launcher-only wait owners.",
+    "A shared `StateInner` helper (using `indexed_visible_session`) computes session project removal consistently for both wait projection and `test_run/waits.rs`."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "performance",
+    "review-low",
+    "session-waits"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

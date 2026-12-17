@@ -1,0 +1,29 @@
+{
+  "id": "01a27fb5-4943-7332-a9dc-f177c21d708d",
+  "external_ref": null,
+  "title": "Preserve summary-only mailboxParticipantId when a targeted transcript watermark skips an older remote summary",
+  "outcome": "Preserve ordered summary-only mailbox discovery metadata when a newer targeted transcript fences an older remote summary",
+  "acceptance": [
+    "Summary-only remote mailbox discovery metadata (`mailboxParticipantId`) is still applied in summary revision order even when a newer targeted transcript watermark skips an older summary's transcript/prompt-history update.",
+    "Stale function/helper comments in `src/remote/sync.rs` (lines 222 and 707) accurately reflect the older-summary skip and zero-count prompt-history clearing.",
+    "A deterministic unit test covers a revision N summary introducing `mailboxParticipantId` arriving after a revision N+1 targeted tail read and verifies the mailbox participant is preserved without regressing transcript/prompt-history fencing."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "deferred-review-low",
+    "remote-sync"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

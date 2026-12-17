@@ -19,12 +19,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Detached plain focused workers protect overlapping checks across launcher exit, turn end and restart. Bound committed registration refuses exposed invocations before publication. Fresh and disjoint checks remain eligible, while plain remains ineligible. Exact 6f5d5e60 landed and installed per Merger-Central.",
+    "completed_at": "2026-12-17T03:31:19.897519277Z",
+    "actor": {
+      "actor_id": "dev/codex",
+      "actor_kind": "agent"
+    }
+  }
 }

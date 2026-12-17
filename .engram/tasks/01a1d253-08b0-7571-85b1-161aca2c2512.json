@@ -18,12 +18,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a1d04a-ef4e-7751-a435-36d0e270de9d",
   "child_requirement": "optional",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Clarified the root-rebound acknowledgment filter's empty persisted body digest handling explicitly with regression tests; landed & installed on origin/master as 7d873017780977fcfd8daf3a2036472121585fb7 (Central Windows FULL test-e24703fa PASS 6/6, admission-only local root_rebind:: test-bbd0a92a 47/47 PASS, R1 clean reviews).",
+    "completed_at": "2026-12-17T07:13:37.431960007Z",
+    "actor": {
+      "actor_id": "dev/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

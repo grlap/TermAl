@@ -1,0 +1,28 @@
+{
+  "id": "01a27e9c-7252-7ef2-b78e-8f8f0afc9828",
+  "external_ref": null,
+  "title": "Split chained selected-launch reused-terminal regression test into per-scenario tests",
+  "outcome": "Each scenario currently chained in `reused_foreground_terminal_and_turnless_full_or_focused_preserve_selected_admission` runs as an isolated test function sharing `setup_selected_live_codex_fixture`.",
+  "acceptance": [
+    "Split `reused_foreground_terminal_and_turnless_full_or_focused_preserve_selected_admission` in `src/tests/test_run_causal_request.rs` into independent per-scenario tests sharing `setup_selected_live_codex_fixture` with no assertions dropped.",
+    "Focused Rust tests for `test_run_registration::causal_request::` pass with zero regressions."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "cleanup",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

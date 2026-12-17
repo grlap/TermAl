@@ -16,12 +16,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Landed exact carried commit e86b9159634d5476f40e9692a05f58051d12048f (tree 9f40f169ed6cca1355d137a5b261e2ff33e13969) on origin/master, WinB FULL PASS test-891cee70-df82-4f6c-90f2-8835f7a6efc4, Central release PASS test-1fe62560-1b2e-4f95-81f0-028010cf1764 & installed 2026-12-16T16:46:51.7945014Z (.evidence/install-e86b9159.json), §6a carried clean R1 independent review pair (session-727 + session-728), both remote author-test refs deleted, 1/1 acceptance criterion met (provenance bbd2fc62a1ca44e4972d143c7b72b86b).",
+    "completed_at": "2026-12-16T16:50:55.394555047Z",
+    "actor": {
+      "actor_id": "dev/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

@@ -1,0 +1,30 @@
+{
+  "id": "01a281bd-cc63-77e0-a487-3d26b028048f",
+  "external_ref": null,
+  "title": "Retire EngramReportedCommandStarts entries on terminal Claude background task_notification in settle_claude_frame",
+  "outcome": "Retire the matched `EngramReportedCommandStarts` entry when `settle_claude_frame` (`src/claude/outstanding_work.rs:842`) processes a runtime-fenced terminal `task_notification` for a completed Claude background Bash call, so completed background calls do not leave `Open` entries in memory for the life of the live runtime.\n\nProvenance: Codex R3 Low finding on P3 `w-e42a0b2d526d` (`session-944`, `delegation-9aeb2285-2b0d-490a-8006-b66c8cf763eb`, `submissionAttempt: 1`, `resultId: review-result-fe002f933c156a4e3a833cd717cab926548ca906b2e5d6b4b84720f407545647`, candidate `c9b22e61c1b2082630364ca75d669704456998c2`), split as a separate P3 root per `Termal::Architect` `#19` (`3c81938cbb71459eb4e8594df38229c3`).\n\nReproduction sketch: a Claude Bash tool call with `run_in_background: true` records a start in `StateInner::engram_reported_command_starts` via `note_engram_command_started`, emits a launch `tool_result` with `NotFinished` (leaving the entry `Open`), and later ends via a `task_notification` handled by `settle_claude_frame` (`src/claude/outstanding_work.rs:842-857`), which retires `claude_outstanding` and `observe_test_command_end_locked` without settling or removing the `Open` entry in `engram_reported_command_starts`. Each normally completed Claude background Bash call therefore remains `Open` and is revisited on subsequent `note_turn_started` calls until runtime replacement or session removal (no misclassification of later Bash calls because Claude assigns a fresh `tool_use` ID per call).",
+  "acceptance": [
+    "When `settle_claude_frame` (`src/claude/outstanding_work.rs`) processes a terminal `task_notification` for a Claude background Bash call under the matching live runtime token, the corresponding `Open` entry in `StateInner::engram_reported_command_starts` is retired rather than retained until runtime replacement or session removal.",
+    "A deterministic behavioral test reproduces a Claude background Bash start (`NotFinished` launch tool result) followed by a terminal `task_notification` through `settle_claude_frame` and verifies the matched start-provenance entry is retired without affecting unrelated open commands or stale-runtime fencing.",
+    "The full gate passes on the exact landed input."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "carried-checks",
+    "claude",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
