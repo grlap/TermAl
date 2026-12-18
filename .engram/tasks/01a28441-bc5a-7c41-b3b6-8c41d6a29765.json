@@ -1,0 +1,28 @@
+{
+  "id": "01a28441-bc5a-7c41-b3b6-8c41d6a29765",
+  "external_ref": null,
+  "title": "Observe FIFO serving_ticket directly before unwind in contended SQLite writer-admission tests",
+  "outcome": "Contended SQLite writer-admission head-panic regressions deterministically observe head FIFO ownership before releasing the unwind instead of relying solely on empty try_recv().",
+  "acceptance": [
+    "Contended head-panic regressions in src/persist/sqlite_writer_admission_tests.rs verify serving_ticket ownership under the admission mutex (or synchronize with successor admission) while the panicking callback holds head ownership, rather than relying only on try_recv()."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 4,
+  "labels": [
+    "persistence",
+    "review-low",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -19,12 +19,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Codex rollback distinguishes an explicitly empty turns: [] thread response from missing/unprojectable history, clearing discarded messages cleanly across reload when zero remaining turns are confirmed while preserving local transcript, timestamps, and fallback notice on ambiguous/missing history. Landed on origin/master at 6ca806040916aa4710375c9e077259e1bd730810 / tree a76ba6fefad8994ed4863736cb3e9b49a60ca8bc (Central FULL test-b49aa83a-8fe3-47f1-ae53-7302be5eec48 PASS, release test-10375023-7686-494d-b27c-ded780f04cf4 installed 2026-12-17T13:05:52Z).",
+    "completed_at": "2026-12-17T13:12:00.588456256Z",
+    "actor": {
+      "actor_id": "dev/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Published persistent default Gemini approval preference for new TermAl root sessions, with explicit per-session override and unchanged existing sessions and delegated-worker policy. Exact Central FULL, binary recovery and served UI settled. Fresh independent acceptance on the published source passed all three criteria.",
+    "completed_at": "2026-12-18T05:52:24.229851200Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }

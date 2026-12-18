@@ -1,0 +1,28 @@
+{
+  "id": "01a28559-2ffd-7660-84dd-fddae161735d",
+  "external_ref": null,
+  "title": "Avoid blocking on empty open mailbox in state_broadcast_mailbox_publish_drop_recovers_poisoned_mutex",
+  "outcome": "state_broadcast_mailbox_publish_drop_recovers_poisoned_mutex fails deterministically rather than blocking if publish_delta fails to enqueue a delta after poison recovery.",
+  "acceptance": [
+    "Mark the broadcast mailbox closing before calling recv_next() in state_broadcast_mailbox_publish_drop_recovers_poisoned_mutex so a missing delta yields Drain and fails the test assertion deterministically instead of blocking on the condition variable.",
+    "The updated test passes under committed-input focused execution without sleeps or elapsed-time assertions."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "review-low",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

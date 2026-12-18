@@ -1,0 +1,29 @@
+{
+  "id": "01a28381-127e-74f3-bde9-fe4b71ccb74e",
+  "external_ref": null,
+  "title": "Preserve remote proxy applied body sequence on confirmed empty rollback summary",
+  "outcome": "Fresh confirmed empty remote rollback summaries retain incoming body_seq/epoch in body_sequence.remote_applied so the next sequenced append applies cleanly without redundant bounded-tail repair.",
+  "acceptance": [
+    "When a fresh remote rollback summary establishes a confirmed empty transcript (message_count == 0) with a body sequence and epoch, the proxy retains that applied body sequence and epoch instead of clearing remote_applied to None.",
+    "A regression test verifies that the next sequenced message delta after an empty rollback applies directly without falling back to bounded-tail repair, and that delayed older summaries still preserve the newer transcript."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "codex",
+    "deferred-review-low",
+    "remote-sync"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,27 @@
+{
+  "id": "01a283fc-85de-7f81-b7fb-710a2f36efc7",
+  "external_ref": null,
+  "title": "Update stale claude_bash_tokens_read_patterns doc reference in turn_processing.rs",
+  "outcome": "Fix the stale doc comment pointer on `ClaudeBashQuotedSeparators::KeptForBash` in `src/claude/turn_processing.rs` after renaming `claude_bash_tokens_read_patterns` to `claude_bash_tokens_check_quoted_separator_reader`. Provenance: deferred Claude R1 Low #1 (`src/claude/turn_processing.rs:815`, `session-1202`, `delegation-586d9ff9-103e-41cd-9e71-1eb34d2a1019`, `review-result-ec18d48c86a6268a62985d569fee979b7d373ca3214cd997025222582a345578` on `4cf95d288b4a6631cac73f61d79412e2ed3efb34`).",
+  "acceptance": [
+    "Update the `ClaudeBashQuotedSeparators::KeptForBash` doc comment in `src/claude/turn_processing.rs` to reference `claude_bash_tokens_check_quoted_separator_reader` (or `claude_bash_segment_check_quoted_separator`) instead of the renamed `claude_bash_tokens_read_patterns`."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 4,
+  "labels": [
+    "delegations",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

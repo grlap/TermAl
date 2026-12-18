@@ -17,12 +17,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Landed in origin/master ecd37fbf15180267ef181409f46d22da1ef3f944 (tree 7d31b8a338fbcfdcc720555597a7d76f4b16baaf, push 2026-12-17T20:24:19.2481720Z, carrying R4 255f7603e115e1a63bac435c80f74b4663508c72). All listed non-state mutex Drop impls recover poisoned mutexes via PoisonError::into_inner (or never panic while unwinding) preserving bookkeeping, with poisoned-mutex Drop regressions in src/tests/drop_poisoned_mutex.rs. Independent R4 reviews (Codex session-1341 review-result-699e047a..., Claude session-1342 review-result-53dd3fd8...) found 0 Critical/High/Medium (1 Low filed as P3 w-fddae161735d). Windows FULL PASS test-530499e5-2547-45b3-a333-99bfcfcdc835 (6/6 and 3/3), exact release PASS test-ef35e837-45f1-4524-b0c2-1aa636ae585a, installed target/release/termal.exe 2026-12-17T20:29:12.7030884Z (backup termal.pre-ecd37fbf.exe, no restart), task-data 6cbb6adf (Termal::Merger-Central #145, note fa1616f0ebd54ca18db0238b02723f68). Post-landing admission-only check test-3c809ac3-708f-4e50-a83d-4384d7788647 (drop_poisoned_mutex:: 11/11 PASS) settled as 259fcaa583ed4041a696ed27d56bd090 on aligned clean named root /home/greg/github/TermAl/.tmp/drop-nonstate-mutex-408 at exact ecd37fbf15180267ef181409f46d22da1ef3f944.",
+    "completed_at": "2026-12-17T20:44:47.286805230Z",
+    "actor": {
+      "actor_id": "dev/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

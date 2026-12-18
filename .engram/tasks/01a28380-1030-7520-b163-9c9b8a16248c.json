@@ -1,0 +1,30 @@
+{
+  "id": "01a28380-1030-7520-b163-9c9b8a16248c",
+  "external_ref": null,
+  "title": "Preserve logical vector-field pin identity across ordinal shifts before Phase 2 cold-history eviction",
+  "outcome": "Vector-field cold-history pins retain logical element identity across ordinal shifts and release cleanly without unpinning shifted neighbors or leaking pins before Phase 2 refresh eviction is enabled.",
+  "acceptance": [
+    "Vector-field cold-history pins protect the same logical element across remove_vec_ordinal_atomic shifts via stable logical pin identity or atomic pin remap + release so a holder releasing its prior pin never unpins a shifted neighbor or leaks a moved pin outside the settled budget.",
+    "Deterministic tests cover ordinal shift, ordinal reuse after shift/append, and pin release by the original holder/reader without leaking active residency or unpinning the wrong row."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 2,
+  "labels": [
+    "Critical",
+    "memory",
+    "performance",
+    "phase2-prereq"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a281dd-64c0-7a83-a760-e3944b40d218",
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

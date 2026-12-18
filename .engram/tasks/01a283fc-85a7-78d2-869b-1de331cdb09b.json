@@ -1,0 +1,27 @@
+{
+  "id": "01a283fc-85a7-78d2-869b-1de331cdb09b",
+  "external_ref": null,
+  "title": "Replace use super::* in claude_read_only_tool_permission with explicit imports",
+  "outcome": "Replace the pre-existing `use super::*` glob inside `claude_read_only_tool_permission` in `src/claude/turn_processing.rs` with explicit imports from `super` and `serde_json::Value`. Provenance: deferred Codex R1 Low #3 (`src/claude/turn_processing.rs:666`, `session-1201`, `delegation-31952de0-3ee7-4f86-94e8-d3f98f350658` on `4cf95d288b4a6631cac73f61d79412e2ed3efb34`).",
+  "acceptance": [
+    "The `claude_read_only_tool_permission` inner module in `src/claude/turn_processing.rs` uses explicit parent and crate imports (including `serde_json::Value`) instead of `use super::*`."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 4,
+  "labels": [
+    "delegations",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

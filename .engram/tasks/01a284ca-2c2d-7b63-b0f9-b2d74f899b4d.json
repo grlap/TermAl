@@ -1,0 +1,35 @@
+{
+  "id": "01a284ca-2c2d-7b63-b0f9-b2d74f899b4d",
+  "external_ref": null,
+  "title": "Isolate the selected Codex test fixture from the host Git run history",
+  "outcome": "The selected Codex test uses fixture-owned Git state and cannot discover launcher history from the Git checkout that runs the suite.",
+  "acceptance": [
+    "The sender fixture in selected_codex_single_host_covers_absolute_full_focused_and_nonterminal_in_progress_snapshot resolves its own Git common directory, preserving existing selected Codex assertions and never discovering a neighboring host review-runs directory.",
+    "The existing focused selected Codex case passes on a clean exact source. Prove fixture isolation directly and preserve the original interrupted Windows FULL as incident evidence."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "gate-failure",
+    "test-defect"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Isolated the selected Codex sender fixture in `src/tests/test_run_selected_provider.rs` (`create_local_native_sender` runs `git init --quiet`, `assert_local_native_sender_git_isolation` verifies own Git common dir and single-run/empty-compaction refresh, and `local_native_sender_fixture_isolates_git_common_dir_from_enclosing_repo` directly proves isolation against a synthetic enclosing repo); landed on `origin/master` `ecd37fbf15180267ef181409f46d22da1ef3f944` after Windows FULL PASS `test-530499e5-2547-45b3-a333-99bfcfcdc835`.",
+    "completed_at": "2026-12-17T20:41:30.319238006Z",
+    "actor": {
+      "actor_id": "dev/gemini",
+      "actor_kind": "agent"
+    }
+  }
+}

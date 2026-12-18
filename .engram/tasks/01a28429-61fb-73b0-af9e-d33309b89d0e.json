@@ -1,0 +1,28 @@
+{
+  "id": "01a28429-61fb-73b0-af9e-d33309b89d0e",
+  "external_ref": null,
+  "title": "Decide Phase 2 CmpActive classification for compacted registrations with None or LocalUnclassified verification_record",
+  "outcome": "Compacted embedded registration classification for None and LocalUnclassified verification_record states is explicitly decided, implemented or documented, and covered by a deterministic test before Phase 2 eviction cutover.",
+  "acceptance": [
+    "Decide for Phase 2 whether embedded compacted registrations whose verification_record is None or LocalUnclassified should remain inherently active in embedded_compacted_registration_is_inherently_active (src/persist/cold_history/extract.rs), either narrowing the predicate to actionable states (e.g. Received) with an index version bump or explicitly documenting the over-retention choice.",
+    "Add deterministic compacted-fixture regression coverage asserting the chosen residency and eviction behavior under zero settled budget."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "cold-history",
+    "phase-2"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

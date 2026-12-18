@@ -1,0 +1,29 @@
+{
+  "id": "01a28381-12c6-7970-9ebc-f50cf7c9fa83",
+  "external_ref": null,
+  "title": "Surface unresolved conversation marker anchors after Codex rollback clears messages",
+  "outcome": "Conversation markers whose target messages were removed by empty rollback remain readable while indicating unresolved anchors instead of offering broken jump targets.",
+  "acceptance": [
+    "Conversation markers whose anchored message was removed by a Codex rollback remain accessible in the marker panel and clearly indicate that their anchor message is no longer present.",
+    "Deterministic UI test coverage verifies unresolved post-rollback marker display without breaking resolved marker jump targets."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "UI",
+    "codex",
+    "deferred-review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -17,12 +17,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Landed, published, and installed on origin/master at exact commit 2c18304147ebe7f73334c0202f822cece794c30e (tree 59dd75e579f6f2b9dee36cb4369972baa1dc1e05), verified by Central standalone Windows FULL test-14dd3e5c-0dba-49b6-bc00-1a60f8ca988d PASS (6/6 and 3/3), Central release test-99a778ba-ecad-4b95-93e3-425d9d1e311a PASS + install 11:55:58Z, and R2 focused verification 285fca0dad5142eab65f087f262580a0 + Codex/Claude 0C/0H/0M reviews. Named root aligned cleanly to 2c18304147ebe7f73334c0202f822cece794c30e; closed under active DL560 Off acceptance policy (allowed_modes=[]).",
+    "completed_at": "2026-12-17T12:07:07.321595013Z",
+    "actor": {
+      "actor_id": "dev/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

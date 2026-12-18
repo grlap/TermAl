@@ -22,12 +22,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Preserved the verified warm persist_delta_via_cache federation fast path (K1), removed the two redundant synchronous post-commit verify_federation_write calls in persist_state_parts_via_connection and persist_detected_federation_quarantine while keeping verify_federation_write test-only and preserving in-transaction validation, fatal verify_persist_commit_integrity, PersistCommitUnverified annotation/recovery, quarantine error semantics and publication ordering, and async durability fences (K2), and added deterministic operation-count, deferred-FK COMMIT-fault, and post-commit integrity-fault focused coverage (K3). Landed exact on origin/master as 46e2a1cbe43c71bc4a0d54c87bc5f3727c2e9aea (tree 4be478ecc76c65c1d9031464d41e3d6f00b4db79), Central Windows FULL test-acc4031b-1747-45d9-9528-a601ae4c116a PASS 6/6, installed via test-37bf6bdc-0331-4397-91ba-2a861785f875 at 2026-12-17T08:28:41Z, DL560 focused PASS test-91b8e02c-1491-46a4-91d9-99b0eab171e6 (0d32d0f7abd84f4198131a820b50bc89) and test-fae080e7-0f6a-4de0-b1e7-88f41b3c9349 (2955827b9113494f8eba730234ae9c20).",
+    "completed_at": "2026-12-17T08:30:11.031208083Z",
+    "actor": {
+      "actor_id": "dev/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

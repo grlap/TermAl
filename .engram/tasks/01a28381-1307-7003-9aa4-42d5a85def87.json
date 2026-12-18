@@ -1,0 +1,28 @@
+{
+  "id": "01a28381-1307-7003-9aa4-42d5a85def87",
+  "external_ref": null,
+  "title": "Move remote-proxy rollback sync tests out of src/tests/http_routes.rs",
+  "outcome": "Relocate the remote-proxy rollback sync tests out of src/tests/http_routes.rs to restore test-file size discipline and module cohesion.",
+  "acceptance": [
+    "The remote-proxy rollback sync tests in src/tests/http_routes.rs are relocated to the remote hydration/sync test module or a dedicated remote rollback sync test module, bringing src/tests/http_routes.rs back under the 5,000-line test-file threshold without dropping test coverage.",
+    "Focused remote sync and HTTP route tests pass on the relocated tests."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "deferred-review-low",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

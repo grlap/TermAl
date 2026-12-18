@@ -1,0 +1,28 @@
+{
+  "id": "01a284a4-a05f-70d3-82b5-34a5dca9a00f",
+  "external_ref": null,
+  "title": "Extract notification-routing helpers from src/codex/events.rs into a sibling module",
+  "outcome": "Split notification-routing helpers out of `src/codex/events.rs` into focused sibling module(s) to bring the file back under the ~3,000-line Rust module guideline without changing runtime behavior.",
+  "acceptance": [
+    "Notification-routing helpers in `src/codex/events.rs` are extracted into focused sibling module(s) so `src/codex/events.rs` stays well below the ~3,000-line Rust module threshold without changing runtime behavior.",
+    "Existing Codex event, ordinary-reuse, and causal-request regression tests pass without regressions."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 4,
+  "labels": [
+    "codex",
+    "refactor"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

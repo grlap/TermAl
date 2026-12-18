@@ -1,0 +1,31 @@
+{
+  "id": "01a286ed-278b-7ac3-8d73-f0ff2553d625",
+  "external_ref": null,
+  "title": "Evaluate whether a single keep-alive improves Codex prompt cache reuse after long TermAl waits",
+  "outcome": "Decide whether a minimal keep-alive during long FULL or review waits would save more uncached input and cost than it adds. Use the first model request on actual resume. Leave production wake behavior unchanged in this research task.",
+  "acceptance": [
+    "Document how to identify the first provider request after a wait and distinguish its input and cached input from the final request of a turn. Report missing telemetry explicitly and distinguish prefix reuse from physical KV residency.",
+    "Using ordinary workload evidence where available, compare idle resumes with similar resumes preceded by a natural empty activation. Account for all additional input, cached input, output, requests and context growth. Record confounders and the evidence gap if savings cannot be established.",
+    "Record a recommendation to proceed, decline or collect missing evidence. Any proposed trial must leave short waits alone, suppress redundant activation on real activity and preserve the original waiter, FIFO, cancellation, Stop, pause and exact resume eligibility without duplicate work."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "research",
+  "priority": 1,
+  "labels": [
+    "codex",
+    "coordination",
+    "prompt-cache",
+    "waiters"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

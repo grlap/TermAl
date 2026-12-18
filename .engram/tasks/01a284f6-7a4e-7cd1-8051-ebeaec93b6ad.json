@@ -1,0 +1,26 @@
+{
+  "id": "01a284f6-7a4e-7cd1-8051-ebeaec93b6ad",
+  "external_ref": null,
+  "title": "Split the reported-start regression module by behavior after P3 settles",
+  "outcome": "Keep shared setup and separate the major scenario groups in engram_reported_command_starts.rs without changing regression behavior.",
+  "acceptance": [
+    "Preserve test selection by the carried_checks filter, existing scenarios and assertions with no duplicated setup or extra recurring runs."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 4,
+  "labels": [
+    "test-maintenance"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

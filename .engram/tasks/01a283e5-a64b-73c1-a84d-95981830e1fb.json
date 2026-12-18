@@ -1,0 +1,28 @@
+{
+  "id": "01a283e5-a64b-73c1-a84d-95981830e1fb",
+  "external_ref": null,
+  "title": "Require explicit provider ID or fail closed by default on TurnRecorder command lifecycle methods",
+  "outcome": "Prevent a future ID-less command adapter from silently treating a fallback key (such as command text) as a provider-supplied explicit ID via the unsuffixed TurnRecorder/SessionRecorder command lifecycle entry points. Provenance: deferred Claude R16 Low #1 (`src/turn/recorders.rs:149`, `session-1190`, `delegation-60e1ae45-7762-4c7d-977c-f7b5ab6f6e16`, `submissionAttempt: 1`, `resultId: review-result-dc11305536ab02fdafdef64590ebdc243a1810f21c40adcb8e5a062343d7ba87` on `6354b5afef14c06266254406f254d6f7b0253efa`, Architect `#23` / `#234` `mailbox-message-874e810f-93d7-4464-a684-3b172176d55d`).",
+  "acceptance": [
+    "Unsuffixed TurnRecorder/SessionRecorder command start/complete/abandon entry points either require an explicit Option<&str> provider ID parameter or default to None (fail closed) instead of silently promoting raw key to Some(key).",
+    "All production callers pass their real explicit provider ID or explicit None, and focused tests confirm an ID-less fallback key cannot be treated as an explicit provider ID by default."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 4,
+  "labels": [
+    "carried-checks",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

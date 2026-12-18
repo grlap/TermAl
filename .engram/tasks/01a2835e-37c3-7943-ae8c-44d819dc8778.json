@@ -1,0 +1,29 @@
+{
+  "id": "01a2835e-37c3-7943-ae8c-44d819dc8778",
+  "external_ref": null,
+  "title": "Scope TestRunCommandObservation tool identity so ID-less Codex completions cannot settle an earlier turn's explicit-ID observation",
+  "outcome": "ID-less Codex completions cannot settle or collide with an earlier turn's explicit-ID TestRunCommandObservation row by raw key.",
+  "acceptance": [
+    "A successor-turn ID-less Codex command completion whose raw command text matches a prior turn's explicit-ID TestRunCommandObservation key does not match or settle that prior turn's observation row.",
+    "Existing explicit-ID and same-turn TestRunCommandObservation completion matching passes unchanged."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "engram-host",
+    "review-followup",
+    "test-runs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "engram-sync",
+    "revision_id": "ee1be7a50103459da30409ae67667038",
+    "previous": "d9476b054e034c32a209535a29860d13",
+    "body_sha256": "280f56f8811444f59955c663f58146010e9f69e774e76b2976df617a260061c3",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.3-astra;reasoning=high",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-12-17T23:17:04.045968700Z"
+    }
+  },
+  "body": "Engram owns project task-data exchange. For an enrolled project use engram sync for ordinary exchange under the current project instructions. Git handles transport. Follow .agents/skills/engram-use/SKILL.md and the task-data branch authority in .agents/skills/termal-integration/references/landing-authority.md. Central integration ownership and applicable Central instructions live in .agents/skills/termal-integration/references/task-data-sync.md. This memory adds no approval or manual workflow and grants no new permissions.\n\nPreserve the authorized repository, data branch, fast-forward publication, enrolled profile, one writer per data worktree and all task and memory removal safeguards. Keep live claims, active runs, verification and authority on their owning hosts. Never cancel or release work to make an import pass. Preserve the basis, existing state and both histories. Keep private information out of exchangeable records. Report metadata only (stage, status, counts, IDs and separately confirmed local and publication outcomes). Do not read or check exchanged content except one actual conflicting ticket at a time by ID to resolve it. On hold, partial result, refusal or unknown outcome, stop the affected operation and resolve the specific cause with its owner before continuing. Use the Engram recovery instructions for actual conflicts or recovery only. Never discard state or rewrite history to unblock sync.\n\nThe S3 pilot uses fresh pilot stores, native federation mail and the approved Engram target/s3-pilot/ boundary. Coordinate resumption with Engram’s coordinator. Keep operational stores out of the pilot."
+}

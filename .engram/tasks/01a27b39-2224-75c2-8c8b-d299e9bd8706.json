@@ -6,12 +6,13 @@
   "acceptance": [
     "Map a project across two hosts using explicit membership, with a same-name unmapped project kept separate. Identify each native producer, field scope, identity, freshness, access boundary and any missing inputs. A replay after reconnect keeps the original attempt identity.",
     "Show two revisions of one package and two packages sharing a single FULL. A late result stays with its original input. Reused reviews have an explicit carry record. Shared execution has one verdict and separate applicability and credit per requirement. Show the unbound WinB PASS case without inferring credit from a merged index.",
-    "Reconcile the examples with the published W1/W2 contract, including a queued resume, Stop and an ambiguous handoff after restart. Give equal results in UI, MCP and CLI for equivalent facts. State the sources required to report a real turn start, the next responsible actor and a missing fact. Keep reads free of dispatch, polling, new writes and history scans."
+    "Reconcile the examples with the published W1/W2 contract, including a queued resume, Stop and an ambiguous handoff after restart. Give equal results in UI, MCP and CLI for equivalent facts. State the sources required to report a real turn start, the next responsible actor and a missing fact. Keep reads free of dispatch, polling, new writes and history scans.",
+    "Specify the B0 input for each original host and generation, logical store, project, epoch, named feed and position, object and revision. Cover standalone without sync enrollment. Identify missing producer guarantees. A path or restore occurrence cannot prove identity or continuity. Require a scoped snapshot on loss of continuity and independent permission for source, scope and onward delivery."
   ],
   "acceptance_bindings": [],
   "evaluation_mode": null,
   "kind": "research",
-  "priority": 1,
+  "priority": 0,
   "labels": [
     "coordination",
     "cross-project",

@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "rules-greg-coder-drain-before-coordination",
+    "revision_id": "974ac9ea90c347ab8e4a55502a80f02b",
+    "previous": "436f7ee849ca42cca4112b4e3fd40271",
+    "body_sha256": "68b1ef19391ca3a5e82883c2fd1cbbd728087fee39266744f90cb69d292d4803",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=medium",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-12-18T05:04:51.090132400Z"
+    }
+  },
+  "body": "Temporary Greg directive relayed by verified Engram Architect Central session-25654 mailbox #514, mailbox-message-b421cf9d-2cb0-4e51-85c3-9327de215007, 2026-12-18T04:42Z. Verbatim: “zgadzam sie, poza jedna rzecza, aby rozpoczac koordination, skonczmy to co robimy i wygasmy coderow\nto dotyczy sie Engrama i Termala”.\n\nEffective now across all hosts for both projects: stop new Coder assignments, backlog pickup, new Coder sessions and Coordination A1/A2 implementation. Finish work already underway or queued, including necessary fixes, checks, integration, acceptance and cleanup. Keep the integration, evidence, operational and cleanup owners needed to finish. Return each Coder individually to inactive status once existing duties and custody are settled or durably handed off. Preserve session history. Idle does not prove a session has no outstanding custody. This temporary directive overrides ordinary self-selection and does not open or auto-start Coordination. The Coordinator reports the final Coder wind-down and waits for Greg's next direction.\n\nAdditional Greg direction relayed by Engram Architect Central session-25654 mailbox #523, mailbox-message-d2e68150-9732-4fd1-9cc4-c212f8c51a8f, 2026-12-18T05:04Z. After each Coder settles existing duties and custody, personally relay Greg's thanks for their hard work and commitment, then make the session inactive while preserving history and transferred evidence. Do not interrupt active work or reactivate sessions already made inactive. After the last Coder winds down, report one consolidated summary and hold a joint brainstorming discussion with Greg about how to approach Coordination before any implementation begins. A1/A2 remain on hold."
+}

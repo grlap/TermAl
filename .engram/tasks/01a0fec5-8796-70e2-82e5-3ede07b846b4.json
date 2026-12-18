@@ -19,12 +19,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Landed and installed exact commit `baf7bd69125bfa017343cb98c3e96263fa877d06` (tree `dc7d0d792db41af225c1d9a65a71d8e65fe53a2f`) on `origin/master` per `Termal::Merger-Central` `#123` (Central Windows FULL `test-0750345e-3a25-469b-a33e-651d7dc4e788` PASS 6/6 & 3/3; Central release `test-dce1ce77-e31a-4a72-ba8c-ddfd9505306e` PASS; installed 2026-12-17T10:48:42Z with backup; sync exact `1cd2656ad`; DL560 gen-144 settled native focused verification `c3b7914b43244a468ea4ae9e1cb561bf` / `test-d74394f8-c07b-4365-9149-345993ef849b` 17/17 PASS; clean R2 review pair `review-result-f46337b62519a35ae2fba66f64d9d59d62b3a9ea60c128c8cb91d62307813029` + `review-result-d50bba24111bffa5e1104d4b90655e46df1faf2002b0c56a0328cf1bacfbecca`). Removed unreachable `halted_marker_text` parameter and dead `DelegationChildTranscriptDelta::MessageCreated` branch so delegation halt update deltas emit only `MessageUpdated` with exact transcript `message_count` and `preview` at their own `session_seq`.",
+    "completed_at": "2026-12-17T11:16:32.403412783Z",
+    "actor": {
+      "actor_id": "dev/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

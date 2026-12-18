@@ -1,0 +1,28 @@
+{
+  "id": "01a28585-5532-7f53-8a27-ba917c881479",
+  "external_ref": null,
+  "title": "Correct the historical Running command card after Codex DropCarried replay",
+  "outcome": "Reflect an accepted earlier terminal only on the proven original historical command card after replay. Preserve the successor and existing observation, verdict and credit behavior.",
+  "acceptance": [
+    "Reproduce the stale Running card after an early ordinary completion takes DropCarried. The original card shows the proven terminal outcome exactly once after replay.",
+    "A successor reusing the item ID remains unchanged, duplicate delivery is harmless and uncertain ownership does not rewrite a card or award credit."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 4,
+  "labels": [
+    "codex",
+    "transcript"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
