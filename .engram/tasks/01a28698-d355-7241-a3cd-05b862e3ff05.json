@@ -19,12 +19,12 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "cancelled",
   "parent_id": "01a2864a-b30d-7042-95e1-2e355cadd978",
   "child_requirement": "optional",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
-  "disposal_reason": null,
+  "disposal_reason": "Greg withdrew removal protection and its activation in Central Architect session-25654 as recorded in Engram decision d5c274f12aec4cf4a2a1688d2925f356 and native mailbox #487. No activation or exchange credited. Published guidance correction is separate.",
   "completion": null
 }

@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "rules-greg-upgrade-first-latest-only",
+    "revision_id": "fff407aa133b416db9d1f6504b979d72",
+    "previous": null,
+    "body_sha256": "45b76216b62d92f72054ab20473a5e4a95dde2d522c88dc063aa0a621c827aa1",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=medium",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-12-18T02:06:41.873105300Z"
+    }
+  },
+  "body": "Greg, Central session-25654/message-3371434, 2026-12-17 18:05:14 PST, verbatim:\nok, zapisz sobie, ze nie wspieramy cross legacy, zawsze najpierw jest upgrade to latest\nZAWSZE, zadnego wspierania starszych wersji\n\nFor TermAl's Engram integration, use the latest published Engram version across the affected hosts, CLI and MCP. When a version mismatch is known, upgrade the older installation before proceeding using existing authority. Keep one current workflow and documentation. Do not add old-version paths, fallbacks or a manual preflight to ordinary sync. This changes no installation, restart or store migration authority. Original verified by Engram Architect native #495 and stored in Engram memory under this same key."
+}
