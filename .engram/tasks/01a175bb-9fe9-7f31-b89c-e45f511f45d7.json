@@ -33,12 +33,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a175b8-4bae-7200-be5a-85d171add561",
   "child_requirement": "optional",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Windows native owner can stop its own stalled detached FULL; the worker reaps the owned command tree and leaves subsequent stages unrun. Fresh independent evaluation 21aca806b63c446bb0707c3a98b5c9fd at exact landed 2b0cc025 passed all three criteria. Same-source WinB Test results proved lifecycle and parity; the evaluator directly inspected original Central FULL 6/6 through local artifacts whose provenance and exact source were recorded in a3d54835f04649f6a2d9361779c58801. That FULL was unbound, with no retrospective credit. AC3 passed on the historical a654a5dd author handoff per Greg A, while the later 2b0cc025 publication lost same-source review coverage and exact review found a blocking Medium. Both remain recorded, including earlier independent verdicts. Forward literal-path correction 855f4dcc was accepted and sealed separately under cb14901ba34d47e5853706d66f702402.",
+    "completed_at": "2026-12-18T14:52:20.403360500Z",
+    "actor": {
+      "actor_id": "dev/codex",
+      "actor_kind": "agent"
+    }
+  }
 }

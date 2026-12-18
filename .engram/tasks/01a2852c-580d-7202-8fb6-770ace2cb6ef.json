@@ -19,12 +19,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Shipped the native Windows owner-stop fix for literal dollar paths, including confirmed PowerShell paths with repeated spaces. The Windows FULL passed on 855f4dcc, and Central published and installed that exact source. Independent acceptance passed all four criteria.",
+    "completed_at": "2026-12-18T00:34:06.922888Z",
+    "actor": {
+      "actor_id": "dev/codex",
+      "actor_kind": "agent"
+    }
+  }
 }
