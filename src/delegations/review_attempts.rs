@@ -21,7 +21,7 @@ use crate::delegations::{
 use crate::federation::security::{federation_mac, federation_random};
 use crate::mailboxes::{
     MAX_MAILBOX_BODY_BYTES, MailboxAppendInput, MailboxIdempotencyRecord, MailboxStore,
-    begin_mailbox_write, mailbox_api_error,
+    begin_mailbox_write, mailbox_api_error, max_occupied_delegation_review_submission_attempt_on,
 };
 use crate::state::{AppState, StateInner};
 use crate::wire::{
@@ -356,6 +356,12 @@ pub(crate) fn review_snapshot_matches_before_prompt(
         && current_structured_result_promoted == snapshot.structured_result_promoted
         && current_original_output_unavailable == snapshot.original_output_unavailable
         && current_raw == snapshot.raw_output.as_deref()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ReservedReviewCapture {
+    pub(crate) next_submission_attempt: u32,
+    pub(crate) capture_key: String,
 }
 
 impl AppState {
@@ -1022,18 +1028,65 @@ impl AppState {
             .position(|slot| slot.candidate.is_some() && slot.publication.is_none())
         {
             let old = &slots[index];
-            if old.submission_attempt > attempt {
-                return Err(ApiError::conflict(
-                    "a future review attempt owns the unpublished candidate; no custody was changed",
-                ));
-            }
-            if old.submission_attempt < attempt || already_confirmed {
+            let retire_orphaned_future = if old.submission_attempt > attempt {
+                // Under `delegation_review_recovery_guard`, only retire an
+                // unpublished future-attempt candidate when it is explained by
+                // a crash before write-behind persisted that attempt's rearm:
+                // live state must still match terminal `attempt`, and
+                // coordination storage must hold a validated durable review
+                // submission for `old.submission_attempt` matching the
+                // candidate's recorded submission message ID. Unexplained
+                // future pending state stays refused with 409 untouched.
+                let live_matches_snapshot = {
+                    let inner = self.inner.lock().expect("state mutex poisoned");
+                    review_snapshot_matches_inner(&inner, &snapshot)
+                };
+                let old_candidate = old.candidate.as_ref().expect("pending candidate");
+                let old_body =
+                    serde_json::to_string(old_candidate).map_err(|_| review_attempt_corrupt())?;
+                let old_snapshot: ReviewAttemptSnapshot = decode_review_value(&old_body, &key)?;
+                let durable_submission = self
+                    .mailbox_store
+                    .read_idempotent_message(
+                        &child,
+                        &delegation_review_result_idempotency_key(
+                            delegation,
+                            old.submission_attempt,
+                        ),
+                    )
+                    .map_err(mailbox_api_error)?;
+                let explained_by_durable_submission =
+                    durable_submission.as_ref().is_some_and(|record| {
+                        old_snapshot.provenance.submission == "validated"
+                            && old_snapshot.provenance.submission_message_id.as_deref()
+                                == Some(record.message_id.as_str())
+                            && validated_review_submission_envelope(
+                                record,
+                                parent,
+                                &child,
+                                delegation,
+                                old.submission_attempt,
+                            )
+                            .is_ok()
+                    });
+                if !live_matches_snapshot || !explained_by_durable_submission {
+                    return Err(ApiError::conflict(
+                        "a future review attempt owns the unpublished candidate; no custody was changed",
+                    ));
+                }
+                true
+            } else {
+                false
+            };
+            if retire_orphaned_future || old.submission_attempt < attempt || already_confirmed {
                 if review_candidate_id(old.candidate.as_ref().expect("pending candidate"))? == id {
                     return Err(review_attempt_corrupt());
                 }
-                // Failed recuts stay charged to their original attempt. Clearing
-                // only their unpublished payload keeps them from blocking the
-                // newer attempt's own protected first-capture reservation.
+                // Failed recuts stay charged to their original attempt, and
+                // orphaned future unpublished candidates are retired without
+                // releasing their slot. Clearing only the unpublished payload
+                // keeps them from blocking retention or the next attempt's
+                // protected first-capture reservation.
                 let mut cleared = old.clone();
                 cleared.candidate = None;
                 cleared.publication = None;
@@ -1159,15 +1212,19 @@ impl AppState {
         Ok(Some((snapshot, id)))
     }
 
+    #[cfg(test)]
     pub(crate) fn reserve_next_review_capture(
         &self,
         snapshot: &ReviewAttemptSnapshot,
     ) -> Result<String, ApiError> {
-        let next = snapshot
-            .submission_attempt
-            .checked_add(1)
-            .filter(|next| *next <= MAX_RETAINED_REVIEW_ATTEMPTS)
-            .ok_or_else(review_capacity_error)?;
+        self.reserve_next_review_capture_for_followup(snapshot)
+            .map(|reserved| reserved.capture_key)
+    }
+
+    pub(crate) fn reserve_next_review_capture_for_followup(
+        &self,
+        snapshot: &ReviewAttemptSnapshot,
+    ) -> Result<ReservedReviewCapture, ApiError> {
         let _owner = self
             .mailbox_store
             .delegation_review_recovery_guard
@@ -1195,13 +1252,39 @@ impl AppState {
             &snapshot.write_policy,
             &key,
         )?;
+        let max_occupied_submission = {
+            let connection = self.mailbox_store.connection().map_err(mailbox_api_error)?;
+            max_occupied_delegation_review_submission_attempt_on(
+                &connection,
+                &snapshot.child_session_id,
+                &snapshot.delegation_id,
+            )
+            .map_err(mailbox_api_error)?
+            .unwrap_or(0)
+        };
+        let max_captured_slot = slots
+            .iter()
+            .filter(|slot| slot.candidate.is_some())
+            .map(|slot| slot.submission_attempt)
+            .max()
+            .unwrap_or(0);
+        let next = snapshot
+            .submission_attempt
+            .max(max_occupied_submission)
+            .max(max_captured_slot)
+            .checked_add(1)
+            .filter(|next| *next <= MAX_RETAINED_REVIEW_ATTEMPTS)
+            .ok_or_else(review_capacity_error)?;
         if let Some(slot) = slots.iter().find(|slot| slot.submission_attempt == next) {
             if slot.candidate.is_some() {
                 return Err(ApiError::conflict(
                     "the next attempt already owns a captured slot; stale follow-up reservation was refused",
                 ));
             }
-            return Ok(review_attempt_key(&snapshot.delegation_id, slot.slot));
+            return Ok(ReservedReviewCapture {
+                next_submission_attempt: next,
+                capture_key: review_attempt_key(&snapshot.delegation_id, slot.slot),
+            });
         }
         if slots.len() >= MAX_RETAINED_REVIEW_ATTEMPTS as usize {
             return Err(review_capacity_error());
@@ -1218,7 +1301,10 @@ impl AppState {
             publication: None,
         };
         self.write_new_review_slot(&slot, &key)?;
-        Ok(review_attempt_key(&snapshot.delegation_id, slot.slot))
+        Ok(ReservedReviewCapture {
+            next_submission_attempt: next,
+            capture_key: review_attempt_key(&snapshot.delegation_id, slot.slot),
+        })
     }
 
     /// Reads only: no recovery, retention or lifecycle work runs here.

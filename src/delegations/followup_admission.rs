@@ -13,8 +13,8 @@ use crate::delegations::review_attempts::TEST_REVIEW_FOLLOWUP_AFTER_RECUT;
 #[cfg(test)]
 use crate::delegations::review_attempts::TEST_REVIEW_FOLLOWUP_AFTER_RECUT_ADOPTION;
 use crate::delegations::review_attempts::{
-    ReviewAttemptSnapshot, review_attempt_corrupt, review_snapshot_matches_before_prompt,
-    review_snapshot_matches_inner,
+    MAX_RETAINED_REVIEW_ATTEMPTS, ReviewAttemptSnapshot, review_attempt_corrupt,
+    review_snapshot_matches_before_prompt, review_snapshot_matches_inner,
 };
 use crate::delegations::worker_handoff::apply_worker_handoff_expanded_text;
 use crate::delegations::{
@@ -22,7 +22,8 @@ use crate::delegations::{
     FOLLOWUP_CANCELED_BEFORE_START_SUMMARY, delegation_is_terminal,
     detach_terminal_delegation_child_runtime_locked,
     mark_delegation_canceled_with_options_and_submission_locked,
-    mark_delegation_failed_before_start_locked, rearm_terminal_delegation_for_followup_locked,
+    mark_delegation_failed_before_start_locked,
+    rearm_terminal_delegation_for_followup_with_attempt_locked,
     refresh_delegation_waits_for_delegation_locked, refresh_delegation_waits_locked,
     strip_parent_card_delta,
 };
@@ -49,6 +50,7 @@ pub(crate) struct FollowupAdmissionReservation {
     pub(crate) failure: Option<DetachedDelegationChildRuntime>,
     pub(crate) review_custody: Option<ReviewAttemptSnapshot>,
     pub(crate) review_capture_reservation: Option<String>,
+    pub(crate) next_review_submission_attempt: Option<u32>,
     pub(crate) review_custody_required: bool,
 }
 
@@ -57,6 +59,7 @@ pub(crate) struct FollowupReviewRecut {
     pub(crate) previous: DelegationRecord,
     pub(crate) custody: ReviewAttemptSnapshot,
     capture_reservation: String,
+    next_review_submission_attempt: u32,
 }
 
 impl FollowupReviewRecut {
@@ -72,6 +75,8 @@ impl FollowupReviewRecut {
                     && reservation.review_custody.as_ref() == Some(&self.custody)
                     && reservation.review_capture_reservation.as_ref()
                         == Some(&self.capture_reservation)
+                    && reservation.next_review_submission_attempt
+                        == Some(self.next_review_submission_attempt)
                     && reservation.last_user_prompt_id
                         == delegation_last_user_prompt_id_locked(
                             inner,
@@ -145,6 +150,7 @@ impl FollowupAdmissionReservation {
             failure: None,
             review_custody: None,
             review_capture_reservation: None,
+            next_review_submission_attempt: None,
             review_custody_required: false,
         }
     }
@@ -176,6 +182,9 @@ impl AppState {
             capture_reservation: reservation
                 .review_capture_reservation
                 .clone()
+                .ok_or_else(review_attempt_corrupt)?,
+            next_review_submission_attempt: reservation
+                .next_review_submission_attempt
                 .ok_or_else(review_attempt_corrupt)?,
         };
         if !recut.still_owned(&inner) || !review_snapshot_matches_inner(&inner, &recut.custody) {
@@ -251,6 +260,12 @@ impl AppState {
             && (reservation.canceled
                 || reservation.admitted.is_some()
                 || reservation.review_capture_reservation.is_none()
+                || !reservation
+                    .next_review_submission_attempt
+                    .is_some_and(|next| {
+                        next > previous.review_result_submission_attempt
+                            && next <= MAX_RETAINED_REVIEW_ATTEMPTS
+                    })
                 || !reservation
                     .review_custody
                     .as_ref()
@@ -506,6 +521,12 @@ impl AppState {
                         || admission
                             .and_then(|admission| admission.review_capture_reservation.as_ref())
                             .is_none()
+                        || !admission
+                            .and_then(|admission| admission.next_review_submission_attempt)
+                            .is_some_and(|next| {
+                                next > previous.review_result_submission_attempt
+                                    && next <= MAX_RETAINED_REVIEW_ATTEMPTS
+                            })
                     {
                         bail!(
                             "review terminal custody or reserved capture changed before final rearm; no attempt was cleared"
@@ -538,8 +559,16 @@ impl AppState {
                             .find(|queued| queued.pending_prompt.id == prompt_id)
                     })
                     .map(|queued| queued.pending_prompt.id.clone());
+                let next_review_submission_attempt = inner
+                    .delegation_followup_admissions
+                    .get(&previous.id)
+                    .and_then(|admission| admission.next_review_submission_attempt);
                 inner.delegations[index].queued_followup_prompt_id = queued_prompt;
-                rearm_terminal_delegation_for_followup_locked(inner, index)
+                rearm_terminal_delegation_for_followup_with_attempt_locked(
+                    inner,
+                    index,
+                    next_review_submission_attempt,
+                )
             })
         });
         let mut recovered_ack_runs = BTreeSet::new();

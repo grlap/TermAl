@@ -988,6 +988,7 @@ fn final_rearm_still_requires_the_exact_raw_cut_after_a_confirmed_recapture() {
         );
         reservation.review_custody = Some(snapshot);
         reservation.review_capture_reservation = Some(token);
+        reservation.next_review_submission_attempt = Some(2);
         reservation.review_custody_required = true;
         inner
             .delegation_followup_admissions

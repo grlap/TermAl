@@ -422,7 +422,7 @@ impl AppState {
         };
         let review_capture_reservation = retained_review
             .as_ref()
-            .map(|snapshot| self.reserve_next_review_capture(snapshot))
+            .map(|snapshot| self.reserve_next_review_capture_for_followup(snapshot))
             .transpose()?;
         #[cfg(test)]
         if let Some(hook) =
@@ -473,8 +473,11 @@ impl AppState {
                     "review became terminal before reservation and requires retained custody; retry the unchanged follow-up after retaining its terminal result",
                 ))
             } else if custody_required
-                && inner.delegations[index].review_result_submission_attempt
+                && (inner.delegations[index].review_result_submission_attempt
                     >= MAX_RETAINED_REVIEW_ATTEMPTS
+                    || review_capture_reservation.as_ref().is_some_and(|reserved| {
+                        reserved.next_submission_attempt > MAX_RETAINED_REVIEW_ATTEMPTS
+                    }))
             {
                 Some(ApiError::conflict(
                     "review retention capacity is exhausted; use a new delegation before another attempt",
@@ -482,6 +485,11 @@ impl AppState {
             } else if retained_review
                 .as_ref()
                 .is_some_and(|saved| !review_snapshot_matches_inner(&inner, saved))
+                || (custody_required
+                    && review_capture_reservation.as_ref().is_none_or(|reserved| {
+                        reserved.next_submission_attempt
+                            <= inner.delegations[index].review_result_submission_attempt
+                    }))
             {
                 Some(ApiError::conflict(
                     "review terminal attempt changed after retention; no follow-up was admitted",
@@ -575,7 +583,12 @@ impl AppState {
             let reservation_id = reservation.reservation_id;
             reservation.host_acceptance_attempt = host_acceptance_attempt;
             reservation.review_custody = retained_review.clone();
-            reservation.review_capture_reservation = review_capture_reservation.clone();
+            reservation.review_capture_reservation = review_capture_reservation
+                .as_ref()
+                .map(|reserved| reserved.capture_key.clone());
+            reservation.next_review_submission_attempt = review_capture_reservation
+                .as_ref()
+                .map(|reserved| reserved.next_submission_attempt);
             reservation.review_custody_required = custody_required;
             inner
                 .delegation_followup_admissions

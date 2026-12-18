@@ -103,7 +103,8 @@ pub(crate) use self::read_only_gate::{
 };
 pub(crate) use self::refresh::{
     delegation_running_detail_locked, delegation_submission_recorded,
-    parent_delegation_card_matches_locked, rearm_terminal_delegation_for_followup_locked,
+    parent_delegation_card_matches_locked,
+    rearm_terminal_delegation_for_followup_with_attempt_locked,
     refresh_delegation_from_child_locked, update_parent_delegation_card_locked,
 };
 pub(crate) use self::result_view::{
@@ -121,7 +122,7 @@ pub(crate) use self::review_attempts::{
 };
 pub(crate) use self::review_results::{
     DELEGATION_REVIEW_CONTROL_TOPIC_PATTERN, DELEGATION_REVIEW_RESULT_SCHEMA_VERSION,
-    reserved_delegation_review_message,
+    delegation_review_result_key_bounds, reserved_delegation_review_message,
 };
 pub(crate) use self::waits::{
     DelegationWaitParentEligibility, consume_delegation_waits_for_stopped_parent_locked,

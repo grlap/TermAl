@@ -2332,3 +2332,786 @@ fn legacy_persisted_negative_recovery_probe_json_is_ignored_on_reload() {
         "deserializing a legacy persisted negative probe must invalidate it at boot"
     );
 }
+
+fn snapshot_sqlite_file(source: &std::path::Path, destination: &std::path::Path) {
+    let src = rusqlite::Connection::open(source).expect("source sqlite database should open");
+    src.execute(
+        "VACUUM INTO ?1",
+        rusqlite::params![destination.to_string_lossy().as_ref()],
+    )
+    .expect("sqlite VACUUM INTO snapshot should complete");
+}
+
+fn structured_review_request_with_summary(summary: &str) -> SubmitDelegationReviewResultRequest {
+    let mut request = structured_review_request();
+    request.summary = summary.to_owned();
+    request
+}
+
+#[test]
+fn crash_before_rearm_reaches_disk_does_not_reuse_occupied_attempt_or_answer_with_earlier_result() {
+    let (temp_root, project_root, persistence_path, templates_path) = temp_delegation_state_paths();
+    let crashed_persistence_path = persistence_path.with_file_name("crashed-state.sqlite");
+    let block_rearm_writes = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let block_rearm_writes_hook = Arc::clone(&block_rearm_writes);
+    let (rearm_blocked_tx, rearm_blocked_rx) = mpsc::channel();
+    let (release_persist_tx, release_persist_rx) = mpsc::channel();
+    let release_persist_rx = std::sync::Mutex::new(Some(release_persist_rx));
+    let rearm_blocked_tx = std::sync::Mutex::new(Some(rearm_blocked_tx));
+
+    let parent_session_id;
+    let delegation_id;
+    let child_session_id;
+    let attempt_2_request =
+        structured_review_request_with_summary("Orphaned attempt 2 review before crash.");
+    let attempt_2_receipt_id;
+    {
+        TEST_BOOT_PERSIST_WRITE_HOOK.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move |_delta, _shutdown_requested| {
+                if block_rearm_writes_hook.load(Ordering::Acquire) {
+                    if let Some(tx) = rearm_blocked_tx
+                        .lock()
+                        .expect("hook channel mutex poisoned")
+                        .take()
+                    {
+                        let _ = tx.send(());
+                    }
+                    if let Some(rx) = release_persist_rx
+                        .lock()
+                        .expect("hook release mutex poisoned")
+                        .take()
+                    {
+                        phase_sync::receive(&rx, "release blocked persist worker after crash copy");
+                    }
+                }
+                Ok(())
+            }));
+        });
+        let mut raw_state = boot_on_delegation_root(&temp_root, || {
+            AppState::new_with_paths(
+                project_root.to_string_lossy().into_owned(),
+                persistence_path.clone(),
+                templates_path.clone(),
+            )
+            .expect("initial host with write-behind persistence worker should boot")
+        });
+        raw_state.agent_runtime_spawning_enabled = false;
+        let state = BootState::new(raw_state);
+        assert!(
+            state.persist_worker_alive.load(Ordering::Acquire),
+            "regression must run with the write-behind persistence worker connected"
+        );
+        state
+            .run_post_listen_boot()
+            .expect("initial post-listen boot should succeed");
+
+        parent_session_id = test_session_id(&state, Agent::Codex);
+        (delegation_id, child_session_id) =
+            install_required_review_delegation(&state, &parent_session_id);
+
+        // Complete attempt 1 and wait for the connected write-behind worker to
+        // commit it durably to primary SQLite.
+        state
+            .submit_delegation_review_result(
+                &child_session_id,
+                structured_review_request_with_summary("Attempt 1 persisted review."),
+            )
+            .expect("attempt 1 structured review submission should succeed");
+        finish_delegation_child_with_assistant_text(&state, &child_session_id, "Attempt 1 done.");
+        let attempt_1_packet = state
+            .get_delegation_result(&parent_session_id, &delegation_id)
+            .expect("attempt 1 result should resolve");
+        assert_eq!(attempt_1_packet.result.status, DelegationStatus::Completed);
+        assert_eq!(attempt_1_packet.submission_attempt, Some(1));
+        let completed_attempt_1 = {
+            let inner = state.inner.lock().expect("state mutex poisoned");
+            inner
+                .delegations
+                .iter()
+                .find(|record| record.id == delegation_id)
+                .expect("attempt 1 delegation should exist")
+                .clone()
+        };
+        let fence_clock = EngramBudgetClock::scripted();
+        let (fence, waiter) = PersistFence::new_with_clock(
+            PersistFenceTarget::Delegation(Box::new(completed_attempt_1)),
+            fence_clock.now() + Duration::from_secs(30),
+            fence_clock,
+        );
+        state
+            .persist_tx
+            .send(PersistRequest::Fence(Box::new(fence)))
+            .expect("attempt 1 persist fence should enqueue");
+        waiter
+            .wait()
+            .expect("connected write-behind worker must persist attempt 1");
+
+        // Block the write-behind persistence worker before rearming attempt 2 so
+        // the rearm never reaches primary disk while attempt 2's review result
+        // commits synchronously to coordination SQLite.
+        install_delegation_codex_runtime(&state, "crash-before-rearm-disk-1");
+        block_rearm_writes.store(true, Ordering::Release);
+        let rearmed = state
+            .followup_delegation(
+                &parent_session_id,
+                &delegation_id,
+                "Run attempt 2 before crash.".to_owned(),
+            )
+            .expect("attempt 2 follow-up should rearm in memory");
+        assert_eq!(rearmed.delegation.review_result_submission_attempt, 2);
+        phase_sync::receive(
+            &rearm_blocked_rx,
+            "write-behind worker paused before writing attempt 2 rearm to primary disk",
+        );
+
+        let attempt_2_receipt = state
+            .submit_delegation_review_result(&child_session_id, attempt_2_request.clone())
+            .expect("attempt 2 review result should append durably to coordination mailbox");
+        assert!(!attempt_2_receipt.duplicate);
+        attempt_2_receipt_id = attempt_2_receipt.message_id;
+
+        // Capture the exact primary SQLite image as of the crash (still at
+        // attempt 1 Completed) while coordination SQLite holds attempt 2.
+        snapshot_sqlite_file(&persistence_path, &crashed_persistence_path);
+        let crashed_disk = load_state(&crashed_persistence_path)
+            .expect("crashed primary state should load")
+            .expect("crashed primary state should exist");
+        let saved = crashed_disk
+            .delegations
+            .iter()
+            .find(|record| record.id == delegation_id)
+            .expect("delegation should exist in crashed primary state");
+        assert_eq!(saved.status, DelegationStatus::Completed);
+        assert_eq!(
+            saved.review_result_submission_attempt, 1,
+            "attempt 2 rearm must not have reached primary disk before crash"
+        );
+        assert!(
+            state
+                .mailbox_store
+                .read_delegation_review_result_for_recovery(
+                    &child_session_id,
+                    &delegation_review_result_idempotency_key(&delegation_id, 2),
+                )
+                .expect("attempt 2 mailbox lookup should succeed")
+                .is_some(),
+            "attempt 2 review envelope must be durably present in coordination mailbox"
+        );
+
+        // Unblock the old worker so BootState teardown joins cleanly.
+        release_persist_tx
+            .send(())
+            .expect("should unblock old persist worker for teardown");
+    }
+
+    // Reboot from the crashed primary SQLite image with the surviving
+    // coordination SQLite store and a fresh connected write-behind worker.
+    let mut raw_restarted = boot_on_delegation_root(&temp_root, || {
+        AppState::new_with_paths(
+            project_root.to_string_lossy().into_owned(),
+            crashed_persistence_path.clone(),
+            templates_path.clone(),
+        )
+        .expect("restarted host with write-behind persistence worker should boot")
+    });
+    raw_restarted.agent_runtime_spawning_enabled = false;
+    let restarted = BootState::new(raw_restarted);
+    assert!(restarted.persist_worker_alive.load(Ordering::Acquire));
+    restarted
+        .run_post_listen_boot()
+        .expect("post-listen boot after crash should succeed");
+    assert!(
+        restarted
+            .mailbox_store
+            .read_delegation_review_result_for_recovery(
+                &child_session_id,
+                &delegation_review_result_idempotency_key(&delegation_id, 2),
+            )
+            .expect("restarted host mailbox lookup should succeed")
+            .is_some(),
+        "restarted host must open the surviving coordination.sqlite holding attempt 2"
+    );
+    install_delegation_codex_runtime(&restarted, "crash-before-rearm-disk-2");
+
+    // Next follow-up after crash must NOT reuse occupied attempt 2.
+    let post_crash_followup = restarted
+        .followup_delegation(
+            &parent_session_id,
+            &delegation_id,
+            "Run a fresh review after crash.".to_owned(),
+        )
+        .expect("post-crash follow-up should rearm cleanly");
+    assert_ne!(
+        post_crash_followup
+            .delegation
+            .review_result_submission_attempt,
+        2,
+        "post-crash follow-up must skip occupied attempt 2"
+    );
+    assert_eq!(
+        post_crash_followup
+            .delegation
+            .review_result_submission_attempt,
+        3
+    );
+
+    // Criterion 2 (unsubmitted failure path): if this new attempt finishes
+    // without submitting its own structured result, recovery must fail closed
+    // and never answer with orphaned attempt 2's accepted result.
+    finish_delegation_child_with_assistant_text(
+        &restarted,
+        &child_session_id,
+        "Attempt 3 exited without submitting.",
+    );
+    let unsubmitted_attempt_3 = restarted
+        .get_delegation_result(&parent_session_id, &delegation_id)
+        .expect("unsubmitted attempt 3 should fail closed");
+    assert_eq!(unsubmitted_attempt_3.submission_attempt, Some(3));
+    assert_eq!(
+        unsubmitted_attempt_3.result.status,
+        DelegationStatus::Failed
+    );
+    assert_ne!(
+        unsubmitted_attempt_3.result.summary, attempt_2_request.summary,
+        "an unsubmitted new attempt must never be answered with an earlier attempt's result"
+    );
+
+    // Next follow-up publishes its own distinct result cleanly.
+    let distinct_followup = restarted
+        .followup_delegation(
+            &parent_session_id,
+            &delegation_id,
+            "Publish a distinct post-crash review.".to_owned(),
+        )
+        .expect("follow-up for distinct post-crash review should succeed");
+    assert_eq!(
+        distinct_followup
+            .delegation
+            .review_result_submission_attempt,
+        4
+    );
+    let attempt_4_summary = "Attempt 4 fresh review after crash.";
+    let attempt_4_receipt = restarted
+        .submit_delegation_review_result(
+            &child_session_id,
+            structured_review_request_with_summary(attempt_4_summary),
+        )
+        .expect("new attempt must publish its own distinct structured review result");
+    assert!(!attempt_4_receipt.duplicate);
+    assert_ne!(attempt_4_receipt.message_id, attempt_2_receipt_id);
+    finish_delegation_child_with_assistant_text(&restarted, &child_session_id, "Attempt 4 done.");
+    let attempt_4_packet = restarted
+        .get_delegation_result_selected(
+            &parent_session_id,
+            &delegation_id,
+            &DelegationResultSelection::default(),
+        )
+        .expect("attempt 4 result packet should resolve");
+    assert_eq!(attempt_4_packet.submission_attempt, Some(4));
+    assert_eq!(attempt_4_packet.result.status, DelegationStatus::Completed);
+    assert_eq!(attempt_4_packet.result.summary, attempt_4_summary);
+    assert!(
+        attempt_4_packet
+            .retained_review_attempts
+            .iter()
+            .any(|entry| entry.submission_attempt == 1)
+            && attempt_4_packet
+                .retained_review_attempts
+                .iter()
+                .any(|entry| entry.submission_attempt == 4),
+        "retained review attempt chain must stay valid across skipped occupied attempt 2"
+    );
+
+    // Criterion 2 (identical payload path): submitting the same payload as the
+    // earlier orphaned attempt on a new attempt gets a fresh non-duplicate
+    // receipt under the new attempt rather than attempt 2's accepted receipt.
+    let identical_payload_followup = restarted
+        .followup_delegation(
+            &parent_session_id,
+            &delegation_id,
+            "Submit an identical review payload on a new attempt.".to_owned(),
+        )
+        .expect("follow-up for identical payload check should succeed");
+    assert_eq!(
+        identical_payload_followup
+            .delegation
+            .review_result_submission_attempt,
+        5
+    );
+    let attempt_5_receipt = restarted
+        .submit_delegation_review_result(&child_session_id, attempt_2_request)
+        .expect("new attempt with identical payload must publish cleanly under attempt 5");
+    assert!(
+        !attempt_5_receipt.duplicate,
+        "new attempt must not be answered as a duplicate of an earlier attempt's accepted result"
+    );
+    assert_ne!(attempt_5_receipt.message_id, attempt_2_receipt_id);
+}
+
+#[test]
+fn occupied_review_attempt_scan_uses_covering_index_handles_numeric_order_and_capacity_limit() {
+    let (state, _root_sender_id, parent_session_id) = mailbox_test_state();
+    install_delegation_codex_runtime(&state, "occupied-review-attempt-edges");
+    let (delegation_id, child_session_id) =
+        install_required_review_delegation(&state, &parent_session_id);
+
+    // Complete attempt 1 normally.
+    state
+        .submit_delegation_review_result(
+            &child_session_id,
+            structured_review_request_with_summary("Attempt 1 baseline."),
+        )
+        .expect("attempt 1 submission should succeed");
+    finish_delegation_child_with_assistant_text(&state, &child_session_id, "Attempt 1 done.");
+    state
+        .get_delegation_result(&parent_session_id, &delegation_id)
+        .expect("attempt 1 result should resolve");
+
+    // Verify SQLite uses the covering UNIQUE(sender_session_id, idempotency_key)
+    // index with no full table scan or temporary B-tree.
+    {
+        let connection = state
+            .mailbox_store
+            .connection()
+            .expect("mailbox store connection should open");
+        let (prefix, upper) = delegation_review_result_key_bounds(&delegation_id);
+        let plan_sql = format!("EXPLAIN QUERY PLAN {DELEGATION_REVIEW_RESULT_KEYS_BY_CHILD_SQL}");
+        let mut stmt = connection
+            .prepare(&plan_sql)
+            .expect("EXPLAIN QUERY PLAN should prepare");
+        let details = stmt
+            .query_map(
+                rusqlite::params![&child_session_id, &prefix, &upper],
+                |row| row.get::<_, String>(3),
+            )
+            .expect("EXPLAIN QUERY PLAN should execute")
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .expect("EXPLAIN QUERY PLAN rows should decode");
+        assert!(
+            details
+                .iter()
+                .any(|detail| detail.contains("USING COVERING INDEX")),
+            "occupied attempt lookup must use a covering index: {details:?}"
+        );
+        assert!(
+            details
+                .iter()
+                .all(|detail| !detail.contains("SCAN") && !detail.contains("USE TEMP B-TREE")),
+            "occupied attempt lookup must not scan or allocate a temp B-tree: {details:?}"
+        );
+    }
+
+    // Seed orphaned attempts 2 and 10 (where "10" sorts before "2"
+    // lexicographically) plus a sibling delegation whose ID shares this
+    // delegation's prefix, and verify numeric max picks 11.
+    let seed_orphaned_attempt = |del_id: &str, attempt: u32| {
+        let envelope = DelegationReviewMailboxResult {
+            schema_version: DELEGATION_REVIEW_RESULT_SCHEMA_VERSION,
+            kind: DELEGATION_REVIEW_RESULT_KIND.to_owned(),
+            delegation_id: del_id.to_owned(),
+            child_session_id: child_session_id.clone(),
+            submission_attempt: attempt,
+            status: DelegationStatus::Completed,
+            summary: format!("Orphaned attempt {attempt}."),
+            findings: Vec::new(),
+            commands_run: Vec::new(),
+            files_inspected: Vec::new(),
+            notes: Vec::new(),
+            suggested_tracker_updates: Vec::new(),
+        };
+        state
+            .mailbox_store
+            .append_delegation_review_result(&MailboxAppendInput {
+                sender_session_id: child_session_id.clone(),
+                sender_name: "Structured reviewer".to_owned(),
+                target_session_id: parent_session_id.clone(),
+                target_name: "Parent".to_owned(),
+                body: serde_json::to_string(&envelope).expect("envelope should serialize"),
+                idempotency_key: delegation_review_result_idempotency_key(del_id, attempt),
+                topic: Some(DELEGATION_REVIEW_RESULT_TOPIC.to_owned()),
+                state_stamp: Some(format!("{del_id}:{attempt}")),
+            })
+            .expect("orphaned review envelope seed should commit");
+    };
+    seed_orphaned_attempt(&delegation_id, 2);
+    seed_orphaned_attempt(&delegation_id, 10);
+    seed_orphaned_attempt(&format!("{delegation_id}-99"), 50);
+
+    let followup_11 = state
+        .followup_delegation(
+            &parent_session_id,
+            &delegation_id,
+            "Skip numeric max 10 to 11.".to_owned(),
+        )
+        .expect("follow-up should skip lexicographically smaller attempt 10 and pick 11");
+    assert_eq!(followup_11.delegation.review_result_submission_attempt, 11);
+
+    let attempt_11_receipt = state
+        .submit_delegation_review_result(
+            &child_session_id,
+            structured_review_request_with_summary("Attempt 11 review."),
+        )
+        .expect("attempt 11 submission should succeed");
+    assert!(!attempt_11_receipt.duplicate);
+    finish_delegation_child_with_assistant_text(&state, &child_session_id, "Attempt 11 done.");
+    let packet_11 = state
+        .get_delegation_result(&parent_session_id, &delegation_id)
+        .expect("attempt 11 result should resolve");
+    assert_eq!(packet_11.submission_attempt, Some(11));
+
+    // When MAX_RETAINED_REVIEW_ATTEMPTS (64) is already occupied in the
+    // mailbox, follow-up must fail closed with capacity exhausted instead of
+    // reusing an occupied attempt number.
+    seed_orphaned_attempt(&delegation_id, MAX_RETAINED_REVIEW_ATTEMPTS);
+    let capacity_err = state
+        .followup_delegation(
+            &parent_session_id,
+            &delegation_id,
+            "Must refuse when attempt 64 is already occupied.".to_owned(),
+        )
+        .err()
+        .expect("follow-up past occupied MAX_RETAINED_REVIEW_ATTEMPTS must be refused");
+    assert_eq!(capacity_err.status, StatusCode::CONFLICT);
+    assert!(
+        capacity_err.message.contains("capacity is exhausted"),
+        "unexpected error: {}",
+        capacity_err.message
+    );
+}
+
+#[test]
+fn crash_with_captured_unsubmitted_custody_slot_skips_occupied_attempt_instead_of_wedging() {
+    let (state, _root_sender_id, parent_session_id) = mailbox_test_state();
+    install_delegation_codex_runtime(&state, "captured-unsubmitted-custody-skip");
+    let (delegation_id, child_session_id) =
+        install_required_review_delegation(&state, &parent_session_id);
+
+    // Complete attempt 1 and retain it.
+    state
+        .submit_delegation_review_result(
+            &child_session_id,
+            structured_review_request_with_summary("Attempt 1 completed."),
+        )
+        .expect("attempt 1 submission should succeed");
+    finish_delegation_child_with_assistant_text(&state, &child_session_id, "Attempt 1 done.");
+    let attempt_1_packet = state
+        .get_delegation_result(&parent_session_id, &delegation_id)
+        .expect("attempt 1 result should resolve");
+    assert_eq!(attempt_1_packet.submission_attempt, Some(1));
+    let attempt_1_record = {
+        let inner = state.inner.lock().expect("state mutex poisoned");
+        inner
+            .delegations
+            .iter()
+            .find(|record| record.id == delegation_id)
+            .expect("delegation should exist")
+            .clone()
+    };
+
+    // Follow-up into attempt 2, fail attempt 2 WITHOUT a structured mailbox
+    // submission, and retain attempt 2's terminal failure in custody.
+    let followup_2 = state
+        .followup_delegation(
+            &parent_session_id,
+            &delegation_id,
+            "Run attempt 2 without structured submission.".to_owned(),
+        )
+        .expect("attempt 2 follow-up should succeed");
+    assert_eq!(followup_2.delegation.review_result_submission_attempt, 2);
+    finish_delegation_child_with_assistant_text(
+        &state,
+        &child_session_id,
+        "Attempt 2 failed without submitting.",
+    );
+    let attempt_2_packet = state
+        .get_delegation_result_selected(
+            &parent_session_id,
+            &delegation_id,
+            &DelegationResultSelection::default(),
+        )
+        .expect("attempt 2 failure packet should retain custody");
+    assert_eq!(attempt_2_packet.submission_attempt, Some(2));
+    assert_eq!(attempt_2_packet.result.status, DelegationStatus::Failed);
+
+    // Roll primary delegation state back to attempt 1 (simulating a crash
+    // before attempt 2 reached primary disk while custody slot 2 is durable).
+    {
+        let mut inner = state.inner.lock().expect("state mutex poisoned");
+        let index = inner
+            .find_delegation_index(&delegation_id)
+            .expect("delegation should exist");
+        inner.delegations[index] = attempt_1_record;
+        let child_index = inner
+            .find_session_index(&child_session_id)
+            .expect("child session should exist");
+        inner.sessions[child_index].session.status = SessionStatus::Idle;
+        state.commit_locked(&mut inner).unwrap();
+    }
+
+    // Next follow-up must skip captured attempt 2 and advance to attempt 3.
+    let followup_3 = state
+        .followup_delegation(
+            &parent_session_id,
+            &delegation_id,
+            "Recover past captured unsubmitted attempt 2.".to_owned(),
+        )
+        .expect("follow-up must skip captured custody attempt 2 rather than wedging");
+    assert_eq!(followup_3.delegation.review_result_submission_attempt, 3);
+}
+
+#[test]
+fn crash_after_pending_custody_commit_retires_orphan_and_publishes_new_attempt() {
+    let (temp_root, project_root, persistence_path, templates_path) = temp_delegation_state_paths();
+    let crashed_persistence_path = persistence_path.with_file_name("crashed-pending-state.sqlite");
+    let block_rearm_writes = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let block_rearm_writes_hook = Arc::clone(&block_rearm_writes);
+    let (rearm_blocked_tx, rearm_blocked_rx) = mpsc::channel();
+    let (release_persist_tx, release_persist_rx) = mpsc::channel();
+    let release_persist_rx = std::sync::Mutex::new(Some(release_persist_rx));
+    let rearm_blocked_tx = std::sync::Mutex::new(Some(rearm_blocked_tx));
+
+    let parent_session_id;
+    let delegation_id;
+    let child_session_id;
+    let attempt_2_summary = "Attempt 2 durably submitted before pending-custody crash.";
+    let attempt_2_receipt_id;
+    {
+        TEST_BOOT_PERSIST_WRITE_HOOK.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move |_delta, _shutdown_requested| {
+                if block_rearm_writes_hook.load(Ordering::Acquire) {
+                    if let Some(tx) = rearm_blocked_tx
+                        .lock()
+                        .expect("hook channel mutex poisoned")
+                        .take()
+                    {
+                        let _ = tx.send(());
+                    }
+                    if let Some(rx) = release_persist_rx
+                        .lock()
+                        .expect("hook release mutex poisoned")
+                        .take()
+                    {
+                        phase_sync::receive(
+                            &rx,
+                            "release blocked persist worker after pending-custody crash copy",
+                        );
+                    }
+                }
+                Ok(())
+            }));
+        });
+        let mut raw_state = boot_on_delegation_root(&temp_root, || {
+            AppState::new_with_paths(
+                project_root.to_string_lossy().into_owned(),
+                persistence_path.clone(),
+                templates_path.clone(),
+            )
+            .expect("initial host with write-behind persistence worker should boot")
+        });
+        raw_state.agent_runtime_spawning_enabled = false;
+        let state = BootState::new(raw_state);
+        assert!(
+            state.persist_worker_alive.load(Ordering::Acquire),
+            "regression must run with the write-behind persistence worker connected"
+        );
+        state
+            .run_post_listen_boot()
+            .expect("initial post-listen boot should succeed");
+
+        parent_session_id = test_session_id(&state, Agent::Codex);
+        (delegation_id, child_session_id) =
+            install_required_review_delegation(&state, &parent_session_id);
+
+        // Complete attempt 1 and wait for the connected write-behind worker to
+        // commit it durably to primary SQLite.
+        state
+            .submit_delegation_review_result(
+                &child_session_id,
+                structured_review_request_with_summary("Attempt 1 persisted review."),
+            )
+            .expect("attempt 1 structured review submission should succeed");
+        finish_delegation_child_with_assistant_text(&state, &child_session_id, "Attempt 1 done.");
+        let attempt_1_packet = state
+            .get_delegation_result(&parent_session_id, &delegation_id)
+            .expect("attempt 1 result should resolve");
+        assert_eq!(attempt_1_packet.result.status, DelegationStatus::Completed);
+        let completed_attempt_1 = {
+            let inner = state.inner.lock().expect("state mutex poisoned");
+            inner
+                .delegations
+                .iter()
+                .find(|record| record.id == delegation_id)
+                .expect("attempt 1 delegation should exist")
+                .clone()
+        };
+        let fence_clock = EngramBudgetClock::scripted();
+        let (fence, waiter) = PersistFence::new_with_clock(
+            PersistFenceTarget::Delegation(Box::new(completed_attempt_1)),
+            fence_clock.now() + Duration::from_secs(30),
+            fence_clock,
+        );
+        state
+            .persist_tx
+            .send(PersistRequest::Fence(Box::new(fence)))
+            .expect("attempt 1 persist fence should enqueue");
+        waiter
+            .wait()
+            .expect("connected write-behind worker must persist attempt 1");
+
+        // Block primary writes before rearming attempt 2, let attempt 2
+        // durably submit and finish in memory, then abort custody retention
+        // right after the pending candidate commit and before confirmation.
+        install_delegation_codex_runtime(&state, "crash-pending-custody-1");
+        block_rearm_writes.store(true, Ordering::Release);
+        let rearmed = state
+            .followup_delegation(
+                &parent_session_id,
+                &delegation_id,
+                "Run attempt 2 before pending-custody crash.".to_owned(),
+            )
+            .expect("attempt 2 follow-up should rearm in memory");
+        assert_eq!(rearmed.delegation.review_result_submission_attempt, 2);
+        phase_sync::receive(
+            &rearm_blocked_rx,
+            "write-behind worker paused before writing attempt 2 rearm to primary disk",
+        );
+
+        let attempt_2_receipt = state
+            .submit_delegation_review_result(
+                &child_session_id,
+                structured_review_request_with_summary(attempt_2_summary),
+            )
+            .expect("attempt 2 review result should append durably");
+        assert!(!attempt_2_receipt.duplicate);
+        attempt_2_receipt_id = attempt_2_receipt.message_id;
+        finish_delegation_child_with_assistant_text(&state, &child_session_id, "Attempt 2 done.");
+        let attempt_2_result = state
+            .get_delegation_result(&parent_session_id, &delegation_id)
+            .expect("attempt 2 should become terminal in memory");
+        assert_eq!(attempt_2_result.submission_attempt, Some(2));
+
+        // Stop `retain_review_attempt(2)` after the pending custody candidate
+        // commits to coordination.sqlite and before the publication proof
+        // commits, leaving slot 2 with candidate=Some and publication=None.
+        let hook_state = (*state).clone();
+        let hook_delegation_id = delegation_id.clone();
+        TEST_REVIEW_ATTEMPT_AFTER_APPEND.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move || {
+                let mut inner = hook_state.inner.lock().expect("state mutex poisoned");
+                let index = inner
+                    .find_delegation_index(&hook_delegation_id)
+                    .expect("delegation should exist");
+                inner.delegations[index]
+                    .result
+                    .as_mut()
+                    .expect("terminal result should exist")
+                    .summary = "Simulated crash before publication confirmation.".to_owned();
+                false
+            }));
+        });
+        let retain_err = state
+            .retain_review_attempt(&parent_session_id, &delegation_id, 2)
+            .err()
+            .expect("cut mutation hook must stop attempt 2 before publication confirmation");
+        assert_eq!(retain_err.status, StatusCode::CONFLICT);
+
+        // Confirm coordination.sqlite now holds BOTH attempt 2's durable
+        // mailbox submission AND attempt 2's unpublished pending custody slot,
+        // while primary SQLite is still at attempt 1 Completed.
+        let key = state
+            .mailbox_store
+            .review_attempt_auth_key(false)
+            .expect("auth key read should succeed")
+            .expect("auth key should exist");
+        let rows = state
+            .review_custody_rows_read_only(Some(&child_session_id), &delegation_id)
+            .expect("custody rows should read");
+        let slots = decode_review_slots(
+            &rows,
+            &parent_session_id,
+            &delegation_id,
+            &child_session_id,
+            &DelegationWritePolicy::ReadOnly,
+            &key,
+        )
+        .expect("custody slots should decode");
+        assert!(
+            slots.iter().any(|slot| {
+                slot.submission_attempt == 2
+                    && slot.candidate.is_some()
+                    && slot.publication.is_none()
+            }),
+            "slot 2 must hold an unpublished pending candidate before reboot"
+        );
+        snapshot_sqlite_file(&persistence_path, &crashed_persistence_path);
+        release_persist_tx
+            .send(())
+            .expect("should unblock old persist worker for teardown");
+    }
+
+    // Reboot from the crashed primary SQLite image (attempt 1) with the
+    // surviving coordination.sqlite (occupied attempt 2 mailbox result +
+    // unpublished pending custody slot 2).
+    let mut raw_restarted = boot_on_delegation_root(&temp_root, || {
+        AppState::new_with_paths(
+            project_root.to_string_lossy().into_owned(),
+            crashed_persistence_path.clone(),
+            templates_path.clone(),
+        )
+        .expect("restarted host with write-behind persistence worker should boot")
+    });
+    raw_restarted.agent_runtime_spawning_enabled = false;
+    let restarted = BootState::new(raw_restarted);
+    assert!(restarted.persist_worker_alive.load(Ordering::Acquire));
+    restarted
+        .run_post_listen_boot()
+        .expect("post-listen boot after pending-custody crash should succeed");
+    install_delegation_codex_runtime(&restarted, "crash-pending-custody-2");
+
+    // First post-crash follow-up must NOT wedge with 409 on the orphaned
+    // pending attempt-2 candidate: it retires the unpublished candidate,
+    // skips occupied attempt 2, rearms attempt 3, and publishes attempt 3's
+    // own result cleanly.
+    let followup = restarted
+        .followup_delegation(
+            &parent_session_id,
+            &delegation_id,
+            "Publish attempt 3 after pending-custody crash.".to_owned(),
+        )
+        .expect("first post-crash follow-up must retire orphaned pending candidate and rearm");
+    assert_eq!(followup.delegation.review_result_submission_attempt, 3);
+
+    let attempt_3_summary = "Attempt 3 fresh review after pending-custody crash.";
+    let attempt_3_receipt = restarted
+        .submit_delegation_review_result(
+            &child_session_id,
+            structured_review_request_with_summary(attempt_3_summary),
+        )
+        .expect("first post-crash attempt must publish its own structured review result");
+    assert!(!attempt_3_receipt.duplicate);
+    assert_ne!(attempt_3_receipt.message_id, attempt_2_receipt_id);
+    finish_delegation_child_with_assistant_text(&restarted, &child_session_id, "Attempt 3 done.");
+
+    let packet = restarted
+        .get_delegation_result_selected(
+            &parent_session_id,
+            &delegation_id,
+            &DelegationResultSelection::default(),
+        )
+        .expect("attempt 3 result packet should resolve");
+    assert_eq!(packet.submission_attempt, Some(3));
+    assert_eq!(packet.result.status, DelegationStatus::Completed);
+    assert_eq!(packet.result.summary, attempt_3_summary);
+    assert_ne!(packet.result.summary, attempt_2_summary);
+    assert!(
+        packet
+            .retained_review_attempts
+            .iter()
+            .any(|entry| entry.submission_attempt == 1)
+            && packet
+                .retained_review_attempts
+                .iter()
+                .any(|entry| entry.submission_attempt == 3),
+        "retained review attempt chain must publish attempt 1 and attempt 3 after retiring orphaned pending attempt 2"
+    );
+}

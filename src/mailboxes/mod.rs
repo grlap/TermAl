@@ -84,6 +84,7 @@ pub(crate) use self::current_status::{
 pub(crate) use self::status_text::{
     mailbox_current_status_summary_with_cause, mailbox_relay_current_status_summary,
 };
+pub(crate) use self::store_read::max_occupied_delegation_review_submission_attempt_on;
 pub(crate) use self::store_rows::{
     begin_mailbox_write, mailbox_message_for_idempotency_key, mailbox_message_from_row,
     mailbox_participant_key, mailbox_participant_retired_during_read, mailbox_processed_through,
@@ -93,6 +94,8 @@ pub(crate) use self::store_rows::{
 pub(crate) use self::wake_queue::mailbox_notification_text;
 
 // The test tree reaches the children's items through the crate root.
+#[cfg(test)]
+pub(crate) use self::store_read::DELEGATION_REVIEW_RESULT_KEYS_BY_CHILD_SQL;
 #[cfg(test)]
 pub(crate) use self::{api::*, continuation_coverage::*, status_text::*, store_rows::*};
 

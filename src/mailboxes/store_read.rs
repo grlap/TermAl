@@ -4,7 +4,9 @@
 // sequence, with or without a no-continuation declaration. Does not own
 // the row helpers it uses (store_rows.rs). New file, split from mailboxes.rs.
 
-use crate::delegations::DELEGATION_REVIEW_CONTROL_TOPIC_PATTERN;
+use crate::delegations::{
+    DELEGATION_REVIEW_CONTROL_TOPIC_PATTERN, delegation_review_result_key_bounds,
+};
 use crate::mailboxes::current_status::attach_mailbox_message_current_status;
 use crate::mailboxes::store_rows::{
     begin_mailbox_write, mailbox_message_from_row, mailbox_processed_through,
@@ -19,6 +21,56 @@ use crate::turns::stamp_now;
 use anyhow::{Context, Result, anyhow};
 use rusqlite::OptionalExtension;
 use std::sync::atomic::Ordering;
+
+pub(crate) const DELEGATION_REVIEW_RESULT_KEYS_BY_CHILD_SQL: &str = "SELECT idempotency_key
+     FROM mailbox_messages
+     WHERE sender_session_id = ?1
+       AND idempotency_key >= ?2
+       AND idempotency_key < ?3";
+
+fn parse_canonical_review_submission_attempt(suffix: &str) -> Option<u32> {
+    if suffix.is_empty()
+        || (suffix.len() > 1 && suffix.starts_with('0'))
+        || !suffix.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    suffix.parse::<u32>().ok().filter(|attempt| *attempt > 0)
+}
+
+/// Returns the highest numeric review submission attempt whose idempotency key
+/// is already occupied for `(sender_session_id, delegation_id)` in
+/// `mailbox_messages`. Uses the covering `UNIQUE(sender_session_id,
+/// idempotency_key)` index without touching message bodies or sorting in
+/// SQLite. Callers must hold `delegation_review_recovery_guard` when pairing
+/// this read with review custody reservation.
+pub(crate) fn max_occupied_delegation_review_submission_attempt_on(
+    connection: &rusqlite::Connection,
+    sender_session_id: &str,
+    delegation_id: &str,
+) -> Result<Option<u32>> {
+    let (prefix, upper) = delegation_review_result_key_bounds(delegation_id);
+    let mut statement = connection
+        .prepare(DELEGATION_REVIEW_RESULT_KEYS_BY_CHILD_SQL)
+        .context("failed to prepare occupied delegation review attempt query")?;
+    let rows = statement
+        .query_map(
+            rusqlite::params![sender_session_id, &prefix, &upper],
+            |row| row.get::<_, String>(0),
+        )
+        .context("failed to query occupied delegation review attempt keys")?;
+    let mut max_attempt: Option<u32> = None;
+    for row in rows {
+        let key = row.context("failed to read occupied delegation review attempt key")?;
+        if let Some(attempt) = key
+            .strip_prefix(&prefix)
+            .and_then(parse_canonical_review_submission_attempt)
+        {
+            max_attempt = Some(max_attempt.map_or(attempt, |current| current.max(attempt)));
+        }
+    }
+    Ok(max_attempt)
+}
 
 impl MailboxStore {
     pub(crate) fn delegation_review_result_generation(&self) -> u64 {

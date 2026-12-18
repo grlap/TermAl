@@ -36,6 +36,7 @@ use axum::http::StatusCode;
 use std::sync::Arc;
 
 pub(crate) const DELEGATION_REVIEW_RESULT_TOPIC: &str = "delegation-review-result/v1";
+pub(crate) const DELEGATION_REVIEW_RESULT_KEY_PREFIX: &str = "delegation-review-result-v1";
 pub(crate) const DELEGATION_REVIEW_CONTROL_TOPIC_PATTERN: &str = "delegation-review-*";
 
 pub(crate) fn reserved_delegation_review_message(topic: Option<&str>, key: &str) -> bool {
@@ -830,7 +831,14 @@ pub(crate) fn delegation_review_result_idempotency_key(
     delegation_id: &str,
     submission_attempt: u32,
 ) -> String {
-    format!("delegation-review-result-v1-{delegation_id}-{submission_attempt}")
+    format!("{DELEGATION_REVIEW_RESULT_KEY_PREFIX}-{delegation_id}-{submission_attempt}")
+}
+
+pub(crate) fn delegation_review_result_key_bounds(delegation_id: &str) -> (String, String) {
+    (
+        format!("{DELEGATION_REVIEW_RESULT_KEY_PREFIX}-{delegation_id}-"),
+        format!("{DELEGATION_REVIEW_RESULT_KEY_PREFIX}-{delegation_id}."),
+    )
 }
 
 // Shared provenance validation for active recovery and immutable attempt reads.

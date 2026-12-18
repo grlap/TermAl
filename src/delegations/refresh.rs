@@ -714,6 +714,14 @@ pub(crate) fn refresh_delegation_from_child_locked(
     }
 }
 
+#[cfg(test)]
+pub(crate) fn rearm_terminal_delegation_for_followup_locked(
+    inner: &mut StateInner,
+    delegation_index: usize,
+) -> Option<DelegationLifecycleDelta> {
+    rearm_terminal_delegation_for_followup_with_attempt_locked(inner, delegation_index, None)
+}
+
 /// Re-arms a terminal delegation back to Running for a follow-up turn.
 ///
 /// `refresh_delegation_from_child_locked` deliberately skips terminal delegations, so a
@@ -721,9 +729,14 @@ pub(crate) fn refresh_delegation_from_child_locked(
 /// completion timestamp, flip the record + parent card back to running, and re-track it as
 /// a running read-only delegation. Mirrors the Running branch of the refresh with the
 /// completion fields inverted.
-pub(crate) fn rearm_terminal_delegation_for_followup_locked(
+///
+/// For `DelegationMode::Reviewer`, `next_review_submission_attempt` supplies the reserved
+/// free attempt number computed off-lock against durable mailbox and custody state,
+/// combined with `max(current + 1, 1)` so the attempt number always advances monotonically.
+pub(crate) fn rearm_terminal_delegation_for_followup_with_attempt_locked(
     inner: &mut StateInner,
     delegation_index: usize,
+    next_review_submission_attempt: Option<u32>,
 ) -> Option<DelegationLifecycleDelta> {
     let delegation = inner.delegations.get(delegation_index)?.clone();
     let updated_at = stamp_now();
@@ -743,10 +756,12 @@ pub(crate) fn rearm_terminal_delegation_for_followup_locked(
         record.attempt.original_output_unavailable = false;
         record.attempt.reviewer_mcp_observations.clear();
         if record.mode == DelegationMode::Reviewer {
-            record.review_result_submission_attempt = record
+            let default_next = record
                 .review_result_submission_attempt
                 .saturating_add(1)
                 .max(1);
+            record.review_result_submission_attempt =
+                next_review_submission_attempt.map_or(default_next, |next| next.max(default_next));
         }
         record.started_at = Some(updated_at.clone());
     }
