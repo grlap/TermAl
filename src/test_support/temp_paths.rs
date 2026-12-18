@@ -115,8 +115,10 @@ pub(crate) fn test_temp_dir() -> PathBuf {
 /// hold Git-fixture roots on Windows. The deepest fixture Git directory this
 /// suite creates lies 133 characters below such a directory. Git refuses an
 /// explicit GIT_DIR longer than 220 (PATH_MAX - 40) even with core.longpaths,
-/// and 67 keeps 20 characters in reserve.
-pub(crate) const WINDOWS_FIXTURE_DIRECTORY_BUDGET: usize = 67;
+/// and 67 keeps 20 characters in reserve. Shared with `scripts/test-temp-root.mjs`
+/// via `scripts/windows-fixture-directory-budget.json`.
+pub(crate) const WINDOWS_FIXTURE_DIRECTORY_BUDGET: usize =
+    include!("../../scripts/windows-fixture-directory-budget.json");
 /// Remedy for a default directory that is too deep (the user temp chooses it).
 pub(crate) const DEFAULT_FIXTURE_DIRECTORY_REMEDY: &str =
     "set TERMAL_TEST_USER_TEMP to a shorter absolute path";

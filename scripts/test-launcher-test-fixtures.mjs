@@ -11,14 +11,15 @@ import fs, {
   readFileSync,
   writeFileSync,
 } from "node:fs";
-import { execFileSync } from "node:child_process";
-import { isAbsolute, join } from "node:path";
+import { execFileSync, spawnSync } from "node:child_process";
+import { devNull } from "node:os";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { after } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isolatedGitEnvironment } from "./git-environment.mjs";
 import { removeFixture, removeFixtureOnPass } from "./test-fixture-cleanup.mjs";
 import { withHostedRegistrationFixture } from "./test-launcher-registration-fixtures.mjs";
-import { testTempDirectory } from "./test-temp-root.mjs";
+import { testTempDirectory, WINDOWS_FIXTURE_DIRECTORY_BUDGET } from "./test-temp-root.mjs";
 import { writeUiBootstrapFixture } from "./test-ui-bootstrap-fixtures.mjs";
 
 export const fixtureEnv = {
@@ -40,7 +41,7 @@ export const copiedLauncherFiles = Object.freeze([
   "test-run-registration.mjs", "test-ui-bootstrap.mjs",
   "source-id-budget.mjs", "source-id-budget-ms.json", "engram-call-budget-ms.json",
   "git-environment.mjs",
-  "test-temp-root.mjs", "test-durations.mjs", "node-test-duration-reporter.mjs",
+  "test-temp-root.mjs", "windows-fixture-directory-budget.json", "test-durations.mjs", "node-test-duration-reporter.mjs",
   "test-categories-plan.mjs", "test-counts.mjs", "test-process-owner.mjs",
   "test-command-progress.mjs", "test-run-cancellation.mjs", "test-process-owner-posix.mjs",
   "test-process-owner-windows.mjs",
@@ -253,8 +254,226 @@ export function copyRepositorySeed(root) {
   }
 }
 
-export async function repository(t, callback, sourceEnv = fixtureEnv, directory = testTempDirectory()) {
-  const root = mkdtempSync(join(directory, "launcher-fixture-"));
+function canonicalPathWithoutVerbatim(path) {
+  const raw = fs.realpathSync.native(path);
+  if (raw.startsWith("\\\\?\\UNC\\")) return `\\\\${raw.slice(8)}`;
+  return raw.startsWith("\\\\?\\") ? raw.slice(4) : raw;
+}
+
+function canonicalPathHasComponentPrefix(childPath, parentPath) {
+  const parentWithSep = parentPath.endsWith(sep) ? parentPath : `${parentPath}${sep}`;
+  return childPath.startsWith(parentWithSep);
+}
+
+function hasTrackedGitignoreIgnoringTmp(repoRoot, gitEnv, nullExcludesFile) {
+  let hasPlainGitignore = false;
+  try {
+    const meta = lstatSync(join(repoRoot, ".gitignore"));
+    hasPlainGitignore = !meta.isSymbolicLink() && meta.isFile();
+  } catch {
+    return false;
+  }
+  if (!hasPlainGitignore) return false;
+  const trackedResult = spawnSync("git", ["ls-files", "--error-unmatch", "--", ".gitignore"], {
+    cwd: repoRoot,
+    env: gitEnv,
+    encoding: "utf8",
+    windowsHide: true,
+  });
+  if (trackedResult.error || trackedResult.status !== 0) return false;
+  const ignoreVerbose = spawnSync(
+    "git",
+    ["-c", `core.excludesFile=${nullExcludesFile}`, "check-ignore", "-v", ".tmp/"],
+    {
+      cwd: repoRoot,
+      env: gitEnv,
+      encoding: "utf8",
+      windowsHide: true,
+    },
+  );
+  if (ignoreVerbose.error || ignoreVerbose.status !== 0) return false;
+  const line = String(ignoreVerbose.stdout ?? "").replace(/\r?\n$/u, "");
+  return /^\.gitignore:\d+:(?!!).+\t\.tmp\/$/u.test(line);
+}
+
+function plainDirectoryCanonicalBytes(path) {
+  try {
+    const metadata = lstatSync(path);
+    if (metadata.isSymbolicLink() || !metadata.isDirectory()) return undefined;
+    return Buffer.byteLength(canonicalPathWithoutVerbatim(path), "utf8");
+  } catch {
+    return undefined;
+  }
+}
+
+export function shortWindowsFixtureParent(
+  requiredRoomBytes = 0,
+  {
+    testTemp = testTempDirectory(),
+    commonRepoTmp,
+    repoDir = projectRoot,
+    budget = WINDOWS_FIXTURE_DIRECTORY_BUDGET,
+    env = fixtureEnv,
+  } = {},
+) {
+  const fits = (bytes) => requiredRoomBytes === 0 || bytes + requiredRoomBytes <= budget;
+  // Prefer cleanup-covered plain directories first: the active `run-*` temp
+  // directory (removed on run exit), then `<userTemp>\termal\tests` (covered by
+  // stale-run sweeping), then the validated `<userTemp>\termal` parent, before
+  // touching Git or creating a repository-local `.tmp` fallback.
+  const testTempBytes = plainDirectoryCanonicalBytes(testTemp);
+  if (testTempBytes !== undefined && fits(testTempBytes)) {
+    return testTemp;
+  }
+  const productTestsDir = basename(testTemp).startsWith("run-") ? dirname(testTemp) : testTemp;
+  const productTestsBytes = productTestsDir !== testTemp
+    ? plainDirectoryCanonicalBytes(productTestsDir)
+    : testTempBytes;
+  if (productTestsDir !== testTemp && productTestsBytes !== undefined && fits(productTestsBytes)) {
+    return productTestsDir;
+  }
+  const productParent = dirname(productTestsDir);
+  const productParentBytes = plainDirectoryCanonicalBytes(productParent);
+  if (productParentBytes !== undefined && fits(productParentBytes)) {
+    return productParent;
+  }
+
+  // Only when none of the active temp hierarchy fits within budget fall back
+  // to an explicitly supplied or verified Git-ignored checkout `.tmp` (never
+  // assuming a separate Git directory's parent is a checkout, and never
+  // creating `.tmp` unless it actually improves candidate selection).
+  const fallbackCandidates = [];
+  const addFallback = (dir) => {
+    const bytes = plainDirectoryCanonicalBytes(dir);
+    if (bytes !== undefined) fallbackCandidates.push({ dir, bytes });
+  };
+  if (productParentBytes !== undefined) {
+    fallbackCandidates.push({ dir: productParent, bytes: productParentBytes });
+  }
+  const existingLengths = [testTempBytes, productTestsBytes, productParentBytes]
+    .filter((value) => value !== undefined);
+  const shortestExistingBytes = existingLengths.length > 0 ? Math.min(...existingLengths) : undefined;
+  if (commonRepoTmp !== undefined) {
+    addFallback(commonRepoTmp);
+  } else {
+    try {
+      const gitEnv = isolatedGitEnvironment(env);
+      const revParseResult = spawnSync("git", ["rev-parse", "--git-dir", "--git-common-dir", "--show-toplevel"], {
+        cwd: repoDir,
+        env: gitEnv,
+        encoding: "utf8",
+        windowsHide: true,
+      });
+      if (revParseResult.error || revParseResult.status !== 0) {
+        throw new Error("git repository discovery unavailable");
+      }
+      const revParseLines = String(revParseResult.stdout ?? "").replace(/\r?\n$/u, "").split(/\r?\n/u);
+      if (revParseLines.length !== 3) {
+        throw new Error("invalid git rev-parse output");
+      }
+      const [rawGitDir, rawCommonGit, rawOriginalTopLevel] = revParseLines;
+      if (
+        !rawGitDir || rawGitDir === "--git-dir" ||
+        !rawCommonGit || rawCommonGit === "--git-common-dir" ||
+        !rawOriginalTopLevel || rawOriginalTopLevel === "--show-toplevel"
+      ) {
+        throw new Error("invalid git repository paths");
+      }
+      const gitDir = canonicalPathWithoutVerbatim(resolve(repoDir, rawGitDir));
+      const commonGit = canonicalPathWithoutVerbatim(resolve(repoDir, rawCommonGit));
+      const originalTopLevel = canonicalPathWithoutVerbatim(resolve(repoDir, rawOriginalTopLevel));
+      if (basename(commonGit) === ".git") {
+        const repoRoot = dirname(commonGit);
+        const canonicalRepoRoot = canonicalPathWithoutVerbatim(repoRoot);
+        const nullExcludesFile = process.platform === "win32" ? "NUL" : devNull;
+        const repoTmp = join(repoRoot, ".tmp");
+        let confirmedCheckout = false;
+        let existingContainingRepoTmp = false;
+        if (gitDir === commonGit) {
+          if (originalTopLevel === canonicalRepoRoot) {
+            const ignoreResult = spawnSync(
+              "git",
+              ["-c", `core.excludesFile=${nullExcludesFile}`, "check-ignore", "--quiet", ".tmp/"],
+              {
+                cwd: repoRoot,
+                env: gitEnv,
+                encoding: "utf8",
+                windowsHide: true,
+              },
+            );
+            confirmedCheckout = !ignoreResult.error && ignoreResult.status === 0;
+          }
+        } else {
+          const topLevelResult = spawnSync("git", ["rev-parse", "--show-toplevel"], {
+            cwd: repoRoot,
+            env: gitEnv,
+            encoding: "utf8",
+            windowsHide: true,
+          });
+          const rawTopLevel = String(topLevelResult.stdout ?? "").replace(/\r?\n$/u, "");
+          if (
+            !topLevelResult.error &&
+            topLevelResult.status === 0 &&
+            Boolean(rawTopLevel) &&
+            canonicalPathWithoutVerbatim(resolve(repoRoot, rawTopLevel)) === canonicalRepoRoot
+          ) {
+            if (
+              plainDirectoryCanonicalBytes(repoTmp) !== undefined &&
+              canonicalPathHasComponentPrefix(originalTopLevel, canonicalPathWithoutVerbatim(repoTmp))
+            ) {
+              const ignoreResult = spawnSync(
+                "git",
+                ["-c", `core.excludesFile=${nullExcludesFile}`, "check-ignore", "--quiet", ".tmp/"],
+                {
+                  cwd: repoRoot,
+                  env: gitEnv,
+                  encoding: "utf8",
+                  windowsHide: true,
+                },
+              );
+              if (!ignoreResult.error && ignoreResult.status === 0) {
+                confirmedCheckout = true;
+                existingContainingRepoTmp = true;
+              }
+            } else if (hasTrackedGitignoreIgnoringTmp(repoRoot, gitEnv, nullExcludesFile)) {
+              confirmedCheckout = true;
+            }
+          }
+        }
+        if (confirmedCheckout) {
+          const prospectiveBytes = Buffer.byteLength(join(canonicalRepoRoot, ".tmp"), "utf8");
+          const wouldImprove = fits(prospectiveBytes) ||
+            shortestExistingBytes === undefined ||
+            prospectiveBytes < shortestExistingBytes;
+          if (wouldImprove) {
+            if (!existingContainingRepoTmp) {
+              try {
+                mkdirSync(repoTmp);
+              } catch (error) {
+                if (error.code !== "EEXIST") throw error;
+              }
+            }
+            addFallback(repoTmp);
+          }
+        }
+      }
+    } catch {
+      // Ignore unavailable, separate-git-dir, unignored, or non-plain `.tmp`.
+    }
+  }
+  fallbackCandidates.sort((left, right) => left.bytes - right.bytes);
+  const fitFallback = fallbackCandidates.find(({ bytes }) => fits(bytes));
+  if (fitFallback) return fitFallback.dir;
+  const allCandidates = [...fallbackCandidates];
+  if (testTempBytes !== undefined) allCandidates.push({ dir: testTemp, bytes: testTempBytes });
+  if (productTestsDir !== testTemp && productTestsBytes !== undefined) {
+    allCandidates.push({ dir: productTestsDir, bytes: productTestsBytes });
+  }
+  allCandidates.sort((left, right) => left.bytes - right.bytes);
+  return allCandidates[0]?.dir ?? testTemp;
+}
+
+export async function repositoryAt(t, root, callback, sourceEnv = fixtureEnv) {
   removeFixtureOnPass(t, root);
   if (sourceEnv !== fixtureEnv) {
     // The hostile-environment witness must still exercise Git construction,
@@ -268,6 +487,31 @@ export async function repository(t, callback, sourceEnv = fixtureEnv, directory 
   env.NODE_OPTIONS = `${env.NODE_OPTIONS ?? ""} --import=${writeDiskCapacityFixture(root)}`.trim();
   await withFixtureStatfs(t, () =>
     withHostedRegistrationFixture(root, env, (hostedEnv) => callback(root, hostedEnv)));
+}
+
+export async function repository(
+  t,
+  callback,
+  sourceEnv = fixtureEnv,
+  directory = testTempDirectory(),
+  { prefix = "launcher-fixture-" } = {},
+) {
+  const root = mkdtempSync(join(directory, prefix));
+  return repositoryAt(t, root, callback, sourceEnv);
+}
+
+export async function shortWindowsRepository(t, callback, sourceEnv = fixtureEnv) {
+  if (process.platform !== "win32") {
+    return repository(t, callback, sourceEnv);
+  }
+  // Reserve room for `\r-XXXXXX\.tmp` (14 bytes).
+  return repository(
+    t,
+    callback,
+    sourceEnv,
+    shortWindowsFixtureParent(Buffer.byteLength("\\r-XXXXXX\\.tmp", "utf8")),
+    { prefix: "r-" },
+  );
 }
 
 export function sourceMetadataSeedRoot() {
@@ -325,7 +569,7 @@ export async function sourceMetadataRepository(t, callback) {
 }
 
 export async function isolatedDetachedRepository(t, callback) {
-  await repository(t, async (root, env) => {
+  await shortWindowsRepository(t, async (root, env) => {
     const notificationMarker = join(root, ".git", "notifications.jsonl");
     writeFileSync(join(root, "mailbox"), [
       "const fs = require('node:fs');",

@@ -19,7 +19,7 @@ import fs, {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import nodePath, { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import nodePath, { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
@@ -32,6 +32,7 @@ import {
   cleanupLauncherTestTemp,
   prepareLauncherTestTemp,
   processMayBeAlive,
+  wslDirectWin32EnvConflictError,
 } from "./test-temp-root.mjs";
 import { registerTestRun, validateRunRegistration, validateRegistrationContext, boundedStateLockEvidence, sourceOwnerMetadata, hasTermalContext, validateRequestMessageId } from "./test-run-registration.mjs";
 import {
@@ -52,7 +53,15 @@ import {
   partialCheckLabel,
   resolveCategory,
 } from "./test-categories-plan.mjs";
-import { cargoConfigTexts, focusedCountSummaryLines, focusedTestCounts, focusedTestThreads } from "./test-counts.mjs";
+import {
+  cargoConfigTexts,
+  focusedCountSummaryLines,
+  focusedTestCounts,
+  focusedTestThreads,
+  stageUsesDirectWin32Interop,
+  windowsFixtureBudgetPlan,
+  wslDirectWin32StageEnvConflict,
+} from "./test-counts.mjs";
 import { runOwnedCommand, recoveredPosixCleanup, OwnerCleanupPending, OWNER_RESPONSE_CHARACTER_LIMIT, OWNER_STDERR_CHARACTER_LIMIT } from "./test-process-owner.mjs";
 import { watchCommandProgress } from "./test-command-progress.mjs";
 import { cancelKeyEnvironment, requestPrivateCancellation, requestRunCancellation, scrubCancellationEnvironment,
@@ -130,6 +139,7 @@ export const helperSupportFiles = Object.freeze([
   "scripts/test-ui-bootstrap.mjs",
   "scripts/test-ui-bootstrap-fixtures.mjs",
   "scripts/test-temp-root.mjs",
+  "scripts/windows-fixture-directory-budget.json",
   "scripts/vitest-resource-preflight.mjs",
   "scripts/check-doc-links.mjs",
 ]);
@@ -606,15 +616,19 @@ function requiredFile(path) {
   if (!metadata.isFile()) throw new Error(`required file is not a file: ${path}`);
 }
 
-function stageDirectory(root, cwd) {
+export function resolveStageDirectoryPath(root, cwd, pathOps = nodePath) {
   if (cwd !== undefined && typeof cwd !== "string") {
     throw new Error("stage cwd must be a repository-relative string");
   }
-  const directory = resolve(root, cwd ?? ".");
-  const fromRoot = relative(root, directory);
-  if (fromRoot === ".." || fromRoot.startsWith(`..${sep}`) || isAbsolute(fromRoot)) {
+  const directory = pathOps.resolve(root, cwd ?? ".");
+  const fromRoot = pathOps.relative(root, directory);
+  if (fromRoot === ".." || fromRoot.startsWith(`..${pathOps.sep}`) || pathOps.isAbsolute(fromRoot)) {
     throw new Error(`stage cwd escapes repository root: ${cwd}`);
   }
+  return directory;
+}
+
+function assertStageDirectoryExists(directory) {
   if (!statSync(directory).isDirectory()) {
     throw new Error(`stage cwd is not a directory: ${directory}`);
   }
@@ -1453,29 +1467,6 @@ export function saveProgressObservation(resultPath, result, entry, observation, 
   }
 }
 
-function isCargoTestInvocation(command, args) {
-  if (!/(^|[\\/])cargo(\.exe)?$/iu.test(command)) return false;
-  const subcommand = args.find((arg, index) => !(index === 0 && arg.startsWith("+")) && !arg.startsWith("-"));
-  return subcommand === "test" && !args.includes("--no-run");
-}
-
-function windowsFixtureBudgetMode(request) {
-  let directMode = false;
-  for (const stage of request.stages ?? []) {
-    const command = typeof stage.command === "string" ? stage.command : "";
-    const args = Array.isArray(stage.args) ? stage.args : [];
-    if (stage.name === "rust-tests" || stage.name === "engram-live" ||
-        args.some((arg) => /(^|[\\/])test-rust\.sh$/iu.test(String(arg)))) {
-      return "wrapper";
-    }
-    if (isCargoTestInvocation(command, args)) {
-      if (/\.exe$/iu.test(command)) directMode = "direct-win32";
-      else if (!directMode) directMode = "direct";
-    }
-  }
-  return directMode;
-}
-
 // A normal nonzero test exit fails FULL without ending the remaining tests.
 // Owner or launch errors and interrupted commands still stop the run.
 function completedTestFailure(request, name, outcome, owned, rustExitFile, report) {
@@ -1797,6 +1788,8 @@ export async function executeRun(runDir, env = process.env, {
     save(resultPath, result);
     for (const warning of result.diskSpace.warnings) console.error(warning);
     if (result.diskSpace.error) throw new Error(result.diskSpace.error);
+    const resolvedStageDirectories = (request.stages ?? []).map((stage) =>
+      resolveStageDirectoryPath(request.root, stage.cwd));
     try {
       let resolvedWrapperCargo;
       if (request.needsCargo && process.platform === "linux" && childEnv.WSL_INTEROP) {
@@ -1808,16 +1801,33 @@ export async function executeRun(runDir, env = process.env, {
           resolvedWrapperCargo = "";
         }
       }
+      const plannedRequest = {
+        ...request,
+        stages: (request.stages ?? []).map((stage, index) => ({
+          ...stage,
+          cwd: resolvedStageDirectories[index],
+        })),
+      };
+      const fixtureBudget = windowsFixtureBudgetPlan(plannedRequest, process.platform);
+      if (process.platform === "linux" && Boolean(childEnv.WSL_INTEROP)) {
+        for (const stage of request.stages ?? []) {
+          const envConflict = wslDirectWin32StageEnvConflict(stage);
+          if (envConflict) throw wslDirectWin32EnvConflictError(envConflict);
+        }
+      }
       const hasWin32Stage =
         Boolean(resolvedWrapperCargo && /\.exe$/iu.test(resolvedWrapperCargo)) ||
-        (request.stages ?? []).some(
-          (stage) => typeof stage.command === "string" && /\.exe$/iu.test(stage.command),
-        );
+        fixtureBudget.repositoryRoots.some((entry) => entry.stageKind === "direct-win32") ||
+        (request.stages ?? []).some((stage) => stageUsesDirectWin32Interop(stage));
       tempStorage = prepareLauncherTestTemp({
         root: request.root,
+        repositoryRoots: fixtureBudget.repositoryRoots,
+        wrapperInteropRoots: fixtureBudget.wrapperInteropRoots,
+        directTempStages: fixtureBudget.directTempStages,
         env: childEnv,
         platform: process.platform,
-        enforceWindowsFixtureBudget: windowsFixtureBudgetMode(request),
+        enforceWindowsFixtureBudget: fixtureBudget.mode,
+        hasDirectWin32: Boolean(fixtureBudget.hasDirectWin32),
         resolvedCargo: resolvedWrapperCargo,
         prepareWindowsInteropEnv: process.platform === "linux" && Boolean(childEnv.WSL_INTEROP) && hasWin32Stage,
       });
@@ -1888,7 +1898,7 @@ export async function executeRun(runDir, env = process.env, {
     // No prototype, so every accepted stage name, `__proto__` included, is an
     // own entry that is saved and found again.
     const executables = Object.create(null);
-    for (const stage of request.stages) {
+    for (const [index, stage] of request.stages.entries()) {
       if (!/^[a-zA-Z0-9_-]+$/u.test(stage.name) || names.has(stage.name)) {
         throw new Error("stage names must be unique safe filenames");
       }
@@ -1897,7 +1907,7 @@ export async function executeRun(runDir, env = process.env, {
           !stage.args.every((arg) => typeof arg === "string")) {
         throw new Error("stage must contain a command and string arguments");
       }
-      stage.cwd = stageDirectory(request.root, stage.cwd);
+      stage.cwd = assertStageDirectoryExists(resolvedStageDirectories[index]);
       stage.command = request.needsCargo && ["fmt", "cargo-check"].includes(stage.name)
         ? cargo
         : executable(stage.command, stage.cwd, childEnv,
@@ -2012,7 +2022,7 @@ export async function executeRun(runDir, env = process.env, {
       // Only adopt running after the durable proposed record fits. Refusal
       // before this point leaves this unspawned stage unrun.
       Object.assign(entry, running);
-      const wslWindowsInteropStage = Boolean(tempStorage.windowsInteropPaths) && /\.exe$/iu.test(stage.command);
+      const wslWindowsInteropStage = Boolean(tempStorage.windowsInteropPaths) && stageUsesDirectWin32Interop(stage);
       const stageEnv = wslWindowsInteropStage
         ? applyTestTempEnvironment({ ...childEnv }, tempStorage, process.platform, { wslWindowsInterop: true })
         : childEnv;

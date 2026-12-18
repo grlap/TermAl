@@ -8,8 +8,33 @@ set -eu
 # Keep this file LF-only through the repository attributes so POSIX shells can
 # execute the same gate from Windows checkouts.
 
-repo_root=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
-cd "$repo_root"
+script_path=$0
+case "$script_path" in
+    */*|*\\*) ;;
+    *)
+        if [ -f "./$script_path" ]; then
+            script_path="./$script_path"
+        else
+            resolved_script=$(command -v -- "$script_path" 2>/dev/null || true)
+            case "$resolved_script" in
+                */*|*\\*)
+                    if [ -f "$resolved_script" ]; then
+                        script_path=$resolved_script
+                    else
+                        echo "scripts/test-rust.sh could not resolve its script path from '$0' (resolved '$resolved_script' is not a file); invoke scripts/test-rust.sh with an explicit path or add its scripts directory to PATH." >&2
+                        exit 127
+                    fi
+                    ;;
+                *)
+                    echo "scripts/test-rust.sh could not resolve its script path from '$0' in the current directory or PATH; invoke scripts/test-rust.sh with an explicit path or add its scripts directory to PATH." >&2
+                    exit 127
+                    ;;
+            esac
+        fi
+        ;;
+esac
+repo_root=$(CDPATH= cd -- "$(dirname -- "$script_path")/.." && pwd)
+cd -- "$repo_root"
 
 target_fd_limit=${TERMAL_TEST_FD_LIMIT:-4096}
 explicit_test_threads=${TERMAL_TEST_THREADS:-${RUST_TEST_THREADS:-}}
@@ -208,7 +233,7 @@ fi
 # environment forwarding as the auto-detected cargo.exe path.
 if [ -n "${WSL_INTEROP:-}" ]; then
     case "$cargo_bin" in
-        *.exe|*.EXE) uses_windows_interop=true ;;
+        *.[eE][xX][eE]) uses_windows_interop=true ;;
     esac
 fi
 
@@ -260,4 +285,4 @@ if [ "$uses_windows_interop" = true ]; then
     cargo_bin=$(wslpath -w "$cargo_bin")
 fi
 echo "Rust test gate: cargo=$cargo_bin, fd soft limit=$effective_soft_limit$fd_limit_note, test threads=$test_threads"
-exec "$node_bin" "$temp_launcher" "$cargo_bin" test "$@"
+exec "$node_bin" "$temp_launcher" --termal-cargo-test "$cargo_bin" test "$@"

@@ -424,17 +424,112 @@ before granting a build window, especially when they are on another volume.
 
 On Windows, Rust fixture roots need a short directory to stay within Git's path
 limits. A fixture root is refused with one message when the directory that
-holds it is longer than 67 bytes in its canonical spelling. That directory is
+holds it is longer than the 67-byte budget defined in
+`scripts/windows-fixture-directory-budget.json` (shared by both the Rust test
+harness and the Node launcher) in its canonical spelling. That directory is
 `termal\tests` under `TERMAL_TEST_USER_TEMP` (defaulting under the launcher to
 the common repository checkout's `.tmp\t`, or `<git-common-dir>\t` when `.tmp/`
 is not Git-ignored, so linked worktrees keep a short path without manual
 `TERMAL_TEST_USER_TEMP` or `mkdir` setup), plus the launcher's `run-*` folder
-below it, or the checkout's `.tmp/`. That caps `TERMAL_TEST_USER_TEMP` at about
-43 bytes under the launcher (a common checkout root up to about 36 bytes for
-`<repo>\.tmp\t`), and about 54 for a direct Cargo run. On Windows, launcher runs
-that execute Rust tests fail once before any stage starts if the effective
-temporary directory exceeds the 67-byte budget; set `TERMAL_TEST_USER_TEMP` to
-a shorter local directory or move the checkout to a shorter root. When
+below it, or the checkout's own `.tmp/`. That caps `TERMAL_TEST_USER_TEMP` at
+about 43 bytes under the launcher (a common checkout root up to about 36 bytes
+for `<repo>\.tmp\t`), about 54 for a direct Cargo run, and the tested checkout
+or worktree root itself at 62 bytes (so `<checkout>\.tmp` stays within 67 bytes
+for repository-local fixtures). On Windows (and under WSL Windows Cargo
+interop), launcher runs that execute Rust tests fail once before Cargo starts
+(and before any stage starts, leaving stages `unrun`, for statically known
+targets) if either the checkout's canonical `<checkout>\.tmp` or the
+effective temporary directory exceeds the 67-byte budget: shorten the checkout
+or worktree path when `<checkout>\.tmp` exceeds the budget (`TERMAL_TEST_USER_TEMP`
+does not move repository-local `.tmp` fixtures), or set `TERMAL_TEST_USER_TEMP`
+to a shorter local directory when the temporary directory exceeds it. Launcher preflight enforces this before any stage starts (`unrun`) for
+generated Rust stages (`rust-tests`, `engram-live`), direct `cargo` /
+`cargo.exe test` (including single-command `sh`/`bash -c` invocations whose
+literal command directly runs `cargo` / `cargo.exe test`), and direct or simple
+`scripts/test-rust.sh` invocations with
+a known checkout or absolute Windows manifest (while keeping the pre-stage
+wrapper temporary-directory check on native Windows — and under WSL when
+Windows Cargo is pinned via `TERMAL_TEST_CARGO` or a resolved launcher Cargo —
+for other non-`-c` script-file argument forms naming `test-rust.sh`). When an
+opaque, compound, shell-expanded, bare-name `PATH` lookup command (such as
+`test-rust.sh` or `bash test-rust.sh` when the checkout is unknown), or an
+unpinned unrecognized fallback command under WSL reaches `scripts/test-rust.sh`
+on Windows or under WSL Windows Cargo interop, the shell stage can start and
+run up to the wrapper, and `scripts/test-temp-root.mjs` (launched via `node.exe`
+under WSL Windows Cargo interop) applies both shared
+67-byte budget checks (repository-local `.tmp` and wrapper temporary directory)
+to the actual expanded working directory and Cargo arguments before spawning
+Cargo, recording any refusal in the stage log rather than leaving the stage
+`unrun` (and leaving no Cargo exit receipt on refusal). Compile-only Cargo `--no-run` (passed as a Cargo option before `--`) skips the
+repository-local `.tmp` check in launcher preflight (while statically
+recognized `scripts/test-rust.sh --no-run` invocations retain the launcher's
+pre-existing wrapper temporary-directory check), and skips both runtime checks
+inside `scripts/test-temp-root.mjs`. Cargo help options (`-h`, `--help`, or
+grouped `-qh` before `--`, either global or after `test`/`t`, never as an
+option value) skip the repository-local `.tmp` check. For full `test` (not the
+`t` alias), unconditional global information options (`--version`, `-V`/`-qV`,
+`--list`, and `--explain <code>`, never as an option value) likewise skip the
+repository-local `.tmp` check regardless of later `-Z` flags. Separately,
+`-Z help` skips the repository-local `.tmp` check according to Cargo's `-Z`
+precedence: the first `-Z` after `test`/`t` before `--` decides; only when no
+post-subcommand `-Z` precedes `--` on full `test` (not `t`) does the first
+global `-Z` apply. All of these early-exit invocations retain the
+temporary-directory check for their invocation route (the wrapper
+temporary-directory check for wrapper runs, or the direct temporary-directory /
+explicit run-root check for direct Cargo runs). Linux `cargo`
+runs and non-test commands are unaffected by the repository-local `.tmp` checkout
+check (the pre-existing wrapper temporary-directory fallback still applies on
+native Windows, and under WSL when Windows Cargo is pinned, to argv data
+operands naming `test-rust.sh` outside recognized shell non-script forms);
+`--no-run`, `-h`, `--help`, or `-Z`
+passed after `--` as a libtest argument is still checked (and does not count as
+a Cargo option or override a pre-`test` `-Z help`). Under WSL Windows Cargo interop, preflight also refuses an explicit
+Windows checkout target (including ordered `-C` steps before an absolute
+`--manifest-path`) before Cargo starts when it cannot be resolved or
+canonicalized under WSL (such as an unmounted drive, inaccessible directory,
+dangling link, or a drive-relative path on a drive whose working directory is
+unknown); only the final checkout's canonical `.tmp` is measured against the
+67-byte budget. Use a checkout on a drive mounted and accessible under WSL
+(passing an absolute Windows path on a mounted drive such as `C:\...` for
+explicit `cargo.exe -C` or `--manifest-path` targets, or an accessible WSL
+POSIX path such as `/mnt/c/...` for `env -C`), or run on native Windows. On native Windows, a
+recognized `env -C` directory operand must name an existing directory as a
+Windows path (such as `C:\...` or a relative path) or an MSYS drive path
+(`/c/...`); empty, missing, non-directory, or other untranslatable MSYS POSIX
+paths (such as `/tmp/...`) are refused before Cargo starts. Likewise, for
+recognized MSYS-mediated Cargo stages on native Windows (`env` or `sh`/`bash -c`
+direct Cargo `-C`/`--manifest-path`/`-m` operands, and `scripts/test-rust.sh`
+`--manifest-path`/`-m` operands), non-drive MSYS POSIX mount paths such as
+`/tmp/...` that are not excluded by the effective stage `MSYS2_ARG_CONV_EXCL`
+(matched against the full raw argument token after accounting for inline
+assignments, `env -i`/`-u`, Bash `exec -c`, and inherited environment) are
+refused before Cargo starts; pass an absolute Windows path such as `C:\...` or
+an MSYS drive path such as `/c/...` instead (when excluded by effective
+`MSYS2_ARG_CONV_EXCL`, ordinary Windows path resolution and budget checks apply).
+Under WSL Windows
+Cargo interop, recognized direct `cargo.exe test` stages (including
+`env`-prefixed stages and recognized single-command `sh`/`bash -c` stages
+directly executing `cargo.exe test`, rather than the separate
+`scripts/test-rust.sh` wrapper path) receive forwarded Windows temporary paths
+and `WSLENV` while keeping POSIX `ownerEnv` for the owner helper, and are
+refused before Cargo starts if outer or inner `env`, inline shell assignments,
+or Bash `exec -c` clear (`-i`/`-c`), unset (`-u`), or assign `WSLENV` or any
+launcher-managed temporary variable (`TERMAL_TEST_USER_TEMP`,
+`TERMAL_TEST_RUN_ROOT`, `TEMP`, `TMP`, `TMPDIR`, `NODE_COMPILE_CACHE`); set
+`TERMAL_TEST_USER_TEMP` or `WSLENV` in the launcher environment instead.
+Recognition of Bash extensions in shell stages is keyed strictly by the invoked
+shell name without host, profile, or symlink inspection: `bash`/`bash.exe`
+everywhere and Git for Windows `sh`/`sh.exe` on native Windows recognize Bash
+`exec` options (`-c`, `-l`, `-a`, `--`) in single-command `-c` stages and the
+closed leading startup-option prefix (`--noprofile`, `--norc`, `--login`,
+`--posix`, only before short options and `--`), alongside standard short POSIX
+options, `-o`/`+o`, `--noexec`, and `-c` with an optional single `--` separator
+before the command string. Linux/WSL `sh` recognizes only portable `exec
+cargo.exe ...` and standard POSIX options without Bash long startup flags or
+Bash `exec` extensions (use `bash -c` for `exec --` or Bash startup options
+under WSL; preflight provides no guarantee for Bash-extension forms invoked
+through `sh` on Linux/WSL even when `/bin/sh` symlinks to Bash, nor for other
+shell long options such as `--rcfile` or `--init-file`). When
 provisioning an explicit `TERMAL_TEST_USER_TEMP` whose directories do not exist
 yet, the nearest existing ancestor keeps lexical alias behavior (for example
 macOS `/var`), while every newly created directory and the `termal`, `tests`,

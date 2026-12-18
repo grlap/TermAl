@@ -24,7 +24,7 @@ import fs, {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { basename, delimiter, dirname, isAbsolute, join, relative } from "node:path";
+import nodePath, { basename, delimiter, dirname, isAbsolute, join, relative } from "node:path";
 import { syncBuiltinESMExports } from "node:module";
 import test, { describe } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -38,6 +38,7 @@ import {
   ensureCargoTargetDirectory,
   executeRun,
   expectedStageEntries,
+  resolveStageDirectoryPath,
   FULL_GATE_DISK_FLOOR_BYTES,
   HELPER_TEST_HANG_GUARD_MS,
   helperTestArgs,
@@ -79,6 +80,7 @@ import {
   processGone,
   projectRoot,
   repository,
+  shortWindowsRepository,
   sourceMetadataRepository,
   stage,
   untilFileExistsSource,
@@ -171,6 +173,7 @@ test("full plan prerequisites cover every maintained helper and direct UI entryp
     "scripts/test-fixture-cleanup.mjs",
     "scripts/test-launcher.mjs",
     "scripts/test-temp-root.mjs",
+    "scripts/windows-fixture-directory-budget.json",
     "scripts/vitest-resource-preflight.mjs",
     "scripts/test-rust.sh"]) {
     assert(files.has(join(projectRoot, path)), `missing prerequisite ${path}`);
@@ -413,7 +416,7 @@ test("a request naming an unknown duration report kind is rejected before any st
 });
 
 test("configured shell preflight executes a portable command instead of requesting --version", async (t) => {
-  await repository(t, async (root, registrationFixtureEnv) => {
+  await shortWindowsRepository(t, async (root, registrationFixtureEnv) => {
     const shell = requiredStages(process.platform, registrationFixtureEnv)
       .find(({ name }) => name === "rust-tests").command;
     const runDir = await createRun({
@@ -543,7 +546,7 @@ test("focused runs neither inject a Rust toolchain nor require ambient Cargo", a
 });
 
 test("live execution receives explicit Cargo and binary without running live tests", async (t) => {
-  await repository(t, async (root, gitEnv) => {
+  await shortWindowsRepository(t, async (root, gitEnv) => {
     const env = { ...gitEnv, TERMAL_TEST_CARGO: process.execPath };
     const assertion = [
       "const assert = require('node:assert/strict');",
@@ -748,7 +751,7 @@ test("a named live test's status split from its name by diagnostics still counts
 });
 
 test("a filtered live run whose status a diagnostic split passes, and the child exit still decides", async (t) => {
-  await repository(t, async (root, env) => {
+  await shortWindowsRepository(t, async (root, env) => {
     const names = [liveWitness, liveSibling];
     const childStage = (output, exitCode) => ({
       name: "engram-live",
@@ -806,7 +809,7 @@ test("a filtered live run whose status a diagnostic split passes, and the child 
 });
 
 test("a filtered live run passes only when every named test ran, and records the names", async (t) => {
-  await repository(t, async (root, env) => {
+  await shortWindowsRepository(t, async (root, env) => {
     const names = [liveWitness, liveSibling];
     const allRan = await createRun({ root, stages: [liveRun(names, names)] }, env);
     assert.deepEqual(json(join(allRan, "request.json")).stages[0].liveTests, names);
@@ -839,7 +842,7 @@ test("a filtered live run passes only when every named test ran, and records the
 });
 
 test("a whole-suite live stage is judged by its exit alone, as before", async (t) => {
-  await repository(t, async (root, env) => {
+  await shortWindowsRepository(t, async (root, env) => {
     const runDir = await createRun({
       root,
       stages: [{ ...liveRun([], []), liveTests: undefined }],
@@ -876,6 +879,58 @@ test("stage cwd controls the real child directory and relative file lookup", asy
     assert.equal(result.state, "passed");
     assert.equal(realpathSync.native(result.stages[0].cwd), realpathSync.native(ui));
     assert.equal(result.stages[0].code, 0);
+
+    // An escaping stage cwd after a valid stage must be refused before fixture
+    // planning and temp setup run (never masked by temp-setup errors).
+    const badTempEnv = Object.fromEntries(
+      Object.entries(registrationFixtureEnv).filter(
+        ([key]) => !["TERMAL_TEST_USER_TEMP", "TERMAL_TEST_RUN_ROOT"].includes(key.toUpperCase()),
+      ),
+    );
+    badTempEnv.TERMAL_TEST_USER_TEMP = "relative-temp";
+    const escapedRunDir = await createRun({
+      root,
+      stages: [
+        { ...stage("ui-ok", "process.exit(0)"), cwd: "ui" },
+        { name: "cargo-escape", command: "cargo", args: ["test", "--bin", "termal"], cwd: "../outside" },
+      ],
+    }, registrationFixtureEnv);
+    const escapedResult = await executeRun(escapedRunDir, badTempEnv);
+    assert.equal(escapedResult.state, "failed");
+    assert.equal(escapedResult.exitCode, 1);
+    assert.equal(escapedResult.error, "stage cwd escapes repository root: ../outside");
+    assert.deepEqual(
+      escapedResult.stages.map(({ name, state }) => ({ name, state })),
+      [
+        { name: "ui-ok", state: "unrun" },
+        { name: "cargo-escape", state: "unrun" },
+      ],
+    );
+
+    // Pure phase refuses Win32 UNC, cross-drive, parent-traversal, and non-string
+    // stage cwds without any filesystem or network access.
+    assert.equal(resolveStageDirectoryPath("C:\\repo", "ui", nodePath.win32), "C:\\repo\\ui");
+    assert.equal(resolveStageDirectoryPath("C:\\repo", undefined, nodePath.win32), "C:\\repo");
+    assert.throws(
+      () => resolveStageDirectoryPath("C:\\repo", "\\\\evil\\share\\sub", nodePath.win32),
+      /^Error: stage cwd escapes repository root: \\\\evil\\share\\sub$/u,
+    );
+    assert.throws(
+      () => resolveStageDirectoryPath("C:\\repo", "//evil/share/sub", nodePath.win32),
+      /^Error: stage cwd escapes repository root: \/\/evil\/share\/sub$/u,
+    );
+    assert.throws(
+      () => resolveStageDirectoryPath("C:\\repo", "D:\\other", nodePath.win32),
+      /^Error: stage cwd escapes repository root: D:\\other$/u,
+    );
+    assert.throws(
+      () => resolveStageDirectoryPath("C:\\repo", "../outside", nodePath.win32),
+      /^Error: stage cwd escapes repository root: \.\.\/outside$/u,
+    );
+    assert.throws(
+      () => resolveStageDirectoryPath("C:\\repo", 42, nodePath.win32),
+      /^Error: stage cwd must be a repository-relative string$/u,
+    );
   });
 });
 
@@ -941,7 +996,7 @@ test("clean pass retains logs and summarizes without passing-test lists", async 
 });
 
 test("FULL collects later test results after completed failures but stops on a prerequisite failure", async (t) => {
-  await repository(t, async (root, env) => {
+  await shortWindowsRepository(t, async (root, env) => {
     const key = "c".repeat(64);
     const helper = join(root, ".git", "failing.test.mjs");
     writeFileSync(helper, "import test from 'node:test'; test('failure', () => { throw Error('helper failed'); });");
