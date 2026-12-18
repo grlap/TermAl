@@ -6,47 +6,39 @@ Workers report sync due to that owner. Preserve the enrolled repository, data
 branch, profile and import basis. Keep one writer in the local data worktree
 through the exchange, observe active holds and publish by fast-forward only.
 
-For ordinary authorized exchange, run `engram sync` under the enrolled
-configuration and follow the [Engram sync procedure](../../engram-use/SKILL.md#synchronize-project-tasks-between-hosts)
-and its [result and continuation instructions](../../engram-use/SKILL.md#task-sync-output-and-conflict-handling).
+For ordinary exchange in the enrolled project, run `engram sync` and follow the
+[Engram sync procedure](../../engram-use/SKILL.md#synchronize-project-tasks-between-hosts).
+Engram applies nonconflicting changes automatically, including task deletions
+and project memory tombstones that pass the existing import checks. No separate
+preview, removal approval or protection setting is required. For a task
+conflict, including a deletion on one side and a modification on the other,
+use the reported conflict ID and the existing
+[task resolution procedure](../../engram-use/SKILL.md#task-sync-output-and-conflict-handling).
+For a project memory conflict, stop the affected operation and follow the
+[memory conflict procedure](https://github.com/grlap/Engram/blob/master/docs/features/git-task-sync.md#run-the-ordinary-sync-command)
+using only the key and revision IDs. Keep memory content out of the task editor
+and agent context. Preserve both histories and the original options.
 
-Before any import applies on an enrolled Central store, require advance
-authorization for all task removals and enforce the existing project safeguards
-for memory removals. Keep the approved incoming tip and local import basis fixed
-through application. Account for UUIDs that were applied selectively and are
-absent from the candidate's task paths, even if Git shows no deleted paths.
-This requirement covers ordinary and strict sync, `--no-push` preparation,
-retries after fetch, conflict continuations and manual confirm-import.
-
-Use ordinary sync on Central only when the [published Engram sync procedure](../../engram-use/SKILL.md#synchronize-project-tasks-between-hosts)
-documents this protection for the configured operation throughout the exchange.
-If the guarantee is unavailable before a new exchange, use the standing manual
-workflow below if eligible. Otherwise stop before invoking sync and report
-the blocker. If approved inputs change or cannot stay fixed, stop under Engram's
-[removal-authorization rule](../../engram-use/SKILL.md#removal-authorization).
-
-If ordinary sync cannot provide that protection before a new exchange begins,
-the assigned integration owner retains standing authorization to use the manual
-workflow below in the existing `MAIN/.engram-data/` worktree. This includes
-committing task and memory exports and fast-forwarding `engram-data` to the
-existing `origin` repository. The standing authorization applies to each
-eligible new exchange. Start only once prior outcomes are settled, with no
-open conflict, active hold or strict recovery requirement. A sync refusal
-grants no switch to manual for that exchange.
+Follow the [result and continuation instructions](../../engram-use/SKILL.md#task-sync-output-and-conflict-handling)
+for holds, refusals, partial results and unknown outcomes. Leave
+`withheld_memories` pending and report only counts and key IDs. Report
+operational metadata only. A sync refusal grants no switch to manual for that exchange.
 Keep required strict recovery in strict sync. Record a remaining sync blocker
 under the existing [post-push settlement rules](../SKILL.md#full-integration-gate-queue).
 
-For an authorized manual exchange, perform the operator's
+## Manual recovery
+
+For separately authorized recovery, the Central integration owner uses the
+existing `MAIN/.engram-data/` worktree and enrolled `origin` repository under the
+[task-data branch authority](landing-authority.md#task-sync-data-branch).
+Begin once prior outcomes are settled, with no open sync conflict, active hold
+or strict recovery requirement. Perform the operator's
 [destination check](../../engram-use/references/task-sync-manual.md#verify-the-manual-git-destination).
 Use `MAIN` for the destination check, Git fetch, push and remote-tip readback.
 Use `MAIN/.engram-data/` for the import and export commands below and for
 local data-branch checks, fast-forward and export commit.
-Start the manual workflow only after any open sync conflict is resolved.
-While a sync conflict remains open, follow Engram's
-[removal-authorization rule](../../engram-use/SKILL.md#removal-authorization)
-before any continuation or retry.
 Apply the [Engram output and conflict rules](../../engram-use/SKILL.md#task-sync-output-and-conflict-handling)
-throughout the manual workflow, including retries. Report status, counts and
+throughout manual recovery, including retries. Report status, counts and
 IDs only, without payloads. Keep payloads out of agent context except when
 resolving an actual conflict. Open only the conflicting ticket by ID, one at a
 time. Preserve all structural checks and holds.
