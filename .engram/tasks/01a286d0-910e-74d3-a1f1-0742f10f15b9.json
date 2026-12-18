@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": "01a2864a-b30d-7042-95e1-2e355cadd978",
   "child_requirement": "optional",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Published one ordinary Git-style Engram sync procedure for TermAl and Central, including compatible task and eligible memory removals and distinct actual conflict handling. Retained separately authorized manual recovery, strict publication, active holds and enrolled scope. Independently passed all three acceptance criteria on exact landed 6802b47a.",
+    "completed_at": "2026-12-18T04:10:21.258390200Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }

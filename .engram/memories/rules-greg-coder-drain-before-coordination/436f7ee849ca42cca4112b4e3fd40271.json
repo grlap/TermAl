@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "rules-greg-coder-drain-before-coordination",
+    "revision_id": "436f7ee849ca42cca4112b4e3fd40271",
+    "previous": null,
+    "body_sha256": "925afb705c93aa3505c4228d9442e4b64408c70be7b573966e83799e758b8bfd",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=medium",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-12-18T04:43:24.322090100Z"
+    }
+  },
+  "body": "Temporary Greg directive relayed by verified Engram Architect Central session-25654 mailbox #514, mailbox-message-b421cf9d-2cb0-4e51-85c3-9327de215007, 2026-12-18T04:42Z. Verbatim: “zgadzam sie, poza jedna rzecza, aby rozpoczac koordination, skonczmy to co robimy i wygasmy coderow\nto dotyczy sie Engrama i Termala”.\n\nEffective now across all hosts for both projects: stop new Coder assignments, backlog pickup, new Coder sessions and Coordination A1/A2 implementation. Finish work already underway or queued, including necessary fixes, checks, integration, acceptance and cleanup. Keep the integration, evidence, operational and cleanup owners needed to finish. Return each Coder individually to inactive status once existing duties and custody are settled or durably handed off. Preserve session history. Idle does not prove a session has no outstanding custody. This temporary directive overrides ordinary self-selection and does not open or auto-start Coordination. The Coordinator reports the final Coder wind-down and waits for Greg's next direction."
+}

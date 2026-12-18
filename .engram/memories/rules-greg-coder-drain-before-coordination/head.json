@@ -1,0 +1,12 @@
+{
+  "format": "engram-project-memories-v1",
+  "project_id": "github.com/grlap/TermAl",
+  "key": "rules-greg-coder-drain-before-coordination",
+  "head": {
+    "state": "active",
+    "chain": [
+      "436f7ee849ca42cca4112b4e3fd40271",
+      "974ac9ea90c347ab8e4a55502a80f02b"
+    ]
+  }
+}
