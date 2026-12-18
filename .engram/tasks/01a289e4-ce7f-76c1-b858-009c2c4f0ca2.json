@@ -1,0 +1,30 @@
+{
+  "id": "01a289e4-ce7f-76c1-b858-009c2c4f0ca2",
+  "external_ref": null,
+  "title": "Use a structured execution plan for TermAl-owned test launches",
+  "outcome": "Derive the executable, arguments, working directory, environment and fixture requirements once for known stages. Feed preflight and execution from that same plan. Isolate legacy shell recognition and keep supported user commands working.",
+  "acceptance": [
+    "A TermAl-owned stage can reach both validation and execution without reverse parsing its rendered shell command. Preserve the effective working directory, environment, argument boundaries and shared fixture budget.",
+    "Use the existing Windows 67/68-byte witnesses to prove the allowed start and refusal before Cargo runs. Preserve wrapper lookup, POSIX and MSYS/WSL behavior and noexec semantics using existing portable cases.",
+    "Identify how opaque shell commands are handled without claiming a known target or broadening the shell grammar. Keep existing test counts and run evidence intact."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "greg-directed",
+    "isolated-launcher",
+    "refactor"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

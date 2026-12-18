@@ -1,0 +1,30 @@
+{
+  "id": "01a289e4-cead-7cb2-aef4-2f23c199fa06",
+  "external_ref": null,
+  "title": "Separate launcher fixture tests by path, command and native execution behavior",
+  "outcome": "Split the large launcher test fixtures by responsibility and share setup for path dialects, command planning and native execution.",
+  "acceptance": [
+    "Preserve the existing suite selection and behaviors for POSIX, MSYS, WSL, Windows path aliases, temp roots and the shared budget. Keep platform-specific skips explicit.",
+    "Reuse the native direct and wrapper witnesses at the 67/68-byte boundary. Verify case coverage and recurring process counts are preserved or improved, with no additional end-to-end launches."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "greg-directed",
+    "post-drain",
+    "refactor",
+    "test-maintenance"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

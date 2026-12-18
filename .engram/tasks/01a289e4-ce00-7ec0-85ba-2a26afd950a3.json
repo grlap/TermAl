@@ -1,0 +1,30 @@
+{
+  "id": "01a289e4-ce00-7ec0-85ba-2a26afd950a3",
+  "external_ref": null,
+  "title": "Unify per-session activation and recovery decisions in the existing queue",
+  "outcome": "Make the existing queue own the decision to run, defer or decline a wake and expose the deciding reason to callers. Preserve current queue state, FIFO, ownership and restart semantics. Cover mail, waits, human input, orchestrator, named-root continuations and restart recovery through small independently verified changes.",
+  "acceptance": [
+    "Map each activation producer to the same session-level readiness and ownership rules at enqueue, recovery and dispatch. Callers can distinguish the blocking condition and the event that permits retry. Preserve explicit user actions and existing host authority.",
+    "With controlled events, show failed unread recovery holds only the affected session. Preserve protected history, order recovered mail before restart before reconstructed wait where applicable, and deliver at the first eligible boundary once. Repeated release, Stop, pause and ambiguous provider handoff never grant a new start.",
+    "Reuse the existing queue and recovery owner. Demonstrate by operation counts or existing evidence that a retry does not rescan healthy sessions or introduce recurring polling."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "greg-directed",
+    "post-drain",
+    "refactor"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

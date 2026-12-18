@@ -10,8 +10,10 @@
   "acceptance_bindings": [],
   "evaluation_mode": null,
   "kind": "chore",
-  "priority": 4,
+  "priority": 0,
   "labels": [
+    "greg-directed",
+    "post-drain",
     "refactor",
     "review-note"
   ],

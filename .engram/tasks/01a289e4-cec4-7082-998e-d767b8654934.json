@@ -1,0 +1,29 @@
+{
+  "id": "01a289e4-cec4-7082-998e-d767b8654934",
+  "external_ref": null,
+  "title": "Plan smaller independently reviewable changes before the first implementation round",
+  "outcome": "Use the existing scope and review process to separate independently useful changes early. Keep coupled correctness fixes and their regression evidence together. Preserve all current review and integration authority.",
+  "acceptance": [
+    "Use the launcher and late-wait histories to show which concerns can land independently, which must remain together, and where overlapping ownership or a moved base would prevent a split.",
+    "Apply the decomposition to the next planned refactor. For each proposed package identify its observable outcome, owned paths, dependencies, focused proof and review boundary. Record why any inseparable work stays together. No new approval gate or arbitrary line cap."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 0,
+  "labels": [
+    "greg-directed",
+    "post-drain",
+    "refactor"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "cancelled",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": "Greg, Central TermAl Architect session-27955/message-3377828, 2026-12-18 08:16:39 PST, verbatim „5. to mozesz usunac, to jest konsekwencja punktor 1 do 4...”. Smaller review packages are an expected consequence of the four refactoring areas. Remove the independent workstream.",
+  "completion": null
+}

@@ -18,12 +18,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Published the single enrolled TermAl sync procedure with separately authorized manual recovery. WinB completed the original dependent exchange and retired only the incident-local alias, preserving origin, the enrolled store/profile, attached data worktree and refs. Independent acceptance passed both criteria.",
+    "completed_at": "2026-12-18T15:16:12.115458500Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }
