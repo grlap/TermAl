@@ -2112,7 +2112,33 @@ pub(crate) fn replay_codex_launch_frames(
             token: runtime.clone(),
             turn_generation,
         });
+        let reported_provenance = (!closed
+            && !deferred_earlier_completed
+            && ((tag.is_some()
+                && matches!(
+                    candidate.method,
+                    "item/started" | "item/completed" | "codex/event/item_completed"
+                ))
+                || (foreground_turnless_unique
+                    && matches!(
+                        candidate.method,
+                        "item/completed" | "codex/event/item_completed"
+                    ))))
+        .then_some(generation)
+        .flatten()
+        .map(|turn_generation| EngramObservationProvenance::Runtime {
+            token: runtime.clone(),
+            turn_generation,
+        });
         let previous = std::mem::replace(&mut shared.recorder.native_tool_provenance, provenance);
+        let previous_reported_provenance = std::mem::replace(
+            &mut shared.recorder.reported_start_provenance,
+            reported_provenance,
+        );
+        let previous_reported_runtime = std::mem::replace(
+            &mut shared.recorder.reported_start_runtime,
+            Some(runtime.clone()),
+        );
         let result = apply_owned_shared_codex_notification(
             candidate.method,
             &candidate.frame,
@@ -2122,6 +2148,8 @@ pub(crate) fn replay_codex_launch_frames(
             thread_sessions,
             shared,
         );
+        shared.recorder.reported_start_runtime = previous_reported_runtime;
+        shared.recorder.reported_start_provenance = previous_reported_provenance;
         shared.recorder.native_tool_provenance = previous;
         if let Err(error) = result {
             eprintln!("runtime state warning> deferred Codex launcher: {error:#}");

@@ -55,6 +55,7 @@ use crate::engram::turn_checks::lifecycle::{
     engram_publish_check_notice, engram_registered_run_advice, engram_spawn_basis_capture,
     engram_unrecorded_check_line,
 };
+use crate::engram::turn_checks::reported_starts::explicit_command_id;
 use crate::host_reads::capture_lifetime::CaptureLifetime;
 use crate::session::RuntimeToken;
 use crate::state::{AppState, SessionRecord};
@@ -1563,6 +1564,13 @@ impl AppState {
                 consumed_terminal: !ended_obs_ids.is_empty() || forgot_running,
             };
         };
+        let reported_provider = inner.sessions[index].session.agent;
+        let reported_runtime = inner.sessions[index].engram.carried_checks[carried_pos]
+            .runtime
+            .clone();
+        let carried_execution_id = inner.sessions[index].engram.carried_checks[carried_pos]
+            .execution_id
+            .clone();
         let record = inner
             .session_mut_by_index(index)
             .expect("session index should be valid");
@@ -1593,17 +1601,31 @@ impl AppState {
         if let Some(exec_id) = consumed_exec_id.as_deref() {
             engram.mark_codex_terminal_consumed(exec_id);
         }
-        if exclude_turn_generation.is_none() {
+        let removed_live_worktree = if exclude_turn_generation.is_none() {
             engram.running_command_keys.remove(key);
             engram.evicted_running_command_keys.remove(key);
             engram.running_command_started_at.remove(key);
             engram.withheld_command_keys.remove(key);
             engram.finish_uncredited_command_notice_owner(key);
             engram.pending_detached_launcher_notices.remove(key);
+            let before_len = engram.running_command_worktrees.len();
             engram
                 .running_command_worktrees
                 .retain(|(running, _)| running != key);
-        }
+            engram.running_command_worktrees.len() != before_len
+        } else {
+            false
+        };
+        inner.engram_reported_command_starts.settle_carried_match(
+            session_id,
+            reported_provider,
+            reported_runtime,
+            key,
+            explicit_command_id(key, Some(key)),
+            carried_execution_id.as_deref(),
+            exclude_turn_generation,
+            removed_live_worktree,
+        );
         CodexReportedEndOutcome {
             taken_carried: true,
             consumed_terminal: true,

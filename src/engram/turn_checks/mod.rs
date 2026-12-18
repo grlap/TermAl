@@ -42,6 +42,7 @@ mod host;
 mod lifecycle;
 mod plain_writer_interference;
 mod reported_ends;
+mod reported_starts;
 mod verification_bind;
 mod write_places;
 
@@ -59,16 +60,18 @@ pub(crate) use self::claude_interference::{
 };
 pub(crate) use self::host::{EngramHost, EngramRecorderObservation};
 pub(crate) use self::lifecycle::{
-    ENGRAM_CHECK_REF_MAX_BYTES, ENGRAM_CHECK_SUMMARY_MAX_BYTES, ENGRAM_TURN_CHECK_LIMIT,
-    EngramBasisCapture, EngramTurnCheck, EngramUnendedClosure, EngramVerificationKind,
-    collect_unassociated_launch_notices_locked, engram_close_unended_checks,
-    engram_command_started_at, engram_mark_checks_overlapped_by, engram_publish_check_notice,
+    ENGRAM_CHECK_REF_MAX_BYTES, ENGRAM_CHECK_SUMMARY_MAX_BYTES, ENGRAM_RUNNING_COMMAND_LIMIT,
+    ENGRAM_TURN_CHECK_LIMIT, EngramBasisCapture, EngramTurnCheck, EngramUnendedClosure,
+    EngramVerificationKind, collect_unassociated_launch_notices_locked,
+    engram_close_unended_checks, engram_command_started_at, engram_mark_checks_overlapped_by,
+    engram_publish_check_notice,
 };
 pub(crate) use self::plain_writer_interference::engram_note_plain_worker;
 pub(crate) use self::reported_ends::{
     CodexReportedEndOutcome, EngramRunningCodexTest, engram_carry_running_codex_checks,
     engram_check_key_is_its_line,
 };
+pub(crate) use self::reported_starts::EngramReportedCommandStarts;
 pub(crate) use self::verification_bind::{EngramBindMeasurement, EngramVerificationBindTarget};
 pub(crate) use self::write_places::{
     EngramLostMove, engram_command_position, engram_command_write_places,
@@ -76,6 +79,14 @@ pub(crate) use self::write_places::{
 
 #[cfg(test)]
 pub(crate) use self::{
-    carried::*, claude_interference::*, lifecycle::*, reported_ends::*, verification_bind::*,
+    carried::*,
+    claude_interference::*,
+    lifecycle::*,
+    reported_ends::*,
+    reported_starts::{
+        ENGRAM_REPORTED_COMMAND_START_LIMIT, ENGRAM_REPORTED_START_EVICTION_SCOPE_LIMIT,
+        ENGRAM_REPORTED_START_PROTECTED_WORKTREE_LIMIT,
+    },
+    verification_bind::*,
     write_places::*,
 };

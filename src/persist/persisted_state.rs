@@ -46,7 +46,7 @@ use crate::engram::source::{
 };
 use crate::engram::turn_checks::engram_batch_member_lost_line;
 use crate::engram::turn_checks::{EngramCarriedCheck, EngramCarriedLaunchMarker};
-use crate::engram::turn_checks::{EngramHazardIndexCache, EngramHost};
+use crate::engram::turn_checks::{EngramHazardIndexCache, EngramHost, EngramReportedCommandStarts};
 use crate::engram::unadmitted::{
     EngramRuntimeCheckpointBasis, EngramRuntimeClosingJob, EngramRuntimeObservationReport,
     EngramRuntimeObservedTurn, engram_retained_closing_jobs,
@@ -883,6 +883,7 @@ impl PersistedState {
             engram_root_read_cursor: BTreeMap::new(),
             engram_authority_read_cursor: BTreeMap::new(),
             engram_retained_run_reads: EngramRetainedRunReads::default(),
+            engram_reported_command_starts: EngramReportedCommandStarts::default(),
             engram_root_reclamation: EngramRootReclamationSchedule::default(),
             engram_source_root_generation: self.engram_source_root_generation,
             pending_coordination_scope_deletions: self.pending_coordination_scope_deletions.into(),

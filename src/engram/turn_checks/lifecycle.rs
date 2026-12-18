@@ -3,21 +3,22 @@
 // registration owns verification evidence and its producer receipts.
 
 use crate::claude::{
-    ClaudeHazardCause, ClaudeObservationDisposition, EngramObservationProvenance,
+    ClaudeHazardCause, ClaudeObservationDisposition, ClaudeWorkOrigin, EngramObservationProvenance,
     claude_exclude_observation, claude_observation_disposition,
 };
 use crate::engram::check::engram_launcher_output_ran_no_stage;
 #[cfg(test)]
 use crate::engram::check::{EngramBuildDiagnostic, engram_build_toolchain_command};
 use crate::engram::check::{
-    EngramCheckCommand, EngramCheckTarget, EngramCommandExit, EngramShellDialect, EngramShellMove,
-    engram_absolute_launcher_script_root, engram_check_command, engram_check_command_in,
-    engram_check_command_like, engram_check_fingerprint, engram_check_worktree_from,
-    engram_command_directories, engram_detached_focused_writer, engram_exact_path_key,
-    engram_has_absolute_launcher_script, engram_launcher_observation_worktree,
-    engram_launcher_writer_worktree, engram_local_project_root, engram_note_shell_move,
-    engram_observed_check_root, engram_observed_focused_launch, engram_one_call_prefix,
-    engram_path_key, engram_possible_absolute_launchers, engram_project_launcher_worktree,
+    EngramCheckCommand, EngramCheckTarget, EngramCommandExit, EngramShellDialect,
+    EngramShellDirectory, EngramShellMove, engram_absolute_launcher_script_root,
+    engram_check_command, engram_check_command_in, engram_check_command_like,
+    engram_check_fingerprint, engram_check_worktree_from, engram_command_directories,
+    engram_detached_focused_writer, engram_exact_path_key, engram_has_absolute_launcher_script,
+    engram_launcher_observation_worktree, engram_launcher_writer_worktree,
+    engram_local_project_root, engram_note_shell_move, engram_observed_check_root,
+    engram_observed_focused_launch, engram_one_call_prefix, engram_path_key,
+    engram_possible_absolute_launchers, engram_project_launcher_worktree,
     engram_resolve_shell_move, engram_settle_shell_move, engram_shell_move, engram_shell_position,
     engram_unwrap_shell_command, engram_worktree_root, engram_worktree_root_path,
     engram_wrapper_sets_directory,
@@ -71,6 +72,9 @@ use crate::engram::turn_checks::reported_ends::{
     engram_carried_running_key_for_execution, engram_check_end_matches, engram_check_start_matches,
     engram_forget_running_codex_test_for_execution, engram_read_check_end, engram_record_check_end,
 };
+use crate::engram::turn_checks::reported_starts::{
+    ReportedStartAttribution, RetainedLatePlacementInput, explicit_command_id,
+};
 use crate::engram::turn_checks::write_places::{
     EngramCommandPlaces, EngramLineChanges, EngramLostMove, engram_command_write_places,
     engram_line_changes, engram_line_lost_move, engram_resolve_lost_move,
@@ -89,6 +93,7 @@ use crate::engram::verification_record::{
 use crate::host_reads::capture_lifetime::CaptureLifetime;
 #[cfg(test)]
 use crate::host_reads::pinned_git_read::SOURCE_READ_TIMEOUT;
+use crate::session::RuntimeToken;
 use crate::state::{AppState, SessionRecord, StateInner};
 use crate::test_run::{
     TestCommandOriginalStart, TestRunCommandOrigin,
@@ -118,6 +123,12 @@ thread_local! {
     pub(crate) static TEST_ENGRAM_AFTER_START_RESOLUTION: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const {
         std::cell::RefCell::new(None)
     };
+    // Optional test hook invoked in `note_engram_command_described_with_flush`
+    // after off-lock resolution and before the final state lock, used to
+    // deterministically interleave turn rollover or conflicting starts.
+    pub(crate) static TEST_BEFORE_DESCRIBE_APPLY_LOCK: std::cell::RefCell<
+        Option<Box<dyn FnOnce()>>,
+    > = const { std::cell::RefCell::new(None) };
 }
 
 pub(crate) fn engram_command_started_at() -> String {
@@ -508,6 +519,32 @@ pub(crate) fn engram_session_command_label(key: &str) -> String {
 /// `still_running_started_at`): a command does not overlap its own check, while
 /// a new invocation reusing the key still marks an earlier overlapping check.
 /// `did` says what the command did, as its cause tells it.
+/// Conservatively records a shell directory move reported by a refused or
+/// conflicted command frame without overwriting an existing pending move of
+/// `key`. If the refused frame changes directory, the shell's location becomes
+/// uncertain among its current directory, any existing pending destination, and
+/// the refused frame's own destination(s).
+fn engram_note_refused_shell_move(
+    record: &mut SessionRecord,
+    runtime: &Option<RuntimeToken>,
+    shell_move: EngramShellMove,
+    moving_to: Option<String>,
+    loss: Option<EngramLostMove>,
+) {
+    if shell_move == EngramShellMove::Stays || record.runtime.runtime_token() != *runtime {
+        return;
+    }
+    let shell = EngramShellDirectory::current(record);
+    match (shell_move, loss) {
+        (_, Some(loss)) => shell.lose(loss.targets, loss.computed),
+        (EngramShellMove::To(_), None) => {
+            let unresolved = moving_to.is_none();
+            shell.lose(moving_to.into_iter().collect(), unresolved);
+        }
+        _ => shell.lose(Vec::new(), true),
+    }
+}
+
 fn engram_mark_own_checks_for_command(
     record: &mut SessionRecord,
     key: &str,
@@ -926,6 +963,199 @@ pub(crate) fn engram_session_command_reads_only(record: &SessionRecord, ran: Opt
         && ran.is_some_and(|ran| engram_command_reads_only(ran, &record.session.workdir))
 }
 
+/// Snapshot of an open live command continuation captured before off-lock
+/// placement resolution so later locks can confirm the same open entry,
+/// key owner, attached runtime token, and turn generation before merging
+/// retained-placement worktrees.
+struct LiveContinuationTarget {
+    attribution: ReportedStartAttribution,
+    attached_runtime: Option<RuntimeToken>,
+    turn_generation: u64,
+    expected_execution_id: Option<String>,
+    was_worktree_evicted: bool,
+}
+
+fn live_partial_continuation_frame(ran: Option<&str>, cwd: Option<&str>) -> bool {
+    let has_ran = ran.is_some_and(|cmd| !cmd.trim().is_empty());
+    let has_cwd = cwd.is_some_and(|dir| !dir.trim().is_empty());
+    has_ran != has_cwd
+}
+
+fn capture_live_continuation_target(
+    inner: &StateInner,
+    index: usize,
+    session_id: &str,
+    key: &str,
+    attribution: Option<&ReportedStartAttribution>,
+    require_acp_command_match: Option<Option<&str>>,
+) -> Option<LiveContinuationTarget> {
+    if key.trim().is_empty() {
+        return None;
+    }
+    let record = &inner.sessions[index];
+    let still_live_in_worktrees = record
+        .engram
+        .running_command_worktrees
+        .iter()
+        .any(|(running, _)| running == key);
+    let still_live_in_collections =
+        still_live_in_worktrees || record.engram.running_command_keys.contains_key(key);
+    if !still_live_in_collections && require_acp_command_match.is_none() {
+        return None;
+    }
+    let attribution = attribution?;
+    let attached_runtime = record.runtime.runtime_token();
+    if !attached_runtime
+        .as_ref()
+        .is_none_or(|attached| attribution.runtime.as_ref() == Some(attached))
+    {
+        return None;
+    }
+    if let Some(progress_ran) = require_acp_command_match {
+        if attribution.provider.acp_runtime().is_none() {
+            return None;
+        }
+        let (expected_execution_id, was_worktree_evicted) = inner
+            .engram_reported_command_starts
+            .open_acp_progress_continuation_identity(
+                session_id,
+                attribution.provider,
+                attribution.runtime.as_ref(),
+                key,
+                attribution.turn_generation,
+                attribution.completion_turn_generation,
+                still_live_in_worktrees,
+                progress_ran,
+            )?;
+        return Some(LiveContinuationTarget {
+            attribution: attribution.clone(),
+            attached_runtime,
+            turn_generation: record.active_turn_generation,
+            expected_execution_id,
+            was_worktree_evicted,
+        });
+    }
+    inner
+        .engram_reported_command_starts
+        .has_open_continuation_start(
+            session_id,
+            attribution.provider,
+            attribution.runtime.as_ref(),
+            key,
+            attribution.turn_generation,
+            attribution.completion_turn_generation,
+            still_live_in_worktrees,
+        )
+        .then(|| LiveContinuationTarget {
+            attribution: attribution.clone(),
+            attached_runtime,
+            turn_generation: record.active_turn_generation,
+            expected_execution_id: None,
+            was_worktree_evicted: !still_live_in_worktrees,
+        })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn confirm_live_continuation_target(
+    inner: &StateInner,
+    index: usize,
+    session_id: &str,
+    key: &str,
+    target: &LiveContinuationTarget,
+    current_attribution: Option<&ReportedStartAttribution>,
+    still_live_in_worktrees: bool,
+    require_acp_command_match: Option<Option<&str>>,
+) -> bool {
+    let record = &inner.sessions[index];
+    let current_runtime = record.runtime.runtime_token();
+    if current_runtime != target.attached_runtime
+        || record.active_turn_generation != target.turn_generation
+        || current_attribution != Some(&target.attribution)
+        || !current_runtime
+            .as_ref()
+            .is_none_or(|attached| target.attribution.runtime.as_ref() == Some(attached))
+    {
+        return false;
+    }
+    if let Some(progress_ran) = require_acp_command_match {
+        target.attribution.provider.acp_runtime().is_some()
+            && inner
+                .engram_reported_command_starts
+                .open_acp_progress_continuation_identity(
+                    session_id,
+                    target.attribution.provider,
+                    target.attribution.runtime.as_ref(),
+                    key,
+                    target.attribution.turn_generation,
+                    target.attribution.completion_turn_generation,
+                    still_live_in_worktrees,
+                    progress_ran,
+                )
+                .is_some_and(|(execution_id, was_worktree_evicted)| {
+                    execution_id == target.expected_execution_id
+                        && was_worktree_evicted == target.was_worktree_evicted
+                })
+    } else {
+        (!still_live_in_worktrees) == target.was_worktree_evicted
+            && inner
+                .engram_reported_command_starts
+                .has_open_continuation_start(
+                    session_id,
+                    target.attribution.provider,
+                    target.attribution.runtime.as_ref(),
+                    key,
+                    target.attribution.turn_generation,
+                    target.attribution.completion_turn_generation,
+                    still_live_in_worktrees,
+                )
+    }
+}
+
+/// Applies the shared `WorktreeEvicted` -> `LiveOwner` overflow-wildcard rule
+/// after `engram_place_command_worktrees`: preserves the concrete placed roots
+/// for coverage accounting (never recording `None` as concrete coverage) and
+/// appends one wildcard `None` when a writing command lost retained places past
+/// the retention cap or already carried a live overflow wildcard.
+fn apply_retention_overflow_wildcard(
+    worktrees: &mut Vec<Option<String>>,
+    reads_only: bool,
+    reinstatement_overflowed: bool,
+    existing_live_overflow_wildcard: bool,
+) -> (Vec<Option<String>>, bool) {
+    let retention_overflow_wildcard =
+        (reinstatement_overflowed || existing_live_overflow_wildcard) && !reads_only;
+    let concrete_worktrees_for_coverage = worktrees.clone();
+    if retention_overflow_wildcard && !worktrees.contains(&None) {
+        worktrees.push(None);
+    }
+    (concrete_worktrees_for_coverage, retention_overflow_wildcard)
+}
+
+fn resolve_late_retained_worktrees(input: RetainedLatePlacementInput) -> Vec<Option<String>> {
+    let mut resolved = input.known_worktrees;
+    if let Some(places) = input.places.as_ref() {
+        for cmd in &input.commands {
+            for wt in engram_command_worktrees(&input.workdir, places, cmd.as_deref(), None) {
+                if !resolved.contains(&wt) {
+                    resolved.push(wt);
+                }
+            }
+        }
+    }
+    if input.overflowed && !resolved.contains(&None) {
+        resolved.push(None);
+    }
+    resolved
+}
+
+fn merge_worktrees_dedup(dst: &mut Vec<Option<String>>, extra: Vec<Option<String>>) {
+    for worktree in extra {
+        if !dst.contains(&worktree) {
+            dst.push(worktree);
+        }
+    }
+}
+
 /// Records in `record` that its running command `key` may write in
 /// `worktrees`, joining them with any recorded for it already: a later report
 /// of where it runs does not undo what it may have written where it ran
@@ -938,7 +1168,8 @@ fn engram_note_command_worktrees(
     key: &str,
     worktrees: Vec<Option<String>>,
     first_start_tick: Option<u64>,
-) -> Option<u64> {
+) -> (Option<u64>, Option<String>) {
+    let mut evicted_key = None;
     let running = &mut record.engram.running_command_worktrees;
     match running.iter_mut().find(|(running, _)| running == key) {
         Some((_, known)) => {
@@ -951,6 +1182,7 @@ fn engram_note_command_worktrees(
         None => {
             if running.len() >= ENGRAM_RUNNING_COMMAND_LIMIT {
                 let (evicted, _) = running.remove(0);
+                evicted_key = Some(evicted.clone());
                 if record.engram.running_command_keys.contains_key(&evicted) {
                     record.engram.evicted_running_command_keys.insert(evicted);
                 } else {
@@ -960,7 +1192,7 @@ fn engram_note_command_worktrees(
             running.push((key.to_owned(), worktrees));
         }
     }
-    if let Some(tick) = first_start_tick {
+    let tick = if let Some(tick) = first_start_tick {
         record.engram.evicted_running_command_keys.remove(key);
         record
             .engram
@@ -969,7 +1201,8 @@ fn engram_note_command_worktrees(
         Some(tick)
     } else {
         record.engram.running_command_started_at.get(key).copied()
-    }
+    };
+    (tick, evicted_key)
 }
 
 /// The session at `index` starts a turn: the commands of its earlier turn are
@@ -983,6 +1216,9 @@ pub(crate) fn engram_note_turn_started(inner: &mut StateInner, index: usize) {
     clear_finished_unclassified_test_commands_locked(inner, &session_id, turn_generation, false);
     let record = &mut inner.sessions[index];
     let outstanding = &record.claude_outstanding;
+    inner
+        .engram_reported_command_starts
+        .note_turn_started(&session_id, |id| outstanding.holds(id));
     record
         .engram
         .running_command_worktrees
@@ -1668,6 +1904,82 @@ fn engram_observed_command_worktree(
     observed
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TestRunFinishPolicy {
+    Normal,
+    ConflictedUnknownOnly,
+    Skip,
+}
+
+fn peek_test_command_original_start_locked(
+    inner: &StateInner,
+    index: usize,
+    session_id: &str,
+    provenance: &EngramObservationProvenance,
+    key: &str,
+    ran: Option<&str>,
+) -> TestCommandOriginalStart {
+    if ran.is_none() {
+        return TestCommandOriginalStart::None;
+    }
+    let runtime = test_run_runtime_identity(&inner.sessions[index], provenance);
+    let tool = sha256_hex(key.as_bytes());
+    if inner
+        .test_runs
+        .unclassified_commands
+        .values()
+        .any(|pending| {
+            pending.origin.session_id == session_id
+                && pending.origin.runtime_identity == runtime
+                && pending.origin.runtime_identity.is_some()
+                && pending.origin.tool_identity == tool
+                && match provenance {
+                    EngramObservationProvenance::Runtime {
+                        turn_generation, ..
+                    } => pending.origin.turn_generation == *turn_generation,
+                    EngramObservationProvenance::Claude(origin) => match &origin.origin {
+                        ClaudeWorkOrigin::Attempt { turn_generation } => {
+                            pending.origin.turn_generation == *turn_generation
+                        }
+                        ClaudeWorkOrigin::Adopted { .. } | ClaudeWorkOrigin::Unattributed => false,
+                    },
+                    EngramObservationProvenance::Ambient => true,
+                }
+        })
+    {
+        return TestCommandOriginalStart::ThisTurn;
+    }
+    let current_turn = inner.sessions[index].active_turn_generation;
+    let mut found = TestCommandOriginalStart::None;
+    for row in inner.test_run_observations.values().filter(|row| {
+        row.summary.owner_session_id.as_deref() == Some(session_id)
+            && row.runtime_identity == runtime
+            && row.runtime_identity.is_some()
+            && row.tool_identity == tool
+            && row.summary.ended_at.is_none()
+            && match provenance {
+                EngramObservationProvenance::Runtime {
+                    turn_generation, ..
+                } => row.turn_generation == *turn_generation,
+                EngramObservationProvenance::Claude(origin) => match &origin.origin {
+                    ClaudeWorkOrigin::Attempt { turn_generation } => {
+                        row.turn_generation == *turn_generation
+                    }
+                    ClaudeWorkOrigin::Adopted { .. } | ClaudeWorkOrigin::Unattributed => false,
+                },
+                EngramObservationProvenance::Ambient => true,
+            }
+    }) {
+        if !matches!(provenance, EngramObservationProvenance::Ambient)
+            || row.turn_generation == current_turn
+        {
+            return TestCommandOriginalStart::ThisTurn;
+        }
+        found = TestCommandOriginalStart::EarlierTurn;
+    }
+    found
+}
+
 impl AppState {
     // Recover only this invocation's original facts, before a first delayed
     // description consumes its saved start. A description without a start
@@ -1739,6 +2051,9 @@ impl AppState {
     /// and from where the commands before it left that shell
     /// (`engram_command_directories`), a `cd` counting once its command has
     /// run; where TermAl could not follow them no check is kept.
+    /// Treats `key` as a provider-supplied explicit ID (`Some(key)`); ID-less
+    /// fallback callers must use `note_engram_command_started_with_card` with
+    /// `explicit_id: None`.
     pub(crate) fn note_engram_command_started(
         &self,
         session_id: &str,
@@ -1750,7 +2065,12 @@ impl AppState {
         self.note_engram_command_started_with_card(
             session_id,
             provenance,
+            None,
+            None,
             key,
+            Some(key),
+            false,
+            false,
             ran,
             cwd,
             engram_interference_tick(),
@@ -1759,11 +2079,17 @@ impl AppState {
         .expect("a start without a transcript update cannot fail");
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn note_engram_command_started_with_card(
         &self,
         session_id: &str,
         provenance: &EngramObservationProvenance,
+        reported_start_provenance: Option<&EngramObservationProvenance>,
+        producing_runtime: Option<&RuntimeToken>,
         key: &str,
+        explicit_id: Option<&str>,
+        is_acp_progress_update: bool,
+        reported_command_conflicted: bool,
         ran: Option<&str>,
         cwd: Option<&str>,
         observed_interference_tick: u64,
@@ -1788,6 +2114,11 @@ impl AppState {
             .is_none()
             .then(|| ran.and_then(|line| engram_observed_focused_launch(line, provenance)))
             .flatten();
+        let deferred_launcher = recognised
+            .as_ref()
+            .filter(|cmd| EngramHost::launcher_arguments(cmd).is_some())
+            .or(focused_launch.as_ref())
+            .cloned();
         // A runtime that reports no directory may run its commands in one
         // shell, which keeps a `cd` for the commands after it.
         let shell_move = match (cwd, ran) {
@@ -1815,12 +2146,115 @@ impl AppState {
             unresolved_writers,
             test_run_origin,
             prior_detached_notice,
+            pre_acp_progress_target,
+            acp_progress_retained_input,
+            mut provisional_launcher_guard,
         ) = {
             let mut inner = self.inner.lock().expect("state mutex poisoned");
             let Some(index) = inner.find_session_index(session_id) else {
                 drop(inner);
                 return publish_card();
             };
+            let still_live_in_worktrees_pre = inner.sessions[index]
+                .engram
+                .running_command_worktrees
+                .iter()
+                .any(|(running, _)| running == key);
+            let already_running_pre = inner.sessions[index]
+                .engram
+                .running_command_keys
+                .contains_key(key)
+                || still_live_in_worktrees_pre;
+            let pre_attribution = ReportedStartAttribution::resolve(
+                &inner.sessions[index],
+                provenance,
+                reported_start_provenance,
+                producing_runtime,
+            );
+            let is_acp_start_pre = pre_attribution
+                .as_ref()
+                .is_some_and(|attr| attr.provider.acp_runtime().is_some());
+            let has_entry_pre = pre_attribution.as_ref().is_some_and(|attr| {
+                inner.engram_reported_command_starts.has_entry(
+                    session_id,
+                    attr.provider,
+                    attr.runtime.as_ref(),
+                    key,
+                )
+            });
+            let allow_pre_deferred_launcher = if is_acp_start_pre {
+                !reported_command_conflicted
+                    && !is_acp_progress_update
+                    && !already_running_pre
+                    && !has_entry_pre
+            } else {
+                !reported_command_conflicted
+            };
+            let acp_progress_needs_retained = is_acp_progress_update
+                && !reported_command_conflicted
+                && explicit_command_id(key, explicit_id).is_some()
+                && (live_partial_continuation_frame(ran, cwd) || !still_live_in_worktrees_pre);
+            let pre_acp_progress_target = acp_progress_needs_retained
+                .then(|| {
+                    capture_live_continuation_target(
+                        &inner,
+                        index,
+                        session_id,
+                        key,
+                        pre_attribution.as_ref(),
+                        Some(ran),
+                    )
+                })
+                .flatten();
+            let can_describe_pre_launcher = if is_acp_start_pre {
+                !reported_command_conflicted
+                    && is_acp_progress_update
+                    && (still_live_in_worktrees_pre
+                        || pre_acp_progress_target
+                            .as_ref()
+                            .is_some_and(|target| target.was_worktree_evicted))
+                    && pre_attribution.as_ref().is_some_and(|attr| {
+                        inner
+                            .engram_reported_command_starts
+                            .live_entry_allows_placement_update(
+                                session_id,
+                                attr.provider,
+                                attr.runtime.as_ref(),
+                                key,
+                                attr.turn_generation,
+                                attr.completion_turn_generation,
+                                still_live_in_worktrees_pre,
+                                ran,
+                            )
+                    })
+            } else {
+                !reported_command_conflicted
+            };
+            let acp_progress_retained_input = pre_acp_progress_target.as_ref().and_then(|target| {
+                inner
+                    .engram_reported_command_starts
+                    .unsettled_late_placement_context(
+                        session_id,
+                        target.attribution.provider,
+                        target.attribution.runtime.as_ref(),
+                        key,
+                    )
+                    .and_then(|context| {
+                        if target.was_worktree_evicted {
+                            Some(context.reinstatement_placement_input(
+                                cwd,
+                                ran,
+                                &inner.sessions[index].session.workdir,
+                            ))
+                        } else {
+                            context.late_placement_input(
+                                cwd,
+                                ran,
+                                &inner.sessions[index].session.workdir,
+                            )
+                        }
+                    })
+            });
             let (
                 session_agent,
                 workdir,
@@ -1891,22 +2325,31 @@ impl AppState {
                     engram.pending_detached_launcher_notices.get(key).cloned(),
                 )
             };
-            let launcher = recognised
-                .as_ref()
-                .filter(|cmd| EngramHost::launcher_arguments(cmd).is_some())
-                .or(focused_launch.as_ref());
+            let launcher = deferred_launcher.as_ref();
+            let (matched_pre_launcher, provisional_launcher_guard) = if can_describe_pre_launcher
+                && let Some(command) = launcher
+            {
+                test_run_origin.describe_deferred_launcher_provisional(&inner, provenance, command)
+            } else {
+                (false, None)
+            };
             // Non-launcher checks (including declarations resolved off-lock)
             // also need to remember writers that settle before installation.
-            let needs_exposure = ran.is_none()
+            // Never publish a committed LauncherPlan onto a shared unclassified
+            // start or deferred exposure for a conflicted, duplicate, or
+            // unconfirmed ACP frame before Lock 2 admits it.
+            let needs_exposure = (ran.is_none()
+                && (!is_acp_start_pre || allow_pre_deferred_launcher))
                 || (mediated_check.is_some() && launcher.is_none())
-                || launcher.is_some_and(|command| {
-                    !test_run_origin.describe_deferred_launcher(&inner, provenance, command)
-                });
+                || (launcher.is_some() && !matched_pre_launcher && allow_pre_deferred_launcher);
             if needs_exposure
                 && !(matches!(provenance, EngramObservationProvenance::Claude(_))
                     && test_run_origin.take_frame_start(&mut inner))
             {
-                test_run_origin.track_deferred_start(&mut inner, launcher);
+                test_run_origin.track_deferred_start(
+                    &mut inner,
+                    allow_pre_deferred_launcher.then_some(launcher).flatten(),
+                );
             }
             // Only a recognised test can start a check that counts the
             // other writers in a turn now (`engram_other_writer_cause_cached`).
@@ -1933,21 +2376,15 @@ impl AppState {
                 unresolved_writers,
                 test_run_origin,
                 prior_detached_notice,
+                pre_acp_progress_target,
+                acp_progress_retained_input,
+                provisional_launcher_guard,
             )
         };
         // A visible Running card can race a registration. The original
         // launch now carries its plan, even on a repeated ACP start. Publish
         // outside the state lock, before any filesystem work or snapshots.
         publish_card()?;
-        if ran.is_none() {
-            self.remember_unclassified_test_command(
-                test_run_origin.clone(),
-                workdir.clone(),
-                started_at.clone(),
-                places.clone(),
-                write_places.possible_directories(),
-            );
-        }
         // Where the command's `cd` leads, from where its shell is presumed to
         // be; it moves the shell only once the command has run. A line TermAl
         // cannot follow loses the shell among the places its changes lead to.
@@ -1959,7 +2396,15 @@ impl AppState {
         // The session's worktree and those the command may write in, resolved
         // here off the lock, for overlap marking under it.
         let workdir_worktree = engram_worktree_root(FsPath::new(&workdir));
-        let worktrees = engram_command_worktrees(&workdir, &write_places, ran, loss.as_ref());
+        let mut worktrees = engram_command_worktrees(&workdir, &write_places, ran, loss.as_ref());
+        let acp_progress_restored_unplaced = acp_progress_retained_input
+            .as_ref()
+            .is_some_and(|input| input.restored_unplaced);
+        let acp_progress_retained_overflowed = acp_progress_retained_input
+            .as_ref()
+            .is_some_and(|input| input.overflowed);
+        let acp_progress_retained_worktrees =
+            acp_progress_retained_input.map(resolve_late_retained_worktrees);
         let resolved_writers = engram_resolve_writer_worktrees(unresolved_writers);
         let mediated = started.is_some();
         // A line no built-in recognises may be a declared test command of the
@@ -2017,29 +2462,18 @@ impl AppState {
         for (_, _, binding) in declared.iter_mut().chain(visibility_declared.iter_mut()) {
             applied.bind(binding);
         }
-        // ACP may repeat a start when it first supplies command text. Consume
-        // any saved original observation before considering a new start; this
-        // does not create a retroactive check or borrow the current grant.
+        // Resolve off-lock launch locations and observed roots before the
+        // authoritative final lock decides admission, without mutating
+        // `test_run_observations` or `unclassified_commands` until that same
+        // lock accepts the start.
         let original_launch_location =
             self.observed_full_launch_location(&test_run_origin, recognised.as_ref(), cwd, None);
-        let original_start =
-            self.observe_test_command_description(session_id, provenance, key, ran, cwd);
-        let has_original_start = original_start != TestCommandOriginalStart::None;
-        // An Ambient description may select an older or ambiguous original
-        // start. If the exact original was not recoverable above, do not
-        // substitute this frame's timestamp or current turn identity.
-        let launch_location = original_launch_location.or_else(|| {
-            (!has_original_start)
-                .then(|| {
-                    self.observed_full_launch_location(
-                        &test_run_origin,
-                        recognised.as_ref(),
-                        cwd,
-                        Some((&workdir, places.as_deref(), &started_at)),
-                    )
-                })
-                .flatten()
-        });
+        let fresh_launch_location = self.observed_full_launch_location(
+            &test_run_origin,
+            recognised.as_ref(),
+            cwd,
+            Some((&workdir, places.as_deref(), &started_at)),
+        );
         let check_exposure = target
             .as_ref()
             .and_then(|_| test_run_origin.check_start_exposure());
@@ -2047,65 +2481,69 @@ impl AppState {
             .as_ref()
             .or_else(|| declared.as_ref().map(|(command, _, _)| command))
             .or_else(|| visibility_declared.as_ref().map(|(command, _, _)| command));
-        let launch_observation =
-            focused_launch.filter(|_| observation_command.is_none() && !has_original_start);
-        if let Some(command) = observation_command.or(launch_observation.as_ref())
-            && !has_original_start
-        {
-            // The same start's validated target is also the observation's
-            // source. A named linked root must not be resolved again as the
-            // session worktree, nor lent to a different command.
-            let observed_root = match target.as_ref() {
-                Some((_, validated_command, target)) => {
-                    (validated_command == command).then(|| target.root.clone())
-                }
-                None if launch_observation.is_some() => engram_launcher_observation_worktree(
-                    command,
-                    FsPath::new(&workdir),
-                    places.as_deref(),
-                    test_run_origin.source_root.as_ref(),
-                )
-                .map(|target| target.root)
-                .or_else(|| {
-                    engram_project_launcher_worktree(
+        let launch_observation = focused_launch.filter(|_| observation_command.is_none());
+        let prepared_test_run_start =
+            observation_command
+                .or(launch_observation.as_ref())
+                .map(|command| {
+                    // The same start's validated target is also the observation's
+                    // source. A named linked root must not be resolved again as the
+                    // session worktree, nor lent to a different command.
+                    let observed_root = match target.as_ref() {
+                        Some((_, validated_command, target)) => {
+                            (validated_command == command).then(|| target.root.clone())
+                        }
+                        None if launch_observation.is_some() => {
+                            engram_launcher_observation_worktree(
+                                command,
+                                FsPath::new(&workdir),
+                                places.as_deref(),
+                                test_run_origin.source_root.as_ref(),
+                            )
+                            .map(|target| target.root)
+                            .or_else(|| {
+                                engram_project_launcher_worktree(
+                                    command,
+                                    FsPath::new(&workdir),
+                                    local_project_root.as_deref().map(FsPath::new),
+                                    places.as_deref(),
+                                )
+                            })
+                        }
+                        None => engram_observed_check_root(
+                            command,
+                            FsPath::new(&workdir),
+                            places.as_deref(),
+                            test_run_origin.source_root.as_ref(),
+                        )
+                        .or_else(|| {
+                            engram_project_launcher_worktree(
+                                command,
+                                FsPath::new(&workdir),
+                                local_project_root.as_deref().map(FsPath::new),
+                                places.as_deref(),
+                            )
+                        }),
+                    };
+                    test_run_origin.resolve_possible_launcher_roots(
                         command,
                         FsPath::new(&workdir),
-                        local_project_root.as_deref().map(FsPath::new),
-                        places.as_deref(),
+                        write_places.possible_directories(),
+                    );
+                    let declared_binding = declared
+                        .as_ref()
+                        .map(|(_, _, binding)| binding.clone())
+                        .or_else(|| {
+                            visibility_declared
+                                .as_ref()
+                                .map(|(_, _, binding)| binding.clone())
+                        });
+                    (
+                        command.clone(),
+                        observed_root.unwrap_or_default(),
+                        declared_binding,
                     )
-                }),
-                None => engram_observed_check_root(
-                    command,
-                    FsPath::new(&workdir),
-                    places.as_deref(),
-                    test_run_origin.source_root.as_ref(),
-                )
-                .or_else(|| {
-                    engram_project_launcher_worktree(
-                        command,
-                        FsPath::new(&workdir),
-                        local_project_root.as_deref().map(FsPath::new),
-                        places.as_deref(),
-                    )
-                }),
-            };
-            test_run_origin.resolve_possible_launcher_roots(
-                command,
-                FsPath::new(&workdir),
-                write_places.possible_directories(),
-            );
-            let declared_binding = declared
-                .as_ref()
-                .map(|(_, _, binding)| binding)
-                .or_else(|| visibility_declared.as_ref().map(|(_, _, binding)| binding));
-            self.observe_test_command_start(
-                test_run_origin,
-                command,
-                &observed_root.unwrap_or_default(),
-                &started_at,
-                declared_binding,
-            );
-        }
+                });
         #[cfg(test)]
         TEST_ENGRAM_COMMAND_START_TIMING.with(|slot| {
             if let Some((now, next)) = slot.borrow_mut().as_mut()
@@ -2201,177 +2639,446 @@ impl AppState {
         {
             hook();
         }
-        let mut inner = self.inner.lock().expect("state mutex poisoned");
-        // Before any writer is counted below, in this same hold of the lock.
-        engram_note_writer_worktrees(&mut inner, resolved_writers);
-        let Some(index) = inner.find_session_index(session_id) else {
-            return Ok(());
-        };
-        // Whether the session's grant may take this command, decided in the
-        // section that applies it.
-        let disposition = claude_observation_disposition(&inner.sessions[index], provenance);
-        let diagnostics_enabled = ordinary_runtime_observation_enabled(&inner, session_id);
-        // Any session's command may write, under a check another session
-        // still has open in a worktree the command runs in.
-        let record = inner
-            .session_mut_by_index(index)
-            .expect("session index should be valid");
-        engram_note_session_worktree(record, &workdir, workdir_worktree);
-        // A place TermAl cannot name counts where the session works.
-        let (worktrees, unplaced) = engram_place_command_worktrees(record, worktrees);
-        // A command that only reads writes nowhere: it is kept as running,
-        // so its end is known to have had a start, with no place to write in.
-        let reads_only = engram_session_command_reads_only(record, ran);
-        let already_running = record.engram.running_command_keys.contains_key(key)
-            || record
+        let admitted_for_test_runs = (|| -> bool {
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
+            // Before any writer is counted below, in this same hold of the lock.
+            engram_note_writer_worktrees(&mut inner, resolved_writers);
+            let Some(index) = inner.find_session_index(session_id) else {
+                return false;
+            };
+            // Whether the session's grant may take this command, decided in the
+            // section that applies it.
+            let disposition = claude_observation_disposition(&inner.sessions[index], provenance);
+            let diagnostics_enabled = ordinary_runtime_observation_enabled(&inner, session_id);
+            let still_live_in_worktrees = inner.sessions[index]
                 .engram
                 .running_command_worktrees
                 .iter()
                 .any(|(running, _)| running == key);
-        let command_started_at = engram_note_command_worktrees(
-            record,
-            key,
-            if reads_only {
-                Vec::new()
-            } else {
-                worktrees.clone()
-            },
-            (!already_running).then_some(observed_interference_tick),
-        );
-        // The holder's own command where one of its carried checks runs, or
-        // any writing command TermAl cannot place, fences its open carried
-        // checks, unless it only reads.
-        engram_fence_carried_for_own_command(record, &worktrees, ran, unplaced);
-        // Outstanding Claude work keeps every place its command was placed,
-        // and what it may have written under there since it was registered is
-        // reconciled with it (`claude_interference.rs`).
-        let placed = !reads_only && record.claude_outstanding.holds(key);
-        if placed {
-            record.claude_outstanding.place(key, &worktrees);
-        }
-        // A replaced runtime's shell is not the session's: its `cd` moves
-        // nothing the session's commands start from.
-        if disposition != ClaudeObservationDisposition::Replaced {
-            engram_note_shell_move(
-                record,
-                key,
-                &runtime,
-                shell_move,
-                (position.as_deref(), moving_to),
-                loss,
+            let already_running = inner.sessions[index]
+                .engram
+                .running_command_keys
+                .contains_key(key)
+                || still_live_in_worktrees;
+            let post_attribution = ReportedStartAttribution::resolve(
+                &inner.sessions[index],
+                provenance,
+                reported_start_provenance,
+                producing_runtime,
             );
-        }
-        if disposition == ClaudeObservationDisposition::Current
-            && let Some(EngramUncreditedLine::Placement(line)) = withheld_line.as_ref()
-        {
-            record.engram.set_pending_source_root_line(line.clone());
-        }
-        // A disabled declaration is told once for each content it has.
-        if disposition == ClaudeObservationDisposition::Current
-            && let Some((sha256, line)) = declaration_line
-        {
-            let told = format!("{sha256}\n{line}");
-            if record.engram.declaration_disabled_told.as_deref() != Some(told.as_str()) {
-                record.engram.set_pending_source_root_line(line);
-                record.engram.declaration_disabled_told = Some(told);
-            }
-        }
-        // Outstanding Claude work whose scope grew fences what it may overlap
-        // first, so the checks it reaches keep its cause.
-        if placed {
-            engram_reconcile_claude_work(&mut inner, index, &[key.to_owned()]);
-        }
-        // A carried check of another session is fenced for this command
-        // where it may write, unless it only reads.
-        engram_mark_checks_overlapped_by(
-            &mut inner,
-            index,
-            EngramWriterAct::Command {
-                worktrees: &worktrees,
-                ran,
-                unplaced,
-            },
-        );
-        // A foreign or unattributed command may write under the session's
-        // open checks, so it still marks overlap. It cannot start a check or
-        // claim a running key for the current ordinary observation owner
-        // (`claude/outstanding_work.rs`).
-        // Recognition belongs to this existing start owner for every harness.
-        // An ordinary trace records the same facts without requiring a grant.
-        // A built-in recognition wins; otherwise the declaration bound at
-        // this start (with or without a claimed work binding) names the
-        // check, so its end finds the same entry.
-        let observed_command = recognised
-            .as_ref()
-            .or_else(|| declared.as_ref().map(|(command, _, _)| command))
-            .or_else(|| visibility_declared.as_ref().map(|(command, _, _)| command));
-        let observed_declaration = declared
-            .as_ref()
-            .map(|(_, _, binding)| binding)
-            .or_else(|| visibility_declared.as_ref().map(|(_, _, binding)| binding));
-        observe_runtime_unadmitted_recognized_command(
-            &mut inner.sessions[index],
-            provenance,
-            &EngramRecorderObservation::CommandStarted { key, ran, cwd },
-            observed_command,
-            observed_declaration,
-        );
-        if disposition != ClaudeObservationDisposition::Current {
-            for check in &mut inner.sessions[index].engram.active_turn_checks {
-                if check.overlaps_started_at(command_started_at) {
-                    check.note_overlap(|| {
-                        format!(
-                            "{}, which its ordinary observation does not own, started",
-                            engram_session_command_label(key)
+            // When a status-bearing ACP progress update carries a partial live
+            // continuation (`cwd`-only or `ran`-only) or reinstates a
+            // `WorktreeEvicted` entry (including unchanged command without `cwd`
+            // or status-only `in_progress`), merge precomputed retained/known
+            // worktrees once the exact same open entry, key owner, attached
+            // runtime token, turn generation, and execution_id are revalidated
+            // under this lock. Under uncertainty never merge a stale snapshot,
+            // never mark new places covered, and never promote an unconfirmed
+            // evicted entry to `LiveOwner`.
+            let verified_explicit_id = explicit_command_id(key, explicit_id);
+            let acp_progress_needs_retained = is_acp_progress_update
+                && !reported_command_conflicted
+                && verified_explicit_id.is_some()
+                && (live_partial_continuation_frame(ran, cwd) || !still_live_in_worktrees);
+            let acp_progress_retained_confirmed = acp_progress_needs_retained
+                && pre_acp_progress_target.as_ref().is_some_and(|target| {
+                    confirm_live_continuation_target(
+                        &inner,
+                        index,
+                        session_id,
+                        key,
+                        target,
+                        post_attribution.as_ref(),
+                        still_live_in_worktrees,
+                        Some(ran),
+                    )
+                });
+            let acp_progress_uncertain = acp_progress_needs_retained
+                && !acp_progress_retained_confirmed
+                && post_attribution.as_ref().is_some_and(|attr| {
+                    attr.provider.acp_runtime().is_some()
+                        && inner
+                            .engram_reported_command_starts
+                            .has_open_acp_progress_continuation_start(
+                                session_id,
+                                attr.provider,
+                                attr.runtime.as_ref(),
+                                key,
+                                attr.turn_generation,
+                                attr.completion_turn_generation,
+                                still_live_in_worktrees,
+                                ran,
+                            )
+                });
+            let is_acp_start = post_attribution
+                .as_ref()
+                .is_some_and(|attr| attr.provider.acp_runtime().is_some());
+            let tracked_acp_key_after_slot_loss = !still_live_in_worktrees
+                && verified_explicit_id.is_some()
+                && is_acp_start
+                && (is_acp_progress_update
+                    || already_running
+                    || post_attribution.as_ref().is_some_and(|attr| {
+                        inner.engram_reported_command_starts.has_entry(
+                            session_id,
+                            attr.provider,
+                            attr.runtime.as_ref(),
+                            key,
                         )
-                    });
+                    }));
+            let refused_acp_reinstatement = (reported_command_conflicted && is_acp_start)
+                || (!still_live_in_worktrees
+                    && !acp_progress_retained_confirmed
+                    && tracked_acp_key_after_slot_loss);
+            if acp_progress_retained_confirmed
+                && let Some(retained_worktrees) = acp_progress_retained_worktrees
+            {
+                merge_worktrees_dedup(&mut worktrees, retained_worktrees);
+            }
+            let acp_reinstatement_overflowed = acp_progress_retained_confirmed
+                && pre_acp_progress_target
+                    .as_ref()
+                    .is_some_and(|target| target.was_worktree_evicted)
+                && acp_progress_retained_overflowed;
+            let existing_live_overflow_wildcard = still_live_in_worktrees
+                && inner.sessions[index]
+                    .engram
+                    .running_command_worktrees
+                    .iter()
+                    .any(|(running, wts)| running == key && wts.iter().any(Option::is_none))
+                && post_attribution.as_ref().is_some_and(|attr| {
+                    inner
+                        .engram_reported_command_starts
+                        .live_entry_allows_placement_update(
+                            session_id,
+                            attr.provider,
+                            attr.runtime.as_ref(),
+                            key,
+                            attr.turn_generation,
+                            attr.completion_turn_generation,
+                            true,
+                            ran,
+                        )
+                });
+            // Any session's command may write, under a check another session
+            // still has open in a worktree the command runs in.
+            let record = inner
+                .session_mut_by_index(index)
+                .expect("session index should be valid");
+            engram_note_session_worktree(record, &workdir, workdir_worktree);
+            // A place TermAl cannot name counts where the session works.
+            let (mut worktrees, unplaced) = engram_place_command_worktrees(record, worktrees);
+            // A command that only reads writes nowhere: it is kept as running,
+            // so its end is known to have had a start, with no place to write in.
+            let reads_only = engram_session_command_reads_only(record, ran);
+            // When a confirmed WorktreeEvicted reinstatement lost retained places
+            // past the per-entry retention cap, preserve known roots and append
+            // one wildcard `None` AFTER ordinary `engram_place_command_worktrees`
+            // so both immediate peer fencing and restored `running_command_worktrees`
+            // protect omitted worktrees, without ever recording `None` as concrete
+            // coverage for any specific worktree.
+            let (concrete_worktrees_for_coverage, retention_overflow_wildcard) =
+                apply_retention_overflow_wildcard(
+                    &mut worktrees,
+                    reads_only,
+                    acp_reinstatement_overflowed,
+                    existing_live_overflow_wildcard,
+                );
+            let mut acp_start_ambiguous_for_test_runs = false;
+            let command_started_at = if refused_acp_reinstatement {
+                // Reinstatement proof failed (e.g., Ambiguous/Settled/Abandoned/
+                // PriorTurn state, history-eviction watermark, provider conflict,
+                // or post-flush mismatch): never insert a raw worktree slot,
+                // promote LiveOwner, or enrich/consume an original or successor
+                // entry, while still fencing this frame's independently reported
+                // location below. For non-conflicted duplicate/contradictory
+                // starts against a same-turn proved evicted entry, mark it
+                // Ambiguous without creating a raw slot.
+                let started = record.engram.running_command_started_at.get(key).copied();
+                if !reported_command_conflicted
+                    && let (Some(attribution), Some(explicit_id)) =
+                        (post_attribution.as_ref(), verified_explicit_id)
+                {
+                    inner
+                        .engram_reported_command_starts
+                        .mark_evicted_or_reused_unsettled_ambiguous_if_proved(
+                            session_id,
+                            attribution.provider,
+                            attribution.runtime.as_ref(),
+                            explicit_id,
+                            attribution.turn_generation,
+                            attribution.completion_turn_generation,
+                            is_acp_progress_update,
+                        );
+                }
+                started
+            } else {
+                let (started_at, evicted_worktree_key) = engram_note_command_worktrees(
+                    record,
+                    key,
+                    if reads_only {
+                        Vec::new()
+                    } else {
+                        worktrees.clone()
+                    },
+                    (!already_running).then_some(observed_interference_tick),
+                );
+                if let Some(evicted) = evicted_worktree_key {
+                    inner
+                        .engram_reported_command_starts
+                        .note_worktree_evicted(session_id, &evicted);
+                }
+                // Record reported-start ownership only after `key` has actually been
+                // placed in `running_command_worktrees`, so restoring `LiveOwner` for
+                // an evicted ACP `pending` -> `in_progress` continuation always matches
+                // actual live worktree placement.
+                if let Some(attribution) = post_attribution {
+                    let execution_id = attribution.runtime.as_ref().zip(verified_explicit_id).map(
+                        |(token, id)| {
+                            test_run_command_execution_id(
+                                &inner.sessions[index],
+                                &EngramObservationProvenance::Runtime {
+                                    token: token.clone(),
+                                    turn_generation: attribution.turn_generation,
+                                },
+                                id,
+                            )
+                        },
+                    );
+                    let record_covered =
+                        !reads_only && !acp_progress_uncertain && !reported_command_conflicted;
+                    let allow_acp_progress_continuation = is_acp_progress_update
+                        && !reported_command_conflicted
+                        && (still_live_in_worktrees || acp_progress_retained_confirmed);
+                    let attr_provider = attribution.provider;
+                    let attr_runtime = attribution.runtime.clone();
+                    inner.engram_reported_command_starts.note_start(
+                        session_id,
+                        attribution.provider,
+                        attribution.runtime,
+                        key,
+                        verified_explicit_id,
+                        attribution.turn_generation,
+                        if acp_progress_uncertain || reported_command_conflicted {
+                            None
+                        } else {
+                            ran
+                        },
+                        still_live_in_worktrees,
+                        allow_acp_progress_continuation,
+                        execution_id,
+                        if record_covered {
+                            concrete_worktrees_for_coverage
+                        } else {
+                            Vec::new()
+                        },
+                        record_covered && unplaced,
+                        (!acp_progress_uncertain && !reported_command_conflicted)
+                            .then_some(cwd)
+                            .flatten(),
+                        Some(&workdir),
+                        Some(write_places.clone()),
+                    );
+                    if is_acp_start && verified_explicit_id.is_some() {
+                        acp_start_ambiguous_for_test_runs =
+                            !inner.engram_reported_command_starts.has_unsettled_entry(
+                                session_id,
+                                attr_provider,
+                                attr_runtime.as_ref(),
+                                key,
+                            );
+                    }
+                } else {
+                    inner
+                        .engram_reported_command_starts
+                        .note_unattributed_worktree_start(session_id, key);
+                }
+                started_at
+            };
+            let record = &mut inner.sessions[index];
+            // The holder's own command where one of its carried checks runs, or
+            // any writing command TermAl cannot place, fences its open carried
+            // checks, unless it only reads.
+            engram_fence_carried_for_own_command(
+                record,
+                &worktrees,
+                ran,
+                unplaced
+                    || retention_overflow_wildcard
+                    || (acp_progress_retained_confirmed && acp_progress_restored_unplaced),
+            );
+            // Outstanding Claude work keeps every place its command was placed,
+            // and what it may have written under there since it was registered is
+            // reconciled with it (`claude_interference.rs`).
+            let placed = !reads_only && record.claude_outstanding.holds(key);
+            if placed {
+                record.claude_outstanding.place(key, &worktrees);
+            }
+            // A replaced runtime's shell is not the session's: its `cd` moves
+            // nothing the session's commands start from. A refused or ambiguous
+            // ACP frame must not overwrite an existing pending move of `key`.
+            if disposition != ClaudeObservationDisposition::Replaced {
+                if refused_acp_reinstatement || acp_start_ambiguous_for_test_runs {
+                    engram_note_refused_shell_move(record, &runtime, shell_move, moving_to, loss);
+                } else {
+                    engram_note_shell_move(
+                        record,
+                        key,
+                        &runtime,
+                        shell_move,
+                        (position.as_deref(), moving_to),
+                        loss,
+                    );
                 }
             }
-            claude_exclude_observation(
+            if disposition == ClaudeObservationDisposition::Current
+                && let Some(EngramUncreditedLine::Placement(line)) = withheld_line.as_ref()
+            {
+                record.engram.set_pending_source_root_line(line.clone());
+            }
+            // A disabled declaration is told once for each content it has.
+            if disposition == ClaudeObservationDisposition::Current
+                && let Some((sha256, line)) = declaration_line
+            {
+                let told = format!("{sha256}\n{line}");
+                if record.engram.declaration_disabled_told.as_deref() != Some(told.as_str()) {
+                    record.engram.set_pending_source_root_line(line);
+                    record.engram.declaration_disabled_told = Some(told);
+                }
+            }
+            // Outstanding Claude work whose scope grew fences what it may overlap
+            // first, so the checks it reaches keep its cause.
+            if placed {
+                engram_reconcile_claude_work(&mut inner, index, &[key.to_owned()]);
+            }
+            // A carried check of another session is fenced for this command
+            // where it may write, unless it only reads.
+            engram_mark_checks_overlapped_by(
+                &mut inner,
+                index,
+                EngramWriterAct::Command {
+                    worktrees: &worktrees,
+                    ran,
+                    unplaced: unplaced || retention_overflow_wildcard,
+                },
+            );
+            if refused_acp_reinstatement {
+                drop(provisional_launcher_guard.take());
+                let record = &mut inner.sessions[index];
+                engram_mark_own_checks_for_command(
+                    record,
+                    key,
+                    &worktrees,
+                    reads_only,
+                    false,
+                    command_started_at,
+                    "started",
+                );
+                return false;
+            }
+            let allow_test_run = !acp_start_ambiguous_for_test_runs;
+            if allow_test_run && let Some(command) = deferred_launcher.as_ref() {
+                test_run_origin.commit_deferred_launcher_plan(
+                    &inner,
+                    provenance,
+                    command,
+                    &mut provisional_launcher_guard,
+                );
+            }
+            drop(provisional_launcher_guard.take());
+            let original_start = peek_test_command_original_start_locked(
+                &inner, index, session_id, provenance, key, ran,
+            );
+            let has_original_start = original_start != TestCommandOriginalStart::None;
+            // An Ambient description may select an older or ambiguous original
+            // start. If the exact original was not recoverable above, do not
+            // substitute this frame's timestamp or current turn identity.
+            let launch_location = original_launch_location.or_else(|| {
+                (!has_original_start)
+                    .then_some(fresh_launch_location)
+                    .flatten()
+            });
+            // A foreign or unattributed command may write under the session's
+            // open checks, so it still marks overlap. It cannot start a check or
+            // claim a running key for the current ordinary observation owner
+            // (`claude/outstanding_work.rs`).
+            // Recognition belongs to this existing start owner for every harness.
+            // An ordinary trace records the same facts without requiring a grant.
+            // A built-in recognition wins; otherwise the declaration bound at
+            // this start (with or without a claimed work binding) names the
+            // check, so its end finds the same entry.
+            let observed_command = recognised
+                .as_ref()
+                .or_else(|| declared.as_ref().map(|(command, _, _)| command))
+                .or_else(|| visibility_declared.as_ref().map(|(command, _, _)| command));
+            let observed_declaration = declared
+                .as_ref()
+                .map(|(_, _, binding)| binding)
+                .or_else(|| visibility_declared.as_ref().map(|(_, _, binding)| binding));
+            observe_runtime_unadmitted_recognized_command(
                 &mut inner.sessions[index],
-                disposition,
                 provenance,
                 &EngramRecorderObservation::CommandStarted { key, ran, cwd },
+                observed_command,
+                observed_declaration,
             );
-            return Ok(());
-        }
-        let record = &mut inner.sessions[index];
-        if diagnostics_enabled
-            && record.runtime.runtime_token() == runtime
-            && record.active_turn_generation == turn_generation
-            && record.session.workdir == workdir
-            && (target.is_none()
-                || record.engram.work_binding.is_none()
-                || runtime_observation_check_owner(record).is_none())
-            && let Some((root, original_start)) = launch_location
-        {
-            // Location uncertainty excludes a later invocation from taking
-            // this run. It never supplies source snapshots or test credit.
-            engram_note_observed_launch_location(record, &root, &original_start);
-        }
-        // The ordinary execution record above keeps the original start even
-        // without a claimed source. That absence is not a provider gate, and
-        // a later binding cannot manufacture its missing source snapshots.
-        if record.engram.work_binding.is_none() || runtime_observation_check_owner(record).is_none()
-        {
-            return Ok(());
-        }
-        if original_start == TestCommandOriginalStart::ThisTurn
-            && !record.engram.running_command_keys.contains_key(key)
-        {
-            // A repeated description of an already observed invocation can
-            // refine its facts, but cannot become a new measured start. An
-            // earlier turn's unended start does not count: this turn's start
-            // forgot that turn's running commands, so a start of this key now
-            // is measured as this turn's own.
-            return Ok(());
-        }
-        let host_turn_ref = runtime_observation_check_owner(record)
-            .map(str::to_owned)
-            .expect("observation owner checked above");
-        let starting_execution_id =
-            test_run_command_execution_id(&inner.sessions[index], provenance, key);
-        let other_writer = target.as_ref().and_then(|(_, _, target)| {
+            if disposition != ClaudeObservationDisposition::Current {
+                for check in &mut inner.sessions[index].engram.active_turn_checks {
+                    if check.overlaps_started_at(command_started_at) {
+                        check.note_overlap(|| {
+                            format!(
+                                "{}, which its ordinary observation does not own, started",
+                                engram_session_command_label(key)
+                            )
+                        });
+                    }
+                }
+                claude_exclude_observation(
+                    &mut inner.sessions[index],
+                    disposition,
+                    provenance,
+                    &EngramRecorderObservation::CommandStarted { key, ran, cwd },
+                );
+                return allow_test_run;
+            }
+            let record = &mut inner.sessions[index];
+            if diagnostics_enabled
+                && record.runtime.runtime_token() == runtime
+                && record.active_turn_generation == turn_generation
+                && record.session.workdir == workdir
+                && (target.is_none()
+                    || record.engram.work_binding.is_none()
+                    || runtime_observation_check_owner(record).is_none())
+                && let Some((root, original_start)) = launch_location
+            {
+                // Location uncertainty excludes a later invocation from taking
+                // this run. It never supplies source snapshots or test credit.
+                engram_note_observed_launch_location(record, &root, &original_start);
+            }
+            // The ordinary execution record above keeps the original start even
+            // without a claimed source. That absence is not a provider gate, and
+            // a later binding cannot manufacture its missing source snapshots.
+            if record.engram.work_binding.is_none()
+                || runtime_observation_check_owner(record).is_none()
+            {
+                return allow_test_run;
+            }
+            if original_start == TestCommandOriginalStart::ThisTurn
+                && !record.engram.running_command_keys.contains_key(key)
+            {
+                // A repeated description of an already observed invocation can
+                // refine its facts, but cannot become a new measured start. An
+                // earlier turn's unended start does not count: this turn's start
+                // forgot that turn's running commands, so a start of this key now
+                // is measured as this turn's own.
+                return allow_test_run;
+            }
+            let host_turn_ref = runtime_observation_check_owner(record)
+                .map(str::to_owned)
+                .expect("observation owner checked above");
+            let starting_execution_id =
+                test_run_command_execution_id(&inner.sessions[index], provenance, key);
+            let other_writer = target.as_ref().and_then(|(_, _, target)| {
             let root = plain_writer_root(&target.root);
             engram_other_writer_cause_cached(&mut inner, index, &root).or_else(|| {
                 check_exposure.as_ref()
@@ -2379,192 +3086,165 @@ impl AppState {
                     .then(|| "another session's detached plain worker overlapped this check as it started".to_owned())
             })
         });
-        let provenance = engram_turn_root_capture_locked(&inner, session_id);
-        // Retained Claude work that may overlap the check from its start: the
-        // session's own restricting work, or another or a deleted session's
-        // that may write in its worktree, except the exact call of a
-        // recognised simple full gate for the check it starts
-        // (`claude_interference.rs`).
-        let restricted_by = target.as_ref().and_then(|(_, command, target)| {
-            engram_claude_start_cause(
-                &mut inner,
-                index,
-                key,
-                command,
-                &engram_path_key(&target.root),
-            )
-        });
-        let record = inner
-            .session_mut_by_index(index)
-            .expect("session index should be valid");
-        let current_runtime = record.runtime.runtime_token();
-        // Another command of the session still running may write under a
-        // check this command starts, where it may write at all. A Codex test
-        // of the session still running in the check's worktree since its turn
-        // closed, carried or not, runs alongside it as a command of its turn
-        // would (`engram_carried_running_key_for_execution`).
-        let starts_declared = declared.is_some();
-        let others_running = target.as_ref().and_then(|(_, _, target)| {
-            let root = engram_path_key(&target.root);
-            record
-                .engram
-                .running_command_keys
-                .keys()
-                .find(|running| {
-                    running.as_str() != key
-                        && engram_running_command_may_write_in(
-                            record,
-                            running,
-                            &root,
-                            starts_declared,
-                        )
-                })
-                .cloned()
-                .or_else(|| {
-                    engram_carried_running_key_for_execution(
-                        &record.engram,
-                        current_runtime.as_ref(),
-                        &root,
-                        key,
-                        Some(&starting_execution_id),
-                    )
-                })
-        });
-        let fresh = record
-            .engram
-            .running_command_keys
-            .insert(key.to_owned(), reported)
-            .is_none();
-        // A new command, even one reusing an earlier command's key, may write
-        // under every check whose evidence interval overlapped its observed
-        // start (`overlaps_started_at`). A repeated start (ACP's pending, then
-        // in progress) may give where it runs only now: it marks what that
-        // place reaches using its preserved first-start tick, but never the
-        // check the same invocation itself runs.
-        engram_mark_own_checks_for_command(
-            record,
-            key,
-            &worktrees,
-            reads_only,
-            !fresh,
-            command_started_at,
-            "started",
-        );
-        if fresh {
-            record.engram.withheld_command_keys.remove(key);
-            record.engram.uncredited_command_notice_keys.remove(key);
-            record.engram.finish_uncredited_command_notice_owner(key);
-            record.engram.pending_detached_launcher_notices.remove(key);
-        }
-        let engram = &mut record.engram;
-        // Reset belongs to a genuinely new command. Keep its notice marker
-        // afterward so repeated starts/descriptions cannot re-announce it.
-        // Placement feedback never withholds later admission: a runtime may
-        // report the valid directory on a later start of the same command.
-        let argument_refusal = withheld_line.and_then(EngramUncreditedLine::into_arguments);
-        if mediated
-            && diagnostics_enabled
-            && record.runtime.runtime_token() == runtime
-            && record.active_turn_generation == turn_generation
-            && record.session.workdir == workdir
-        {
-            engram_apply_uncredited_command_notice(
-                engram,
-                key,
-                ran,
-                dialect,
-                !fresh && cwd.is_some(),
-                argument_refusal,
-                unsupported_focused,
-            );
-        }
-        let started = engram
-            .active_turn_checks
-            .iter()
-            .position(|check| check.key == key && check.end.is_none());
-        if let Some((read, bound, shared)) = other_claim_notice
-            && !read.roots.is_empty()
-            && read.is_current(&inner, index)
-        {
-            // Capture the order after this frame's own feedback. A later
-            // read or published refusal supersedes this optional result.
-            let engram = &mut inner.sessions[index].engram;
-            engram.uncredited_feedback_revision =
-                engram.uncredited_feedback_revision.wrapping_add(1);
-            read.schedule(self, bound, shared, engram.uncredited_feedback_revision);
-        }
-        let record = &mut inner.sessions[index];
-        let engram = &mut record.engram;
-        match started {
-            Some(position) => {
-                let check = &engram.active_turn_checks[position];
-                if target.as_ref().is_some_and(|(workdir, command, target)| {
-                    *workdir == record.session.workdir
-                        && *command == check.command
-                        && *target == check.target
-                }) {
-                    return Ok(());
-                }
-                // It names another test or another place now: the check it
-                // started no longer says what ran where, and no new one can
-                // for the rest of the command, since it would begin its
-                // record after writes the old one saw.
-                let sequence = check.sequence;
-                engram_retire_changed_check(record, key, sequence);
-                record.engram.withheld_command_keys.insert(key.to_owned());
-                return Ok(());
-            }
-            // A repeated start that names no test adds nothing.
-            None if !fresh && recognised.is_none() && declared.is_none() => return Ok(()),
-            None if engram.withheld_command_keys.contains(key) => return Ok(()),
-            None => {}
-        }
-        // A test named only by a later start of its command (an ACP title,
-        // then an update) began before its first snapshot: whatever was
-        // written in between may be in what it ran, so its outcome is
-        // unknown.
-        let named_late = !fresh;
-        let Some((workdir, command, target)) = target else {
-            return Ok(());
-        };
-        if record.session.workdir != workdir {
-            // The session moved while the target was resolved.
-            return Ok(());
-        }
-        // While the session's capture workers are at their limit, a new test
-        // starts no check: its snapshots would add to work that has not
-        // finished, whether or not the checks it serves are still kept.
-        let workers = record.engram.capture_workers.clone();
-        if workers.load(std::sync::atomic::Ordering::SeqCst) >= ENGRAM_CAPTURE_WORKER_LIMIT {
-            if record.engram.withheld_command_keys.insert(key.to_owned()) {
+            let provenance = engram_turn_root_capture_locked(&inner, session_id);
+            // Retained Claude work that may overlap the check from its start: the
+            // session's own restricting work, or another or a deleted session's
+            // that may write in its worktree, except the exact call of a
+            // recognised simple full gate for the check it starts
+            // (`claude_interference.rs`).
+            let restricted_by = target.as_ref().and_then(|(_, command, target)| {
+                engram_claude_start_cause(
+                    &mut inner,
+                    index,
+                    key,
+                    command,
+                    &engram_path_key(&target.root),
+                )
+            });
+            let record = inner
+                .session_mut_by_index(index)
+                .expect("session index should be valid");
+            let current_runtime = record.runtime.runtime_token();
+            // Another command of the session still running may write under a
+            // check this command starts, where it may write at all. A Codex test
+            // of the session still running in the check's worktree since its turn
+            // closed, carried or not, runs alongside it as a command of its turn
+            // would (`engram_carried_running_key_for_execution`).
+            let starts_declared = declared.is_some();
+            let others_running = target.as_ref().and_then(|(_, _, target)| {
+                let root = engram_path_key(&target.root);
                 record
                     .engram
-                    .uncredited_command_notice_keys
-                    .insert(key.to_owned());
-                engram_publish_check_notice(
-                    session_id,
-                    &mut record.engram,
-                    engram_unrecorded_check_line(
-                        &command,
-                        "capture capacity reached: earlier capture workers are still running; \
-                         wait for them to finish, then run the check again",
-                    ),
-                    &mut std::io::stderr(),
+                    .running_command_keys
+                    .keys()
+                    .find(|running| {
+                        running.as_str() != key
+                            && engram_running_command_may_write_in(
+                                record,
+                                running,
+                                &root,
+                                starts_declared,
+                            )
+                    })
+                    .cloned()
+                    .or_else(|| {
+                        engram_carried_running_key_for_execution(
+                            &record.engram,
+                            current_runtime.as_ref(),
+                            &root,
+                            key,
+                            Some(&starting_execution_id),
+                        )
+                    })
+            });
+            let fresh = record
+                .engram
+                .running_command_keys
+                .insert(key.to_owned(), reported)
+                .is_none();
+            // A new command, even one reusing an earlier command's key, may write
+            // under every check whose evidence interval overlapped its observed
+            // start (`overlaps_started_at`). A repeated start (ACP's pending, then
+            // in progress) may give where it runs only now: it marks what that
+            // place reaches using its preserved first-start tick, but never the
+            // check the same invocation itself runs.
+            engram_mark_own_checks_for_command(
+                record,
+                key,
+                &worktrees,
+                reads_only,
+                !fresh,
+                command_started_at,
+                "started",
+            );
+            if fresh {
+                record.engram.withheld_command_keys.remove(key);
+                record.engram.uncredited_command_notice_keys.remove(key);
+                record.engram.finish_uncredited_command_notice_owner(key);
+                record.engram.pending_detached_launcher_notices.remove(key);
+            }
+            let engram = &mut record.engram;
+            // Reset belongs to a genuinely new command. Keep its notice marker
+            // afterward so repeated starts/descriptions cannot re-announce it.
+            // Placement feedback never withholds later admission: a runtime may
+            // report the valid directory on a later start of the same command.
+            let argument_refusal = withheld_line.and_then(EngramUncreditedLine::into_arguments);
+            if mediated
+                && diagnostics_enabled
+                && record.runtime.runtime_token() == runtime
+                && record.active_turn_generation == turn_generation
+                && record.session.workdir == workdir
+            {
+                engram_apply_uncredited_command_notice(
+                    engram,
+                    key,
+                    ran,
+                    dialect,
+                    !fresh && cwd.is_some(),
+                    argument_refusal,
+                    unsupported_focused,
                 );
             }
-            return Ok(());
-        }
-        // Only the latest checks are reported, so a finished check past the
-        // limit is dropped now rather than kept, with its snapshots, until
-        // the checkpoint drops it. While every kept check still runs, a new
-        // test starts none: each would take snapshots no report can hold.
-        if record.engram.active_turn_checks.len() >= ENGRAM_TURN_CHECK_LIMIT {
-            let Some(oldest) = record
-                .engram
+            let started = engram
                 .active_turn_checks
                 .iter()
-                .position(|check| check.end.is_some())
-            else {
+                .position(|check| check.key == key && check.end.is_none());
+            if let Some((read, bound, shared)) = other_claim_notice
+                && !read.roots.is_empty()
+                && read.is_current(&inner, index)
+            {
+                // Capture the order after this frame's own feedback. A later
+                // read or published refusal supersedes this optional result.
+                let engram = &mut inner.sessions[index].engram;
+                engram.uncredited_feedback_revision =
+                    engram.uncredited_feedback_revision.wrapping_add(1);
+                read.schedule(self, bound, shared, engram.uncredited_feedback_revision);
+            }
+            let record = &mut inner.sessions[index];
+            let engram = &mut record.engram;
+            match started {
+                Some(position) => {
+                    let check = &engram.active_turn_checks[position];
+                    if target.as_ref().is_some_and(|(workdir, command, target)| {
+                        *workdir == record.session.workdir
+                            && *command == check.command
+                            && *target == check.target
+                    }) {
+                        return allow_test_run;
+                    }
+                    // It names another test or another place now: the check it
+                    // started no longer says what ran where, and no new one can
+                    // for the rest of the command, since it would begin its
+                    // record after writes the old one saw.
+                    let sequence = check.sequence;
+                    engram_retire_changed_check(record, key, sequence);
+                    record.engram.withheld_command_keys.insert(key.to_owned());
+                    return allow_test_run;
+                }
+                // A repeated start that names no test adds nothing.
+                None if !fresh && recognised.is_none() && declared.is_none() => {
+                    return allow_test_run;
+                }
+                None if engram.withheld_command_keys.contains(key) => return allow_test_run,
+                None => {}
+            }
+            // A test named only by a later start of its command (an ACP title,
+            // then an update) began before its first snapshot: whatever was
+            // written in between may be in what it ran, so its outcome is
+            // unknown.
+            let named_late = !fresh;
+            let Some((workdir, command, target)) = target else {
+                return allow_test_run;
+            };
+            if record.session.workdir != workdir {
+                // The session moved while the target was resolved.
+                return allow_test_run;
+            }
+            // While the session's capture workers are at their limit, a new test
+            // starts no check: its snapshots would add to work that has not
+            // finished, whether or not the checks it serves are still kept.
+            let workers = record.engram.capture_workers.clone();
+            if workers.load(std::sync::atomic::Ordering::SeqCst) >= ENGRAM_CAPTURE_WORKER_LIMIT {
                 if record.engram.withheld_command_keys.insert(key.to_owned()) {
                     record
                         .engram
@@ -2575,87 +3255,145 @@ impl AppState {
                         &mut record.engram,
                         engram_unrecorded_check_line(
                             &command,
-                            "capture capacity reached: the retained-check limit is occupied by \
-                             unfinished checks; wait for them to finish, then run the check again",
+                            "capture capacity reached: earlier capture workers are still running; \
+                         wait for them to finish, then run the check again",
                         ),
                         &mut std::io::stderr(),
                     );
                 }
-                return Ok(());
-            };
-            record.engram.active_turn_checks.remove(oldest);
-        }
-        let start_basis = engram_spawn_basis_capture(
-            target.basis_place(),
-            &workers,
-            provenance,
-            &self.capture_lifetime,
-            self.clone(),
-            session_id.to_owned(),
-        );
-        // The toolchain is named as the check starts, from the overrides it
-        // ran under, not from whatever they say when the turn closes.
-        #[cfg(test)]
-        let toolchain_command = engram_build_toolchain_command(&command);
-        #[cfg(test)]
-        let toolchain = if engram_cargo_toolchain_selector(&toolchain_command).is_some() {
-            engram_spawn_toolchain_capture(
-                toolchain_command,
-                target.directory.clone(),
+                return allow_test_run;
+            }
+            // Only the latest checks are reported, so a finished check past the
+            // limit is dropped now rather than kept, with its snapshots, until
+            // the checkpoint drops it. While every kept check still runs, a new
+            // test starts none: each would take snapshots no report can hold.
+            if record.engram.active_turn_checks.len() >= ENGRAM_TURN_CHECK_LIMIT {
+                let Some(oldest) = record
+                    .engram
+                    .active_turn_checks
+                    .iter()
+                    .position(|check| check.end.is_some())
+                else {
+                    if record.engram.withheld_command_keys.insert(key.to_owned()) {
+                        record
+                            .engram
+                            .uncredited_command_notice_keys
+                            .insert(key.to_owned());
+                        engram_publish_check_notice(
+                            session_id,
+                            &mut record.engram,
+                            engram_unrecorded_check_line(
+                                &command,
+                                "capture capacity reached: the retained-check limit is occupied by \
+                             unfinished checks; wait for them to finish, then run the check again",
+                            ),
+                            &mut std::io::stderr(),
+                        );
+                    }
+                    return allow_test_run;
+                };
+                record.engram.active_turn_checks.remove(oldest);
+            }
+            let start_basis = engram_spawn_basis_capture(
+                target.basis_place(),
                 &workers,
+                provenance,
                 &self.capture_lifetime,
-            )
-        } else {
-            EngramToolchainCapture::settled(None)
-        };
-        #[cfg(test)]
-        let sandbox = record
-            .active_codex_sandbox_mode
-            .map(|mode| mode.as_cli_value().to_owned());
-        let foreign_work = restricted_by.is_some();
-        // What overlapped it from its start, told in this order. Restricting
-        // Claude work is told as its own cause (`fenced_by_outstanding`).
-        let overlap_cause = others_running
-            .map(|running| {
-                format!(
-                    "{} was still running",
-                    engram_session_command_label(&running)
+                self.clone(),
+                session_id.to_owned(),
+            );
+            // The toolchain is named as the check starts, from the overrides it
+            // ran under, not from whatever they say when the turn closes.
+            #[cfg(test)]
+            let toolchain_command = engram_build_toolchain_command(&command);
+            #[cfg(test)]
+            let toolchain = if engram_cargo_toolchain_selector(&toolchain_command).is_some() {
+                engram_spawn_toolchain_capture(
+                    toolchain_command,
+                    target.directory.clone(),
+                    &workers,
+                    &self.capture_lifetime,
                 )
-            })
-            .or(other_writer)
-            .or_else(|| {
-                named_late.then(|| "its command was named a test only by a later start".to_owned())
+            } else {
+                EngramToolchainCapture::settled(None)
+            };
+            #[cfg(test)]
+            let sandbox = record
+                .active_codex_sandbox_mode
+                .map(|mode| mode.as_cli_value().to_owned());
+            let foreign_work = restricted_by.is_some();
+            // What overlapped it from its start, told in this order. Restricting
+            // Claude work is told as its own cause (`fenced_by_outstanding`).
+            let overlap_cause = others_running
+                .map(|running| {
+                    format!(
+                        "{} was still running",
+                        engram_session_command_label(&running)
+                    )
+                })
+                .or(other_writer)
+                .or_else(|| {
+                    named_late
+                        .then(|| "its command was named a test only by a later start".to_owned())
+                });
+            let overlapped = overlap_cause.is_some() || foreign_work;
+            let sequence = record.engram.next_turn_check_sequence;
+            record.engram.next_turn_check_sequence += 1;
+            // A new check under the key of a check closed with outcome Unknown is
+            // a new run, even of the same command: its end is its own.
+            record
+                .engram
+                .unended_check_closures
+                .retain(|closed| closed.key != key);
+            record.engram.active_turn_checks.push(EngramTurnCheck {
+                host_turn_ref,
+                key: key.to_owned(),
+                sequence,
+                command,
+                declared: declared.map(|(_, _, binding)| Box::new(binding)),
+                target,
+                #[cfg(test)]
+                toolchain,
+                started_at: started_at.clone(),
+                #[cfg(test)]
+                sandbox,
+                start_basis,
+                overlapped,
+                overlap_cause,
+                fenced_by_outstanding: restricted_by,
+                runtime_output_cut: false,
+                end: None,
+                ended_at: None,
+                keyed_by_line: ran == Some(key),
             });
-        let overlapped = overlap_cause.is_some() || foreign_work;
-        let sequence = record.engram.next_turn_check_sequence;
-        record.engram.next_turn_check_sequence += 1;
-        // A new check under the key of a check closed with outcome Unknown is
-        // a new run, even of the same command: its end is its own.
-        record
-            .engram
-            .unended_check_closures
-            .retain(|closed| closed.key != key);
-        record.engram.active_turn_checks.push(EngramTurnCheck {
-            host_turn_ref,
-            key: key.to_owned(),
-            sequence,
-            command,
-            declared: declared.map(|(_, _, binding)| Box::new(binding)),
-            target,
-            #[cfg(test)]
-            toolchain,
-            started_at,
-            #[cfg(test)]
-            sandbox,
-            start_basis,
-            overlapped,
-            overlap_cause,
-            fenced_by_outstanding: restricted_by,
-            runtime_output_cut: false,
-            end: None,
-            ended_at: None,
-            keyed_by_line: ran == Some(key),
-        });
+            allow_test_run
+        })();
+        if admitted_for_test_runs {
+            if ran.is_none() {
+                self.remember_unclassified_test_command(
+                    test_run_origin,
+                    workdir,
+                    started_at,
+                    places,
+                    write_places.possible_directories(),
+                );
+            } else {
+                let applied_original_start =
+                    self.observe_test_command_description(session_id, provenance, key, ran, cwd);
+                if applied_original_start == TestCommandOriginalStart::None
+                    && let Some((command, observed_root, declared_binding)) =
+                        prepared_test_run_start
+                {
+                    self.observe_test_command_start(
+                        test_run_origin,
+                        &command,
+                        &observed_root,
+                        &started_at,
+                        declared_binding.as_ref(),
+                    );
+                }
+            }
+        }
         Ok(())
     }
 
@@ -2667,6 +3405,9 @@ impl AppState {
     /// key's directory is remembered, and a check it started stands only
     /// while it still names the same test in the same place. Nothing starts
     /// here: a check needs its first snapshot from before its test runs.
+    /// Treats `key` as a provider-supplied explicit ID (`Some(key)`); terminal
+    /// or ID-less callers must use `note_engram_command_described_with_flush`
+    /// with `explicit_id: None`.
     pub(crate) fn note_engram_command_described(
         &self,
         session_id: &str,
@@ -2678,7 +3419,11 @@ impl AppState {
         self.note_engram_command_described_with_flush(
             session_id,
             provenance,
+            None,
+            None,
             key,
+            Some(key),
+            false,
             ran,
             cwd,
             || Ok(()),
@@ -2686,11 +3431,16 @@ impl AppState {
         .expect("a description without a transcript update cannot fail");
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn note_engram_command_described_with_flush(
         &self,
         session_id: &str,
         provenance: &EngramObservationProvenance,
+        reported_start_provenance: Option<&EngramObservationProvenance>,
+        producing_runtime: Option<&RuntimeToken>,
         key: &str,
+        explicit_id: Option<&str>,
+        reported_command_conflicted: bool,
         ran: Option<&str>,
         cwd: Option<&str>,
         flush: impl FnOnce() -> anyhow::Result<()>,
@@ -2706,21 +3456,175 @@ impl AppState {
             .is_none()
             .then(|| ran.and_then(|line| engram_observed_focused_launch(line, provenance)))
             .flatten();
-        let (location_origin, location_workdir) = {
+        let verified_explicit_id = explicit_command_id(key, explicit_id);
+        let live_partial_continuation = live_partial_continuation_frame(ran, cwd);
+        let (
+            location_origin,
+            location_workdir,
+            pre_description_target,
+            pre_reinstatement_target,
+            pre_retained_write_target,
+            pre_independent_late_write_target,
+            pre_live_continuation_target,
+            require_acp_reinstatement_match,
+            mut provisional_launcher_guard,
+        ) = {
             let inner = self.inner.lock().expect("state mutex poisoned");
             let Some(index) = inner.find_session_index(session_id) else {
                 drop(inner);
                 return flush();
             };
             let origin = TestRunCommandOrigin::capture(&inner, index, provenance, key);
-            if let Some(command) = described_command
+            let record = &inner.sessions[index];
+            let still_live_in_worktrees = record
+                .engram
+                .running_command_worktrees
+                .iter()
+                .any(|(running, _)| running == key);
+            let resolved_attribution = ReportedStartAttribution::resolve(
+                record,
+                provenance,
+                reported_start_provenance,
+                producing_runtime,
+            );
+            let pre_target = (!reported_command_conflicted)
+                .then_some(verified_explicit_id)
+                .flatten()
+                .filter(|_| ran.is_some_and(|cmd| !cmd.trim().is_empty()))
+                .and_then(|explicit_id| {
+                    let attribution = resolved_attribution.as_ref()?;
+                    inner
+                        .engram_reported_command_starts
+                        .has_open_continuation_start(
+                            session_id,
+                            attribution.provider,
+                            attribution.runtime.as_ref(),
+                            explicit_id,
+                            attribution.turn_generation,
+                            attribution.completion_turn_generation,
+                            still_live_in_worktrees,
+                        )
+                        .then(|| attribution.clone())
+                });
+            // Independent of optional command refinement (e.g. `cwd`-only
+            // updates or terminal descriptions that intentionally pass
+            // `explicit_id: None` to prevent terminal self-attestation), a
+            // bound session whose `running_command_keys` still holds `key` may
+            // re-insert `key` into `running_command_worktrees` below. Capture
+            // proof of pre-existing `Open + WorktreeEvicted` ownership before
+            // the flush so re-placement neither strips live ownership nor
+            // leaves a matching terminal unable to settle the entry.
+            let pre_reinstatement = (!reported_command_conflicted
+                && !still_live_in_worktrees
+                && !key.trim().is_empty()
+                && record.engram.running_command_keys.contains_key(key))
+            .then(|| {
+                let attribution = resolved_attribution.as_ref()?;
+                inner
+                    .engram_reported_command_starts
+                    .has_open_continuation_start(
+                        session_id,
+                        attribution.provider,
+                        attribution.runtime.as_ref(),
+                        key,
+                        attribution.turn_generation,
+                        attribution.completion_turn_generation,
+                        false,
+                    )
+                    .then(|| attribution.clone())
+            })
+            .flatten();
+            let pre_retained_write = (!key.trim().is_empty())
+                .then(|| {
+                    let attribution = resolved_attribution.as_ref()?;
+                    inner
+                        .engram_reported_command_starts
+                        .has_unsettled_entry(
+                            session_id,
+                            attribution.provider,
+                            attribution.runtime.as_ref(),
+                            key,
+                        )
+                        .then(|| attribution.clone())
+                })
+                .flatten();
+            let pre_independent_late_write = (!key.trim().is_empty())
+                .then(|| {
+                    let attribution = resolved_attribution.as_ref()?;
+                    inner
+                        .engram_reported_command_starts
+                        .has_entry_or_evicted_history(
+                            session_id,
+                            attribution.provider,
+                            attribution.runtime.as_ref(),
+                            key,
+                        )
+                        .then(|| attribution.clone())
+                })
+                .flatten();
+            let require_acp_reinstatement_match = pre_reinstatement
                 .as_ref()
-                .filter(|cmd| EngramHost::launcher_arguments(cmd).is_some())
-                .or(focused_launch.as_ref())
+                .is_some_and(|attr| attr.provider.acp_runtime().is_some())
+                .then_some(ran);
+            let pre_live_continuation_target = (!reported_command_conflicted
+                && (live_partial_continuation || pre_reinstatement.is_some()))
+            .then(|| {
+                capture_live_continuation_target(
+                    &inner,
+                    index,
+                    session_id,
+                    key,
+                    resolved_attribution.as_ref(),
+                    require_acp_reinstatement_match,
+                )
+            })
+            .flatten();
+            let is_acp_description_pre = resolved_attribution
+                .as_ref()
+                .is_some_and(|attr| attr.provider.acp_runtime().is_some());
+            let can_describe_pre_launcher = !reported_command_conflicted
+                && (!is_acp_description_pre
+                    || (((still_live_in_worktrees && pre_target.is_some())
+                        || (!still_live_in_worktrees
+                            && (pre_live_continuation_target
+                                .as_ref()
+                                .is_some_and(|target| target.was_worktree_evicted)
+                                || pre_target.is_some())))
+                        && resolved_attribution.as_ref().is_some_and(|attr| {
+                            inner
+                                .engram_reported_command_starts
+                                .live_entry_allows_placement_update(
+                                    session_id,
+                                    attr.provider,
+                                    attr.runtime.as_ref(),
+                                    key,
+                                    attr.turn_generation,
+                                    attr.completion_turn_generation,
+                                    still_live_in_worktrees,
+                                    ran,
+                                )
+                        })));
+            let (_matched_pre_launcher, provisional_launcher_guard) = if can_describe_pre_launcher
+                && let Some(command) = described_command
+                    .as_ref()
+                    .filter(|cmd| EngramHost::launcher_arguments(cmd).is_some())
+                    .or(focused_launch.as_ref())
             {
-                origin.describe_deferred_launcher(&inner, provenance, command);
-            }
-            (origin, inner.sessions[index].session.workdir.clone())
+                origin.describe_deferred_launcher_provisional(&inner, provenance, command)
+            } else {
+                (false, None)
+            };
+            (
+                origin,
+                inner.sessions[index].session.workdir.clone(),
+                pre_target,
+                pre_reinstatement,
+                pre_retained_write,
+                pre_independent_late_write,
+                pre_live_continuation_target,
+                require_acp_reinstatement_match,
+                provisional_launcher_guard,
+            )
         };
         flush()?;
         #[cfg(test)]
@@ -2735,7 +3639,6 @@ impl AppState {
             cwd,
             None,
         );
-        self.observe_test_command_description(session_id, provenance, key, ran, cwd);
         if ran.is_none() && cwd.is_none() {
             return Ok(());
         }
@@ -2746,16 +3649,119 @@ impl AppState {
         // The check the key started, where its shell is and where the command
         // may run, read under a brief lock, so what the description names can
         // be resolved on the file system off it.
-        let (runtime, turn_generation, feedback, prior_detached_notice, position, running, started) = {
+        let (
+            runtime,
+            turn_generation,
+            feedback,
+            prior_detached_notice,
+            position,
+            running,
+            late_retained_input,
+            live_reinstatement_input,
+            independent_late_input,
+            live_continuation_at_snapshot,
+            started,
+        ) = {
             let inner = self.inner.lock().expect("state mutex poisoned");
             let Some(index) = inner.find_session_index(session_id) else {
                 return Ok(());
             };
             let record = &inner.sessions[index];
             let engram = &record.engram;
+            let live_in_worktrees_now = engram
+                .running_command_worktrees
+                .iter()
+                .any(|(running, _)| running == key);
+            let live_running = (engram.running_command_keys.contains_key(key)
+                || live_in_worktrees_now)
+                .then(|| {
+                    (
+                        record.session.workdir.clone(),
+                        engram_command_write_places(record, key, cwd),
+                    )
+                });
+            let cur_attr = ReportedStartAttribution::resolve(
+                record,
+                provenance,
+                reported_start_provenance,
+                producing_runtime,
+            );
+            let snapshot_runtime = record.runtime.runtime_token();
+            let snapshot_turn_generation = record.active_turn_generation;
+            let live_continuation_at_snapshot = live_running.is_some()
+                && pre_live_continuation_target.as_ref().is_some_and(|target| {
+                    confirm_live_continuation_target(
+                        &inner,
+                        index,
+                        session_id,
+                        key,
+                        target,
+                        cur_attr.as_ref(),
+                        live_in_worktrees_now,
+                        require_acp_reinstatement_match,
+                    )
+                });
+            // Snapshot retained-start late placement unconditionally (even when
+            // `live_running` is still `Some`) so if a concurrent turn rollover
+            // drops the live key before the final lock, the retained branch
+            // uses the execution's own start/late inputs rather than a live
+            // shell snapshot that may include an unrelated command's `cd`.
+            let late_retained_context = if let Some(pre_attr) = pre_retained_write_target.as_ref()
+                && let Some(cur_attr) = cur_attr.as_ref()
+                && cur_attr.provider == pre_attr.provider
+                && cur_attr.runtime == pre_attr.runtime
+            {
+                inner
+                    .engram_reported_command_starts
+                    .unsettled_late_placement_context(
+                        session_id,
+                        cur_attr.provider,
+                        cur_attr.runtime.as_ref(),
+                        key,
+                    )
+            } else {
+                None
+            };
+            let live_reinstatement_input = if live_continuation_at_snapshot
+                && !live_in_worktrees_now
+                && pre_live_continuation_target
+                    .as_ref()
+                    .is_some_and(|target| target.was_worktree_evicted)
+            {
+                late_retained_context.as_ref().map(|context| {
+                    context
+                        .clone()
+                        .reinstatement_placement_input(cwd, ran, &record.session.workdir)
+                })
+            } else {
+                None
+            };
+            let late_retained_input = late_retained_context.and_then(|context| {
+                context.late_placement_input(cwd, ran, &record.session.workdir)
+            });
+            // When a non-live description/terminal contradicts the unsettled
+            // original (or the entry ceased to match), resolve its own
+            // reported location independently via `engram_command_worktrees`
+            // (covering explicit `cwd`, shell moves, and absolute launcher
+            // scripts) without mutating or enriching the unsettled original.
+            let has_explicit_late_cwd = cwd.is_some_and(|dir| !dir.trim().is_empty());
+            let has_late_shell_move = !matches!(shell_move, EngramShellMove::Stays);
+            let independent_late_input = (pre_independent_late_write_target.is_some()
+                && (has_explicit_late_cwd
+                    || has_late_shell_move
+                    || ran.is_some_and(|cmd| !cmd.trim().is_empty())))
+            .then(|| {
+                (
+                    record.session.workdir.clone(),
+                    EngramCommandPlaces::at(vec![
+                        cwd.filter(|dir| !dir.trim().is_empty()).map(str::to_owned),
+                    ]),
+                    has_explicit_late_cwd || has_late_shell_move,
+                )
+            });
             (
-                record.runtime.runtime_token(),
-                record.active_turn_generation,
+                snapshot_runtime,
+                snapshot_turn_generation,
                 (engram.work_binding.is_some()
                     && runtime_observation_check_owner(record).is_some()
                     && engram.running_command_keys.contains_key(key))
@@ -2777,17 +3783,11 @@ impl AppState {
                 }),
                 engram.pending_detached_launcher_notices.get(key).cloned(),
                 engram_shell_position(record, key),
-                (engram.running_command_keys.contains_key(key)
-                    || engram
-                        .running_command_worktrees
-                        .iter()
-                        .any(|(running, _)| running == key))
-                .then(|| {
-                    (
-                        record.session.workdir.clone(),
-                        engram_command_write_places(record, key, cwd),
-                    )
-                }),
+                live_running,
+                late_retained_input,
+                live_reinstatement_input,
+                independent_late_input,
+                live_continuation_at_snapshot,
                 engram
                     .running_command_keys
                     .contains_key(key)
@@ -2825,6 +3825,30 @@ impl AppState {
         let worktrees = running.map(|(workdir, places)| {
             engram_command_worktrees(&workdir, &places, ran, loss.as_ref())
         });
+        let late_retained_worktrees = late_retained_input.map(resolve_late_retained_worktrees);
+        let live_reinstatement_restored_unplaced = live_reinstatement_input
+            .as_ref()
+            .is_some_and(|input| input.restored_unplaced);
+        let live_reinstatement_overflowed = live_reinstatement_input
+            .as_ref()
+            .is_some_and(|input| input.overflowed);
+        let live_reinstatement_worktrees =
+            live_reinstatement_input.map(resolve_late_retained_worktrees);
+        let independent_late_worktrees =
+            independent_late_input.and_then(|(workdir, places, include_session_workdir)| {
+                let mut resolved = engram_command_worktrees(&workdir, &places, ran, None);
+                if !include_session_workdir {
+                    // Without explicit `cwd` or shell move, keep only extra
+                    // roots discovered by `engram_command_worktrees` (such as
+                    // an absolute launcher script or wrapper target directory)
+                    // so a plain contradictory command keeps pure
+                    // `UnreportedCommand` protection on the writer's workdir
+                    // while external launcher roots are fenced independently.
+                    let workdir_root = engram_worktree_root(FsPath::new(&workdir));
+                    resolved.retain(|wt| wt.as_deref() != Some(workdir_root.as_str()));
+                }
+                (!resolved.is_empty()).then_some(resolved)
+            });
         let stands = started.as_ref().map(
             |(_, command, declared, target, workdir, directories, credit_root)| {
                 // A declared check is named again by the declared route, the
@@ -2907,135 +3931,557 @@ impl AppState {
         } else {
             None
         };
-        let mut inner = self.inner.lock().expect("state mutex poisoned");
-        let Some(index) = inner.find_session_index(session_id) else {
-            return Ok(());
-        };
-        let disposition = claude_observation_disposition(&inner.sessions[index], provenance);
-        let diagnostics_enabled = ordinary_runtime_observation_enabled(&inner, session_id);
-        let location_current = location_origin.runtime_identity
-            == test_run_runtime_identity(&inner.sessions[index], provenance)
-            && location_origin.turn_generation == inner.sessions[index].active_turn_generation
-            && location_workdir == inner.sessions[index].session.workdir;
-        let record = inner
-            .session_mut_by_index(index)
-            .expect("session index should be valid");
-        if disposition != ClaudeObservationDisposition::Current {
-            // Attributed to no grant: the live grant is excluded from it. A
-            // command it describes started no check, so none is dropped.
-            claude_exclude_observation(
-                record,
-                disposition,
+        #[cfg(test)]
+        if let Some(before_apply) =
+            TEST_BEFORE_DESCRIBE_APPLY_LOCK.with(|slot| slot.borrow_mut().take())
+        {
+            before_apply();
+        }
+        let allow_test_run_description = (|| -> bool {
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
+            let Some(index) = inner.find_session_index(session_id) else {
+                return false;
+            };
+            let post_attribution = ReportedStartAttribution::resolve(
+                &inner.sessions[index],
                 provenance,
-                &EngramRecorderObservation::CommandDescribed { key, ran, cwd },
+                reported_start_provenance,
+                producing_runtime,
             );
-        }
-        if disposition == ClaudeObservationDisposition::Current
-            && diagnostics_enabled
-            && location_current
-            && !record
-                .engram
-                .active_turn_checks
-                .iter()
-                .any(|check| check.key == key)
-            && let Some((root, original_start)) = launch_location
-        {
-            engram_note_observed_launch_location(record, &root, &original_start);
-        }
-        // A replaced runtime's shell is not the session's.
-        if disposition != ClaudeObservationDisposition::Replaced {
-            engram_note_shell_move(
-                record,
-                key,
-                &runtime,
-                shell_move,
-                (position.as_deref(), moving_to),
-                loss,
-            );
-        }
-        if let (Some(cwd), Some(remembered)) =
-            (cwd, record.engram.running_command_keys.get_mut(key))
-        {
-            *remembered = Some(cwd.to_owned());
-        }
-        if disposition == ClaudeObservationDisposition::Current
-            && diagnostics_enabled
-            && record.runtime.runtime_token() == runtime
-            && record.active_turn_generation == turn_generation
-            && feedback
+            if !reported_command_conflicted
+                && let (Some(pre_attribution), Some(explicit_id), Some(ran)) =
+                    (pre_description_target, verified_explicit_id, ran)
+            {
+                let still_live_in_worktrees = inner.sessions[index]
+                    .engram
+                    .running_command_worktrees
+                    .iter()
+                    .any(|(running, _)| running == key);
+                if let Some(post_attribution) = post_attribution.as_ref()
+                    && *post_attribution == pre_attribution
+                {
+                    inner.engram_reported_command_starts.note_description(
+                        session_id,
+                        post_attribution.provider,
+                        post_attribution.runtime.clone(),
+                        explicit_id,
+                        post_attribution.turn_generation,
+                        post_attribution.completion_turn_generation,
+                        still_live_in_worktrees,
+                        ran,
+                    );
+                }
+            }
+            let reinstatement_attribution = pre_reinstatement_target.and_then(|pre_attribution| {
+                let post_attribution = post_attribution.as_ref()?;
+                (*post_attribution == pre_attribution).then(|| post_attribution.clone())
+            });
+            let late_retained_write_attribution =
+                pre_retained_write_target
+                    .as_ref()
+                    .and_then(|pre_attribution| {
+                        let post_attribution = post_attribution.as_ref()?;
+                        (post_attribution.provider == pre_attribution.provider
+                            && post_attribution.runtime == pre_attribution.runtime)
+                            .then(|| post_attribution.clone())
+                    });
+            let independent_late_write_attribution = pre_independent_late_write_target
                 .as_ref()
-                .is_some_and(|(_, workdir, ..)| *workdir == record.session.workdir)
-            && record.engram.work_binding.is_some()
-            && runtime_observation_check_owner(record).is_some()
-            && record.engram.running_command_keys.contains_key(key)
-        {
-            engram_apply_uncredited_command_notice(
-                &mut record.engram,
-                key,
-                ran,
-                dialect,
-                cwd.is_some(),
-                argument_refusal,
-                unsupported_focused,
-            );
-        }
-        if let (Some((sequence, _, _, _, workdir, _, _)), Some(stands)) = (started, stands)
-            && !(stands && workdir == record.session.workdir)
-        {
-            // It names another test or another place now: the check no
-            // longer says what ran where, and no new one can for the rest
-            // of the command.
-            engram_retire_changed_check(record, key, sequence);
-            record.engram.withheld_command_keys.insert(key.to_owned());
-        }
-        if let Some(worktrees) = worktrees
-            && (record.engram.running_command_keys.contains_key(key)
+                .and_then(|pre_attribution| {
+                    let post_attribution = post_attribution.as_ref()?;
+                    (post_attribution.provider == pre_attribution.provider
+                        && post_attribution.runtime == pre_attribution.runtime)
+                        .then(|| post_attribution.clone())
+                });
+            let disposition = claude_observation_disposition(&inner.sessions[index], provenance);
+            let diagnostics_enabled = ordinary_runtime_observation_enabled(&inner, session_id);
+            let location_current = location_origin.runtime_identity
+                == test_run_runtime_identity(&inner.sessions[index], provenance)
+                && location_origin.turn_generation == inner.sessions[index].active_turn_generation
+                && location_workdir == inner.sessions[index].session.workdir;
+            let record = inner
+                .session_mut_by_index(index)
+                .expect("session index should be valid");
+            if disposition != ClaudeObservationDisposition::Current {
+                // Attributed to no grant: the live grant is excluded from it. A
+                // command it describes started no check, so none is dropped.
+                claude_exclude_observation(
+                    record,
+                    disposition,
+                    provenance,
+                    &EngramRecorderObservation::CommandDescribed { key, ran, cwd },
+                );
+            }
+            if !reported_command_conflicted
+                && disposition == ClaudeObservationDisposition::Current
+                && diagnostics_enabled
+                && location_current
+                && !record
+                    .engram
+                    .active_turn_checks
+                    .iter()
+                    .any(|check| check.key == key)
+                && let Some((root, original_start)) = launch_location
+            {
+                engram_note_observed_launch_location(record, &root, &original_start);
+            }
+            if disposition == ClaudeObservationDisposition::Current
+                && diagnostics_enabled
+                && record.runtime.runtime_token() == runtime
+                && record.active_turn_generation == turn_generation
+                && feedback
+                    .as_ref()
+                    .is_some_and(|(_, workdir, ..)| *workdir == record.session.workdir)
+                && record.engram.work_binding.is_some()
+                && runtime_observation_check_owner(record).is_some()
+                && record.engram.running_command_keys.contains_key(key)
+            {
+                engram_apply_uncredited_command_notice(
+                    &mut record.engram,
+                    key,
+                    ran,
+                    dialect,
+                    cwd.is_some(),
+                    argument_refusal,
+                    unsupported_focused,
+                );
+            }
+            if !reported_command_conflicted
+                && let (Some((sequence, _, _, _, workdir, _, _)), Some(stands)) = (started, stands)
+                && !(stands && workdir == record.session.workdir)
+            {
+                // It names another test or another place now: the check no
+                // longer says what ran where, and no new one can for the rest
+                // of the command.
+                engram_retire_changed_check(record, key, sequence);
+                record.engram.withheld_command_keys.insert(key.to_owned());
+            }
+            let live_in_collections = record.engram.running_command_keys.contains_key(key)
                 || record
                     .engram
                     .running_command_worktrees
                     .iter()
-                    .any(|(running, _)| running == key))
-        {
-            // It may write where it is now said to run, under a check
-            // another session has open there (unless it ended meanwhile),
-            // under a carried check of its own session, and under another
-            // check of its own turn.
-            let (worktrees, unplaced) = engram_place_command_worktrees(record, worktrees);
-            let reads_only = engram_session_command_reads_only(record, ran);
-            let command_started_at = engram_note_command_worktrees(
-                record,
-                key,
-                if reads_only {
-                    Vec::new()
+                    .any(|(running, _)| running == key);
+            let allow_test_run_description = if live_in_collections
+                && let Some(mut worktrees) = worktrees
+            {
+                // It may write where it is now said to run, under a check
+                // another session has open there (unless it ended meanwhile),
+                // under a carried check of its own session, and under another
+                // check of its own turn.
+                let was_in_worktrees = record
+                    .engram
+                    .running_command_worktrees
+                    .iter()
+                    .any(|(running, _)| running == key);
+                let current_runtime = record.runtime.runtime_token();
+                let current_turn_generation = record.active_turn_generation;
+                // A live partial description carries only `cwd` (omitting `ran`, so
+                // `engram_command_worktrees` misses command-derived paths like
+                // `cd child && ...`) or only `ran` (omitting `cwd`, so an unbound
+                // session misses an earlier retained `cwd` absent from
+                // `running_command_keys`). When the same open entry, key owner,
+                // attached runtime token, and turn generation are still confirmed
+                // under this lock, merge precomputed `late_retained_worktrees` into
+                // `worktrees` without duplicates so both live overlap fencing and
+                // active tracking see the derived and uncertain places; under
+                // uncertainty never attribute earlier state to a successor or mark
+                // a new place covered.
+                let live_placement_update_allowed = !reported_command_conflicted
+                    && current_runtime == runtime
+                    && current_turn_generation == turn_generation
+                    && late_retained_write_attribution
+                        .as_ref()
+                        .is_some_and(|post_attr| {
+                            pre_retained_write_target.as_ref().is_some_and(|pre_attr| {
+                                pre_attr.turn_generation == post_attr.turn_generation
+                            }) && inner
+                                .engram_reported_command_starts
+                                .live_entry_allows_placement_update(
+                                    session_id,
+                                    post_attr.provider,
+                                    post_attr.runtime.as_ref(),
+                                    key,
+                                    post_attr.turn_generation,
+                                    post_attr.completion_turn_generation,
+                                    was_in_worktrees,
+                                    ran,
+                                )
+                        });
+                let existing_live_overflow_wildcard = was_in_worktrees
+                    && live_placement_update_allowed
+                    && inner.sessions[index]
+                        .engram
+                        .running_command_worktrees
+                        .iter()
+                        .any(|(running, wts)| running == key && wts.iter().any(Option::is_none));
+                let live_reinstatement_confirmed = !reported_command_conflicted
+                    && !was_in_worktrees
+                    && reinstatement_attribution.is_some()
+                    && live_placement_update_allowed
+                    && live_continuation_at_snapshot
+                    && live_reinstatement_worktrees.is_some()
+                    && pre_live_continuation_target.as_ref().is_some_and(|target| {
+                        target.was_worktree_evicted
+                            && confirm_live_continuation_target(
+                                &inner,
+                                index,
+                                session_id,
+                                key,
+                                target,
+                                post_attribution.as_ref(),
+                                false,
+                                require_acp_reinstatement_match,
+                            )
+                    });
+                let live_continuation_identity_confirmed = live_partial_continuation
+                    && live_placement_update_allowed
+                    && live_continuation_at_snapshot
+                    && pre_live_continuation_target.as_ref().is_some_and(|target| {
+                        confirm_live_continuation_target(
+                            &inner,
+                            index,
+                            session_id,
+                            key,
+                            target,
+                            post_attribution.as_ref(),
+                            was_in_worktrees,
+                            require_acp_reinstatement_match,
+                        )
+                    });
+                if live_reinstatement_confirmed
+                    && let Some(retained_worktrees) = live_reinstatement_worktrees
+                {
+                    merge_worktrees_dedup(&mut worktrees, retained_worktrees);
+                } else if live_continuation_identity_confirmed
+                    && let Some(late_worktrees) = late_retained_worktrees
+                {
+                    merge_worktrees_dedup(&mut worktrees, late_worktrees);
+                }
+                let unconfirmed_reported_reinstatement = !was_in_worktrees
+                    && !live_reinstatement_confirmed
+                    && (reported_command_conflicted
+                        || reinstatement_attribution.is_some()
+                        || post_attribution.as_ref().is_some_and(|post_attr| {
+                            inner
+                                .engram_reported_command_starts
+                                .has_entry_or_evicted_history(
+                                    session_id,
+                                    post_attr.provider,
+                                    post_attr.runtime.as_ref(),
+                                    key,
+                                )
+                        }));
+                let skip_live_slot_mutation =
+                    unconfirmed_reported_reinstatement || reported_command_conflicted;
+                let is_tracked_acp_key = post_attribution.as_ref().is_some_and(|post_attr| {
+                    post_attr.provider.acp_runtime().is_some()
+                        && inner
+                            .engram_reported_command_starts
+                            .has_entry_or_evicted_history(
+                                session_id,
+                                post_attr.provider,
+                                post_attr.runtime.as_ref(),
+                                key,
+                            )
+                });
+                let record = &mut inner.sessions[index];
+                if !skip_live_slot_mutation
+                    && let (Some(cwd), Some(remembered)) =
+                        (cwd, record.engram.running_command_keys.get_mut(key))
+                {
+                    *remembered = Some(cwd.to_owned());
+                }
+                let (mut worktrees, unplaced) = engram_place_command_worktrees(record, worktrees);
+                let reads_only = engram_session_command_reads_only(record, ran);
+                let (concrete_worktrees_for_coverage, retention_overflow_wildcard) =
+                    apply_retention_overflow_wildcard(
+                        &mut worktrees,
+                        reads_only,
+                        live_reinstatement_confirmed && live_reinstatement_overflowed,
+                        existing_live_overflow_wildcard,
+                    );
+                let command_started_at = if skip_live_slot_mutation {
+                    // Never insert or mutate a live slot in `running_command_worktrees`
+                    // or promote `WorktreeEvicted` -> `LiveOwner` on a conflicted frame
+                    // or when post-flush reinstatement confirmation fails.
+                    record.engram.running_command_started_at.get(key).copied()
                 } else {
-                    worktrees.clone()
-                },
-                None,
-            );
-            engram_fence_carried_for_own_command(record, &worktrees, ran, unplaced);
-            engram_mark_own_checks_for_command(
-                record,
-                key,
-                &worktrees,
-                reads_only,
-                true,
-                command_started_at,
-                "runs there",
-            );
-            let placed = !reads_only && record.claude_outstanding.holds(key);
-            if placed {
-                record.claude_outstanding.place(key, &worktrees);
-                engram_reconcile_claude_work(&mut inner, index, &[key.to_owned()]);
-            }
-            engram_mark_checks_overlapped_by(
-                &mut inner,
-                index,
-                EngramWriterAct::Command {
-                    worktrees: &worktrees,
+                    let (started_at, evicted_worktree_key) = engram_note_command_worktrees(
+                        record,
+                        key,
+                        if reads_only {
+                            Vec::new()
+                        } else {
+                            worktrees.clone()
+                        },
+                        None,
+                    );
+                    if let Some(evicted) = evicted_worktree_key {
+                        inner
+                            .engram_reported_command_starts
+                            .note_worktree_evicted(session_id, &evicted);
+                    }
+                    if !was_in_worktrees {
+                        if let Some(attribution) = reinstatement_attribution {
+                            if live_reinstatement_confirmed {
+                                inner
+                                    .engram_reported_command_starts
+                                    .note_worktree_reinstated(
+                                        session_id,
+                                        attribution.provider,
+                                        attribution.runtime,
+                                        key,
+                                        attribution.turn_generation,
+                                        attribution.completion_turn_generation,
+                                    );
+                            }
+                        } else {
+                            inner
+                                .engram_reported_command_starts
+                                .note_unattributed_worktree_start(session_id, key);
+                        }
+                    }
+                    started_at
+                };
+                // Deliberate fail-closed trade-off: when live owner/generation/command
+                // agreement cannot be confirmed after flush (or a live partial
+                // continuation / evicted reinstatement is unconfirmed), skip
+                // recording placement evidence or protected coverage on the
+                // unsettled entry while still fencing this frame's own reported
+                // location below.
+                if live_placement_update_allowed
+                    && !skip_live_slot_mutation
+                    && (!live_partial_continuation
+                        || live_continuation_identity_confirmed
+                        || live_reinstatement_confirmed)
+                    && let Some(post_attr) = post_attribution.as_ref()
+                {
+                    inner
+                        .engram_reported_command_starts
+                        .record_late_placement_evidence(
+                            session_id,
+                            post_attr.provider,
+                            post_attr.runtime.as_ref(),
+                            key,
+                            ran,
+                            cwd,
+                        );
+                    if !reads_only {
+                        inner
+                            .engram_reported_command_starts
+                            .record_protected_write_worktrees(
+                                session_id,
+                                post_attr.provider,
+                                post_attr.runtime.as_ref(),
+                                key,
+                                &concrete_worktrees_for_coverage,
+                                unplaced,
+                                cwd,
+                            );
+                    }
+                }
+                let record = &mut inner.sessions[index];
+                engram_fence_carried_for_own_command(
+                    record,
+                    &worktrees,
                     ran,
-                    unplaced,
-                },
-            );
+                    unplaced
+                        || retention_overflow_wildcard
+                        || (live_reinstatement_confirmed && live_reinstatement_restored_unplaced),
+                );
+                engram_mark_own_checks_for_command(
+                    record,
+                    key,
+                    &worktrees,
+                    reads_only,
+                    true,
+                    command_started_at,
+                    "runs there",
+                );
+                let placed = !reads_only && record.claude_outstanding.holds(key);
+                if placed {
+                    record.claude_outstanding.place(key, &worktrees);
+                    engram_reconcile_claude_work(&mut inner, index, &[key.to_owned()]);
+                }
+                engram_mark_checks_overlapped_by(
+                    &mut inner,
+                    index,
+                    EngramWriterAct::Command {
+                        worktrees: &worktrees,
+                        ran,
+                        unplaced: unplaced || retention_overflow_wildcard,
+                    },
+                );
+                !skip_live_slot_mutation && (!is_tracked_acp_key || live_placement_update_allowed)
+            } else if !live_in_collections
+                && (late_retained_write_attribution.is_some()
+                    || independent_late_write_attribution.is_some())
+            {
+                // Confirm command agreement with the unsettled original BEFORE
+                // mutating any placement or coverage state on it. A contradictory
+                // terminal, Ambiguous/Settled key, or post-contradiction sparse
+                // follow-up must fence its own reported location independently
+                // without consuming, enriching, or marking that location covered
+                // on the original entry.
+                let matches_unsettled = late_retained_write_attribution
+                    .as_ref()
+                    .filter(|_| !reported_command_conflicted)
+                    .and_then(|post_attr| {
+                        inner
+                            .engram_reported_command_starts
+                            .unsettled_entry_matches_command(
+                                session_id,
+                                post_attr.provider,
+                                post_attr.runtime.as_ref(),
+                                key,
+                                ran,
+                                post_attr.completion_turn_generation,
+                            )
+                    });
+                if matches_unsettled == Some(true)
+                    && let Some(post_attr) = late_retained_write_attribution.as_ref()
+                {
+                    // Retain any matching post-live-key command text and explicit
+                    // `cwd` purely as placement evidence (never mutating `command`
+                    // identity) so a subsequent split `cwd`-only or command-only
+                    // frame still resolves command-derived paths.
+                    inner
+                        .engram_reported_command_starts
+                        .record_late_placement_evidence(
+                            session_id,
+                            post_attr.provider,
+                            post_attr.runtime.as_ref(),
+                            key,
+                            ran,
+                            cwd,
+                        );
+                    // After live-key loss, a late description or terminal naming a
+                    // write location not already covered by this execution's
+                    // earlier placement must still fence carried checks there
+                    // before `command_finished` suppresses `UnreportedCommand` via
+                    // `Presence`. Use only `late_retained_worktrees` (never the
+                    // live `worktrees` snapshot) so a concurrent rollover never
+                    // feeds an unrelated shell move into the retained branch.
+                    if let Some(late_worktrees) = late_retained_worktrees {
+                        let record = &inner.sessions[index];
+                        let (placed_worktrees, unplaced) =
+                            engram_place_command_worktrees(record, late_worktrees);
+                        let reads_only = engram_session_command_reads_only(record, ran);
+                        if !reads_only
+                            && let Some((uncovered_worktrees, uncovered_unplaced)) = inner
+                                .engram_reported_command_starts
+                                .uncovered_write_worktrees(
+                                    session_id,
+                                    post_attr.provider,
+                                    post_attr.runtime.as_ref(),
+                                    key,
+                                    &placed_worktrees,
+                                    unplaced,
+                                )
+                            && (!uncovered_worktrees.is_empty() || uncovered_unplaced)
+                        {
+                            let fence_worktrees = if uncovered_unplaced {
+                                placed_worktrees.as_slice()
+                            } else {
+                                uncovered_worktrees.as_slice()
+                            };
+                            let record = &mut inner.sessions[index];
+                            engram_fence_carried_for_own_command(
+                                record,
+                                fence_worktrees,
+                                ran,
+                                uncovered_unplaced,
+                            );
+                            engram_mark_checks_overlapped_by(
+                                &mut inner,
+                                index,
+                                EngramWriterAct::Command {
+                                    worktrees: fence_worktrees,
+                                    ran,
+                                    unplaced: uncovered_unplaced,
+                                },
+                            );
+                            inner
+                                .engram_reported_command_starts
+                                .record_protected_write_worktrees(
+                                    session_id,
+                                    post_attr.provider,
+                                    post_attr.runtime.as_ref(),
+                                    key,
+                                    &placed_worktrees,
+                                    unplaced,
+                                    cwd,
+                                );
+                        }
+                    }
+                    true
+                } else {
+                    if let Some(contra_worktrees) = independent_late_worktrees {
+                        let record = &inner.sessions[index];
+                        let (placed_worktrees, unplaced) =
+                            engram_place_command_worktrees(record, contra_worktrees);
+                        let reads_only = engram_session_command_reads_only(record, ran);
+                        if !reads_only {
+                            let record = &mut inner.sessions[index];
+                            engram_fence_carried_for_own_command(
+                                record,
+                                &placed_worktrees,
+                                ran,
+                                unplaced,
+                            );
+                            engram_mark_checks_overlapped_by(
+                                &mut inner,
+                                index,
+                                EngramWriterAct::Command {
+                                    worktrees: &placed_worktrees,
+                                    ran,
+                                    unplaced,
+                                },
+                            );
+                        }
+                    }
+                    false
+                }
+            } else {
+                !reported_command_conflicted
+            };
+            // A replaced runtime's shell is not the session's. A refused or
+            // conflicted description must not overwrite an existing pending
+            // shell move of `key`.
+            if disposition != ClaudeObservationDisposition::Replaced {
+                let record = &mut inner.sessions[index];
+                if allow_test_run_description {
+                    engram_note_shell_move(
+                        record,
+                        key,
+                        &runtime,
+                        shell_move,
+                        (position.as_deref(), moving_to),
+                        loss,
+                    );
+                } else {
+                    engram_note_refused_shell_move(record, &runtime, shell_move, moving_to, loss);
+                }
+            }
+            if allow_test_run_description
+                && let Some(command) = described_command
+                    .as_ref()
+                    .filter(|cmd| EngramHost::launcher_arguments(cmd).is_some())
+                    .or(focused_launch.as_ref())
+            {
+                location_origin.commit_deferred_launcher_plan(
+                    &inner,
+                    provenance,
+                    command,
+                    &mut provisional_launcher_guard,
+                );
+            }
+            drop(provisional_launcher_guard.take());
+            allow_test_run_description
+        })();
+        if allow_test_run_description {
+            self.observe_test_command_description(session_id, provenance, key, ran, cwd);
         }
         Ok(())
     }
@@ -3140,6 +4586,9 @@ impl AppState {
 
     /// Preserves an ACP completion's actual command absence independently of
     /// the label shown in its transcript card.
+    /// Treats `key` as a provider-supplied explicit ID (`Some(key)`); ID-less
+    /// fallback callers must use `note_engram_command_finished_reported_with_id`
+    /// with `explicit_id: None`.
     pub(crate) fn note_engram_command_finished_reported(
         &self,
         session_id: &str,
@@ -3151,12 +4600,48 @@ impl AppState {
         exit: Option<EngramCommandExit>,
         runtime_output_cut: bool,
     ) {
-        self.note_engram_command_finished_reported_with_observation_hook(
+        self.note_engram_command_finished_reported_with_id(
             session_id,
             provenance,
+            None,
+            None,
             key,
+            Some(key),
             command,
             reported_command,
+            false,
+            output,
+            exit,
+            runtime_output_cut,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn note_engram_command_finished_reported_with_id(
+        &self,
+        session_id: &str,
+        provenance: &EngramObservationProvenance,
+        reported_start_provenance: Option<&EngramObservationProvenance>,
+        producing_runtime: Option<&RuntimeToken>,
+        key: &str,
+        explicit_id: Option<&str>,
+        command: &str,
+        reported_command: Option<&str>,
+        reported_command_conflicted: bool,
+        output: &str,
+        exit: Option<EngramCommandExit>,
+        runtime_output_cut: bool,
+    ) {
+        self.note_engram_command_finished_reported_with_id_and_observation_hook(
+            session_id,
+            provenance,
+            reported_start_provenance,
+            producing_runtime,
+            key,
+            explicit_id,
+            command,
+            reported_command,
+            reported_command_conflicted,
             output,
             exit,
             runtime_output_cut,
@@ -3165,6 +4650,7 @@ impl AppState {
         );
     }
 
+    #[cfg(test)]
     pub(crate) fn note_engram_command_finished_reported_with_observation_hook(
         &self,
         session_id: &str,
@@ -3175,66 +4661,184 @@ impl AppState {
         output: &str,
         exit: Option<EngramCommandExit>,
         runtime_output_cut: bool,
+        after_observation_end: impl FnOnce(),
+    ) {
+        self.note_engram_command_finished_reported_with_id_and_observation_hook(
+            session_id,
+            provenance,
+            None,
+            None,
+            key,
+            Some(key),
+            command,
+            reported_command,
+            false,
+            output,
+            exit,
+            runtime_output_cut,
+            after_observation_end,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn note_engram_command_finished_reported_with_id_and_observation_hook(
+        &self,
+        session_id: &str,
+        provenance: &EngramObservationProvenance,
+        reported_start_provenance: Option<&EngramObservationProvenance>,
+        producing_runtime: Option<&RuntimeToken>,
+        key: &str,
+        explicit_id: Option<&str>,
+        command: &str,
+        reported_command: Option<&str>,
+        reported_command_conflicted: bool,
+        output: &str,
+        exit: Option<EngramCommandExit>,
+        runtime_output_cut: bool,
         #[cfg(test)] after_observation_end: impl FnOnce(),
     ) {
-        self.observe_test_command_description(session_id, provenance, key, reported_command, None);
+        let test_run_finish_policy = {
+            let inner = self.inner.lock().expect("state mutex poisoned");
+            if let Some(index) = inner.find_session_index(session_id) {
+                let in_running_worktrees = inner.sessions[index]
+                    .engram
+                    .running_command_worktrees
+                    .iter()
+                    .any(|(running, _)| running == key);
+                if reported_command_conflicted {
+                    if in_running_worktrees {
+                        TestRunFinishPolicy::ConflictedUnknownOnly
+                    } else {
+                        TestRunFinishPolicy::Skip
+                    }
+                } else if let Some(attribution) = ReportedStartAttribution::resolve(
+                    &inner.sessions[index],
+                    provenance,
+                    reported_start_provenance,
+                    producing_runtime,
+                ) && attribution.provider.acp_runtime().is_some()
+                    && let Some(explicit_id) = explicit_command_id(key, explicit_id)
+                    && !inner
+                        .engram_reported_command_starts
+                        .can_attribute_test_run_finish(
+                            session_id,
+                            attribution.provider,
+                            attribution.runtime.as_ref(),
+                            explicit_id,
+                            reported_command,
+                            attribution.completion_turn_generation,
+                            in_running_worktrees,
+                        )
+                {
+                    TestRunFinishPolicy::Skip
+                } else {
+                    TestRunFinishPolicy::Normal
+                }
+            } else {
+                TestRunFinishPolicy::Normal
+            }
+        };
+        let effective_exit = match test_run_finish_policy {
+            TestRunFinishPolicy::Normal => exit,
+            TestRunFinishPolicy::ConflictedUnknownOnly | TestRunFinishPolicy::Skip => {
+                if exit == Some(EngramCommandExit::NotFinished) {
+                    exit
+                } else {
+                    Some(EngramCommandExit::Unknown)
+                }
+            }
+        };
+        if test_run_finish_policy == TestRunFinishPolicy::Normal {
+            self.observe_test_command_description(
+                session_id,
+                provenance,
+                key,
+                reported_command,
+                None,
+            );
+        }
         // Keep the original declared owner across END and its artifact read.
         // Only this captured owner can owe a later verdict application.
-        let (observed_declared, launcher_outputs) = {
-            let inner = self.inner.lock().expect("state mutex poisoned");
-            let index = inner.find_session_index(session_id);
-            let outputs = index
-                .filter(|_| exit != Some(EngramCommandExit::NotFinished))
-                .map(|i| Self::pending_launcher_outputs_locked(&inner, i, provenance, key))
-                .unwrap_or_default();
-            let declared = index.and_then(|index| {
-                runtime_unadmitted_trace(&inner.sessions[index], provenance).and_then(|trace| {
-                    let entry = trace
-                        .commands
-                        .iter()
-                        .rev()
-                        .find(|entry| entry.tool_key == key)?;
-                    entry.declared.clone().map(|binding| {
-                        (
-                            trace.host_turn_ref.clone(),
-                            entry.check.host_check_id.clone(),
-                            binding,
-                        )
+        let (observed_declared, launcher_outputs) = match test_run_finish_policy {
+            TestRunFinishPolicy::Skip => (None, Vec::new()),
+            TestRunFinishPolicy::Normal | TestRunFinishPolicy::ConflictedUnknownOnly => {
+                let inner = self.inner.lock().expect("state mutex poisoned");
+                let index = inner.find_session_index(session_id);
+                let outputs = index
+                    .filter(|_| exit != Some(EngramCommandExit::NotFinished))
+                    .map(|i| Self::pending_launcher_outputs_locked(&inner, i, provenance, key))
+                    .unwrap_or_default();
+                let declared = (test_run_finish_policy == TestRunFinishPolicy::Normal)
+                    .then(|| {
+                        index.and_then(|index| {
+                            runtime_unadmitted_trace(&inner.sessions[index], provenance).and_then(
+                                |trace| {
+                                    let entry = trace
+                                        .commands
+                                        .iter()
+                                        .rev()
+                                        .find(|entry| entry.tool_key == key)?;
+                                    entry.declared.clone().map(|binding| {
+                                        (
+                                            trace.host_turn_ref.clone(),
+                                            entry.check.host_check_id.clone(),
+                                            binding,
+                                        )
+                                    })
+                                },
+                            )
+                        })
                     })
-                })
-            });
-            (declared, outputs)
+                    .flatten();
+                (declared, outputs)
+            }
         };
         // Record the provider boundary before artifact capture can retain a
         // terminal result. Only this boundary may finalize native host proof.
         // The rows this exit ended, exactly: a declared verdict below applies
         // only to one of them, never to a row an earlier end closed.
-        let ended_test_runs = if observed_declared.is_some() {
-            self.observe_test_command_end_awaiting_declared_verdict(
-                session_id, provenance, key, exit,
-            )
-        } else if let Some(ended) = self.end_untraced_declared_observation(
-            session_id,
-            provenance,
-            key,
-            reported_command,
-            exit,
-            #[cfg(test)]
-            after_observation_end,
-        ) {
-            ended
-        } else {
-            self.observe_test_command_end(session_id, provenance, key, exit)
+        let ended_test_runs = match test_run_finish_policy {
+            TestRunFinishPolicy::Skip => Vec::new(),
+            TestRunFinishPolicy::ConflictedUnknownOnly => {
+                let ended = self.observe_test_command_end(
+                    session_id,
+                    provenance,
+                    key,
+                    Some(EngramCommandExit::Unknown),
+                );
+                self.finish_launcher_outputs(session_id, launcher_outputs);
+                ended
+            }
+            TestRunFinishPolicy::Normal => {
+                let ended = if observed_declared.is_some() {
+                    self.observe_test_command_end_awaiting_declared_verdict(
+                        session_id, provenance, key, exit,
+                    )
+                } else if let Some(ended) = self.end_untraced_declared_observation(
+                    session_id,
+                    provenance,
+                    key,
+                    reported_command,
+                    exit,
+                    #[cfg(test)]
+                    after_observation_end,
+                ) {
+                    ended
+                } else {
+                    self.observe_test_command_end(session_id, provenance, key, exit)
+                };
+                self.observe_test_command_artifact(
+                    session_id,
+                    provenance,
+                    key,
+                    command,
+                    output,
+                    runtime_output_cut,
+                );
+                self.finish_launcher_outputs(session_id, launcher_outputs);
+                ended
+            }
         };
-        self.observe_test_command_artifact(
-            session_id,
-            provenance,
-            key,
-            command,
-            output,
-            runtime_output_cut,
-        );
-        self.finish_launcher_outputs(session_id, launcher_outputs);
         // A test's output can be long, so its result lines are read before
         // the lock is taken, for the test the runtime says finished, and only
         // when a check of the command is running: most commands have none.
@@ -3272,7 +4876,13 @@ impl AppState {
                 let launch_held_target = starting_check
                     .as_ref()
                     .filter(|check| {
-                        engram_launch_needs_held_read(&inner, index, session_id, check, exit)
+                        engram_launch_needs_held_read(
+                            &inner,
+                            index,
+                            session_id,
+                            check,
+                            effective_exit,
+                        )
                     })
                     .and_then(|_| {
                         Self::engram_binding_target_for_session_shape_locked(
@@ -3285,45 +4895,53 @@ impl AppState {
                     starting_check.clone(),
                     record.session.workdir.clone(),
                     launch_held_target,
-                    runtime_unadmitted_trace(record, provenance).and_then(|trace| {
-                        let entry = trace
-                            .commands
-                            .iter()
-                            .rev()
-                            .find(|entry| entry.tool_key == key)?;
-                        let command = entry.recognized_command.as_ref()?;
-                        (entry.declared.is_none()
-                            && !entry.launch_only
-                            && command.kind == EngramVerificationKind::Test
-                            && !runtime_observed_command_needs_completion(command)
-                            && engram_launcher_words(command).is_some())
+                    (test_run_finish_policy == TestRunFinishPolicy::Normal)
                         .then(|| {
-                            (
-                                trace.host_turn_ref.clone(),
-                                entry.check.host_check_id.clone(),
-                                starting_check
-                                    .as_ref()
-                                    .is_some_and(|check| check.command == *command),
-                            )
+                            runtime_unadmitted_trace(record, provenance).and_then(|trace| {
+                                let entry = trace
+                                    .commands
+                                    .iter()
+                                    .rev()
+                                    .find(|entry| entry.tool_key == key)?;
+                                let command = entry.recognized_command.as_ref()?;
+                                (entry.declared.is_none()
+                                    && !entry.launch_only
+                                    && command.kind == EngramVerificationKind::Test
+                                    && !runtime_observed_command_needs_completion(command)
+                                    && engram_launcher_words(command).is_some())
+                                .then(|| {
+                                    (
+                                        trace.host_turn_ref.clone(),
+                                        entry.check.host_check_id.clone(),
+                                        starting_check
+                                            .as_ref()
+                                            .is_some_and(|check| check.command == *command),
+                                    )
+                                })
+                            })
                         })
-                    }),
-                    runtime_unadmitted_trace(record, provenance).and_then(|trace| {
-                        let entry = trace
-                            .commands
-                            .iter()
-                            .rev()
-                            .find(|entry| entry.tool_key == key)?;
-                        let command = entry.recognized_command.as_ref()?;
-                        (entry.declared.is_none()
-                            && runtime_observed_command_needs_completion(command))
+                        .flatten(),
+                    (test_run_finish_policy == TestRunFinishPolicy::Normal)
                         .then(|| {
-                            (
-                                trace.host_turn_ref.clone(),
-                                entry.check.host_check_id.clone(),
-                                command.clone(),
-                            )
+                            runtime_unadmitted_trace(record, provenance).and_then(|trace| {
+                                let entry = trace
+                                    .commands
+                                    .iter()
+                                    .rev()
+                                    .find(|entry| entry.tool_key == key)?;
+                                let command = entry.recognized_command.as_ref()?;
+                                (entry.declared.is_none()
+                                    && runtime_observed_command_needs_completion(command))
+                                .then(|| {
+                                    (
+                                        trace.host_turn_ref.clone(),
+                                        entry.check.host_check_id.clone(),
+                                        command.clone(),
+                                    )
+                                })
+                            })
                         })
-                    }),
+                        .flatten(),
                 )
             };
             // Only an ending check counts the other writers in a turn now.
@@ -3389,7 +5007,7 @@ impl AppState {
             session_id,
             reported_command,
             output,
-            exit,
+            effective_exit,
         );
         // Share only the existing owner's validated completion. A
         // missing diagnostic start cannot be rebuilt from stdout or a title.
@@ -3450,11 +5068,37 @@ impl AppState {
             // other sessions then, by its line and where it may write. One whose
             // start TermAl was never told (a runtime that reports only a
             // command's end) may have written wherever the session writes.
-            let start_reported = inner.sessions[index]
+            let in_running_worktrees = inner.sessions[index]
                 .engram
                 .running_command_worktrees
                 .iter()
                 .any(|(running, _)| running == key);
+            let is_terminal = exit != Some(EngramCommandExit::NotFinished);
+            let start_reported = if let Some(attribution) = ReportedStartAttribution::resolve(
+                &inner.sessions[index],
+                provenance,
+                reported_start_provenance,
+                producing_runtime,
+            ) {
+                inner.engram_reported_command_starts.observe_finish(
+                    session_id,
+                    attribution.provider,
+                    attribution.runtime,
+                    explicit_command_id(key, explicit_id),
+                    reported_command,
+                    reported_command_conflicted,
+                    attribution.completion_turn_generation,
+                    in_running_worktrees,
+                    is_terminal,
+                )
+            } else {
+                in_running_worktrees && !reported_command_conflicted
+            };
+            if is_terminal && in_running_worktrees {
+                inner
+                    .engram_reported_command_starts
+                    .note_worktree_finished(session_id, key);
+            }
             engram_mark_checks_overlapped_by(
                 &mut inner,
                 index,
@@ -3526,7 +5170,7 @@ impl AppState {
             // A `cd` the command made counts from now on, if it ran; a replaced
             // runtime's shell is not the session's.
             if disposition != ClaudeObservationDisposition::Replaced {
-                engram_settle_shell_move(record, key, exit);
+                engram_settle_shell_move(record, key, effective_exit);
             }
             if exit != Some(EngramCommandExit::NotFinished) {
                 record.engram.running_command_keys.remove(key);
@@ -3613,6 +5257,24 @@ impl AppState {
                     *outcome,
                 );
             }
+            if test_run_finish_policy == TestRunFinishPolicy::Skip {
+                if disposition == ClaudeObservationDisposition::Foreign {
+                    claude_exclude_observation(
+                        record,
+                        disposition,
+                        provenance,
+                        &EngramRecorderObservation::CommandFinished {
+                            key,
+                            command,
+                            reported_command,
+                            output,
+                            exit: effective_exit,
+                            runtime_output_cut,
+                        },
+                    );
+                }
+                return published_unassociated_notices;
+            }
             claude_exclude_observation(
                 record,
                 disposition,
@@ -3622,7 +5284,7 @@ impl AppState {
                     command,
                     reported_command,
                     output,
-                    exit,
+                    exit: effective_exit,
                     runtime_output_cut,
                 },
             );
@@ -3635,7 +5297,7 @@ impl AppState {
             // that starts no check, or name a command by a title only. A check
             // started under the key since retired the closure, so its own end is
             // never told here.
-            if exit != Some(EngramCommandExit::NotFinished)
+            if effective_exit != Some(EngramCommandExit::NotFinished)
                 && !record
                     .engram
                     .active_turn_checks
@@ -3651,7 +5313,7 @@ impl AppState {
                 engram_publish_check_notice(
                     session_id,
                     &mut record.engram,
-                    engram_late_end_line(&closed.command, command, exit),
+                    engram_late_end_line(&closed.command, command, effective_exit),
                     &mut std::io::stderr(),
                 );
             }
@@ -3672,7 +5334,7 @@ impl AppState {
             // no credit (`carried.rs`).
             let launch = engram_launch_disposition(
                 &record.engram.active_turn_checks[position].command,
-                exit.unwrap_or(EngramCommandExit::Unknown),
+                effective_exit.unwrap_or(EngramCommandExit::Unknown),
             );
             let launch = match launch {
                 EngramLaunchDisposition::Carry => {
@@ -3750,7 +5412,7 @@ impl AppState {
                 starting_check.as_ref(),
                 #[cfg(test)]
                 output,
-                exit,
+                effective_exit,
                 runtime_output_cut,
                 &workers,
                 root_provenance,
@@ -3797,11 +5459,33 @@ impl AppState {
     /// stay open to writes until the turn ends, and a `cd` it would have made
     /// moves nothing. Its existing execution observation retains the original
     /// start and the unknown terminal boundary without claiming verification.
+    /// Treats `key` as a provider-supplied explicit ID (`Some(key)`); ID-less
+    /// fallback callers must use `note_engram_command_abandoned_with_id` with
+    /// `explicit_id: None`.
     pub(crate) fn note_engram_command_abandoned(
         &self,
         session_id: &str,
         provenance: &EngramObservationProvenance,
         key: &str,
+    ) {
+        self.note_engram_command_abandoned_with_id(
+            session_id,
+            provenance,
+            None,
+            None,
+            key,
+            Some(key),
+        );
+    }
+
+    pub(crate) fn note_engram_command_abandoned_with_id(
+        &self,
+        session_id: &str,
+        provenance: &EngramObservationProvenance,
+        reported_start_provenance: Option<&EngramObservationProvenance>,
+        producing_runtime: Option<&RuntimeToken>,
+        key: &str,
+        explicit_id: Option<&str>,
     ) {
         self.observe_test_command_end(
             session_id,
@@ -3811,6 +5495,19 @@ impl AppState {
         );
         let mut inner = self.inner.lock().expect("state mutex poisoned");
         if let Some(index) = inner.find_session_index(session_id) {
+            if let Some(attribution) = ReportedStartAttribution::resolve(
+                &inner.sessions[index],
+                provenance,
+                reported_start_provenance,
+                producing_runtime,
+            ) {
+                inner.engram_reported_command_starts.note_abandoned(
+                    session_id,
+                    attribution.provider,
+                    attribution.runtime,
+                    explicit_command_id(key, explicit_id),
+                );
+            }
             for id in Self::pending_launcher_outputs_locked(&inner, index, provenance, key) {
                 inner.sessions[index].pending_launcher_outputs.remove(&id);
             }

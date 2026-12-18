@@ -370,8 +370,16 @@ pub(crate) fn handle_codex_app_server_item_started(
         Some("webSearch") => {
             recorder.native_tool_start(id, false, item)?;
             let command = describe_codex_app_server_web_search_command(item);
-            // A search's description names no command line.
-            recorder.command_started_in(id.unwrap_or("webSearch"), &command, None, None)
+            // A search's description names no command line and is not a shell
+            // command start, so keep it out of shell reported-start history
+            // while preserving its card and live-key handling.
+            recorder.command_started_in_with_explicit_id(
+                id.unwrap_or("webSearch"),
+                None,
+                &command,
+                None,
+                None,
+            )
         }
         _ => recorder.native_tool_start(id, false, item),
     }
@@ -539,7 +547,8 @@ pub(crate) fn record_codex_command_completed(
     output_cut: bool,
 ) -> Result<()> {
     if let Some(command) = item.get("command").and_then(Value::as_str) {
-        let key = item.get("id").and_then(Value::as_str).unwrap_or(command);
+        let explicit_id = item.get("id").and_then(Value::as_str);
+        let key = explicit_id.unwrap_or(command);
         let output = item
             .get("aggregatedOutput")
             .and_then(Value::as_str)
@@ -548,10 +557,11 @@ pub(crate) fn record_codex_command_completed(
         if item.get("status").and_then(Value::as_str) == Some("declined") {
             // A declined command never ran: a test check it started
             // is dropped rather than reported as unknown.
-            recorder.command_abandoned(key)?;
+            recorder.command_abandoned_with_explicit_id(key, explicit_id)?;
         }
-        recorder.command_completed_with_capture(
+        recorder.command_completed_with_explicit_id_and_capture(
             key,
+            explicit_id,
             command,
             output,
             status,
@@ -615,13 +625,17 @@ pub(crate) fn handle_codex_app_server_item_completed(
             }
         }
         Some("webSearch") => {
-            let key = item
-                .get("id")
-                .and_then(Value::as_str)
-                .unwrap_or("webSearch");
+            let explicit_id = item.get("id").and_then(Value::as_str);
+            let key = explicit_id.unwrap_or("webSearch");
             let command = describe_codex_app_server_web_search_command(item);
             let output = summarize_codex_app_server_web_search_output(item);
-            recorder.command_completed(key, &command, &output, CommandStatus::Success)?;
+            recorder.command_completed_with_explicit_id(
+                key,
+                None,
+                &command,
+                &output,
+                CommandStatus::Success,
+            )?;
         }
         _ => {}
     }

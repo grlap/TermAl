@@ -64,6 +64,8 @@ pub(crate) fn handle_acp_message(
                         .expect("ACP runtime state mutex poisoned")
                         .gemini_prompt_active = false;
                     turn_state.retire_gemini_calls();
+                } else if responder.is_prompt && agent == AcpAgent::Kimi {
+                    turn_state.clear_kimi_pending_placeholders();
                 }
                 let response = if let Some(result) = message.get("result") {
                     if let Some(scope) = responder.gemini_config_reply {

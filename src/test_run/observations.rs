@@ -55,6 +55,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path as FsPath;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -442,16 +443,69 @@ fn test_run_observation_runtime_matches(
         == expected
 }
 
+static NEXT_PROVISIONAL_LAUNCHER_ATTEMPT_ID: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Clone, Debug)]
+struct ProvisionalLauncherPlan {
+    attempt_id: u64,
+    turn_generation: u64,
+    plan: LauncherPlan,
+}
+
+/// RAII handle for a pre-flush provisional launcher interference guard on an
+/// existing unclassified `DeferredStart`. Dropping without `commit` clears
+/// only this attempt's entry without locking `StateInner`.
+pub(crate) struct DeferredLauncherProvisionalGuard {
+    start: std::sync::Weak<DeferredStart>,
+    attempt_id: u64,
+    committed: bool,
+}
+
+impl Drop for DeferredLauncherProvisionalGuard {
+    fn drop(&mut self) {
+        if self.committed {
+            return;
+        }
+        if let Some(start) = self.start.upgrade() {
+            let mut provisional = start
+                .provisional_plans
+                .lock()
+                .expect("deferred start provisional plans mutex poisoned");
+            provisional.retain(|entry| entry.attempt_id != self.attempt_id);
+        }
+    }
+}
+
 // An original item can be held for provider proof or a late description.
 // While the target is unknown, remember only roots whose writers settled
 // during this start. Live writers are checked when the output is installed.
 // A discarded frame drops the token without ever publishing an observation.
 #[derive(Debug)]
 struct DeferredStart {
-    // A commandless ACP start can gain a plan on its first description.
+    // A commandless ACP start gains a stable committed plan only after final
+    // lock admission.
     plan: std::sync::OnceLock<LauncherPlan>,
+    // Pre-flush provisional interference guards keyed per attempt and turn
+    // generation. Never treated as a committed candidate identity.
+    provisional_plans: Mutex<Vec<ProvisionalLauncherPlan>>,
     roots: std::sync::OnceLock<LauncherRoots>,
     runtime_identity: Option<String>,
+}
+
+impl DeferredStart {
+    fn provisional_plan_matches(
+        &self,
+        current_turn_generation: u64,
+        predicate: impl Fn(&LauncherPlan) -> bool,
+    ) -> bool {
+        let provisional = self
+            .provisional_plans
+            .lock()
+            .expect("deferred start provisional plans mutex poisoned");
+        provisional
+            .iter()
+            .any(|entry| entry.turn_generation == current_turn_generation && predicate(&entry.plan))
+    }
 }
 
 #[derive(Debug)]
@@ -626,15 +680,75 @@ pub(crate) fn test_run_command_execution_id(
 }
 
 impl TestRunCommandOrigin {
-    // Called in the frame's first state read, before resolving directories.
-    // A repeated ACP start and a statusless description both name the same
-    // invocation. Keep its settled roots and avoid indexing a second start.
-    pub(crate) fn describe_deferred_launcher(
+    // Called in the frame's first state read, before resolving directories or
+    // flushing transcript output. Registers only a per-attempt provisional
+    // interference guard without mutating the stable committed `OnceLock`.
+    // Returns `(matched_existing_start, provisional_guard)`.
+    pub(crate) fn describe_deferred_launcher_provisional(
         &self,
         inner: &StateInner,
         provenance: &EngramObservationProvenance,
         command: &EngramCheckCommand,
+    ) -> (bool, Option<DeferredLauncherProvisionalGuard>) {
+        let mut starts = inner.unclassified_starts(
+            &self.session_id,
+            self.runtime_identity.as_deref(),
+            &self.tool_identity,
+            provenance,
+        );
+        let Some(start) = starts
+            .next()
+            .and_then(|pending| pending.origin.exposure.as_ref())
+        else {
+            return (false, None);
+        };
+        if starts.next().is_some() {
+            return (false, None);
+        }
+        // Never overwrite or shadow an already-committed stable plan.
+        if start.plan.get().is_some() {
+            return (true, None);
+        }
+        let attempt_id = NEXT_PROVISIONAL_LAUNCHER_ATTEMPT_ID.fetch_add(1, Ordering::Relaxed);
+        start
+            .provisional_plans
+            .lock()
+            .expect("deferred start provisional plans mutex poisoned")
+            .push(ProvisionalLauncherPlan {
+                attempt_id,
+                turn_generation: self.turn_generation,
+                plan: LauncherPlan::from_command(command),
+            });
+        (
+            true,
+            Some(DeferredLauncherProvisionalGuard {
+                start: Arc::downgrade(start),
+                attempt_id,
+                committed: false,
+            }),
+        )
+    }
+
+    // Called only under Lock 2 after confirming final admission. Re-validates
+    // live session, runtime identity, turn generation, unique tool start, and
+    // exact guarded `DeferredStart`, then publishes the stable `OnceLock` plan
+    // before removing this attempt's provisional entry (zero-gap handoff).
+    pub(crate) fn commit_deferred_launcher_plan(
+        &self,
+        inner: &StateInner,
+        provenance: &EngramObservationProvenance,
+        command: &EngramCheckCommand,
+        provisional_guard: &mut Option<DeferredLauncherProvisionalGuard>,
     ) -> bool {
+        let Some(index) = inner.find_session_index(&self.session_id) else {
+            return false;
+        };
+        let record = &inner.sessions[index];
+        if record.active_turn_generation != self.turn_generation
+            || test_run_runtime_identity(record, provenance) != self.runtime_identity
+        {
+            return false;
+        }
         let mut starts = inner.unclassified_starts(
             &self.session_id,
             self.runtime_identity.as_deref(),
@@ -650,9 +764,25 @@ impl TestRunCommandOrigin {
         if starts.next().is_some() {
             return false;
         }
+        if let Some(guard) = provisional_guard.as_ref()
+            && !guard
+                .start
+                .upgrade()
+                .is_some_and(|guarded| Arc::ptr_eq(&guarded, start))
+        {
+            return false;
+        }
         start
             .plan
             .get_or_init(|| LauncherPlan::from_command(command));
+        if let Some(mut guard) = provisional_guard.take() {
+            guard.committed = true;
+            let mut provisional = start
+                .provisional_plans
+                .lock()
+                .expect("deferred start provisional plans mutex poisoned");
+            provisional.retain(|entry| entry.attempt_id != guard.attempt_id);
+        }
         true
     }
 
@@ -696,6 +826,7 @@ impl TestRunCommandOrigin {
             plan: command
                 .map(|command| LauncherPlan::from_command(command).into())
                 .unwrap_or_default(),
+            provisional_plans: Mutex::new(Vec::new()),
             roots: Default::default(),
             runtime_identity: self.runtime_identity.clone(),
         });

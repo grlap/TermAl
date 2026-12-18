@@ -27,6 +27,7 @@ use crate::codex::{
 };
 use crate::engram::host_adapter::EngramControlWorkBinding;
 use crate::engram::source::EngramOpeningPrompt;
+use crate::engram::turn_checks::ENGRAM_RUNNING_COMMAND_LIMIT;
 use crate::federation::executor::FederationExecutorHandoffIdentity;
 use crate::gemini::{GeminiDefaultReset, GeminiEffortSetter, GeminiObservedModels};
 use crate::kimi::KimiReadOnlyObservations;
@@ -644,6 +645,12 @@ pub(crate) struct AcpTurnState {
     pub(crate) gemini_finished_calls: HashSet<String>,
     /// Kimi tool calls observed by the reader, for the read-only gate.
     pub(crate) kimi_read_only: KimiReadOnlyObservations,
+    /// Observation origin for Kimi's skipped pending tool-call placeholders.
+    pub(crate) kimi_placeholder_origin: EngramObservationProvenance,
+    /// Kimi `tool_call` (`status: "pending"`) IDs skipped before first runnable
+    /// dispatch on the current observation origin, bounded by
+    /// `ENGRAM_RUNNING_COMMAND_LIMIT`.
+    pub(crate) kimi_pending_placeholders: VecDeque<String>,
     #[cfg(test)]
     pub(crate) before_cursor_permission_fallback: Option<fn(&AppState, &str)>,
 }
@@ -653,6 +660,46 @@ impl AcpTurnState {
         // Interrupted invocations must not reopen on a replayed create either.
         self.gemini_finished_calls
             .extend(self.gemini_calls.drain().map(|(key, _)| key));
+    }
+
+    pub(crate) fn reset_kimi_pending_placeholders_if_origin_changed(
+        &mut self,
+        origin: &EngramObservationProvenance,
+    ) {
+        if self.kimi_placeholder_origin != *origin {
+            self.kimi_pending_placeholders.clear();
+            self.kimi_placeholder_origin = origin.clone();
+        }
+    }
+
+    pub(crate) fn note_kimi_pending_placeholder(placeholders: &mut VecDeque<String>, key: &str) {
+        if key.trim().is_empty() {
+            return;
+        }
+        placeholders.retain(|existing| existing != key);
+        placeholders.push_back(key.to_owned());
+        while placeholders.len() > ENGRAM_RUNNING_COMMAND_LIMIT {
+            placeholders.pop_front();
+        }
+    }
+
+    pub(crate) fn take_kimi_pending_placeholder(
+        placeholders: &mut VecDeque<String>,
+        key: &str,
+    ) -> bool {
+        let Some(pos) = placeholders.iter().position(|existing| existing == key) else {
+            return false;
+        };
+        placeholders.remove(pos);
+        true
+    }
+
+    pub(crate) fn clear_kimi_pending_placeholder(placeholders: &mut VecDeque<String>, key: &str) {
+        placeholders.retain(|existing| existing != key);
+    }
+
+    pub(crate) fn clear_kimi_pending_placeholders(&mut self) {
+        self.kimi_pending_placeholders.clear();
     }
 }
 
@@ -1070,9 +1117,18 @@ pub(crate) struct SessionRecorderState {
     /// and turn), given to the Engram sink with each observation. Set by the
     /// caller for each frame; a turn reset leaves it.
     pub(crate) observation_provenance: EngramObservationProvenance,
+    /// Producing runtime token for `Ambient` observations from a runtime reader
+    /// (Codex / ACP) so in-flight `Ambient` events remain scoped to their
+    /// producing runtime even after a replacement runtime attaches.
+    pub(crate) reported_start_runtime: Option<RuntimeToken>,
     // Frame-local native execution proof; an ambient/replayed event cannot
     // acquire a new turn's opening snapshot.
     pub(crate) native_tool_provenance: Option<EngramObservationProvenance>,
+    /// Frame-local wire turn proof for reported-start matching only (includes
+    /// legacy `codex/event/item_completed` frames carrying a confirmed wire
+    /// `turn_id` without altering `native_tool_provenance` / native END
+    /// admission).
+    pub(crate) reported_start_provenance: Option<EngramObservationProvenance>,
     /// Commands whose message a turn reset keeps: a Claude subagent's tool
     /// calls still pending across the root turn's reset, so their late
     /// results update the same card.
@@ -1081,6 +1137,7 @@ pub(crate) struct SessionRecorderState {
 
 pub(crate) fn reset_recorder_state_fields(recorder_state: &mut SessionRecorderState) {
     recorder_state.native_tool_provenance = None;
+    recorder_state.reported_start_provenance = None;
     let kept = &recorder_state.kept_command_keys;
     recorder_state
         .command_messages

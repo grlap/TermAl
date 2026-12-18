@@ -745,6 +745,8 @@ impl StateInner {
     /// SQLite after the move to delta persistence.
     pub(crate) fn record_removed_session(&mut self, session_id: String) {
         if !session_id.is_empty() {
+            self.engram_reported_command_starts
+                .remove_session(&session_id);
             self.clear_session_mutation_stamp(&session_id);
             self.published_session_waits
                 .get_mut()

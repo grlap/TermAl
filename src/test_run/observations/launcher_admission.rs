@@ -218,14 +218,12 @@ impl StateInner {
         // A detached POST can beat the turn/start reply. A queued item
         // is only a possible origin, never proof of custody or credit.
         // Before off-lock resolution completes, the root is still unknown.
+        let current_turn_generation = self.sessions[index].active_turn_generation;
+        let mut provisional_overlap = false;
         for exposure in &self.test_runs.deferred_exposures {
             if !exposure.transferred
                 && exposure.session == registration.initiating_session_id
                 && let Some(start) = exposure.token.upgrade()
-                && start
-                    .plan
-                    .get()
-                    .is_some_and(|plan| plan.may_match(disk, request))
                 && start
                     .roots
                     .get()
@@ -233,14 +231,27 @@ impl StateInner {
                 && start.runtime_identity.is_some()
                 && start.runtime_identity == *runtime
             {
-                possible += 1;
-                possible_overlap |= exposure.roots.contains(root);
+                if let Some(plan) = start.plan.get() {
+                    if plan.may_match(disk, request) {
+                        possible += 1;
+                        possible_overlap |= exposure.roots.contains(root);
+                    }
+                } else if exposure.roots.contains(root)
+                    && start.provisional_plan_matches(current_turn_generation, |plan| {
+                        plan.may_match(disk, request)
+                    })
+                {
+                    provisional_overlap = true;
+                }
             }
         }
         if (exact_overlap || possible_overlap) && exact + possible > 1 {
             return Err(ApiError::conflict(
                 "ambiguous launcher identity. At least one matching launch overlapped a detached plain worker. Let the open launches finish and start a new check",
             ));
+        }
+        if exact == 0 && possible == 0 && provisional_overlap {
+            return Ok(true);
         }
         Ok(possible_overlap)
     }

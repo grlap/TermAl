@@ -615,7 +615,7 @@ impl DeferredStopCallback {
 }
 
 /// Defines the runtime token variants.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum RuntimeToken {
     Claude(String),
     Codex(String),

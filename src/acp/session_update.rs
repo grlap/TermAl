@@ -72,6 +72,11 @@ pub(crate) fn handle_acp_session_update(
                     turn_state.gemini_call_origin = origin.clone();
                 }
             }
+            if agent == AcpAgent::Kimi && identity.is_some() {
+                turn_state.reset_kimi_pending_placeholders_if_origin_changed(
+                    &recorder.recorder_state.observation_provenance,
+                );
+            }
             // An identified frame must be visible to admission before a
             // concurrent scan can retire a writer during either flush.
             // Ignored frames still drain the same transcript prefix.
@@ -118,6 +123,11 @@ pub(crate) fn handle_acp_session_update(
                     call.observe(update, ran, cwd);
                 }
             }
+            let gemini_conflicted = gemini
+                && turn_state
+                    .gemini_calls
+                    .get(&key)
+                    .is_some_and(|call| call.conflicted);
             if starts {
                 // Kimi streams inputs into a pending placeholder before dispatch.
                 let placeholder = if create {
@@ -126,27 +136,72 @@ pub(crate) fn handle_acp_session_update(
                     update.get("rawInput").is_none()
                 };
                 if agent == AcpAgent::Kimi && placeholder {
+                    if create {
+                        AcpTurnState::note_kimi_pending_placeholder(
+                            &mut turn_state.kimi_pending_placeholders,
+                            &key,
+                        );
+                    }
                     return flush(recorder);
                 }
+                let kimi_first_dispatch = if agent == AcpAgent::Kimi {
+                    if create {
+                        AcpTurnState::clear_kimi_pending_placeholder(
+                            &mut turn_state.kimi_pending_placeholders,
+                            &key,
+                        );
+                        false
+                    } else {
+                        AcpTurnState::take_kimi_pending_placeholder(
+                            &mut turn_state.kimi_pending_placeholders,
+                            &key,
+                        )
+                    }
+                } else {
+                    false
+                };
                 let display = ran.or_else(|| turn_state.gemini_calls.get(&key)?.command.as_deref());
-                return recorder.command_started_in_at(
+                return recorder.command_started_in_at_with_conflict(
                     &key,
                     display.unwrap_or(&command),
                     ran,
                     cwd,
+                    !create && !kimi_first_dispatch,
+                    gemini_conflicted,
                     frame_observed_at,
                     flush,
                 );
             }
             if needs_flush {
-                recorder.command_described_with_flush(&key, ran, cwd, flush)?;
+                recorder.command_described_with_flush(
+                    &key,
+                    ran,
+                    cwd,
+                    !terminal,
+                    gemini_conflicted,
+                    flush,
+                )?;
             } else {
-                recorder.command_described(&key, ran, cwd)?;
+                recorder.command_described_with_flush(
+                    &key,
+                    ran,
+                    cwd,
+                    !terminal,
+                    gemini_conflicted,
+                    |_| Ok(()),
+                )?;
             }
             if terminal {
+                if agent == AcpAgent::Kimi {
+                    AcpTurnState::clear_kimi_pending_placeholder(
+                        &mut turn_state.kimi_pending_placeholders,
+                        &key,
+                    );
+                }
                 // Consume the open invocation on either terminal frame shape.
                 // An unmatched end can still update its card, never prove a run.
                 let open = turn_state.gemini_calls.remove(&key);
+                let conflicted = gemini && open.as_ref().is_some_and(|call| call.conflicted);
                 let reported = if gemini {
                     open.as_ref()
                         .filter(|call| !call.conflicted && !cancelled)
@@ -164,6 +219,7 @@ pub(crate) fn handle_acp_session_update(
                     &key,
                     reported.unwrap_or(&command),
                     reported,
+                    conflicted,
                     update,
                     agent,
                     exit,
@@ -224,6 +280,7 @@ pub(super) fn finish_acp_turn_state(
     agent: AcpAgent,
 ) -> Result<()> {
     turn_state.retire_gemini_calls();
+    turn_state.clear_kimi_pending_placeholders();
     finish_acp_thinking(recorder, &mut turn_state.thinking_buffer, agent)?;
     recorder.finish_streaming_text()
 }

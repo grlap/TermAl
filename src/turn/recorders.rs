@@ -52,6 +52,7 @@ use crate::runtime::{
     CodexPendingApproval, CodexPendingMcpElicitation, CodexPendingUserInput, SessionRecorderState,
     reset_recorder_state_fields,
 };
+use crate::session::RuntimeToken;
 use crate::state::AppState;
 use crate::turns::{shell_language, stamp_now};
 use crate::wire::{
@@ -145,6 +146,9 @@ pub(crate) trait TurnRecorder {
     /// `key` so a later `command_completed` with the same key mutates the
     /// same message. `command` is taken to be the command line that runs; a
     /// caller that has only a label for it uses `command_started_in`.
+    /// Callers using this unsuffixed entry point must pass a provider-supplied
+    /// explicit ID as `key`; callers with an ID-less fallback key (such as raw
+    /// command text) must use `command_started_in_with_explicit_id(..., None, ...)`.
     fn command_started(&mut self, key: &str, command: &str) -> Result<()>;
     /// `command_started`, with what a mediated turn's test evidence
     /// (`engram/turn_checks/lifecycle.rs`) needs to know about the command: `ran`, the
@@ -154,6 +158,8 @@ pub(crate) trait TurnRecorder {
     /// credits the right worktree. Recorders that keep no such evidence start
     /// the command alone; a recorder that forwards to another must forward
     /// this too, or what it says is lost.
+    /// Like `command_started`, `key` must be a provider-supplied explicit ID;
+    /// pass `None` via `command_started_in_with_explicit_id` for fallback keys.
     fn command_started_in(
         &mut self,
         key: &str,
@@ -164,18 +170,35 @@ pub(crate) trait TurnRecorder {
         let _ = (ran, cwd);
         self.command_started(key, command)
     }
+    /// `command_started_in`, carrying whether the provider supplied an
+    /// explicit non-empty command ID (`None` for ID-less fallback keys).
+    fn command_started_in_with_explicit_id(
+        &mut self,
+        key: &str,
+        explicit_id: Option<&str>,
+        command: &str,
+        ran: Option<&str>,
+        cwd: Option<&str>,
+    ) -> Result<()> {
+        let _ = explicit_id;
+        self.command_started_in(key, command, ran, cwd)
+    }
     /// The runtime said again what a started command runs (`ran`) or where
     /// (`cwd`), without starting or ending it: an ACP update without a
     /// status, or the one that ends it. A test check it contradicts is
     /// dropped (`engram/turn_checks/lifecycle.rs`). Recorders that keep no such
     /// evidence ignore it; a recorder that forwards to another must forward
     /// this too.
+    /// `key` must be a provider-supplied explicit ID; terminal ACP frames must
+    /// pass `record_reported_start = false` via `command_described_with_flush`.
     fn command_described(&mut self, key: &str, ran: Option<&str>, cwd: Option<&str>) -> Result<()> {
         let _ = (key, ran, cwd);
         Ok(())
     }
     /// Upserts the same command message with its captured output + final
     /// status (success / error / cancelled).
+    /// `key` must be a provider-supplied explicit ID; callers with an ID-less
+    /// fallback key must use `command_completed_with_explicit_id*` with `None`.
     fn command_completed(
         &mut self,
         key: &str,
@@ -214,12 +237,68 @@ pub(crate) trait TurnRecorder {
     ) -> Result<()> {
         self.command_completed_with_exit(key, command, output, status, exit)
     }
+    fn command_completed_with_explicit_id(
+        &mut self,
+        key: &str,
+        explicit_id: Option<&str>,
+        command: &str,
+        output: &str,
+        status: CommandStatus,
+    ) -> Result<()> {
+        let _ = explicit_id;
+        self.command_completed(key, command, output, status)
+    }
+    fn command_completed_with_explicit_id_and_exit(
+        &mut self,
+        key: &str,
+        explicit_id: Option<&str>,
+        command: &str,
+        output: &str,
+        status: CommandStatus,
+        exit: EngramCommandExit,
+    ) -> Result<()> {
+        let _ = explicit_id;
+        self.command_completed_with_exit(key, command, output, status, exit)
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn command_completed_with_explicit_id_and_capture(
+        &mut self,
+        key: &str,
+        explicit_id: Option<&str>,
+        command: &str,
+        output: &str,
+        status: CommandStatus,
+        exit: EngramCommandExit,
+        runtime_output_cut: bool,
+        runtime_interrupted: bool,
+    ) -> Result<()> {
+        let _ = explicit_id;
+        self.command_completed_with_capture(
+            key,
+            command,
+            output,
+            status,
+            exit,
+            runtime_output_cut,
+            runtime_interrupted,
+        )
+    }
     /// A started command will never report its end (a denied tool call), so
     /// it no longer counts as running beside a mediated turn's test checks.
     /// The transcript is left as the caller leaves it.
+    /// `key` must be a provider-supplied explicit ID; callers with an ID-less
+    /// fallback key must use `command_abandoned_with_explicit_id(..., None)`.
     fn command_abandoned(&mut self, key: &str) -> Result<()> {
         let _ = key;
         Ok(())
+    }
+    fn command_abandoned_with_explicit_id(
+        &mut self,
+        key: &str,
+        explicit_id: Option<&str>,
+    ) -> Result<()> {
+        let _ = explicit_id;
+        self.command_abandoned(key)
     }
     /// The runtime refused a started command before running it. It is
     /// abandoned beside test checks, never finished, and the transcript
@@ -307,34 +386,87 @@ impl SessionRecorder {
     /// Records an ACP command start with an interference tick captured when
     /// the tool-call frame entered the adapter, before any buffered thinking
     /// or streaming text flush acquires the state lock.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn command_started_in_at(
         &mut self,
         key: &str,
         command: &str,
         ran: Option<&str>,
         cwd: Option<&str>,
+        is_acp_progress_update: bool,
         observed_at: u64,
         flush: impl FnMut(&mut Self) -> Result<()>,
     ) -> Result<()> {
-        recorder_command_started_at(self, key, command, ran, cwd, observed_at, flush)
+        self.command_started_in_at_with_conflict(
+            key,
+            command,
+            ran,
+            cwd,
+            is_acp_progress_update,
+            false,
+            observed_at,
+            flush,
+        )
+    }
+
+    /// Variant of `command_started_in_at` carrying whether the adapter already
+    /// flagged an input conflict (for example Gemini `tool_call` / `in_progress`
+    /// contradiction) so raw-slot reinstatement is forbidden before any mutation.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn command_started_in_at_with_conflict(
+        &mut self,
+        key: &str,
+        command: &str,
+        ran: Option<&str>,
+        cwd: Option<&str>,
+        is_acp_progress_update: bool,
+        reported_command_conflicted: bool,
+        observed_at: u64,
+        flush: impl FnMut(&mut Self) -> Result<()>,
+    ) -> Result<()> {
+        recorder_command_started_at(
+            self,
+            key,
+            Some(key),
+            is_acp_progress_update,
+            reported_command_conflicted,
+            command,
+            ran,
+            cwd,
+            observed_at,
+            flush,
+        )
     }
 
     /// Like a repeated start, a description can identify an earlier ACP
     /// placeholder before any pending transcript output is published.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn command_described_with_flush(
         &mut self,
         key: &str,
         ran: Option<&str>,
         cwd: Option<&str>,
+        record_reported_start: bool,
+        reported_command_conflicted: bool,
         flush: impl FnOnce(&mut Self) -> Result<()>,
     ) -> Result<()> {
         let state = self.state.clone();
         let session_id = self.session_id.clone();
         let provenance = self.recorder_state.observation_provenance.clone();
+        let reported_start_provenance = self
+            .recorder_state
+            .reported_start_provenance
+            .clone()
+            .or_else(|| self.recorder_state.native_tool_provenance.clone());
+        let producing_runtime = self.recorder_state.reported_start_runtime.clone();
         state.engram_host().command_described_with_flush(
             &session_id,
             &provenance,
+            reported_start_provenance.as_ref(),
+            producing_runtime.as_ref(),
             key,
+            record_reported_start.then_some(key),
+            reported_command_conflicted,
             ran,
             cwd,
             || flush(self),
@@ -353,12 +485,42 @@ impl SessionRecorder {
         status: CommandStatus,
         exit: EngramCommandExit,
     ) -> Result<()> {
-        recorder_command_completed_reported(
-            self,
+        self.command_completed_with_reported_command_conflict(
             key,
             display_command,
             command,
             reported_command,
+            false,
+            output,
+            status,
+            exit,
+        )
+    }
+
+    /// Variant of `command_completed_with_reported_command` carrying whether
+    /// the adapter already detected conflicting command identity (for example
+    /// Gemini terminal input contradicting an earlier start) so retained-start
+    /// lookup fails closed instead of treating `None` as a sparse completion.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn command_completed_with_reported_command_conflict(
+        &mut self,
+        key: &str,
+        display_command: &str,
+        command: &str,
+        reported_command: Option<&str>,
+        reported_command_conflicted: bool,
+        output: &str,
+        status: CommandStatus,
+        exit: EngramCommandExit,
+    ) -> Result<()> {
+        recorder_command_completed_reported(
+            self,
+            key,
+            Some(key),
+            display_command,
+            command,
+            reported_command,
+            reported_command_conflicted,
             output,
             status,
             Some(exit),
@@ -419,6 +581,13 @@ impl SessionRecorder {
     /// Claude frame it is about to apply (`claude/outstanding_work.rs`).
     pub(crate) fn set_observation_provenance(&mut self, provenance: EngramObservationProvenance) {
         self.recorder_state.observation_provenance = provenance;
+    }
+
+    /// Sets the producing runtime token carried alongside `Ambient`
+    /// observations so reported-start tracking never attributes an event to a
+    /// replacement runtime.
+    pub(crate) fn set_reported_start_runtime(&mut self, runtime: Option<RuntimeToken>) {
+        self.recorder_state.reported_start_runtime = runtime;
     }
 
     /// Keeps, across turn resets, the messages of the commands `keys` names
@@ -1026,6 +1195,7 @@ thread_local! {
 fn recorder_command_started<R: SessionRecorderAccess>(
     recorder: &mut R,
     key: &str,
+    explicit_id: Option<&str>,
     command: &str,
     ran: Option<&str>,
     cwd: Option<&str>,
@@ -1034,7 +1204,18 @@ fn recorder_command_started<R: SessionRecorderAccess>(
     // state lock for command-card updates so a closing capture settling
     // concurrently cannot appear to precede this command's start.
     let observed_at = crate::engram::turn_checks::engram_interference_tick();
-    recorder_command_started_at(recorder, key, command, ran, cwd, observed_at, |_| Ok(()))
+    recorder_command_started_at(
+        recorder,
+        key,
+        explicit_id,
+        false,
+        false,
+        command,
+        ran,
+        cwd,
+        observed_at,
+        |_| Ok(()),
+    )
 }
 
 fn recorder_native_tool_start<R: SessionRecorderAccess + TurnRecorder>(
@@ -1078,6 +1259,9 @@ fn recorder_native_command_started<R: SessionRecorderAccess + TurnRecorder>(
     recorder_command_started_at(
         recorder,
         id.unwrap_or(command),
+        id,
+        false,
+        false,
         command,
         ran,
         cwd,
@@ -1086,9 +1270,13 @@ fn recorder_native_command_started<R: SessionRecorderAccess + TurnRecorder>(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn recorder_command_started_at<R: SessionRecorderAccess>(
     recorder: &mut R,
     key: &str,
+    explicit_id: Option<&str>,
+    is_acp_progress_update: bool,
+    reported_command_conflicted: bool,
     command: &str,
     ran: Option<&str>,
     cwd: Option<&str>,
@@ -1098,10 +1286,21 @@ fn recorder_command_started_at<R: SessionRecorderAccess>(
     let state = recorder.state().clone();
     let session_id = recorder.session_id().to_owned();
     let provenance = recorder.recorder_state_mut().observation_provenance.clone();
+    let reported_start_provenance = recorder
+        .recorder_state_mut()
+        .reported_start_provenance
+        .clone()
+        .or_else(|| recorder.recorder_state_mut().native_tool_provenance.clone());
+    let producing_runtime = recorder.recorder_state_mut().reported_start_runtime.clone();
     state.engram_host().command_started_with_card(
         &session_id,
         &provenance,
+        reported_start_provenance.as_ref(),
+        producing_runtime.as_ref(),
         key,
+        explicit_id,
+        is_acp_progress_update,
+        reported_command_conflicted,
         ran,
         cwd,
         observed_at,
@@ -1141,7 +1340,7 @@ fn recorder_command_refused<R: SessionRecorderAccess>(
     command: &str,
     reason: &str,
 ) -> Result<()> {
-    recorder.observe(EngramRecorderObservation::CommandAbandoned { key });
+    recorder_command_abandoned(recorder, key, Some(key))?;
     let state = recorder.state().clone();
     let session_id = recorder.session_id().to_owned();
     let state_for_entry = state.clone();
@@ -1164,9 +1363,11 @@ fn recorder_command_refused<R: SessionRecorderAccess>(
 // output + terminal status. If `command_started` was never called (e.g. a
 // tool emits only a single completion event), this allocates the message
 // id lazily so the command still shows up in the transcript.
+#[allow(clippy::too_many_arguments)]
 fn recorder_command_completed<R: SessionRecorderAccess>(
     recorder: &mut R,
     key: &str,
+    explicit_id: Option<&str>,
     command: &str,
     output: &str,
     status: CommandStatus,
@@ -1177,9 +1378,11 @@ fn recorder_command_completed<R: SessionRecorderAccess>(
     recorder_command_completed_reported(
         recorder,
         key,
+        explicit_id,
         command,
         command,
         Some(command),
+        false,
         output,
         status,
         exit,
@@ -1189,12 +1392,15 @@ fn recorder_command_completed<R: SessionRecorderAccess>(
 }
 
 /// Records the transcript label without promoting an absent provider command.
+#[allow(clippy::too_many_arguments)]
 fn recorder_command_completed_reported<R: SessionRecorderAccess>(
     recorder: &mut R,
     key: &str,
+    explicit_id: Option<&str>,
     display_command: &str,
     command: &str,
     reported_command: Option<&str>,
+    reported_command_conflicted: bool,
     output: &str,
     status: CommandStatus,
     exit: Option<EngramCommandExit>,
@@ -1217,21 +1423,83 @@ fn recorder_command_completed_reported<R: SessionRecorderAccess>(
     // owner preserves that nonterminal exit and the original invocation.
     if status != CommandStatus::Running || EngramHost::is_nonterminal_launcher_reply(command, exit)
     {
-        let provenance = recorder
+        let obs_provenance = recorder.recorder_state_mut().observation_provenance.clone();
+        let native_provenance = recorder.recorder_state_mut().native_tool_provenance.clone();
+        let reported_start_provenance = recorder
             .recorder_state_mut()
-            .native_tool_provenance
+            .reported_start_provenance
             .clone()
-            .unwrap_or_else(|| recorder.recorder_state_mut().observation_provenance.clone());
+            .or_else(|| native_provenance.clone());
+        let producing_runtime = recorder.recorder_state_mut().reported_start_runtime.clone();
+        let provenance = native_provenance.unwrap_or_else(|| obs_provenance.clone());
         state.end_native_declared_run(&session_id, &provenance, key, exit, runtime_interrupted);
-        recorder.observe(EngramRecorderObservation::CommandFinished {
+        state.engram_host().command_finished_reported(
+            &session_id,
+            &obs_provenance,
+            reported_start_provenance.as_ref(),
+            producing_runtime.as_ref(),
             key,
+            explicit_id,
             command,
             reported_command,
+            reported_command_conflicted,
             output,
             exit,
             runtime_output_cut,
-        });
+        );
     }
+    Ok(())
+}
+
+fn recorder_command_described<R: SessionRecorderAccess>(
+    recorder: &mut R,
+    key: &str,
+    ran: Option<&str>,
+    cwd: Option<&str>,
+) -> Result<()> {
+    let provenance = recorder.recorder_state_mut().observation_provenance.clone();
+    let reported_start_provenance = recorder
+        .recorder_state_mut()
+        .reported_start_provenance
+        .clone()
+        .or_else(|| recorder.recorder_state_mut().native_tool_provenance.clone());
+    let producing_runtime = recorder.recorder_state_mut().reported_start_runtime.clone();
+    let session_id = recorder.session_id().to_owned();
+    recorder.state().engram_host().command_described_with_flush(
+        &session_id,
+        &provenance,
+        reported_start_provenance.as_ref(),
+        producing_runtime.as_ref(),
+        key,
+        Some(key),
+        false,
+        ran,
+        cwd,
+        || Ok(()),
+    )
+}
+
+fn recorder_command_abandoned<R: SessionRecorderAccess>(
+    recorder: &mut R,
+    key: &str,
+    explicit_id: Option<&str>,
+) -> Result<()> {
+    let provenance = recorder.recorder_state_mut().observation_provenance.clone();
+    let reported_start_provenance = recorder
+        .recorder_state_mut()
+        .reported_start_provenance
+        .clone()
+        .or_else(|| recorder.recorder_state_mut().native_tool_provenance.clone());
+    let producing_runtime = recorder.recorder_state_mut().reported_start_runtime.clone();
+    let session_id = recorder.session_id().to_owned();
+    recorder.state().engram_host().command_abandoned(
+        &session_id,
+        &provenance,
+        reported_start_provenance.as_ref(),
+        producing_runtime.as_ref(),
+        key,
+        explicit_id,
+    );
     Ok(())
 }
 
@@ -1545,7 +1813,7 @@ impl TurnRecorder for SessionRecorder {
     }
 
     fn command_started(&mut self, key: &str, command: &str) -> Result<()> {
-        recorder_command_started(self, key, command, Some(command), None)
+        recorder_command_started(self, key, Some(key), command, Some(command), None)
     }
 
     fn command_started_in(
@@ -1555,12 +1823,22 @@ impl TurnRecorder for SessionRecorder {
         ran: Option<&str>,
         cwd: Option<&str>,
     ) -> Result<()> {
-        recorder_command_started(self, key, command, ran, cwd)
+        recorder_command_started(self, key, Some(key), command, ran, cwd)
+    }
+
+    fn command_started_in_with_explicit_id(
+        &mut self,
+        key: &str,
+        explicit_id: Option<&str>,
+        command: &str,
+        ran: Option<&str>,
+        cwd: Option<&str>,
+    ) -> Result<()> {
+        recorder_command_started(self, key, explicit_id, command, ran, cwd)
     }
 
     fn command_described(&mut self, key: &str, ran: Option<&str>, cwd: Option<&str>) -> Result<()> {
-        self.observe(EngramRecorderObservation::CommandDescribed { key, ran, cwd });
-        Ok(())
+        recorder_command_described(self, key, ran, cwd)
     }
 
     fn command_completed(
@@ -1570,7 +1848,17 @@ impl TurnRecorder for SessionRecorder {
         output: &str,
         status: CommandStatus,
     ) -> Result<()> {
-        recorder_command_completed(self, key, command, output, status, None, false, false)
+        recorder_command_completed(
+            self,
+            key,
+            Some(key),
+            command,
+            output,
+            status,
+            None,
+            false,
+            false,
+        )
     }
 
     fn command_completed_with_exit(
@@ -1581,7 +1869,17 @@ impl TurnRecorder for SessionRecorder {
         status: CommandStatus,
         exit: EngramCommandExit,
     ) -> Result<()> {
-        recorder_command_completed(self, key, command, output, status, Some(exit), false, false)
+        recorder_command_completed(
+            self,
+            key,
+            Some(key),
+            command,
+            output,
+            status,
+            Some(exit),
+            false,
+            false,
+        )
     }
 
     fn command_completed_with_capture(
@@ -1597,6 +1895,74 @@ impl TurnRecorder for SessionRecorder {
         recorder_command_completed(
             self,
             key,
+            Some(key),
+            command,
+            output,
+            status,
+            Some(exit),
+            runtime_output_cut,
+            runtime_interrupted,
+        )
+    }
+
+    fn command_completed_with_explicit_id(
+        &mut self,
+        key: &str,
+        explicit_id: Option<&str>,
+        command: &str,
+        output: &str,
+        status: CommandStatus,
+    ) -> Result<()> {
+        recorder_command_completed(
+            self,
+            key,
+            explicit_id,
+            command,
+            output,
+            status,
+            None,
+            false,
+            false,
+        )
+    }
+
+    fn command_completed_with_explicit_id_and_exit(
+        &mut self,
+        key: &str,
+        explicit_id: Option<&str>,
+        command: &str,
+        output: &str,
+        status: CommandStatus,
+        exit: EngramCommandExit,
+    ) -> Result<()> {
+        recorder_command_completed(
+            self,
+            key,
+            explicit_id,
+            command,
+            output,
+            status,
+            Some(exit),
+            false,
+            false,
+        )
+    }
+
+    fn command_completed_with_explicit_id_and_capture(
+        &mut self,
+        key: &str,
+        explicit_id: Option<&str>,
+        command: &str,
+        output: &str,
+        status: CommandStatus,
+        exit: EngramCommandExit,
+        runtime_output_cut: bool,
+        runtime_interrupted: bool,
+    ) -> Result<()> {
+        recorder_command_completed(
+            self,
+            key,
+            explicit_id,
             command,
             output,
             status,
@@ -1607,8 +1973,15 @@ impl TurnRecorder for SessionRecorder {
     }
 
     fn command_abandoned(&mut self, key: &str) -> Result<()> {
-        self.observe(EngramRecorderObservation::CommandAbandoned { key });
-        Ok(())
+        recorder_command_abandoned(self, key, Some(key))
+    }
+
+    fn command_abandoned_with_explicit_id(
+        &mut self,
+        key: &str,
+        explicit_id: Option<&str>,
+    ) -> Result<()> {
+        recorder_command_abandoned(self, key, explicit_id)
     }
 
     fn command_refused(&mut self, key: &str, command: &str, reason: &str) -> Result<()> {
@@ -1727,7 +2100,7 @@ impl TurnRecorder for BorrowedSessionRecorder<'_> {
     }
 
     fn command_started(&mut self, key: &str, command: &str) -> Result<()> {
-        recorder_command_started(self, key, command, Some(command), None)
+        recorder_command_started(self, key, Some(key), command, Some(command), None)
     }
 
     fn command_started_in(
@@ -1737,12 +2110,22 @@ impl TurnRecorder for BorrowedSessionRecorder<'_> {
         ran: Option<&str>,
         cwd: Option<&str>,
     ) -> Result<()> {
-        recorder_command_started(self, key, command, ran, cwd)
+        recorder_command_started(self, key, Some(key), command, ran, cwd)
+    }
+
+    fn command_started_in_with_explicit_id(
+        &mut self,
+        key: &str,
+        explicit_id: Option<&str>,
+        command: &str,
+        ran: Option<&str>,
+        cwd: Option<&str>,
+    ) -> Result<()> {
+        recorder_command_started(self, key, explicit_id, command, ran, cwd)
     }
 
     fn command_described(&mut self, key: &str, ran: Option<&str>, cwd: Option<&str>) -> Result<()> {
-        self.observe(EngramRecorderObservation::CommandDescribed { key, ran, cwd });
-        Ok(())
+        recorder_command_described(self, key, ran, cwd)
     }
 
     fn command_completed(
@@ -1752,7 +2135,17 @@ impl TurnRecorder for BorrowedSessionRecorder<'_> {
         output: &str,
         status: CommandStatus,
     ) -> Result<()> {
-        recorder_command_completed(self, key, command, output, status, None, false, false)
+        recorder_command_completed(
+            self,
+            key,
+            Some(key),
+            command,
+            output,
+            status,
+            None,
+            false,
+            false,
+        )
     }
 
     fn command_completed_with_exit(
@@ -1763,7 +2156,17 @@ impl TurnRecorder for BorrowedSessionRecorder<'_> {
         status: CommandStatus,
         exit: EngramCommandExit,
     ) -> Result<()> {
-        recorder_command_completed(self, key, command, output, status, Some(exit), false, false)
+        recorder_command_completed(
+            self,
+            key,
+            Some(key),
+            command,
+            output,
+            status,
+            Some(exit),
+            false,
+            false,
+        )
     }
 
     fn command_completed_with_capture(
@@ -1779,6 +2182,74 @@ impl TurnRecorder for BorrowedSessionRecorder<'_> {
         recorder_command_completed(
             self,
             key,
+            Some(key),
+            command,
+            output,
+            status,
+            Some(exit),
+            runtime_output_cut,
+            runtime_interrupted,
+        )
+    }
+
+    fn command_completed_with_explicit_id(
+        &mut self,
+        key: &str,
+        explicit_id: Option<&str>,
+        command: &str,
+        output: &str,
+        status: CommandStatus,
+    ) -> Result<()> {
+        recorder_command_completed(
+            self,
+            key,
+            explicit_id,
+            command,
+            output,
+            status,
+            None,
+            false,
+            false,
+        )
+    }
+
+    fn command_completed_with_explicit_id_and_exit(
+        &mut self,
+        key: &str,
+        explicit_id: Option<&str>,
+        command: &str,
+        output: &str,
+        status: CommandStatus,
+        exit: EngramCommandExit,
+    ) -> Result<()> {
+        recorder_command_completed(
+            self,
+            key,
+            explicit_id,
+            command,
+            output,
+            status,
+            Some(exit),
+            false,
+            false,
+        )
+    }
+
+    fn command_completed_with_explicit_id_and_capture(
+        &mut self,
+        key: &str,
+        explicit_id: Option<&str>,
+        command: &str,
+        output: &str,
+        status: CommandStatus,
+        exit: EngramCommandExit,
+        runtime_output_cut: bool,
+        runtime_interrupted: bool,
+    ) -> Result<()> {
+        recorder_command_completed(
+            self,
+            key,
+            explicit_id,
             command,
             output,
             status,
@@ -1789,8 +2260,15 @@ impl TurnRecorder for BorrowedSessionRecorder<'_> {
     }
 
     fn command_abandoned(&mut self, key: &str) -> Result<()> {
-        self.observe(EngramRecorderObservation::CommandAbandoned { key });
-        Ok(())
+        recorder_command_abandoned(self, key, Some(key))
+    }
+
+    fn command_abandoned_with_explicit_id(
+        &mut self,
+        key: &str,
+        explicit_id: Option<&str>,
+    ) -> Result<()> {
+        recorder_command_abandoned(self, key, explicit_id)
     }
 
     fn command_refused(&mut self, key: &str, command: &str, reason: &str) -> Result<()> {

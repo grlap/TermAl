@@ -11,16 +11,18 @@ use anyhow::Result;
 use serde_json::Value;
 
 /// Completes the card after the terminal description has been observed.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn finish_acp_tool_call(
     recorder: &mut SessionRecorder,
     key: &str,
     command: &str,
     ran: Option<&str>,
+    conflicted: bool,
     update: &Value,
     agent: AcpAgent,
     exit: EngramCommandExit,
 ) -> Result<()> {
-    recorder.command_completed_with_reported_command(
+    recorder.command_completed_with_reported_command_conflict(
         key,
         command,
         if agent == AcpAgent::Gemini {
@@ -29,6 +31,7 @@ pub(super) fn finish_acp_tool_call(
             command
         },
         ran,
+        conflicted,
         &summarize_acp_tool_output(update, agent),
         acp_tool_status_for_agent(update, agent),
         exit,

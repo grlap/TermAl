@@ -814,8 +814,7 @@ pub(crate) fn handle_shared_codex_app_server_message(
         *completed_turn_id = None;
         *turn_started = false;
     }
-    recorder_state.native_tool_provenance = (matches!(method, "item/started" | "item/completed")
-        && *turn_started
+    let confirmed_wire_turn_provenance = (*turn_started
         && !*turn_id_provisional
         && event_turn_id.is_some()
         && event_turn_id == turn_id.as_deref())
@@ -825,6 +824,16 @@ pub(crate) fn handle_shared_codex_app_server_message(
         token: runtime_token.clone(),
         turn_generation,
     });
+    recorder_state.native_tool_provenance = matches!(method, "item/started" | "item/completed")
+        .then(|| confirmed_wire_turn_provenance.clone())
+        .flatten();
+    recorder_state.reported_start_provenance = matches!(
+        method,
+        "item/started" | "item/completed" | "codex/event/item_completed"
+    )
+    .then_some(confirmed_wire_turn_provenance)
+    .flatten();
+    recorder_state.reported_start_runtime = Some(runtime_token.clone());
     let mut recorder = BorrowedSessionRecorder::new(state, &session_id, recorder_state);
     trace_shared_codex_event(
         "route",
@@ -1547,9 +1556,17 @@ pub(crate) fn handle_shared_codex_app_server_notification(
                     if inherited {
                         *native = Some(previous.clone());
                     }
+                    let inherited_reported =
+                        recorder.recorder_state.reported_start_provenance.is_none();
+                    if inherited_reported {
+                        recorder.recorder_state.reported_start_provenance = Some(previous.clone());
+                    }
                     let result = handle_codex_app_server_item_started(item, recorder);
                     if inherited {
                         recorder.recorder_state.native_tool_provenance = None;
+                    }
+                    if inherited_reported {
+                        recorder.recorder_state.reported_start_provenance = None;
                     }
                     recorder.recorder_state.observation_provenance = previous;
                     result?;
@@ -2949,7 +2966,8 @@ pub(crate) fn handle_shared_codex_event_item_completed(
         Some("AgentMessage") => {}
         Some("CommandExecution") => {
             if let Some(command) = item.get("command").and_then(Value::as_str) {
-                let key = item.get("id").and_then(Value::as_str).unwrap_or(command);
+                let explicit_id = item.get("id").and_then(Value::as_str);
+                let key = explicit_id.unwrap_or(command);
                 let output = item
                     .get("aggregatedOutput")
                     .and_then(Value::as_str)
@@ -2967,10 +2985,11 @@ pub(crate) fn handle_shared_codex_event_item_completed(
                 if item.get("status").and_then(Value::as_str) == Some("declined") {
                     // A declined command never ran: a test check it started
                     // is dropped rather than reported as unknown.
-                    recorder.command_abandoned(key)?;
+                    recorder.command_abandoned_with_explicit_id(key, explicit_id)?;
                 }
-                recorder.command_completed_with_exit(
+                recorder.command_completed_with_explicit_id_and_exit(
                     key,
+                    explicit_id,
                     command,
                     output,
                     status,

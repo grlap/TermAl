@@ -110,11 +110,17 @@ impl EngramHost<'_> {
 
     /// Publish the running card after capturing launch interference and
     /// before resolving the command target. A failed upsert stops the start.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn command_started_with_card(
         &self,
         session_id: &str,
         provenance: &EngramObservationProvenance,
+        reported_start_provenance: Option<&EngramObservationProvenance>,
+        producing_runtime: Option<&RuntimeToken>,
         key: &str,
+        explicit_id: Option<&str>,
+        is_acp_progress_update: bool,
+        reported_command_conflicted: bool,
         ran: Option<&str>,
         cwd: Option<&str>,
         observed_interference_tick: u64,
@@ -123,7 +129,12 @@ impl EngramHost<'_> {
         self.state.note_engram_command_started_with_card(
             session_id,
             provenance,
+            reported_start_provenance,
+            producing_runtime,
             key,
+            explicit_id,
+            is_acp_progress_update,
+            reported_command_conflicted,
             ran,
             cwd,
             observed_interference_tick,
@@ -131,19 +142,85 @@ impl EngramHost<'_> {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn command_finished_reported(
+        &self,
+        session_id: &str,
+        provenance: &EngramObservationProvenance,
+        reported_start_provenance: Option<&EngramObservationProvenance>,
+        producing_runtime: Option<&RuntimeToken>,
+        key: &str,
+        explicit_id: Option<&str>,
+        command: &str,
+        reported_command: Option<&str>,
+        reported_command_conflicted: bool,
+        output: &str,
+        exit: Option<EngramCommandExit>,
+        runtime_output_cut: bool,
+    ) {
+        self.state.note_engram_command_finished_reported_with_id(
+            session_id,
+            provenance,
+            reported_start_provenance,
+            producing_runtime,
+            key,
+            explicit_id,
+            command,
+            reported_command,
+            reported_command_conflicted,
+            output,
+            exit,
+            runtime_output_cut,
+        );
+    }
+
+    pub(crate) fn command_abandoned(
+        &self,
+        session_id: &str,
+        provenance: &EngramObservationProvenance,
+        reported_start_provenance: Option<&EngramObservationProvenance>,
+        producing_runtime: Option<&RuntimeToken>,
+        key: &str,
+        explicit_id: Option<&str>,
+    ) {
+        self.state.note_engram_command_abandoned_with_id(
+            session_id,
+            provenance,
+            reported_start_provenance,
+            producing_runtime,
+            key,
+            explicit_id,
+        );
+    }
+
     /// Match the original start before flushing the transcript, then
     /// resolve the described target only if the flush succeeded.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn command_described_with_flush(
         &self,
         session_id: &str,
         provenance: &EngramObservationProvenance,
+        reported_start_provenance: Option<&EngramObservationProvenance>,
+        producing_runtime: Option<&RuntimeToken>,
         key: &str,
+        explicit_id: Option<&str>,
+        reported_command_conflicted: bool,
         ran: Option<&str>,
         cwd: Option<&str>,
         flush: impl FnOnce() -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
-        self.state
-            .note_engram_command_described_with_flush(session_id, provenance, key, ran, cwd, flush)
+        self.state.note_engram_command_described_with_flush(
+            session_id,
+            provenance,
+            reported_start_provenance,
+            producing_runtime,
+            key,
+            explicit_id,
+            reported_command_conflicted,
+            ran,
+            cwd,
+            flush,
+        )
     }
 
     /// Reports what a recorder saw in `session_id`, produced as `provenance`

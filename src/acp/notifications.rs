@@ -73,6 +73,7 @@ pub(crate) fn handle_acp_notification(
                 }
                 runtime.observation_turn_generation
             };
+            recorder.set_reported_start_runtime(Some(runtime_token.clone()));
             recorder.set_observation_provenance(match generation {
                 Some(turn_generation) => EngramObservationProvenance::Runtime {
                     token: runtime_token.clone(),
@@ -159,6 +160,8 @@ pub(crate) fn handle_acp_notification(
                     .expect("ACP runtime state mutex poisoned")
                     .gemini_prompt_active = false;
                 turn_state.retire_gemini_calls();
+            } else if agent == AcpAgent::Kimi {
+                turn_state.clear_kimi_pending_placeholders();
             }
             let payload = message.get("params").unwrap_or(message);
             let detail = summarize_error(payload);

@@ -479,6 +479,11 @@ mod overlap_cause;
 #[path = "engram_reported_ends.rs"]
 mod reported_ends;
 
+// Explicit-ID reported command starts retained across abandon, eviction, and
+// turn boundaries, a child module so this file does not grow further.
+#[path = "engram_reported_command_starts.rs"]
+mod reported_command_starts;
+
 // A passed batch gate bound to its other members, end to end, a child
 // module so this file does not grow further.
 #[path = "engram_batch_gate_flow.rs"]

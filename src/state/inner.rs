@@ -38,7 +38,7 @@ use crate::engram::source::EngramSourceCapture;
 #[cfg(test)]
 use crate::engram::source::{EngramSourceOwnerAuthority, EngramSourceOwnerPin};
 use crate::engram::source::{EngramSourceSightingOwner, EngramWorkSourceRoot};
-use crate::engram::turn_checks::EngramHazardIndexCache;
+use crate::engram::turn_checks::{EngramHazardIndexCache, EngramReportedCommandStarts};
 use crate::engram::verification_record::{EngramVerificationRecordLook, TestRunVerificationAck};
 use crate::federation::diagnostics::{
     FederationAttestationObservation, FederationDurabilityDiagnostics,
@@ -203,6 +203,12 @@ pub(crate) struct StateInner {
     /// Bounded background reads of retained runs at startup and turn
     /// opening (`engram/named_root/retained_runs.rs`). Not persisted.
     pub(crate) engram_retained_run_reads: EngramRetainedRunReads,
+    /// Bounded per-session memory of explicit-ID reported command starts
+    /// (`engram/turn_checks/reported_starts.rs`), capped at
+    /// `ENGRAM_REPORTED_COMMAND_START_LIMIT` per session and cleared by
+    /// `record_removed_session`. Not persisted: a restart drops it so later
+    /// completions fail closed as before.
+    pub(crate) engram_reported_command_starts: EngramReportedCommandStarts,
     pub(crate) engram_root_reclamation: EngramRootReclamationSchedule,
     /// The generation the last new source-root name got; the next is one
     /// more, so no generation is given twice, even after a clear. Persisted
@@ -590,6 +596,7 @@ impl StateInner {
             engram_root_read_cursor: BTreeMap::new(),
             engram_authority_read_cursor: BTreeMap::new(),
             engram_retained_run_reads: EngramRetainedRunReads::default(),
+            engram_reported_command_starts: EngramReportedCommandStarts::default(),
             engram_root_reclamation: EngramRootReclamationSchedule::default(),
             engram_source_root_generation: 0,
             pending_coordination_scope_deletions: PersistTracked::default(),

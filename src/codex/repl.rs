@@ -174,6 +174,18 @@ impl TurnRecorder for DynTurnRecorderRef<'_> {
         self.inner.command_started_in(key, command, ran, cwd)
     }
 
+    fn command_started_in_with_explicit_id(
+        &mut self,
+        key: &str,
+        explicit_id: Option<&str>,
+        command: &str,
+        ran: Option<&str>,
+        cwd: Option<&str>,
+    ) -> Result<()> {
+        self.inner
+            .command_started_in_with_explicit_id(key, explicit_id, command, ran, cwd)
+    }
+
     fn command_described(&mut self, key: &str, ran: Option<&str>, cwd: Option<&str>) -> Result<()> {
         self.inner.command_described(key, ran, cwd)
     }
@@ -221,8 +233,71 @@ impl TurnRecorder for DynTurnRecorderRef<'_> {
         )
     }
 
+    fn command_completed_with_explicit_id(
+        &mut self,
+        key: &str,
+        explicit_id: Option<&str>,
+        command: &str,
+        output: &str,
+        status: CommandStatus,
+    ) -> Result<()> {
+        self.inner
+            .command_completed_with_explicit_id(key, explicit_id, command, output, status)
+    }
+
+    fn command_completed_with_explicit_id_and_exit(
+        &mut self,
+        key: &str,
+        explicit_id: Option<&str>,
+        command: &str,
+        output: &str,
+        status: CommandStatus,
+        exit: EngramCommandExit,
+    ) -> Result<()> {
+        self.inner.command_completed_with_explicit_id_and_exit(
+            key,
+            explicit_id,
+            command,
+            output,
+            status,
+            exit,
+        )
+    }
+
+    fn command_completed_with_explicit_id_and_capture(
+        &mut self,
+        key: &str,
+        explicit_id: Option<&str>,
+        command: &str,
+        output: &str,
+        status: CommandStatus,
+        exit: EngramCommandExit,
+        runtime_output_cut: bool,
+        runtime_interrupted: bool,
+    ) -> Result<()> {
+        self.inner.command_completed_with_explicit_id_and_capture(
+            key,
+            explicit_id,
+            command,
+            output,
+            status,
+            exit,
+            runtime_output_cut,
+            runtime_interrupted,
+        )
+    }
+
     fn command_abandoned(&mut self, key: &str) -> Result<()> {
         self.inner.command_abandoned(key)
+    }
+
+    fn command_abandoned_with_explicit_id(
+        &mut self,
+        key: &str,
+        explicit_id: Option<&str>,
+    ) -> Result<()> {
+        self.inner
+            .command_abandoned_with_explicit_id(key, explicit_id)
     }
 
     fn command_refused(&mut self, key: &str, command: &str, reason: &str) -> Result<()> {
@@ -1066,7 +1141,8 @@ fn handle_repl_codex_event_item_completed(
         Some("AgentMessage") => {}
         Some("CommandExecution") => {
             if let Some(command) = item.get("command").and_then(Value::as_str) {
-                let key = item.get("id").and_then(Value::as_str).unwrap_or(command);
+                let explicit_id = item.get("id").and_then(Value::as_str);
+                let key = explicit_id.unwrap_or(command);
                 let output = item
                     .get("aggregatedOutput")
                     .and_then(Value::as_str)
@@ -1081,7 +1157,13 @@ fn handle_repl_codex_event_item_completed(
                     Some("failed") | Some("declined") => CommandStatus::Error,
                     _ => CommandStatus::Running,
                 };
-                recorder.command_completed(key, command, output, status)?;
+                recorder.command_completed_with_explicit_id(
+                    key,
+                    explicit_id,
+                    command,
+                    output,
+                    status,
+                )?;
             }
         }
         _ => {}
@@ -1091,7 +1173,7 @@ fn handle_repl_codex_event_item_completed(
 }
 
 /// Handles REPL Codex app server item completed.
-fn handle_repl_codex_app_server_item_completed(
+pub(crate) fn handle_repl_codex_app_server_item_completed(
     item: &Value,
     turn_state: &mut CodexTurnState,
     recorder: &mut dyn TurnRecorder,
@@ -1105,7 +1187,8 @@ fn handle_repl_codex_app_server_item_completed(
         }
         Some("commandExecution") => {
             if let Some(command) = item.get("command").and_then(Value::as_str) {
-                let key = item.get("id").and_then(Value::as_str).unwrap_or(command);
+                let explicit_id = item.get("id").and_then(Value::as_str);
+                let key = explicit_id.unwrap_or(command);
                 let output = item
                     .get("aggregatedOutput")
                     .and_then(Value::as_str)
@@ -1120,7 +1203,13 @@ fn handle_repl_codex_app_server_item_completed(
                     Some("failed") | Some("declined") => CommandStatus::Error,
                     _ => CommandStatus::Running,
                 };
-                recorder.command_completed(key, command, output, status)?;
+                recorder.command_completed_with_explicit_id(
+                    key,
+                    explicit_id,
+                    command,
+                    output,
+                    status,
+                )?;
             }
         }
         Some("fileChange") => {
@@ -1150,13 +1239,17 @@ fn handle_repl_codex_app_server_item_completed(
             }
         }
         Some("webSearch") => {
-            let key = item
-                .get("id")
-                .and_then(Value::as_str)
-                .unwrap_or("webSearch");
+            let explicit_id = item.get("id").and_then(Value::as_str);
+            let key = explicit_id.unwrap_or("webSearch");
             let command = describe_codex_app_server_web_search_command(item);
             let output = summarize_codex_app_server_web_search_output(item);
-            recorder.command_completed(key, &command, &output, CommandStatus::Success)?;
+            recorder.command_completed_with_explicit_id(
+                key,
+                None,
+                &command,
+                &output,
+                CommandStatus::Success,
+            )?;
         }
         _ => {}
     }
