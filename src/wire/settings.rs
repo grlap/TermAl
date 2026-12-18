@@ -9,7 +9,7 @@ use crate::engram::host_adapter::{EngramProjectSettings, default_engram_executio
 use crate::turns::RemoteConfig;
 use crate::wire::agents::{
     ClaudeApprovalMode, ClaudeEffortLevel, CodexApprovalPolicy, CodexReasoningEffort,
-    CodexSandboxMode, KimiApprovalMode, OpenCodeApprovalMode,
+    CodexSandboxMode, GeminiApprovalMode, KimiApprovalMode, OpenCodeApprovalMode,
 };
 use serde::{Deserialize, Serialize};
 
@@ -99,6 +99,7 @@ pub(crate) struct UpdateAppSettingsRequest {
     /// Kimi sessions when they are created.
     #[serde(default)]
     pub(crate) default_kimi_effort: Option<String>,
+    pub(crate) default_gemini_approval_mode: Option<GeminiApprovalMode>,
     pub(crate) default_gemini_effort: Option<String>,
     #[serde(rename = "defaultOpenCodeApprovalMode")]
     pub(crate) default_opencode_approval_mode: Option<OpenCodeApprovalMode>,

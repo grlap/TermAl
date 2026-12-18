@@ -50,7 +50,6 @@ export type UseAppSessionActionsDefaults = {
   defaultClaudeModel: string;
   defaultCursorModel: string;
   defaultCursorMode: CursorMode;
-  defaultGeminiApprovalMode: GeminiApprovalMode;
   defaultGeminiModel: string;
   defaultKimiModel: string;
   defaultKimiApprovalMode?: KimiApprovalMode;
@@ -160,11 +159,15 @@ export type UseAppSessionActionsParams = {
   forceSseReconnect: () => number;
 };
 
-export type HandleNewSessionArgs = {
-  agent: AgentType;
+export type CreateSessionModeOptions = {
   opencodeApprovalMode?: OpenCodeApprovalMode;
   kimiApprovalMode?: KimiApprovalMode;
   kimiMode?: KimiMode;
+  geminiApprovalMode?: GeminiApprovalMode;
+};
+
+export type HandleNewSessionArgs = CreateSessionModeOptions & {
+  agent: AgentType;
   preferredPaneId?: string | null;
   projectSelectionId?: string;
 };

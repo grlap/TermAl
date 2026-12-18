@@ -182,6 +182,7 @@ export function resolveAppPreferences(preferences?: AppPreferences | null) {
     defaultKimiModel: preferences?.defaultKimiModel ?? DEFAULT_MODEL_PREFERENCE,
     defaultKimiApprovalMode: preferences?.defaultKimiApprovalMode ?? "ask",
     defaultKimiEffort: preferences?.defaultKimiEffort ?? "auto",
+    defaultGeminiApprovalMode: preferences?.defaultGeminiApprovalMode ?? "default",
     defaultGeminiEffort: preferences?.defaultGeminiEffort ?? "auto",
     defaultOpenCodeModel: preferences?.defaultOpenCodeModel ?? DEFAULT_MODEL_PREFERENCE,
     defaultOpenCodeApprovalMode: preferences?.defaultOpenCodeApprovalMode ?? "ask",

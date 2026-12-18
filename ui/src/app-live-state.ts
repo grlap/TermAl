@@ -283,6 +283,7 @@ export function useAppLiveState(
     setDefaultClaudeModel,
     setDefaultCursorModel,
     setDefaultGeminiModel,
+    setDefaultGeminiApprovalMode,
     setDefaultGeminiEffort,
     setDefaultKimiModel,
     setDefaultKimiApprovalMode,
@@ -1611,6 +1612,7 @@ export function useAppLiveState(
     setDefaultClaudeModel(preferences.defaultClaudeModel);
     setDefaultCursorModel(preferences.defaultCursorModel);
     setDefaultGeminiModel(preferences.defaultGeminiModel);
+    setDefaultGeminiApprovalMode(preferences.defaultGeminiApprovalMode);
     setDefaultGeminiEffort(preferences.defaultGeminiEffort);
     setDefaultKimiModel(preferences.defaultKimiModel);
     setDefaultKimiApprovalMode(preferences.defaultKimiApprovalMode);

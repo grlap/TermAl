@@ -511,6 +511,7 @@ export default function App() {
     {},
   );
   const isMountedRef = useRef(true);
+  const geminiApprovalSaveRef = useRef<Promise<void> | null>(null);
   // Self-chained safety-net poll (see the sendMessage path). A previous
   // implementation used `setInterval`, which stacks overlapping fires when
   // a slow `/api/state` response exceeds the interval â€” on large transcripts
@@ -986,6 +987,7 @@ export default function App() {
       setDefaultClaudeModel,
       setDefaultCursorModel,
       setDefaultGeminiModel,
+      setDefaultGeminiApprovalMode,
       setDefaultGeminiEffort,
       setDefaultKimiModel,
       setDefaultKimiApprovalMode,
@@ -1064,7 +1066,6 @@ export default function App() {
       defaultClaudeModel,
       defaultCursorModel,
       defaultCursorMode,
-      defaultGeminiApprovalMode,
       defaultGeminiModel,
       defaultKimiModel,
       defaultKimiApprovalMode,
@@ -1377,6 +1378,7 @@ export default function App() {
     defaultClaudeModel?: string;
     defaultCursorModel?: string;
     defaultGeminiModel?: string;
+    defaultGeminiApprovalMode?: GeminiApprovalMode;
     defaultGeminiEffort?: string;
     defaultKimiModel?: string;
     defaultKimiApprovalMode?: KimiApprovalMode;
@@ -1476,6 +1478,13 @@ export default function App() {
 
     setDefaultCursorModel(nextValue);
     void persistAppPreferences({ defaultCursorModel: nextValue });
+  }
+
+  function handleDefaultGeminiApprovalModeChange(nextValue: GeminiApprovalMode) {
+    const save = () => persistAppPreferences({ defaultGeminiApprovalMode: nextValue });
+    const previousSave = geminiApprovalSaveRef.current;
+    // The host may handle overlapping requests in a different order from the selections.
+    geminiApprovalSaveRef.current = previousSave ? previousSave.then(save, save) : save();
   }
 
   function handleDefaultGeminiEffortChange(nextValue: string) {
@@ -2386,7 +2395,7 @@ export default function App() {
         handleDefaultGeminiModelChange={handleDefaultGeminiModelChange}
         handleDefaultKimiModelChange={handleDefaultKimiModelChange}
         defaultGeminiApprovalMode={defaultGeminiApprovalMode}
-        onChangeDefaultGeminiApprovalMode={setDefaultGeminiApprovalMode}
+        onChangeDefaultGeminiApprovalMode={handleDefaultGeminiApprovalModeChange}
         defaultOpenCodeModel={defaultOpenCodeModel}
         defaultOpenCodeApprovalMode={defaultOpenCodeApprovalMode}
         handleDefaultOpenCodeApprovalModeChange={handleDefaultOpenCodeApprovalModeChange}

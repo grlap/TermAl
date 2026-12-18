@@ -68,7 +68,8 @@ import type {
   OrchestratorRuntimeAction,
   StandaloneControlSurfaceViewState,
 } from "./app-shell-internals";
-import type { AgentType, DiffMessage, KimiApprovalMode, KimiMode, OpenCodeApprovalMode, Project, Session } from "./types";
+import type { AgentType, DiffMessage, Project, Session } from "./types";
+import type { CreateSessionModeOptions, HandleNewSessionArgs } from "./app-session-actions-types";
 
 type PendingScrollToBottomRequest = {
   reattach?: boolean;
@@ -124,14 +125,7 @@ type UseAppWorkspaceActionsParams = {
   }) => PaneScrollPositionMigration | null;
   reportRequestError: (error: unknown, options?: { message?: string }) => void;
   adoptState: (nextState: StateResponse) => boolean;
-  handleNewSession: (options: {
-    agent: AgentType;
-    opencodeApprovalMode?: OpenCodeApprovalMode;
-    kimiApprovalMode?: KimiApprovalMode;
-    kimiMode?: KimiMode;
-    preferredPaneId: string | null;
-    projectSelectionId: string;
-  }) => Promise<boolean>;
+  handleNewSession: (options: HandleNewSessionArgs) => Promise<boolean>;
   openCreateSessionDialog: (
     preferredPaneId?: string | null,
     defaultProjectSelectionId?: string | null,
@@ -139,7 +133,7 @@ type UseAppWorkspaceActionsParams = {
 };
 
 type UseAppWorkspaceActionsReturn = {
-  handleCreateSessionDialogSubmit: (approvalMode?: OpenCodeApprovalMode | KimiApprovalMode, kimiMode?: KimiMode) => Promise<void>;
+  handleCreateSessionDialogSubmit: (options?: CreateSessionModeOptions) => Promise<void>;
   handleSidebarSessionClick: (
     sessionId: string,
     preferredPaneId?: string | null,
@@ -379,11 +373,10 @@ export function useAppWorkspaceActions({
     });
   }
 
-  async function handleCreateSessionDialogSubmit(approvalMode?: OpenCodeApprovalMode | KimiApprovalMode, kimiMode?: KimiMode) {
+  async function handleCreateSessionDialogSubmit(options?: CreateSessionModeOptions) {
     const created = await handleNewSession({
+      ...options,
       agent: newSessionAgent,
-      ...(newSessionAgent === "OpenCode" ? { opencodeApprovalMode: approvalMode } : {}),
-      ...(newSessionAgent === "Kimi" ? { kimiApprovalMode: approvalMode, kimiMode } : {}),
       preferredPaneId: createSessionPaneId,
       projectSelectionId: createSessionProjectId,
     });
