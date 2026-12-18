@@ -6,8 +6,9 @@
 
 export type SessionWaitKind = "delegations" | "testRuns";
 export type SessionWaitMode = "all" | "any";
-export type SessionWaitRegistrationState = "pending" | "resumedAwaitingEvidence";
-export type SessionWaitDeliveryState = "awaitingCondition" | "resumeQueuedStartUnknown";
+export type SessionWaitRegistrationState = "pending" | "resumedAwaitingEvidence" | "consumed";
+export type SessionWaitDeliveryState = "awaitingCondition" | "resumeQueuedStartUnknown"
+  | "queued" | "started" | "unknown" | "stopped";
 export type SessionWaitMemberOrigin =
   | { kind: "local" }
   | { kind: "remote"; hostId: string; hostGeneration: number };
@@ -53,6 +54,15 @@ export interface SessionWaitView {
   attentionCount: number;
   totalCount: number;
   delivery: SessionWaitDeliveryState;
+  resume?: {
+    milestone: "firstResume" | "recordFollowUp";
+    promptId: string;
+    canResume?: boolean;
+    disposition: "pending" | "handingOff" | "accepted" | "ambiguous" | "rejected";
+    messageId?: string | null;
+    turnGeneration?: number | null;
+    reason?: string | null;
+  };
 }
 
 export type SessionWaitsMap = Readonly<Record<string, readonly SessionWaitView[]>>;
@@ -257,6 +267,13 @@ export function formatSessionWaitsPrompt(waits: readonly SessionWaitView[]): str
   }
   return waits
     .map((wait) => {
+      if (wait.resume) {
+        const { milestone, promptId, disposition, reason, messageId, turnGeneration } = wait.resume;
+        const label = milestone === "recordFollowUp" ? "Verification follow-up" : "Wait resume";
+        const turn = wait.delivery === "started" ? ` · message ${messageId} · turn ${turnGeneration}` : "";
+        const members = wait.members.map(formatSessionWaitMember).join(", ");
+        return `${label} ${wait.delivery} · ${wait.waitId} · ${promptId} (${disposition})${turn}${reason ? ` · ${reason}` : ""} · ${members}`;
+      }
       const noun =
         wait.kind === "delegations"
           ? wait.totalCount === 1
@@ -273,11 +290,10 @@ export function formatSessionWaitsPrompt(waits: readonly SessionWaitView[]): str
       if (wait.attentionCount > 0) {
         progressParts.push(`${wait.attentionCount} needs attention`);
       }
-      if (
-        wait.registration === "resumedAwaitingEvidence" ||
-        wait.delivery === "resumeQueuedStartUnknown"
-      ) {
+      if (wait.delivery === "resumeQueuedStartUnknown") {
         progressParts.push("resumed, awaiting evidence (turn start unknown)");
+      } else if (wait.registration === "resumedAwaitingEvidence") {
+        progressParts.push("awaiting verification record");
       }
       const members = wait.members.map(formatSessionWaitMember).join(", ");
       const title = wait.title?.trim();
@@ -287,16 +303,39 @@ export function formatSessionWaitsPrompt(waits: readonly SessionWaitView[]): str
     .join("; ");
 }
 
+export function isActiveSessionWait(wait: SessionWaitView): boolean {
+  return wait.registration !== "consumed" || wait.delivery === "queued" || wait.delivery === "unknown";
+}
+
+export function canStopSessionWait(waits: readonly SessionWaitView[]): boolean {
+  return waits.some((wait) => wait.registration !== "consumed" || wait.delivery === "queued");
+}
+
 export function describeSessionWaitActivity(waits: readonly SessionWaitView[]): {
   label: string;
   prompt: string;
 } | null {
-  const prompt = formatSessionWaitsPrompt(waits);
+  const pending = waits.filter((wait) => wait.registration !== "consumed");
+  const reports = waits.filter((wait) => wait.delivery === "queued" || wait.delivery === "unknown");
+  if (pending.length === 0 && reports.length === 0) return null;
+  const awaiting = new Set(pending
+    .filter((wait) => wait.registration === "resumedAwaitingEvidence")
+    .map((wait) => wait.waitId));
+  const accepted = waits.filter((wait) =>
+    wait.kind === "testRuns" && wait.delivery === "started" &&
+    wait.resume?.milestone === "firstResume" && awaiting.has(wait.waitId));
+  const prompt = formatSessionWaitsPrompt([...reports, ...pending, ...accepted]);
   if (!prompt) {
     return null;
   }
-  const hasDelegations = waits.some((wait) => wait.kind === "delegations");
-  const hasTestRuns = waits.some((wait) => wait.kind === "testRuns");
+  if (reports.length > 0) {
+    const label = reports.some((wait) => wait.delivery === "unknown")
+      ? "has an unconfirmed wait resume"
+      : "has a queued wait resume";
+    return { label, prompt };
+  }
+  const hasDelegations = pending.some((wait) => wait.kind === "delegations");
+  const hasTestRuns = pending.some((wait) => wait.kind === "testRuns");
   const label =
     hasDelegations && hasTestRuns
       ? "is waiting for delegated sessions and test runs"

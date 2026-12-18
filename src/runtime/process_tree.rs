@@ -18,13 +18,11 @@ use crate::prompt_queue::{
 use crate::prompt_queue::{QueuePauseCause, QueuePauseReason};
 #[cfg(windows)]
 use crate::prompt_queue::{capture_human_reset_resume, transfer_human_reset_resume};
-#[cfg(windows)]
 use crate::prompt_queue::{discard_deferred_stop_callbacks, settle_retired_runtime_attempt};
 #[cfg(all(windows, test))]
 use crate::runtime::AcpPendingRequestMap;
 #[cfg(all(windows, test))]
 use crate::session::TestStopFenceGate;
-#[cfg(windows)]
 use crate::session::clear_all_pending_requests;
 #[cfg(windows)]
 use crate::session::{RuntimeToken, kill_child_process};
@@ -38,7 +36,8 @@ use crate::terminal::{
 };
 use crate::turn::{QueuedResumeIntent, ordinary_queue_dispatch_is_held};
 #[cfg(windows)]
-use crate::wire::{Agent, SessionStatus};
+use crate::wire::Agent;
+use crate::wire::SessionStatus;
 use anyhow::{Context, Result, anyhow, bail};
 #[cfg(windows)]
 use serde_json::json;
@@ -105,6 +104,119 @@ pub(crate) struct RetainedDedicatedOwner {
     pub(crate) tree: Arc<RuntimeProcessTree>,
     pub(crate) process: Arc<SharedChild>,
     pub(crate) label: &'static str,
+    revoked_wait: Option<RevokedWaitCleanup>,
+}
+
+// An unconfirmed job normally belongs exclusively to Stop. Bind this
+// exception to the failed descriptor teardown, never to a session flag.
+#[cfg(windows)]
+#[derive(Clone)]
+struct RevokedWaitCleanup {
+    generation: u64,
+    failed_attempt: Uuid,
+    canceled_head: Option<String>,
+    turn: u64,
+    prompt: String,
+    write: String,
+    installed: crate::state::EngramMcpInstalledDescriptor,
+}
+
+#[cfg(windows)]
+impl SessionRecord {
+    fn unsent_quarantined_prompt(&self) -> Option<&str> {
+        if !self.engram_mcp_runtime_quarantined
+            || !self.runtime_reset_required
+            || self.engram_mcp_revocation_pending
+            || !matches!(self.runtime, crate::session::SessionRuntime::Claude(_))
+        {
+            return None;
+        }
+        let turn = self.active_turn_generation;
+        if self.native_wait_before_send(turn) {
+            return self.live_prompt_attempt(turn).map(|(id, _)| id);
+        }
+        crate::prompt_queue::wait_delivery::current_refusal(self)
+    }
+
+    pub(crate) fn remember_revoked_wait_cleanup(&mut self) {
+        let Some(prompt) = self.unsent_quarantined_prompt() else {
+            return;
+        };
+        let Some((tree, process, _)) = self.runtime.dedicated_tree_owner() else {
+            return;
+        };
+        let (Some(failed_attempt), Some(installed)) =
+            (tree.failed_attempt(), self.engram_mcp_installed.clone())
+        else {
+            return;
+        };
+        let proof = RevokedWaitCleanup {
+            generation: self.runtime_stop_generation,
+            failed_attempt,
+            canceled_head: None,
+            turn: self.active_turn_generation,
+            prompt: prompt.to_owned(),
+            write: self.prompt_deliveries[prompt].write_ahead.clone(),
+            installed,
+        };
+        if let Some(owner) = self.retained_dedicated_owners.iter_mut().find(|owner| {
+            self.runtime.matches_runtime_token(&owner.token)
+                && Arc::ptr_eq(&tree, &owner.tree)
+                && Arc::ptr_eq(&process, &owner.process)
+        }) {
+            owner.revoked_wait = Some(proof);
+        }
+    }
+
+    // Only public Cancel of the Human head, committed during this claim,
+    // can explain a changed queue without invalidating cleanup itself.
+    pub(crate) fn note_revoked_reset_cancel(&mut self, head: &str) {
+        let Some(claim) = self.runtime_stop_owner.as_ref() else {
+            return;
+        };
+        if claim.kind != RuntimeStopOwnerKind::DedicatedReset {
+            return;
+        }
+        if let Some(proof) = self
+            .retained_dedicated_owners
+            .iter_mut()
+            .find(|owner| Some(&owner.token) == claim.token.as_ref())
+            .and_then(|owner| owner.revoked_wait.as_mut())
+            && proof.generation.wrapping_add(1).max(1) == claim.generation
+            && proof.canceled_head.is_none()
+        {
+            proof.canceled_head = Some(head.to_owned());
+        }
+    }
+
+    fn revoked_wait_proof(&self, token: &RuntimeToken) -> Option<&RevokedWaitCleanup> {
+        let prompt = self.unsent_quarantined_prompt()?;
+        let (tree, process, _) = self.runtime.dedicated_tree_owner()?;
+        let proof = self
+            .retained_dedicated_owners
+            .iter()
+            .find(|owner| {
+                &owner.token == token
+                    && self.runtime.matches_runtime_token(token)
+                    && Arc::ptr_eq(&tree, &owner.tree)
+                    && Arc::ptr_eq(&process, &owner.process)
+            })?
+            .revoked_wait
+            .as_ref()?;
+        (proof.turn == self.active_turn_generation
+            && proof.prompt == prompt
+            && proof.write == self.prompt_deliveries[prompt].write_ahead
+            && self.engram_mcp_installed.as_ref() == Some(&proof.installed))
+        .then_some(proof)
+    }
+
+    pub(crate) fn revoked_wait_retry(&self, token: &RuntimeToken) -> Option<Uuid> {
+        let proof = self.revoked_wait_proof(token)?;
+        let (tree, _, _) = self.runtime.dedicated_tree_owner()?;
+        (proof.generation == self.runtime_stop_generation
+            && tree.failed_attempt() == Some(proof.failed_attempt))
+        .then_some(proof.failed_attempt)
+    }
 }
 
 impl SessionRecord {
@@ -136,6 +248,7 @@ impl SessionRecord {
                     tree,
                     process,
                     label,
+                    revoked_wait: None,
                 });
             }
         }
@@ -172,12 +285,40 @@ impl RuntimeProcessTree {
         retry: bool,
         on_claim: impl FnOnce(),
     ) -> Result<()> {
+        self.terminate_owned(label, stop_root, retry, on_claim, None)
+    }
+
+    fn failed_attempt(&self) -> Option<Uuid> {
+        match self
+            .cleanup
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .phase
+        {
+            RuntimeCleanupPhase::Unconfirmed { attempt, .. } => Some(attempt),
+            _ => None,
+        }
+    }
+
+    fn terminate_owned(
+        &self,
+        label: &str,
+        stop_root: impl FnOnce(std::time::Instant) -> Result<()>,
+        retry: bool,
+        on_claim: impl FnOnce(),
+        revoked_retry: Option<(Uuid, Uuid)>,
+    ) -> Result<()> {
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         let attempt = {
             let mut cleanup = self
                 .cleanup
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some((failed, _)) = revoked_retry
+                && !matches!(cleanup.phase, RuntimeCleanupPhase::Unconfirmed { attempt, .. } if attempt == failed)
+            {
+                bail!("revoked runtime cleanup owner changed");
+            }
             if let RuntimeCleanupPhase::InProgress(joined) = cleanup.phase {
                 #[cfg(test)]
                 if let Some(sender) = self
@@ -218,7 +359,7 @@ impl RuntimeProcessTree {
             if !retry && let RuntimeCleanupPhase::Unconfirmed { detail, .. } = &cleanup.phase {
                 return Err(anyhow!(detail.clone()));
             }
-            let attempt = Uuid::new_v4();
+            let attempt = revoked_retry.map_or_else(Uuid::new_v4, |(_, next)| next);
             cleanup.phase = RuntimeCleanupPhase::InProgress(attempt);
             attempt
         };
@@ -846,16 +987,18 @@ pub(crate) fn spawn_dedicated_runtime(
 }
 
 #[cfg(windows)]
-fn dedicated_reset_context(record: &SessionRecord) -> Vec<u8> {
-    serde_json::to_vec(&json!({"agent":record.session.agent,
+fn dedicated_reset_context(record: &SessionRecord) -> (Vec<u8>, Option<String>) {
+    let head = ordinary_queue_position(record)
+        .map(|position| record.queued_prompts[position].pending_prompt.id.clone());
+    let runtime = serde_json::to_vec(&json!({"agent":record.session.agent,
         "cwd":record.session.workdir,"model":record.session.model,
         "claudeApproval":record.session.claude_approval_mode,"claudeEffort":record.session.claude_effort,
         "geminiApproval":record.session.gemini_approval_mode,"cursorMode":record.session.cursor_mode,
         "opencodeModel":record.session.opencode_model,"opencodeEffort":record.session.opencode_effort,
         "opencodeMode":record.session.opencode_mode,"external":record.external_session_id,
-        "reset":record.runtime_reset_required,"turn":record.active_turn_generation,
-        "head":ordinary_queue_position(record)
-            .and_then(|position| record.queued_prompts.get(position)).map(|head| &head.pending_prompt.id)})).expect("reset context serializes")
+        "reset":record.runtime_reset_required,"turn":record.active_turn_generation}))
+        .expect("reset context serializes");
+    (runtime, head)
 }
 
 impl AppState {
@@ -927,7 +1070,10 @@ impl AppState {
             None,
             None,
         )
-        .map(|_| ())
+        .and_then(|prepared| match prepared {
+            RuntimeResetPreparation::Ready => Ok(()),
+            RuntimeResetPreparation::Held => Err(anyhow!(HumanPromptOwnerChanged)),
+        })
     }
 
     pub(crate) fn prepare_dedicated_runtime_reset_for_ordinary_queue_off_lock(
@@ -988,6 +1134,32 @@ impl AppState {
                     &self.server_instance_id,
                     target,
                 )?;
+            }
+            // A locked Claude reset normally happens inside turn start. A
+            // quarantined wait must settle against the old generation first.
+            // Windows job trees still use their off-lock owner below.
+            if let Some(index) = inner.find_session_index(session_id) {
+                let record = &inner.sessions[index];
+                if record.runtime_reset_required
+                    && crate::prompt_queue::wait_delivery::quarantined_wait(record)
+                    && !record.runtime_stop_in_progress
+                    && !matches!(
+                        record.session.status,
+                        SessionStatus::Active | SessionStatus::Approval | SessionStatus::Stopping
+                    )
+                    && let crate::session::SessionRuntime::Claude(handle) = &record.runtime
+                {
+                    #[cfg(windows)]
+                    let locked_reset = handle.process_tree.is_none();
+                    #[cfg(not(windows))]
+                    let locked_reset = true;
+                    if locked_reset {
+                        handle
+                            .kill_for_locked_reset()
+                            .context("failed to restart Claude session runtime")?;
+                        return self.retire_dedicated_reset_runtime_locked(inner, index, true);
+                    }
+                }
             }
         }
         self.retry_retained_dedicated_cleanup(session_id)?;
@@ -1059,9 +1231,6 @@ impl AppState {
                 if record.runtime_stop_in_progress {
                     bail!("session is stopping");
                 }
-                if let Some(detail) = record.runtime.dedicated_cleanup_failure() {
-                    bail!("{detail}; Stop must finish cleanup before reset");
-                }
                 let Some((tree, process, label)) = record.runtime.dedicated_tree_owner() else {
                     return Ok(RuntimeResetPreparation::Ready);
                 };
@@ -1069,6 +1238,29 @@ impl AppState {
                     .runtime
                     .runtime_token()
                     .expect("dedicated runtime token");
+                let retry = if let Some(detail) = tree.cleanup_failure() {
+                    // Persistence recovery and continuation drains also
+                    // bypass a pause. Neither is a new operator action.
+                    let explicit = human.as_ref().is_some_and(|target| {
+                        target.explicit
+                            && (target.intake.is_some()
+                                || selected
+                                    .as_ref()
+                                    .is_none_or(|choice| choice.operator_selected))
+                    }) || matches!(
+                        ordinary_resume,
+                        Some(QueuedResumeIntent::HumanSend(_) | QueuedResumeIntent::HumanResume)
+                    );
+                    let Some(failed) = record
+                        .revoked_wait_retry(&token)
+                        .filter(|_| explicit && !model_refresh)
+                    else {
+                        bail!("{detail}; Stop must finish cleanup before reset");
+                    };
+                    Some((failed, Uuid::new_v4()))
+                } else {
+                    None
+                };
                 let context = dedicated_reset_context(record);
                 let installed = record.engram_mcp_installed.clone();
                 let human_resume = human
@@ -1085,11 +1277,22 @@ impl AppState {
                     installed,
                     generation,
                     human_resume,
+                    retry,
                 )
             };
-            let (tree, process, label, token, context, installed, generation, human_resume) =
+            let (tree, process, label, token, context, installed, generation, human_resume, retry) =
                 captured;
-            let outcome = tree.terminate(&process, label);
+            let outcome = if retry.is_some() {
+                tree.terminate_owned(
+                    label,
+                    |_| kill_child_process(&process, label),
+                    true,
+                    || {},
+                    retry,
+                )
+            } else {
+                tree.terminate(&process, label)
+            };
             let mut inner = self.inner.lock().expect("state mutex poisoned");
             let Some(index) = inner.find_session_index(session_id) else {
                 return outcome.map(|_| RuntimeResetPreparation::Ready);
@@ -1104,9 +1307,47 @@ impl AppState {
             {
                 return Err(anyhow!("dedicated reset no longer owns the runtime"));
             }
-            let same_context = dedicated_reset_context(record) == context
-                && record.engram_mcp_installed == installed;
+            let current = dedicated_reset_context(record);
+            let same_runtime = current.0 == context.0 && record.engram_mcp_installed == installed;
+            let same_context = same_runtime && current.1 == context.1;
+            // Keep the complete comparison for transfer to a successor.
+            // The narrower proof permits retirement only, after this exact
+            // job retry succeeded. The changed-context path below never
+            // transfers a queue owner or starts another turn.
+            let retry_current = same_runtime
+                && retry.is_some_and(|(failed, _)| {
+                    record.revoked_wait_proof(&token).is_some_and(|proof| {
+                        proof.failed_attempt == failed
+                            && proof.generation.wrapping_add(1).max(1) == generation
+                            && (same_context
+                                || (outcome.is_ok()
+                                    && tree.is_confirmed()
+                                    && context.1.is_some()
+                                    && proof.canceled_head == context.1))
+                    })
+                })
+                && record
+                    .runtime
+                    .dedicated_tree_owner()
+                    .is_some_and(|(job, child, _)| {
+                        Arc::ptr_eq(&job, &tree) && Arc::ptr_eq(&child, &process)
+                    });
             record.clear_runtime_stop();
+            if retry.is_some() && (!retry_current || !tree.is_confirmed()) {
+                // A failed retry retains the FIFO barrier. Only the attempt
+                // we just claimed may renew this narrow exception to Stop.
+                if retry_current && tree.failed_attempt() == retry.map(|(_, next)| next) {
+                    record.remember_revoked_wait_cleanup();
+                }
+                discard_deferred_stop_callbacks(record);
+                record.pause_auto_dispatch(QueuePauseReason::now(
+                    QueuePauseCause::RuntimeResetFailed,
+                ));
+                inner.stamp_session_at_index(index);
+                self.commit_locked(&mut inner)?;
+                outcome?;
+                bail!("revoked runtime reset context changed; Stop must finish cleanup");
+            }
             if let Err(error) = outcome {
                 record.pause_auto_dispatch(QueuePauseReason::now(
                     QueuePauseCause::RuntimeResetFailed,
@@ -1119,6 +1360,9 @@ impl AppState {
                 let _ = self.handle_runtime_exit_if_matches(session_id, &token, None);
                 return Err(error);
             }
+            // Confirmed cleanup still owns the quarantined turn even when
+            // a concurrent edit or cancellation invalidates the next Send.
+            let retiring_wait = crate::prompt_queue::wait_delivery::quarantined_wait(record);
             let accepted_human_send =
                 matches!(ordinary_resume, Some(QueuedResumeIntent::HumanSend(_)))
                     || human.as_ref().is_some_and(|target| target.intake.is_some());
@@ -1127,11 +1371,11 @@ impl AppState {
                     QueuePauseCause::RuntimeResetFailed,
                 ));
                 inner.stamp_session_at_index(index);
-                if accepted_human_send {
+                if accepted_human_send || retiring_wait {
                     // Cleanup confirmed the old runtime is gone. Retire its
                     // token before the Send reports the changed configuration,
                     // so a late exit cannot overwrite that failure or its pause.
-                    self.retire_dedicated_reset_runtime_locked(&mut inner, index, false)?;
+                    self.retire_dedicated_reset_runtime_locked(inner, index, false)?;
                     return Err(anyhow!("dedicated reset configuration changed"));
                 }
                 self.commit_locked(&mut inner)?;
@@ -1147,8 +1391,8 @@ impl AppState {
                     QueuePauseCause::RuntimeResetFailed,
                 ));
                 inner.stamp_session_at_index(index);
-                if accepted_human_send {
-                    self.retire_dedicated_reset_runtime_locked(&mut inner, index, false)?;
+                if accepted_human_send || retiring_wait {
+                    self.retire_dedicated_reset_runtime_locked(inner, index, false)?;
                 } else {
                     self.commit_locked(&mut inner)?;
                 }
@@ -1158,50 +1402,75 @@ impl AppState {
             }
             let continuation =
                 transfer_dedicated_reset_queue_owners(record, generation, selected, ordinary);
-            if continuation.is_ok() || accepted_human_send {
+            if continuation.is_ok() || accepted_human_send || retiring_wait {
                 // Cancellation revokes the Send's queue owner. The confirmed
                 // cleanup still owns retirement of this exact runtime token.
-                self.retire_dedicated_reset_runtime_locked(
-                    &mut inner,
-                    index,
-                    continuation.is_ok(),
-                )?;
+                let prepared =
+                    self.retire_dedicated_reset_runtime_locked(inner, index, continuation.is_ok())?;
+                continuation?;
+                return Ok(prepared);
             }
             continuation?;
             Ok(RuntimeResetPreparation::Ready)
         }
     }
 
-    #[cfg(windows)]
     fn retire_dedicated_reset_runtime_locked(
         &self,
-        inner: &mut StateInner,
+        mut inner: crate::state::StateMutexGuard<'_, StateInner>,
         index: usize,
         reset_applied: bool,
-    ) -> Result<()> {
-        let record = &mut inner.sessions[index];
+    ) -> Result<RuntimeResetPreparation> {
+        let record = inner
+            .session_mut_by_index(index)
+            .expect("locked reset owner");
+        let quarantined_wait = crate::prompt_queue::wait_delivery::quarantined_wait(record);
         let ending_turn = record.active_turn_generation;
         record.clear_runtime();
         if reset_applied {
             record.clear_runtime_reset();
+        } else if quarantined_wait {
+            // The exact job is gone, but a changed queue owner prevented
+            // applying the reset. Keep that obligation for the next Send.
+            record.engram_mcp_runtime_quarantined = false;
         }
         clear_all_pending_requests(record);
-        self.commit_locked(inner)?;
-        // After retirement is durable, settle deferred unsent hand-offs and
-        // anything the retired runtime never acknowledged in a separate write.
+        // Keep the quarantined receipt and retirement in one write. Other
+        // dedicated resets preserve the separate retirement commit.
+        if !quarantined_wait {
+            self.commit_locked(&mut inner)?;
+        }
         let record = inner
             .session_mut_by_index(index)
             .expect("session index should be valid");
         let session_id = record.session.id.clone();
         let discarded = discard_deferred_stop_callbacks(record);
-        if (settle_retired_runtime_attempt(record, ending_turn) || discarded)
-            && let Err(error) = self.commit_locked(inner)
-        {
-            eprintln!(
-                "prompt delivery> failed to persist the receipts settled by the reset of `{session_id}`: {error:#}"
-            );
+        let settled = settle_retired_runtime_attempt(record, ending_turn);
+        let replacement = Self::restore_refused_wait_locked(&mut inner, index);
+        if settled || discarded || quarantined_wait || replacement.is_some() {
+            if let Err(error) = self.commit_locked(&mut inner) {
+                if let Some(id) = &replacement {
+                    crate::prompt_queue::wait_delivery::fail_row_commit(
+                        &mut inner.sessions[index],
+                        id,
+                        &error,
+                    );
+                    self.publish_state_locked(&inner);
+                }
+                if quarantined_wait || replacement.is_some() {
+                    return Err(error);
+                }
+                eprintln!(
+                    "prompt delivery> failed to persist the receipts settled by the reset of `{session_id}`: {error:#}"
+                );
+            }
+            drop(inner);
+            if let Some(id) = replacement {
+                self.request_queued_prompt_durability(&session_id, &id);
+                return Ok(RuntimeResetPreparation::Held);
+            }
         }
-        Ok(())
+        Ok(RuntimeResetPreparation::Ready)
     }
 }
 

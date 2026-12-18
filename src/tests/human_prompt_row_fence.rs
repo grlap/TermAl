@@ -11,13 +11,19 @@ fn row_target(inner: &StateInner, id: &str) -> PersistFenceTarget {
 }
 
 fn accept_human_fence(fixture: &mut FenceFixture) -> PersistFenceWaiter {
+    accept_fence_for(fixture, |target| {
+        matches!(target, PersistFenceTarget::HumanPromptRow { .. })
+    })
+}
+
+fn accept_fence_for(
+    fixture: &mut FenceFixture,
+    matches_target: impl Fn(&PersistFenceTarget) -> bool,
+) -> PersistFenceWaiter {
     loop {
-        let request =
-            phase_sync::receive(&fixture.rx, "Human own-row fence arrives off StateInner");
+        let request = phase_sync::receive(&fixture.rx, "Expected fence arrives off StateInner");
         let waiter = match &request {
-            PersistRequest::Fence(fence)
-                if matches!(&fence.target, PersistFenceTarget::HumanPromptRow { .. }) =>
-            {
+            PersistRequest::Fence(fence) if matches_target(&fence.target) => {
                 Some(PersistFenceWaiter {
                     completion: fence.completion.clone(),
                 })
@@ -222,6 +228,18 @@ fn concurrent_human_sends_ack_latest_rows_and_deliver_each_prompt_once() {
 
 #[test]
 fn human_prompt_promotion_deadline_recovers_once_after_the_writer_catches_up() {
+    let baseline = measure_human_deadline(&[]);
+    let with_unknown = measure_human_deadline(&["prior-wait", "concurrent-wait"]);
+    assert_eq!(
+        baseline, with_unknown,
+        "receipt work restoring the Human prompt"
+    );
+}
+
+fn measure_human_deadline(unknown: &[&str]) -> usize {
+    use crate::prompt_queue::{PromptDeliveryDisposition, TEST_RECEIPT_WORK};
+    use crate::tests::prompt_delivery::native_waits::seed_unknowns;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     let _scope = TestTempRootDirectoryScope::repository_local();
     let mut fixture = FenceFixture::new();
     let mut state = fixture.app_state();
@@ -233,8 +251,13 @@ fn human_prompt_promotion_deadline_recovers_once_after_the_writer_catches_up() {
     let (runtime, input, _process) = test_shared_codex_runtime("human-promotion-deadline");
     install_single_wire_codex_fixture(&state, Some(runtime));
     state.persist_tx = fixture.tx.clone();
+    let copies = Arc::new(AtomicUsize::new(0));
+    let (prior, concurrent) = unknown.split_at(unknown.len().min(1));
     let original_id = {
         let mut inner = state.inner.lock().unwrap();
+        let index = inner.find_session_index(&session).unwrap();
+        seed_unknowns(&mut inner, index, &session, prior, &copies);
+        sync_pending_prompts(&mut inner.sessions[index]);
         inner
             .projects
             .iter_mut()
@@ -265,13 +288,31 @@ fn human_prompt_promotion_deadline_recovers_once_after_the_writer_catches_up() {
     let drain = {
         let state = state.clone();
         let session = session.clone();
-        std::thread::spawn(move || state.dispatch_next_queued_turn_with_prompt(&session, false))
+        std::thread::spawn(move || {
+            TEST_RECEIPT_WORK.with(|n| n.set(0));
+            let result = state.dispatch_next_queued_turn_with_prompt(&session, false);
+            (result, TEST_RECEIPT_WORK.with(|n| n.get()))
+        })
     };
     let original = accept_human_fence(&mut fixture);
     let stalled_write = fixture.collect();
     assert!(input.try_recv().is_err());
+    // Another wait may have become uncertain since the promotion snapshot.
+    // Keep that receipt and the old SSE revision across the actual rollback.
+    let cut = {
+        let mut inner = state.inner.lock().unwrap();
+        let index = inner.find_session_index(&session).unwrap();
+        if !concurrent.is_empty() {
+            seed_unknowns(&mut inner, index, &session, concurrent, &copies);
+            sync_pending_prompts(&mut inner.sessions[index]);
+            state.commit_session_locked(&mut inner, &session).unwrap();
+        }
+        state.immutable_state_snapshot_locked(&inner)
+    };
+    copies.store(0, Ordering::Relaxed);
     clock.advance(std::time::Duration::from_secs(20));
-    assert!(drain.join().unwrap().unwrap().is_none());
+    let (result, work) = drain.join().unwrap();
+    assert!(result.unwrap().is_none());
     assert_eq!(poll(&original), Some(Err(PersistFenceError::Deadline)));
     let recovery = accept_human_fence(&mut fixture);
     {
@@ -290,6 +331,26 @@ fn human_prompt_promotion_deadline_recovers_once_after_the_writer_catches_up() {
         );
     }
     assert!(input.try_recv().is_err());
+
+    assert_eq!(copies.load(Ordering::Relaxed), 0);
+    let before = cut.materialize();
+    let detail = state.get_session(&session).unwrap();
+    assert!(detail.revision > before.revision);
+    let restored = &detail.session;
+    assert!(restored.queue_paused);
+    assert_eq!(restored.status, SessionStatus::Error);
+    assert!(!restored.source_tracking_recovery);
+    assert_eq!(restored.pending_prompts.len(), 1);
+    assert_eq!(restored.pending_prompts[0].id, original_id);
+    let deliveries = &restored.prompt_deliveries;
+    assert!(
+        !deliveries.iter().any(|d| d.prompt_id == original_id),
+        "the only runnable Human must not be presented as uncertain"
+    );
+    assert_eq!(deliveries.iter().count(), unknown.len());
+    for delivery in deliveries.iter() {
+        assert_eq!(delivery.disposition, PromptDeliveryDisposition::Ambiguous);
+    }
 
     // Model the writer coming back after an outage longer than two
     // interactive deadlines. The real SQLite commit wakes recovery.
@@ -348,6 +409,7 @@ fn human_prompt_promotion_deadline_recovers_once_after_the_writer_catches_up() {
         1
     );
     assert!(input.try_recv().is_err());
+    work
 }
 
 #[test]
@@ -381,12 +443,35 @@ fn idle_stop_during_human_intake_ack_keeps_the_older_fifo_head_paused() {
         sending_state.dispatch_human_turn(&sending_session, human_request("new Human Send"))
     });
     let intake = accept_human_fence(&mut fixture);
-    assert_eq!(poll(&intake), None);
-    state
-        .request_stop_session(&session)
-        .expect("Idle Stop must consume the pending run wait");
+    let stopping_state = state.clone();
+    let stopping_session = session.clone();
+    let stop = std::thread::spawn(move || stopping_state.request_stop_session(&stopping_session));
+    let withdrawal = accept_fence_for(
+        &mut fixture,
+        |target| matches!(target, PersistFenceTarget::WaitWithdrawal(w) if w.session_id == session),
+    );
+    let paused_session = session.clone();
+    inspect_state_before_ack(
+        &state,
+        &[&intake, &withdrawal],
+        "Stop pauses the queue before either acknowledgement",
+        move |inner| {
+            assert!(inner.test_run_waits.is_empty());
+            assert!(
+                inner
+                    .session_mut(&paused_session)
+                    .unwrap()
+                    .session
+                    .queue_paused
+            );
+        },
+    );
     fixture.write(&fixture.collect()).unwrap();
     assert_eq!(poll(&intake), Some(Ok(())));
+    assert_eq!(poll(&withdrawal), Some(Ok(())));
+    stop.join()
+        .unwrap()
+        .expect("Idle Stop must consume the pending run wait");
     assert!(matches!(
         worker.join().unwrap().unwrap(),
         DispatchTurnResult::Queued

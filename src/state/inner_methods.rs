@@ -278,7 +278,10 @@ impl StateInner {
             cancelled_typed_mailbox_messages: BTreeSet::new(),
             queued_peer_messages: HashMap::new(),
             queued_prompt_durability_holds: BTreeMap::new(),
-            prompt_deliveries: BTreeMap::new(),
+            prompt_deliveries: Default::default(),
+            last_delivery_sequence: 0,
+            live_prompt_attempts: Default::default(),
+            wait_prompt_ids: Default::default(),
             human_queue_choices: BTreeMap::new(),
             provider_handoff_observations: ProviderHandoffObservations::default(),
             message_start_index: 0,
@@ -388,7 +391,7 @@ impl StateInner {
                 message_count: 0,
                 markers: Vec::new(),
                 pending_prompts: Vec::new(),
-                prompt_deliveries: Vec::new(),
+                prompt_deliveries: Default::default(),
                 provider_handoffs: Vec::new(),
                 provider_handoff_history: None,
                 queue_paused: false,
@@ -617,6 +620,10 @@ impl StateInner {
             return;
         };
         let session_id = record.session.id.clone();
+        self.published_session_waits
+            .get_mut()
+            .expect("published session waits mutex poisoned")
+            .touch(&session_id);
         record.mutation_stamp = stamp;
         self.last_mutation_stamp = self.last_mutation_stamp.max(stamp);
         if let Some(previous) = self.session_mutation_stamps.remove(&session_id) {
@@ -739,6 +746,10 @@ impl StateInner {
     pub(crate) fn record_removed_session(&mut self, session_id: String) {
         if !session_id.is_empty() {
             self.clear_session_mutation_stamp(&session_id);
+            self.published_session_waits
+                .get_mut()
+                .expect("published session waits mutex poisoned")
+                .touch(&session_id);
             self.invalidate_workspace_watch_roots();
             let retired_bindings = self
                 .engram_work_source_roots
@@ -865,6 +876,15 @@ impl StateInner {
             return None;
         }
         let record = self.sessions.remove(index);
+        for id in record.wait_prompt_ids.iter() {
+            if let Some(resume) = record
+                .prompt_deliveries
+                .get(id)
+                .and_then(|d| d.wait_resume.as_ref())
+            {
+                crate::prompt_queue::wait_delivery::release_marker(self, &resume.key, id);
+            }
+        }
         self.session_id_index
             .lock()
             .expect("session id index poisoned")

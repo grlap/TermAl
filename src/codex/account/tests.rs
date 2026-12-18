@@ -396,6 +396,40 @@ async fn codex_account_login_refuses_a_dangling_standalone_grant_chain() {
     assert!(!managed.exists());
 }
 
+impl AppState {
+    // Control just the sign-in boundary for queue tests. Like a completed
+    // account operation, release only owners parked at the account gate.
+    pub(crate) fn hold_codex_login_for_test(&self, start_operation: bool) -> impl FnOnce() + '_ {
+        if start_operation {
+            // Exercise real admission while the queue writer holds its proof.
+            self.begin_codex_account_operation(
+                AccountOperation {
+                    id: Uuid::new_v4(),
+                    signal: mpsc::channel().0,
+                },
+                false,
+            )
+            .unwrap();
+        } else {
+            let mut admission = self.codex_account.admission.lock().unwrap();
+            admission.view.mode = AccountMode::Managed;
+            admission.view.phase = AccountPhase::SignedOut;
+        }
+        move || {
+            let held = {
+                let mut admission = self.codex_account.admission.lock().unwrap();
+                assert_eq!(admission.operation.take().is_some(), start_operation);
+                admission.view.mode = AccountMode::Managed;
+                admission.view.phase = AccountPhase::SignedIn;
+                std::mem::take(&mut admission.held_workflow)
+            };
+            for (session, owner) in held {
+                self.resume_codex_account_workflow(&session, owner);
+            }
+        }
+    }
+}
+
 #[tokio::test]
 async fn codex_account_boot_verifies_with_saved_queue_before_dispatching_recovery() {
     assert_codex_recovery_with_saved_queue(true).await;

@@ -166,6 +166,207 @@ fn resumed_on_failure(label: &str) -> (WaitFixture, PathBuf) {
 }
 
 #[test]
+fn hidden_first_resume_still_identifies_the_pending_verification_condition() {
+    use crate::prompt_queue::{
+        PromptDeliveryDisposition,
+        wait_delivery::{self, Source},
+    };
+    use crate::session_waits::{
+        SessionWaitDeliveryState as Stage, TEST_SESSION_WAIT_LOOKUP_VISITS,
+        project_session_waits_locked,
+    };
+    let (fixture, _) = resumed_on_failure("hidden-first");
+    let mut inner = fixture.state.inner.lock().unwrap();
+    let index = inner.find_session_index(&fixture.session).unwrap();
+    let mut wait = inner.test_run_waits[0].clone();
+    // Count producer lookups separately from rendering. A follow-up lookup
+    // has no matching receipt here. Deduplication visits only its first report.
+    let producer_visits =
+        |inner: &mut crate::state::StateInner, mut target: crate::test_run::TestRunWaitRecord| {
+            assert_eq!(inner.indexed_session(&target.session_id), Some(index));
+            TEST_SESSION_WAIT_LOOKUP_VISITS.with(|n| n.set(0));
+            assert!(!wait_delivery::exclude_reported(inner, &mut target));
+            assert_eq!(
+                TEST_SESSION_WAIT_LOOKUP_VISITS.with(|n| n.get()),
+                1,
+                "only the owner lookup"
+            );
+            assert!(
+                wait_delivery::queue(
+                    inner,
+                    index,
+                    Source::Verdicts(&target, &[Some(crate::test_run::TestRunWaitVerdict::Fail)]),
+                    "duplicate".into(),
+                )
+                .is_none()
+            );
+            TEST_SESSION_WAIT_LOOKUP_VISITS.with(|n| n.get())
+        };
+    let visits = producer_visits(&mut inner, wait.clone());
+    // Exactly one more settled receipt than the display limit. Only the
+    // oldest one is paired with the still-pending verification condition.
+    let mut ids = vec![
+        inner.sessions[index].queued_prompts[0]
+            .pending_prompt
+            .id
+            .clone(),
+    ];
+    for n in 1..=16 {
+        wait.id = format!("newer-{n}");
+        ids.push(
+            wait_delivery::queue(
+                &mut inner,
+                index,
+                Source::Verdicts(&wait, &[Some(crate::test_run::TestRunWaitVerdict::Fail)]),
+                "later".into(),
+            )
+            .unwrap(),
+        );
+    }
+    assert_eq!(producer_visits(&mut inner, wait), visits);
+    let record = &mut inner.sessions[index];
+    for (n, id) in ids.iter().enumerate() {
+        let d = record.prompt_deliveries.get_mut(id).unwrap();
+        d.disposition = PromptDeliveryDisposition::Accepted;
+        d.message_id = Some(format!("message-{n}"));
+        d.turn_generation = Some(n as u64 + 1);
+    }
+    crate::prompt_queue::sync_prompt_delivery_view(record);
+    let mut views = project_session_waits_locked(&inner, &fixture.session);
+    assert_eq!(views.len(), 1);
+    views[0].delivery = Stage::ResumeQueuedStartUnknown;
+    TEST_SESSION_WAIT_LOOKUP_VISITS.with(|n| n.set(0));
+    wait_delivery::append_views(&inner.sessions[index], &mut views);
+    // One pending registration and exactly the visible receipts, even when its first report is hidden.
+    assert_eq!(TEST_SESSION_WAIT_LOOKUP_VISITS.with(|n| n.get()), 1 + 16);
+    assert_eq!(views[0].delivery, Stage::AwaitingCondition);
+    assert_eq!(views.len(), 17);
+    for (view, id) in views[1..].iter().zip(ids[1..].iter().rev()) {
+        assert_eq!(view.delivery, Stage::Started);
+        assert_eq!(&view.resume.as_ref().unwrap().prompt_id, id);
+    }
+
+    // The same boundary with an unresolved start instead of the oldest
+    // acceptance. A crash leaves it closed to replay, open to reconciliation.
+    let record = &mut inner.sessions[index];
+    record.queued_prompts.clear();
+    record.queued_prompt_durability_holds.clear();
+    for id in record.prompt_deliveries.keys().cloned().collect::<Vec<_>>() {
+        let delivery = record.prompt_deliveries.get_mut(&id).unwrap();
+        delivery.entry = None;
+        if let Some(resume) = &mut delivery.wait_resume {
+            resume.awaiting_row = false;
+        }
+    }
+    let oldest = &ids[0];
+    record
+        .prompt_deliveries
+        .get_mut(oldest)
+        .unwrap()
+        .disposition = PromptDeliveryDisposition::HandingOff;
+    inner.wait_rows.tests.clear();
+    let mut restored = crate::persist::PersistedState::from_inner(&inner)
+        .into_inner()
+        .unwrap();
+    let index = restored.find_session_index(&fixture.session).unwrap();
+    let record = &mut restored.sessions[index];
+    assert!(record.queued_prompts.is_empty());
+    let mut reports = Vec::new();
+    wait_delivery::append_views(record, &mut reports);
+    assert_eq!(reports.len(), 17);
+    let unresolved = reports.last().unwrap();
+    assert_eq!(unresolved.delivery, Stage::Unknown);
+    assert_eq!(&unresolved.resume.as_ref().unwrap().prompt_id, oldest);
+    assert_eq!(unresolved.members[0].id, RUN);
+
+    // The oldest Ambiguous and all resolved reports are unrelated to this
+    // new follow-up. Index rebuilding must restore exact wait and member keys.
+    let mut next = restored.test_run_waits[0].clone();
+    next.id = "new-record".into();
+    next.runs[0].registration_progress.record_follow_up = true;
+    assert_eq!(restored.indexed_session(&next.session_id), Some(index));
+    TEST_SESSION_WAIT_LOOKUP_VISITS.with(|n| n.set(0));
+    assert!(!wait_delivery::exclude_reported(&restored, &mut next));
+    assert_eq!(
+        TEST_SESSION_WAIT_LOOKUP_VISITS.with(|n| n.get()),
+        1,
+        "only the owner lookup"
+    );
+    // An ordinary retirement has no native refusal. Even unresolved starts
+    // kept across restart must cost no candidate lookups.
+    TEST_SESSION_WAIT_LOOKUP_VISITS.with(|n| n.set(0));
+    assert!(crate::state::AppState::restore_refused_wait_locked(&mut restored, index).is_none());
+    assert_eq!(TEST_SESSION_WAIT_LOOKUP_VISITS.with(|n| n.get()), 0);
+    let record = &mut restored.sessions[index];
+    // Fill only the remaining slots in the shared settled receipt limit.
+    let mut other = record.prompt_deliveries[&ids[1]].clone();
+    other.wait_resume = None;
+    let limit = crate::prompt_queue::PROMPT_DELIVERY_SETTLED_LIMIT;
+    for sequence in ids.len()..=limit {
+        other.sequence = sequence as u64 + 1;
+        record
+            .prompt_deliveries
+            .insert_mut(format!("ordinary-{sequence}"), other.clone());
+    }
+    crate::prompt_queue::prune_prompt_deliveries(record);
+    assert_eq!(record.prompt_deliveries.size(), limit + 1);
+    assert_eq!(
+        record.prompt_deliveries[oldest].disposition,
+        PromptDeliveryDisposition::Ambiguous
+    );
+    record
+        .prompt_deliveries
+        .get_mut(oldest)
+        .unwrap()
+        .disposition = PromptDeliveryDisposition::Accepted;
+    crate::prompt_queue::prune_prompt_deliveries(record);
+    assert_eq!(record.prompt_deliveries.size(), limit);
+    assert!(!record.prompt_deliveries.contains_key(oldest));
+    assert!(!record.wait_prompt_ids.iter().any(|id| id == oldest));
+}
+
+#[test]
+fn failed_test_wait_commit_publishes_the_retained_report_and_retry_reason() {
+    use crate::session_waits::SessionWaitDeliveryState as Stage;
+    let (mut fixture, directory) = waited_while_running("failed-wait-commit");
+    fail(&directory, RUN);
+    fixture
+        .state
+        .refresh_test_runs_with(&|_, _| false, &|_, _| {});
+    fixture.state.shutdown_persist_blocking();
+    let original = fixture.state.persistence_path.clone();
+    fixture.state.persistence_path = Arc::new(fixture.root.clone());
+    let mut deltas = fixture.state.subscribe_delta_events();
+    fixture.state.refresh_test_run_waits();
+    fixture.state.persistence_path = original;
+    let snapshot = fixture.state.snapshot();
+    let views = &snapshot.session_waits[&fixture.session];
+    let report = views
+        .iter()
+        .find(|view| view.delivery == Stage::Queued)
+        .unwrap();
+    assert_eq!(report.members[0].id, RUN);
+    assert!(
+        serde_json::to_value(&report.resume).unwrap()["reason"]
+            .as_str()
+            .unwrap()
+            .contains("commit failed")
+    );
+    let mut published = None;
+    while let Ok(payload) = deltas.try_recv() {
+        if let DeltaEvent::SessionWaitsUpdated {
+            session_id, waits, ..
+        } = serde_json::from_str(&payload).unwrap()
+            && session_id == fixture.session
+        {
+            published = Some(waits);
+        }
+    }
+    assert_eq!(published.as_ref(), Some(views));
+    assert_eq!(fixture.queued_prompts().len(), 1);
+}
+
+#[test]
 fn a_wait_resumed_on_a_failed_run_resumes_again_naming_its_settled_record() {
     let (fixture, _) = resumed_on_failure("record-settled");
     let reloaded = load_state(fixture.state.persistence_path.as_path())
@@ -177,6 +378,22 @@ fn a_wait_resumed_on_a_failed_run_resumes_again_naming_its_settled_record() {
             .record_follow_up,
         "the second resume survives a restart"
     );
+    {
+        use crate::session_waits::SessionWaitDeliveryState;
+        let published = reloaded.published_session_waits.lock().unwrap();
+        let views = &published.by_session[&fixture.session];
+        assert_eq!(views.len(), 2);
+        assert_eq!(views[0].wait_id, views[1].wait_id);
+        assert_eq!(
+            views[0].delivery,
+            SessionWaitDeliveryState::AwaitingCondition
+        );
+        assert_eq!(views[1].delivery, SessionWaitDeliveryState::Queued);
+        assert_eq!(
+            views[1].resume.as_ref().unwrap().milestone,
+            crate::prompt_queue::wait_delivery::Milestone::FirstResume
+        );
+    }
     // A receipt that is not settled yet resumes nothing.
     fixture.state.note_engram_verification_record_ack(
         &registration(&fixture, RUN),
@@ -477,17 +694,27 @@ fn a_settled_copy_is_never_read_through_a_non_file_nor_retried_for_a_removed_dir
 
 #[test]
 fn a_settled_record_is_named_while_another_run_of_the_wait_is_still_being_sent() {
-    let fixture = WaitFixture::new("record-partial");
+    use super::run_wait_evidence::{
+        complete, confirm_row, hold_resume_row, no_delivery, observe_release, receive, runtime,
+    };
+    use crate::tests::prompt_delivery::HeldFence;
+    let mut fixture = WaitFixture::new("record-partial");
     fixture.scan(&[]);
     let first = recorded_run(&fixture, RUN);
     let second = recorded_run(&fixture, OTHER);
     fixture.busy();
     fixture.register(&[RUN, OTHER], "all").unwrap();
+    let input = runtime(&fixture);
+    let (writer, first_release) = hold_resume_row(&mut fixture);
     fail(&first, RUN);
     fail(&second, OTHER);
     fixture.scan(&[]);
     assert_eq!(fixture.queued_prompts().len(), 1);
+    confirm_row(&writer, &first_release);
+    // Keep the original promised registrations to replay a duplicate batch.
+    let promised = fixture.pending_waits().pop().unwrap();
     // One record settles while the other's send is retried.
+    let released_a = observe_release();
     settle(&fixture, RUN);
     fixture
         .state
@@ -517,7 +744,48 @@ fn a_settled_record_is_named_while_another_run_of_the_wait_is_still_being_sent()
         1,
         "kept for the record still being sent"
     );
-    // The other record settles too: the wait names it and ends.
+    // Restart with A queued and B still promised, before the writer answers.
+    // Replay the original batch on that image as well as on the live queue.
+    {
+        let (image, a_id) = {
+            let inner = fixture.state.inner.lock().unwrap();
+            let owner = &inner.sessions[inner.find_session_index(&fixture.session).unwrap()];
+            (
+                crate::persist::PersistedState::from_inner(&inner),
+                owner.queued_prompts[1].pending_prompt.id.clone(),
+            )
+        };
+        let restarted = WaitFixture {
+            state: test_app_state(),
+            root: fixture.root.clone(),
+            session: fixture.session.clone(),
+        };
+        *restarted.state.inner.lock().unwrap() = image.into_inner().unwrap();
+        restarted
+            .state
+            .resume_ready_named_root_continuations_after_boot();
+        restarted.busy();
+        assert_eq!(restarted.queued_prompts(), prompts);
+        let remaining = restarted.pending_waits();
+        assert_eq!(remaining.len(), 1);
+        assert!(!remaining[0].runs[0].registration_progress.record_follow_up);
+        assert!(remaining[0].runs[1].registration_progress.record_follow_up);
+        restarted.state.inner.lock().unwrap().test_run_waits[0] = promised.clone();
+        settle(&restarted, OTHER);
+        restarted.state.refresh_test_run_waits();
+        let replay = restarted.queued_prompts();
+        assert_eq!(replay.len(), 3);
+        assert_eq!(replay[..2], prompts);
+        assert!(replay[2].contains(&format!("- `{OTHER}`: settled")));
+        assert!(!replay[2].contains(&format!("- `{RUN}`:")));
+        assert!(restarted.pending_waits().is_empty());
+        let inner = restarted.state.inner.lock().unwrap();
+        let owner = &inner.sessions[inner.find_session_index(&restarted.session).unwrap()];
+        assert_eq!(owner.queued_prompts[1].pending_prompt.id, a_id);
+    }
+    // Repeat the batch while the first follow-up still lacks its row proof.
+    let released_b = observe_release();
+    fixture.state.inner.lock().unwrap().test_run_waits[0] = promised;
     settle(&fixture, OTHER);
     fixture.state.refresh_test_run_waits();
     let prompts = fixture.queued_prompts();
@@ -529,6 +797,32 @@ fn a_settled_record_is_named_while_another_run_of_the_wait_is_still_being_sent()
         prompts[2]
     );
     assert!(fixture.pending_waits().is_empty());
+    let snapshot = fixture.state.snapshot();
+    let reports = &snapshot.session_waits[&fixture.session];
+    assert_eq!(reports.len(), 3);
+    for (report, run) in reports.iter().take(2).zip([OTHER, RUN]) {
+        assert_eq!(report.members.len(), 1);
+        let member = &report.members[0];
+        assert_eq!(member.id, run);
+        assert_eq!(member.awaiting_record, Some(false));
+        assert_eq!(
+            member.evidence,
+            Some(crate::session_waits::SessionWaitRunEvidence::Settled)
+        );
+        assert!(member.reason.contains(RECORD));
+    }
+    confirm_row(&writer, &released_a);
+    confirm_row(&writer, &released_b);
+    for prompt in prompts {
+        complete(&fixture);
+        no_delivery(&input);
+        writer.take(HeldFence::WriteAhead).finish(Ok(()));
+        let received = receive(&input);
+        assert!(received.contains(&prompt), "{received}");
+    }
+    complete(&fixture);
+    no_delivery(&input);
+    assert!(fixture.queued_prompts().is_empty());
 }
 
 #[test]
@@ -2022,8 +2316,16 @@ fn a_results_file_unreadable_at_the_first_resume_never_ends_the_wait() {
 #[test]
 fn a_record_follow_up_wait_clears_after_acp_turn_finish_releases_orphaned_unclassified_command() {
     let _placement = TestTempRootDirectoryScope::repository_local();
-    let (fixture, directory) = resumed_on_failure("record-acp-unclassified-clear");
-    let (runtime, _runtime_rx) = test_acp_runtime_handle(AcpAgent::Gemini, "acp-wait-clear-rt");
+    let mut fixture = WaitFixture::new("record-acp-unclassified-clear");
+    fixture.scan(&[]);
+    let directory = recorded_run(&fixture, RUN);
+    fixture.busy();
+    fixture.register(&[RUN], "all").unwrap();
+    let (writer, released) = super::run_wait_evidence::hold_resume_row(&mut fixture);
+    fail(&directory, RUN);
+    fixture.scan(&[]);
+    super::run_wait_evidence::confirm_row(&writer, &released);
+    let (runtime, runtime_rx) = test_acp_runtime_handle(AcpAgent::Gemini, "acp-wait-clear-rt");
     let token = RuntimeToken::Acp(runtime.runtime_id.clone());
     let input_tx = runtime.input_tx.clone();
     {
@@ -2137,6 +2439,13 @@ fn a_record_follow_up_wait_clears_after_acp_turn_finish_releases_orphaned_unclas
         .state
         .finish_turn_ok_if_runtime_matches(&fixture.session, &token)
         .unwrap();
+    writer
+        .take(crate::tests::prompt_delivery::HeldFence::WriteAhead)
+        .finish(Ok(()));
+    assert!(
+        matches!(crate::tests::phase_sync::receive(&runtime_rx, "first verdict"),
+        AcpRuntimeCommand::Prompt(cmd) if cmd.prompt.contains(&format!("- `{RUN}`: FAIL")))
+    );
     let updated_reg = registration(&fixture, RUN);
     let final_settlement =
         fixture

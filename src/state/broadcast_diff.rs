@@ -18,7 +18,7 @@
 
 use crate::orchestrators::OrchestratorInstance;
 use crate::output::encoding::{encode_sse_json, observe_output_limit};
-use crate::session_waits::SessionWaitView;
+use crate::session_waits::SessionWaitTable;
 use crate::state::broadcast::filter_state_response_native_only;
 use crate::state::broadcast_worker::ImmutableStateSnapshot;
 #[cfg(test)]
@@ -35,7 +35,7 @@ use crate::wire::{
 };
 use anyhow::Result;
 use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -155,7 +155,7 @@ pub(crate) struct StateDiffHeader<'a> {
     pub(crate) delegation_waits: &'a [DelegationWaitRecord],
     pub(crate) test_run_waits: &'a [TestRunWaitRecord],
     pub(crate) session_waits_seq: u64,
-    pub(crate) session_waits: &'a BTreeMap<String, Vec<SessionWaitView>>,
+    pub(crate) session_waits: &'a SessionWaitTable,
     pub(crate) test_run_overview: &'a TestRunOverviewSnapshot,
     pub(crate) pending_engram_mcp_revocation_session_ids: &'a [String],
 }

@@ -296,6 +296,7 @@ async fn ordinary_user_waits_for_durability_held_relay_behind_history() {
             let selected = &record.queued_prompts[1];
             let held_id = selected.pending_prompt.id.clone();
             let hold = QueuedPromptDurabilityHold {
+                wait_key: None,
                 nonce: "unacknowledged-relay-fixture".into(),
                 content: queued_prompt_durability_content(selected),
                 failure: None,

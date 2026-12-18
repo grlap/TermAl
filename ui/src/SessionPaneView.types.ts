@@ -13,6 +13,7 @@ import type {
   McpElicitationAction,
   Project,
   RemoteConfig,
+  QueueResumeChoice,
   Session,
   SessionModelOptionsRefreshRequest,
   SessionSettingsField,
@@ -191,8 +192,8 @@ export type SessionPaneViewProps = {
     expandedText?: string | null,
   ) => boolean;
   onCancelQueuedPrompt: (sessionId: string, promptId: string) => void;
-  /** Releases the queue a Stop left paused (`Session.queuePaused`). */
-  onResumeSessionQueue?: (sessionId: string) => void;
+  /** Releases a paused queue or resumes an exact wait result. */
+  onResumeSessionQueue?: (sessionId: string, choice?: QueueResumeChoice) => void;
   onApprovalDecision: (
     sessionId: string,
     messageId: string,

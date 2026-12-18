@@ -58,6 +58,7 @@ import type {
   McpElicitationAction,
   Project,
   RemoteConfig,
+  QueueResumeChoice,
   Session,
   SessionModelOptionsRefreshRequest,
   SessionSettingsField,
@@ -328,7 +329,7 @@ export function WorkspaceNodeView({
     expandedText?: string | null,
   ) => boolean;
   onCancelQueuedPrompt: (sessionId: string, promptId: string) => void;
-  onResumeSessionQueue?: (sessionId: string) => void;
+  onResumeSessionQueue?: (sessionId: string, choice?: QueueResumeChoice) => void;
   onApprovalDecision: (
     sessionId: string,
     messageId: string,

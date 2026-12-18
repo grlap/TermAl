@@ -121,6 +121,10 @@ struct WaitFixture {
 
 impl WaitFixture {
     fn new(label: &str) -> Self {
+        Self::with_agent(label, Agent::Claude)
+    }
+
+    fn with_agent(label: &str, agent: Agent) -> Self {
         let state = test_app_state();
         let root = state
             .test_temp_root
@@ -131,7 +135,7 @@ impl WaitFixture {
         fs::create_dir_all(&root).unwrap();
         materialize_wait_fixture_git_repo(&root);
         let project_id = create_test_project(&state, &root, "Waits");
-        let session = create_test_project_session(&state, Agent::Claude, &project_id, &root);
+        let session = create_test_project_session(&state, agent, &project_id, &root);
         Self {
             state,
             root,

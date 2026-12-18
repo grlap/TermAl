@@ -29,7 +29,7 @@ use crate::project_environment::AppliedProjectEnvironment;
 use crate::prompt_queue::HumanPromptTurn;
 use crate::prompt_queue::ProviderCapacityRetry;
 use crate::prompt_queue::QueuedPromptDurabilityHold;
-use crate::prompt_queue::{PromptDelivery, ProviderHandoffObservations};
+use crate::prompt_queue::{DeliveryReceipts, LivePromptAttempt, ProviderHandoffObservations};
 use crate::prompt_queue::{QueuePauseCause, QueuePauseReason, TurnFailureKind};
 #[cfg(windows)]
 use crate::runtime::process_tree::RetainedDedicatedOwner;
@@ -40,7 +40,7 @@ use crate::runtime::{
 };
 use crate::session::{
     DeferredStopCallback, QueuedPromptRecord, RuntimeToken, SessionBodySequence,
-    SessionRestartRecovery, SessionRuntime, sync_pending_prompts,
+    SessionRestartRecovery, SessionRuntime, sync_queue_metadata,
 };
 #[cfg(doc)]
 use crate::state::inner::StateInner;
@@ -190,7 +190,13 @@ pub(crate) struct SessionRecord {
     pub(crate) queued_prompt_durability_holds: BTreeMap<String, QueuedPromptDurabilityHold>,
     /// Delivery receipts of receipted prompts, keyed by prompt id
     /// (`prompt_delivery.rs`). Empty for every ordinary prompt.
-    pub(crate) prompt_deliveries: BTreeMap<String, PromptDelivery>,
+    pub(crate) prompt_deliveries: DeliveryReceipts,
+    // Process-local identity of each promoted, still unsettled handoff by turn.
+    pub(crate) live_prompt_attempts: rpds::RedBlackTreeMapSync<u64, LivePromptAttempt>,
+    // Monotone across queue rollbacks. Rebuilt when loading the session.
+    pub(crate) last_delivery_sequence: u64,
+    // Local wait receipts only. Remote delivery history is retained separately.
+    pub(crate) wait_prompt_ids: crate::prompt_queue::wait_delivery::WaitIndex,
     /// Exact human choices beside the existing queue/receipt owners. A choice
     /// is provenance for a new decision, never proof of an earlier delivery.
     pub(crate) human_queue_choices: BTreeMap<String, Value>,
@@ -323,9 +329,14 @@ pub(crate) struct QueuePromotionSnapshot {
     // Promotion prunes the promoted entry's durability hold with the queue;
     // a restored entry gets its hold (an acknowledged marker) back.
     pub(crate) queued_prompt_durability_holds: BTreeMap<String, QueuedPromptDurabilityHold>,
+    pub(crate) delivery_views: crate::prompt_queue::PromptDeliveryViews,
     // The promoted entry's delivery receipt names the turn it was promoted
     // under; a restored entry gets its receipt as it was before promotion.
-    pub(crate) prompt_deliveries: BTreeMap<String, PromptDelivery>,
+    pub(crate) prompt_deliveries: DeliveryReceipts,
+    // Process-local identity of each promoted, still unsettled handoff by turn.
+    pub(crate) live_prompt_attempts: rpds::RedBlackTreeMapSync<u64, LivePromptAttempt>,
+    // Local wait receipts only. Remote delivery history is retained separately.
+    pub(crate) wait_prompt_ids: crate::prompt_queue::wait_delivery::WaitIndex,
 }
 
 /// Process-local witness of the exact `(external_session_id,
@@ -535,7 +546,10 @@ impl SessionRecord {
             message_count: self.session.message_count,
             messages_loaded: self.session.messages_loaded,
             queued_prompt_durability_holds: self.queued_prompt_durability_holds.clone(),
+            delivery_views: self.session.prompt_deliveries.clone(),
             prompt_deliveries: self.prompt_deliveries.clone(),
+            live_prompt_attempts: self.live_prompt_attempts.clone(),
+            wait_prompt_ids: self.wait_prompt_ids.clone(),
         }
     }
 
@@ -593,11 +607,14 @@ impl SessionRecord {
         // Holds of entries still queued come back; sync prunes the rest.
         self.queued_prompt_durability_holds = snapshot.queued_prompt_durability_holds;
         self.prompt_deliveries = snapshot.prompt_deliveries;
+        self.live_prompt_attempts = snapshot.live_prompt_attempts;
+        self.wait_prompt_ids = snapshot.wait_prompt_ids;
         self.engram.named_root_continuations = snapshot.named_root_continuations;
         self.engram.settled_named_root_continuations = snapshot.settled_named_root_continuations;
         self.engram.non_requeueable_named_root_receipts =
             snapshot.non_requeueable_named_root_receipts;
-        sync_pending_prompts(self);
+        self.session.prompt_deliveries = snapshot.delivery_views;
+        sync_queue_metadata(self);
         self.session.status = snapshot.status;
         self.restart_recovery = snapshot.restart_recovery;
         self.active_turn_generation = snapshot.active_turn_generation;
@@ -692,8 +709,11 @@ impl SessionRecord {
         kind: RuntimeStopOwnerKind,
         token: RuntimeToken,
     ) -> u64 {
-        self.runtime_stop_generation = self.runtime_stop_generation.wrapping_add(1).max(1);
-        let generation = self.runtime_stop_generation;
+        let generation = self.runtime_stop_generation.wrapping_add(1).max(1);
+        if kind == RuntimeStopOwnerKind::LostRuntimeTerminalization {
+            crate::prompt_queue::wait_delivery::transfer_refusing_turn(self, generation);
+        }
+        self.runtime_stop_generation = generation;
         self.runtime_stop_in_progress = true;
         self.runtime_stop_owner = Some(RuntimeStopOwner {
             kind,
@@ -707,8 +727,11 @@ impl SessionRecord {
     /// disappeared. The generation fences the off-lock cleanup without
     /// fabricating an agent-specific runtime token.
     pub(crate) fn claim_missing_runtime_stop(&mut self, kind: RuntimeStopOwnerKind) -> u64 {
-        self.runtime_stop_generation = self.runtime_stop_generation.wrapping_add(1).max(1);
-        let generation = self.runtime_stop_generation;
+        let generation = self.runtime_stop_generation.wrapping_add(1).max(1);
+        if kind == RuntimeStopOwnerKind::LostRuntimeTerminalization {
+            crate::prompt_queue::wait_delivery::transfer_refusing_turn(self, generation);
+        }
+        self.runtime_stop_generation = generation;
         self.runtime_stop_in_progress = true;
         self.runtime_stop_owner = Some(RuntimeStopOwner {
             kind,
@@ -719,6 +742,38 @@ impl SessionRecord {
     }
 
     pub(crate) fn clear_runtime_stop(&mut self) {
+        // A non-operator terminalization can drain before the writer replies.
+        // Transfer only unpromoted waits to the successor drain. Operator
+        // Stop withdraws its rows instead and never inherits the old wake.
+        if self
+            .runtime_stop_owner
+            .as_ref()
+            .is_some_and(|owner| match owner.kind {
+                RuntimeStopOwnerKind::EngramMcpRevocation
+                | RuntimeStopOwnerKind::LostRuntimeTerminalization => true,
+                #[cfg(windows)]
+                RuntimeStopOwnerKind::DedicatedReset => true,
+                _ => false,
+            })
+        {
+            for queued in &self.queued_prompts {
+                let id = &queued.pending_prompt.id;
+                if let Some(d) = self.prompt_deliveries.get(id)
+                    && d.turn_generation.is_none()
+                    && let Some(wait) = &d.wait_resume
+                    && wait.stop_generation != self.runtime_stop_generation
+                    && let Some(wait) = self
+                        .prompt_deliveries
+                        .get_mut(id)
+                        .and_then(|d| d.wait_resume.as_mut())
+                {
+                    crate::prompt_queue::wait_delivery::transfer_row_generation(
+                        wait,
+                        self.runtime_stop_generation,
+                    );
+                }
+            }
+        }
         self.runtime_stop_in_progress = false;
         self.runtime_stop_owner = None;
         self.engram_mcp_revocation_pending = false;

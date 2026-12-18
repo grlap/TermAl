@@ -27,6 +27,7 @@ import type {
   JsonValue,
   McpElicitationAction,
   Project,
+  QueueResumeChoice,
   Session,
   SessionModelOptionsRefreshOptions,
   SessionModelOptionsRefreshOutcome,
@@ -214,7 +215,7 @@ export type UseAppSessionActionsReturn = {
     sessionId: string,
     promptId: string,
   ) => Promise<void>;
-  handleResumeSessionQueue: (sessionId: string) => Promise<void>;
+  handleResumeSessionQueue: (sessionId: string, choice?: QueueResumeChoice) => Promise<void>;
   handleStopSession: (sessionId: string) => Promise<void>;
   executeKillSession: (sessionId: string) => Promise<void>;
   handleRenameSession: (

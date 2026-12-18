@@ -4,7 +4,6 @@
 // deltas. Does not own the text of the resume prompt (fan_in_prompt.rs).
 // New file, split from delegations.rs.
 
-use crate::api::deliver_turn_dispatch;
 use crate::delegations::attempt_state::{
     DelegationAttemptChange, delegation_hold_is_live, sync_delegation_attempt_state_locked,
 };
@@ -21,13 +20,13 @@ use crate::delegations::{
 };
 use crate::paths::normalize_optional_identifier;
 use crate::prompt_queue::ordinary_queue_position;
-use crate::session::{queue_orchestrator_prompt_on_record, record_has_archived_codex_thread};
+use crate::prompt_queue::wait_delivery::{self, Source};
+use crate::session::record_has_archived_codex_thread;
 use crate::state::{AppState, StateInner};
 use crate::turns::stamp_now;
 use crate::wire::{
     ApiError, CreateDelegationWaitRequest, DelegationStatus, DelegationWaitConsumedReason,
-    DelegationWaitMode, DelegationWaitRecord, DelegationWaitResponse, DeltaEvent, PendingPrompt,
-    SessionStatus,
+    DelegationWaitMode, DelegationWaitRecord, DelegationWaitResponse, DeltaEvent, SessionStatus,
 };
 use anyhow::{Result, anyhow};
 use std::collections::BTreeSet;
@@ -150,72 +149,13 @@ impl AppState {
         }
     }
 
-    fn publish_delegation_wait_resume_dispatch_failed(
-        &self,
-        _origin_revision: u64,
-        parent_session_id: &str,
-        error: String,
-    ) {
-        // External dispatch has already released its commit lock. This new
-        // observation needs its own revision rather than replaying that old one.
-        let mut inner = self.inner.lock().expect("state mutex poisoned");
-        let revision = match self.commit_delta_locked(&mut inner) {
-            Ok(revision) => revision,
-            Err(error) => {
-                eprintln!("delegation wait warning> failed committing dispatch failure: {error:#}");
-                return;
-            }
-        };
-        self.publish_delta_locked(
-            &inner,
-            DeltaEvent::DelegationWaitResumeDispatchFailed {
-                revision,
-                parent_session_id: parent_session_id.to_owned(),
-                error,
-            },
-        );
-    }
-
     pub(crate) fn dispatch_delegation_wait_resumes(
         &self,
-        revision: u64,
-        parent_session_ids: Vec<String>,
+        _revision: u64,
+        rows: Vec<(String, String)>,
     ) {
-        let mut seen = BTreeSet::new();
-        for parent_session_id in parent_session_ids {
-            if !seen.insert(parent_session_id.clone()) {
-                continue;
-            }
-            match self.dispatch_next_queued_turn(&parent_session_id, false) {
-                Ok(Some(dispatch)) => {
-                    if let Err(err) = deliver_turn_dispatch(self, dispatch)
-                        .into_background_result("delegation follow-up")
-                    {
-                        let error = format!(
-                            "failed to dispatch queued resume for session `{}`: {}",
-                            parent_session_id, err.message
-                        );
-                        eprintln!("delegation wait warning> {error}");
-                        self.publish_delegation_wait_resume_dispatch_failed(
-                            revision,
-                            &parent_session_id,
-                            error,
-                        );
-                    }
-                }
-                Ok(None) => {}
-                Err(err) => {
-                    let error = format!(
-                        "failed to inspect queued resume for session `{parent_session_id}`: {err:#}"
-                    );
-                    eprintln!("delegation wait warning> {error}");
-                    self.publish_delegation_wait_resume_dispatch_failed(
-                        revision,
-                        &parent_session_id,
-                        error,
-                    );
-                }
-            }
+        for (session, id) in rows {
+            self.request_queued_prompt_durability(&session, &id);
         }
     }
 
@@ -398,7 +338,10 @@ fn refresh_delegation_waits_matching_locked(
     inner: &mut StateInner,
     should_refresh: impl Fn(&DelegationWaitRecord) -> bool,
 ) -> DelegationWaitRefresh {
-    if !inner.delegation_inventory_complete() {
+    // Recovering a reviewer can complete a child before boot restores unread
+    // mail. A held report would then pin the queue front until its row ACK.
+    // Leave the wait registered for the boot pass after FIFO predecessors.
+    if !inner.delegation_inventory_complete() || !inner.boot_queue_predecessors_ready {
         return DelegationWaitRefresh::default();
     }
     if inner.delegation_waits.is_empty() {
@@ -430,13 +373,13 @@ fn refresh_delegation_waits_matching_locked(
             remaining.push(wait);
             continue;
         };
-        let queue_result =
-            queue_delegation_wait_resume_locked(inner, &wait.parent_session_id, resume_prompt);
-        if queue_result.dispatch_requested {
-            refresh
-                .dispatch_parents
-                .push(wait.parent_session_id.clone());
-        }
+        let queue_result = queue_native_wait_resume_locked(
+            inner,
+            &wait.parent_session_id,
+            resume_prompt,
+            Source::Delegation(&wait),
+            &mut refresh.dispatch_parents,
+        );
         refresh
             .queue_results_by_wait_id
             .insert(wait.id.clone(), queue_result);
@@ -521,10 +464,12 @@ pub(crate) fn delegation_wait_resume_prompt_locked(
     ))
 }
 
-pub(crate) fn queue_delegation_wait_resume_locked(
+pub(crate) fn queue_native_wait_resume_locked(
     inner: &mut StateInner,
     parent_session_id: &str,
     prompt: String,
+    source: Source<'_>,
+    rows: &mut Vec<(String, String)>,
 ) -> DelegationWaitQueueResult {
     let Some(parent_index) = inner.find_visible_session_index(parent_session_id) else {
         return DelegationWaitQueueResult::default();
@@ -538,24 +483,13 @@ pub(crate) fn queue_delegation_wait_resume_locked(
             && ordinary_queue_position(record).is_none()
             && !record_has_archived_codex_thread(record)
     };
-    let message_id = inner.next_message_id();
-    let record = inner
-        .session_mut_by_index(parent_index)
-        .expect("parent session index should be valid");
-    queue_orchestrator_prompt_on_record(
-        record,
-        PendingPrompt {
-            engram_interrupted: false,
-            is_engram_retained: false,
-            attachments: Vec::new(),
-            id: message_id,
-            timestamp: stamp_now(),
-            text: prompt,
-            expanded_text: None,
-            source: None,
-        },
-        Vec::new(),
-    );
+    let Some(prompt_id) = wait_delivery::queue(inner, parent_index, source, prompt) else {
+        return DelegationWaitQueueResult::default();
+    };
+    if should_dispatch_now {
+        wait_delivery::grant_producer_wake(&mut inner.sessions[parent_index], &prompt_id);
+    }
+    rows.push((parent_session_id.to_owned(), prompt_id));
     DelegationWaitQueueResult {
         prompt_queued: true,
         dispatch_requested: should_dispatch_now,

@@ -333,7 +333,7 @@ async fn stop_on_an_idle_session_without_a_pending_wait_still_conflicts() {
     let _ = fs::remove_file(state.persistence_path.as_path());
 }
 
-fn seeded_delegation_wait(id: &str, parent_session_id: &str) -> DelegationWaitRecord {
+pub(super) fn seeded_delegation_wait(id: &str, parent_session_id: &str) -> DelegationWaitRecord {
     DelegationWaitRecord {
         id: id.to_owned(),
         parent_session_id: parent_session_id.to_owned(),
@@ -360,6 +360,124 @@ fn queue_seeded_prompt(record: &mut SessionRecord, id: &str, source: QueuedPromp
         Vec::new(),
         source,
     );
+}
+
+#[tokio::test]
+async fn stop_after_the_last_wait_queues_its_resume_preserves_workflow_and_blocks_dispatch() {
+    let (state, input) = test_app_state_with_delegation_codex_runtime("stop-last-wait");
+    let session_id = test_session_id(&state, Agent::Codex);
+    // The missing child settles the last wait. Hold its dispatch request
+    // until after Stop, with a separate Workflow entry behind the resume.
+    let (revision, dispatch) = {
+        let mut inner = state.inner.lock().unwrap();
+        inner
+            .delegation_waits
+            .push(seeded_delegation_wait("last-wait", &session_id));
+        let refresh = crate::delegations::refresh_delegation_waits_locked(&mut inner);
+        assert_eq!(refresh.dispatch_parents.len(), 1);
+        assert_eq!(refresh.dispatch_parents[0].0, session_id);
+        assert!(inner.delegation_waits.is_empty());
+        let record = inner.session_mut(&session_id).unwrap();
+        assert_eq!(record.queued_prompts.len(), 1);
+        queue_seeded_prompt(record, "workflow", QueuedPromptSource::Orchestrator);
+        (
+            state.commit_locked(&mut inner).unwrap(),
+            refresh.dispatch_parents,
+        )
+    };
+
+    let (status, response) = post_stop(&state, &session_id).await;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    state.dispatch_delegation_wait_resumes(revision, dispatch);
+    let views = state.snapshot();
+    assert_eq!(
+        views.session_waits[&session_id][0].delivery,
+        crate::session_waits::SessionWaitDeliveryState::Stopped
+    );
+    let restored = load_state(state.persistence_path.as_path())
+        .unwrap()
+        .unwrap();
+    let parent = &restored.sessions[restored.find_session_index(&session_id).unwrap()];
+    assert!(parent.orchestrator_auto_dispatch_blocked);
+    assert_eq!(parent.queued_prompts.len(), 1);
+    assert_eq!(parent.queued_prompts[0].pending_prompt.id, "workflow");
+
+    let record = session_record(&state, &session_id);
+    assert!(record.session.queue_paused);
+    assert_eq!(record.session.status, SessionStatus::Idle);
+    assert_eq!(record.queued_prompts.len(), 1);
+    assert_eq!(record.queued_prompts[0].pending_prompt.id, "workflow");
+    assert!(matches!(input.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    let _ = fs::remove_file(state.persistence_path.as_path());
+}
+
+#[test]
+fn public_stop_requires_the_session_and_wait_withdrawal_write_before_success() {
+    use super::prompt_delivery::{DeliveryWriter, HeldFence};
+    for mixed in [false, true] {
+        let (mut state, input) = test_app_state_with_delegation_codex_runtime("stop-held-write");
+        let writer = DeliveryWriter::controlled(&mut state, true);
+        let session_id = test_session_id(&state, Agent::Codex);
+        let id = {
+            let mut inner = state.inner.lock().unwrap();
+            inner
+                .delegation_waits
+                .push(seeded_delegation_wait("queued", &session_id));
+            let refresh = crate::delegations::refresh_delegation_waits_locked(&mut inner);
+            if mixed {
+                inner
+                    .delegation_waits
+                    .push(seeded_delegation_wait("pending", &session_id));
+            }
+            queue_seeded_prompt(
+                inner.session_mut(&session_id).unwrap(),
+                "workflow",
+                QueuedPromptSource::Orchestrator,
+            );
+            state.commit_locked(&mut inner).unwrap();
+            refresh.dispatch_parents[0].1.clone()
+        };
+        state.request_queued_prompt_durability(&session_id, &id);
+        let row = writer.take(HeldFence::Durability);
+        let (tx, rx) = mpsc::channel();
+        let caller = state.clone();
+        let session = session_id.clone();
+        let request = std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            tx.send(runtime.block_on(post_stop(&caller, &session)))
+                .unwrap();
+        });
+        let withdrawal = writer.take(HeldFence::Withdrawal);
+        assert!(matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)));
+        let saved = crate::persist::PersistedState::from_inner(&state.inner.lock().unwrap());
+        assert!(saved.delegation_waits.is_empty());
+        let restored = saved.into_inner().unwrap();
+        let parent = &restored.sessions[restored.find_session_index(&session_id).unwrap()];
+        assert!(parent.orchestrator_auto_dispatch_blocked);
+        assert_eq!(parent.queued_prompts.len(), 1);
+        assert_eq!(parent.queued_prompts[0].pending_prompt.id, "workflow");
+        row.finish(Ok(()));
+        withdrawal.finish(if mixed {
+            Err(PersistFenceError::WorkerStopped)
+        } else {
+            Ok(())
+        });
+        let (status, _) = phase_sync::receive(&rx, "public Stop after withdrawal proof");
+        request.join().unwrap();
+        assert_eq!(
+            status,
+            if mixed {
+                StatusCode::INTERNAL_SERVER_ERROR
+            } else {
+                StatusCode::OK
+            }
+        );
+        state.persist_settlement_lifetime.stop_and_join();
+        assert!(matches!(input.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    }
 }
 
 #[test]

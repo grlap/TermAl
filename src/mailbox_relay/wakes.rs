@@ -46,7 +46,7 @@ use crate::mailboxes::{
 use crate::output::encoding::Json;
 use crate::prompt_queue::queued_prompt_kept_standalone;
 use crate::runtime::MailboxNotificationDelivery;
-use crate::session::{QueuedPromptSource, sync_pending_prompts};
+use crate::session::{QueuedPromptSource, sync_queue_metadata};
 use crate::state::AppState;
 use crate::wire::{Agent, ApiError};
 use anyhow::{Result, anyhow};
@@ -974,7 +974,9 @@ impl AppState {
                 continue;
             };
             if rewrite_queued_wake_as_continuation(queued, &mailbox, &message, sequence, boundary) {
-                sync_pending_prompts(root);
+                if root.is_local_session() {
+                    sync_queue_metadata(root);
+                }
                 // The rewritten wake is durable queue state: stamp the session
                 // so the delta persist carries it, as the native path does
                 // through `session_mut_by_index`.

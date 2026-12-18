@@ -649,6 +649,23 @@ describe("AgentSessionPanel conversation caching", () => {
     expect(onResumeSessionQueue).toHaveBeenCalledWith(stopped.id);
   });
 
+  it("restores Resume when a Human promotion returns unsent beside an unrelated unknown", () => {
+    const onResumeSessionQueue = vi.fn();
+    const human = { id: "human", timestamp: "10:00", text: "Original queued Human" };
+    const unknown = { promptId: "older", disposition: "ambiguous" as const, attempt: 1 };
+    const active = makeSession("session-rollback", {
+      status: "active",
+      pendingPrompts: [human],
+      promptDeliveries: [unknown, { promptId: human.id, disposition: "ambiguous", attempt: 0 }],
+    });
+    renderSessionPanelWithDefaults({ activeSession: active, onResumeSessionQueue });
+    expect(screen.queryByRole("button", { name: "Resume queued prompts" })).toBeNull();
+
+    publishSessions([{ ...active, status: "error", queuePaused: true, promptDeliveries: [unknown] }]);
+    fireEvent.click(screen.getByRole("button", { name: "Resume queued prompts" }));
+    expect(onResumeSessionQueue).toHaveBeenCalledExactlyOnceWith(active.id);
+  });
+
   it("keeps a resolved ambiguous delivery readable for five seconds from first display", () => {
     vi.useFakeTimers();
     const prompt = { id: "unsure", text: "Check this", timestamp: "10:00" };

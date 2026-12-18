@@ -125,7 +125,7 @@ pub(crate) use self::review_results::{
 };
 pub(crate) use self::waits::{
     DelegationWaitParentEligibility, consume_delegation_waits_for_stopped_parent_locked,
-    delegation_wait_parent_eligibility_locked, queue_delegation_wait_resume_locked,
+    delegation_wait_parent_eligibility_locked, queue_native_wait_resume_locked,
     refresh_delegation_waits_for_delegation_locked, refresh_delegation_waits_locked,
 };
 pub(crate) use self::worker_handoff::worker_queued_followup_expanded_text;
@@ -272,7 +272,7 @@ pub(crate) enum DelegationLifecycleDelta {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct DelegationWaitRefresh {
-    pub(crate) dispatch_parents: Vec<String>,
+    pub(crate) dispatch_parents: Vec<(String, String)>,
     pub(crate) consumed_waits: Vec<ConsumedDelegationWait>,
     queue_results_by_wait_id: BTreeMap<String, DelegationWaitQueueResult>,
 }
@@ -315,6 +315,7 @@ pub(crate) struct RemovedSessionDelegationReconciliation {
 
 #[derive(Default)]
 pub(crate) struct DetachedDelegationChildRuntime {
+    pub(super) queue_changed: bool,
     pub(crate) codex_release: Option<CodexDelegationReleaseTicket>,
     pub(crate) codex_compensation_session: Option<String>,
     pub(crate) runtime: Option<KillableRuntime>,
@@ -323,7 +324,8 @@ pub(crate) struct DetachedDelegationChildRuntime {
 
 impl DetachedDelegationChildRuntime {
     pub(crate) fn did_mutate(&self) -> bool {
-        self.codex_release.is_some()
+        self.queue_changed
+            || self.codex_release.is_some()
             || self.codex_compensation_session.is_some()
             || self.runtime.is_some()
             || !self.transcript_deltas.is_empty()

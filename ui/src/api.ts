@@ -38,6 +38,7 @@ import type {
   EngramProjectVerification,
   RemoteConfig,
   SandboxMode,
+  QueueResumeChoice,
   Session,
   StateSessionSummary,
 } from "./types";
@@ -1441,12 +1442,8 @@ export function stopSession(sessionId: string) {
   );
 }
 
-/** Releases the explicit-resume latch a Stop leaves behind and dispatches
- * the queued prompts that were parked behind it. */
-export function resumeSessionQueue(sessionId: string, humanChoice?: {
-  prompt: import("./types").PendingPrompt;
-  sessionMutationStamp: number;
-}) {
+/** Resumes the queue or explicitly starts the selected unsent report. */
+export function resumeSessionQueue(sessionId: string, humanChoice?: QueueResumeChoice) {
   return request<StateResponse>(
     `/api/sessions/${encodeURIComponent(sessionId)}/queue/resume`,
     {

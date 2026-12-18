@@ -262,7 +262,8 @@ fn codex_reviewer_mcp_failure_handoff_revocation_buffers_exact_duty() {
 
 #[test]
 fn codex_reviewer_mcp_unsaved_fallback_does_not_consume_parent_wait() {
-    let fixture = ReviewerFixture::new("unsaved-parent-wait");
+    use crate::tests::prompt_delivery::{DeliveryWriter, HeldFence};
+    let mut fixture = ReviewerFixture::new("unsaved-parent-wait");
     let mut delta_events = fixture.state.subscribe_delta_events();
     {
         let mut inner = fixture.state.inner.lock().unwrap();
@@ -322,15 +323,37 @@ fn codex_reviewer_mcp_unsaved_fallback_does_not_consume_parent_wait() {
         .execute_batch("DROP TRIGGER reject_settlement_terminal;")
         .unwrap();
     drop(connection);
+    // The fault above needs the synchronous SQLite fallback. Recovery also
+    // needs a writer to prove the parent's row and handoff in that database.
+    let writer = DeliveryWriter::attach(&mut fixture.state);
+    TEST_QUEUED_PROMPT_FENCE_CLOCK.with(|slot| {
+        *slot.borrow_mut() = Some(EngramBudgetClock::scripted());
+    });
     let recovered = fixture
         .state
         .get_delegation_result(&fixture.parent, &fixture.delegation)
         .unwrap();
     assert_eq!(recovered.result.status, DelegationStatus::Failed);
+    let mut cache = SqlitePersistConnectionCache::new();
+    let mut write = |kind| {
+        let mut batch = PersistFenceBatch::default();
+        batch.accept(PersistRequest::Fence(writer.take(kind)));
+        let delta = collect_persist_delta_from_shared_state(&fixture.state.inner, 0);
+        persist_delta_with_fences(
+            &mut cache,
+            fixture.state.persistence_path.as_path(),
+            &delta,
+            &mut batch,
+        )
+        .unwrap();
+        assert!(!batch.has_pending());
+    };
+    write(HeldFence::Durability);
     let saved = saved_delegation(&fixture);
     assert_eq!(saved.status, DelegationStatus::Failed);
     assert_eq!(saved.result.as_deref(), Some(&recovered.result),
         "the public recovery owner must durably save the exact terminal result");
+    write(HeldFence::WriteAhead);
     // Cleanup and parent delivery can arrive in either order on this channel.
     let mut resumes = 0;
     for _ in 0..2 {

@@ -752,9 +752,10 @@ async fn a_stop_retiring_a_promoted_receipted_head_rejects_its_receipt_durably()
         let index = inner.find_session_index(&session).unwrap();
         let record = &mut inner.sessions[index];
         let head = record.queued_prompts[0].pending_prompt.id.clone();
-        record.prompt_deliveries.insert(
+        record.prompt_deliveries.insert_mut(
             head.clone(),
             PromptDelivery {
+                wait_resume: None,
                 remote_prompt: None,
                 federation_operation: None,
                 federation_handoff_started: false,
@@ -772,6 +773,7 @@ async fn a_stop_retiring_a_promoted_receipted_head_rejects_its_receipt_durably()
                 runtime_write: PromptRuntimeWrite::Untracked,
             },
         );
+        record.track_promoted_prompt(&head);
         head
     };
     let (runtime, _receiver) =
@@ -1447,9 +1449,10 @@ async fn a_stop_retirement_is_in_the_ordinary_post_shutdown_delta() {
         let mut inner = state.inner.lock().unwrap();
         let record = inner.session_mut(&session).unwrap();
         let id = record.queued_prompts[0].pending_prompt.id.clone();
-        record.prompt_deliveries.insert(
+        record.prompt_deliveries.insert_mut(
             id.clone(),
             PromptDelivery {
+                wait_resume: None,
                 remote_prompt: None,
                 federation_operation: None,
                 federation_handoff_started: false,
@@ -1467,6 +1470,7 @@ async fn a_stop_retirement_is_in_the_ordinary_post_shutdown_delta() {
                 runtime_write: PromptRuntimeWrite::Untracked,
             },
         );
+        record.track_promoted_prompt(&id);
         id
     };
     let (runtime, receiver) = test_acp_runtime_handle(AcpAgent::OpenCode, "ordinary-stop-delta");

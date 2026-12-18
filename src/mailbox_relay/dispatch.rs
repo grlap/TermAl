@@ -16,11 +16,11 @@ use crate::mailbox_relay::store::relay_store_error;
 use crate::mailbox_relay::wakes::MailboxRelayWakeSegment;
 use crate::mailboxes::{mailbox_api_error, mailbox_preview};
 use crate::prompt_queue::QueuedTurnOwner;
+use crate::prompt_queue::queued_prompt_held_for_durability;
 use crate::prompt_queue::receipted_prompt_intent;
 use crate::prompt_queue::{
     dispatch_queue_position, ordinary_queue_entry_is_runnable, ordinary_queue_position,
 };
-use crate::prompt_queue::{queued_head_held_for_durability, queued_prompt_held_for_durability};
 use crate::runtime::MailboxNotificationDelivery;
 use crate::session::{QueuedPromptRecord, QueuedPromptSource};
 use crate::state::{AppState, SessionRecord, StateInner};
@@ -40,13 +40,20 @@ struct MailboxRelayAdmissionHeld(String);
 
 // Shared structural boundary for observing and inserting a new mailbox wake.
 // Authority is prepared off-lock separately; these helpers grant no dispatch.
-pub(crate) fn mailbox_fifo_protected_floor(record: &SessionRecord) -> usize {
+pub(crate) fn mailbox_fifo_protected_floor(inner: &StateInner, index: usize) -> usize {
+    let record = &inner.sessions[index];
+    let Some(head) = record.queued_prompts.front() else {
+        return 0;
+    };
+    // A rebuilt marker has no saved position ahead of unread mail.
+    // Its durability hold still gates dispatch.
+    let rebuilding = !inner.boot_queue_predecessors_ready
+        && inner
+            .wait_rows
+            .reconstructed_for(&head.pending_prompt.id, &record.session.id);
     usize::from(
-        record
-            .queued_prompts
-            .front()
-            .is_some_and(QueuedPromptRecord::has_stored_history)
-            || queued_head_held_for_durability(record),
+        head.has_stored_history()
+            || (!rebuilding && queued_prompt_held_for_durability(record, head)),
     )
 }
 
@@ -60,11 +67,15 @@ pub(crate) fn mailbox_fifo_entry_is_runnable(
         && ordinary_queue_entry_is_runnable(record, queued)
 }
 
-pub(crate) fn mailbox_fifo_prefix(record: &SessionRecord) -> Vec<(String, Option<(String, u64)>)> {
+pub(crate) fn mailbox_fifo_prefix(
+    inner: &StateInner,
+    index: usize,
+) -> Vec<(String, Option<(String, u64)>)> {
+    let record = &inner.sessions[index];
     record
         .queued_prompts
         .iter()
-        .skip(mailbox_fifo_protected_floor(record))
+        .skip(mailbox_fifo_protected_floor(inner, index))
         .take_while(|queued| mailbox_fifo_entry_is_runnable(record, queued))
         .map(|queued| {
             (
@@ -140,10 +151,10 @@ pub(crate) fn local_mailbox_head_for_relay(
         return None;
     }
     let mut owner = QueuedTurnOwner::capture(record)?;
-    owner.required_queued_prompt = Some((
+    owner.required_carriers.insert(
         carrier.pending_prompt.id.clone(),
         receipted_prompt_intent(carrier),
-    ));
+    );
     Some(owner)
 }
 

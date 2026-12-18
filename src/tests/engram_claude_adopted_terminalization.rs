@@ -231,6 +231,7 @@ fn revocation_target(turn: &EOCheckedTurn) -> EngramMcpRuntimeRevocationTarget {
         index,
         stop_owner_generation,
         StopSessionOptions::default(),
+        None,
     )
     .expect("the failed Stop hands its fence to revocation")
 }

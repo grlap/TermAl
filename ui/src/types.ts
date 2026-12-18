@@ -840,6 +840,11 @@ export type PromptDeliveryView = {
   reason?: string | null;
 };
 
+export type QueueResumeChoice = {
+  prompt: PendingPrompt;
+  sessionMutationStamp: number;
+};
+
 export type PendingPrompt = {
   /** Historical stored-row diagnostics only; never a queue/replay owner. */
   engramInterrupted?: boolean;

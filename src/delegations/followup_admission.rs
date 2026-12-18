@@ -28,7 +28,7 @@ use crate::delegations::{
 };
 use crate::session::{
     QueuedPromptSource, prioritize_user_queued_prompts, record_has_archived_codex_thread,
-    sync_pending_prompts,
+    sync_queue_metadata,
 };
 use crate::state::{AppState, SessionRecord, StateInner};
 #[cfg(test)]
@@ -306,11 +306,11 @@ impl AppState {
                     index,
                     record.queued_prompts.clone(),
                     record.queued_peer_messages.clone(),
-                    record.session.pending_prompts.clone(),
                     record.mutation_stamp,
                 )
             })
             .collect::<Vec<_>>();
+        let retained = inner.wait_rows.uncommitted.len();
         let refresh = match delegation_id {
             Some(id) => refresh_delegation_waits_for_delegation_locked(inner, id),
             None => refresh_delegation_waits_locked(inner),
@@ -318,6 +318,9 @@ impl AppState {
         if !refresh.did_mutate() {
             return Ok((inner.revision, refresh));
         }
+        // This transaction rolls back its own rows on failure. Only earlier
+        // retained rows may publish a retryable failure from the commit.
+        inner.wait_rows.uncommitted.truncate(retained);
         match self.commit_locked(inner) {
             Ok(revision) => {
                 self.publish_delegation_wait_consumed_deltas(
@@ -329,13 +332,27 @@ impl AppState {
             }
             Err(error) => {
                 inner.delegation_waits = waits_before.into();
-                for (index, queue, peers, pending, stamp) in parents_before {
-                    {
+                // Only this refresh's new receipts own these markers. A
+                // surviving receipt would suppress the next real enqueue.
+                for (session, id) in &refresh.dispatch_parents {
+                    if let Some(index) = inner.indexed_session(session) {
                         let record = &mut inner.sessions[index];
-                        record.queued_prompts = queue;
-                        record.queued_peer_messages = peers;
-                        record.session.pending_prompts = pending;
+                        let key = record
+                            .prompt_deliveries
+                            .get(id)
+                            .and_then(|delivery| delivery.wait_resume.as_ref())
+                            .map(|resume| resume.key.clone());
+                        record.discard_prompt_receipt(id);
+                        if let Some(key) = key {
+                            crate::prompt_queue::wait_delivery::release_marker(inner, &key, id);
+                        }
                     }
+                }
+                for (index, queue, peers, stamp) in parents_before {
+                    let record = &mut inner.sessions[index];
+                    record.queued_prompts = queue;
+                    record.queued_peer_messages = peers;
+                    record.sync_queue_layout();
                     inner.set_session_mutation_stamp_at_index(index, stamp);
                 }
                 Err(error)
@@ -568,7 +585,7 @@ impl AppState {
                             child
                                 .queued_prompts
                                 .retain(|queued| queued.pending_prompt.id != prompt_id);
-                            sync_pending_prompts(child);
+                            child.sync_removed_queue([prompt_id.to_owned()]);
                         }
                         if let Some(index) = inner.find_delegation_index(&previous.id) {
                             inner.delegations[index] = previous.clone();
@@ -796,7 +813,7 @@ pub(crate) fn reconcile_removed_followup_prompt_with_submission_locked(
                 );
             }
             prioritize_user_queued_prompts(record);
-            sync_pending_prompts(record);
+            sync_queue_metadata(record);
         }
         inner.delegations[index].queued_followup_prompt_id = Some(successor_id);
         inner.mark_delegation_mutated(index);

@@ -20,7 +20,7 @@ use crate::persist::{PersistedSessionRecord, session_flag_is_false};
 use crate::prompt_queue::queued_turn_owner::QueuedTurnOwner;
 use crate::prompt_queue::selection::ordinary_queue_position;
 use crate::runtime::PromptImageAttachment;
-use crate::session::{QueuedPromptRecord, QueuedPromptSource, sync_pending_prompts};
+use crate::session::{QueuedPromptRecord, QueuedPromptSource, sync_queue_metadata};
 use crate::state::{AppState, PersistRequest, SessionRecord};
 use crate::turn::StartedQueuedTurn;
 use crate::wire::{ApiError, PendingPrompt};
@@ -68,6 +68,8 @@ fn test_queued_prompt_settlement_boundary(phase: &str) {
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct QueuedPromptDurabilityHold {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) wait_key: Option<super::wait_delivery::WaitKey>,
     /// Fresh for every hold, so an acknowledgement of an earlier hold or of a
     /// replaced entry with the same prompt id never matches this one.
     pub(crate) nonce: String,
@@ -100,6 +102,19 @@ pub(crate) fn queue_durable_orchestrator_prompt_on_record(
     pending_prompt: PendingPrompt,
     attachments: Vec<PromptImageAttachment>,
 ) -> String {
+    let nonce = append_held_prompt(record, pending_prompt, attachments);
+    // A fresh held tail neither displaces history nor retires a receipt.
+    if record.is_local_session() {
+        sync_queue_metadata(record);
+    }
+    nonce
+}
+
+pub(super) fn append_held_prompt(
+    record: &mut SessionRecord,
+    pending_prompt: PendingPrompt,
+    attachments: Vec<PromptImageAttachment>,
+) -> String {
     let queued = QueuedPromptRecord {
         engram_ordinary_handoff: false,
         engram_waiting: false,
@@ -117,6 +132,7 @@ pub(crate) fn queue_durable_orchestrator_prompt_on_record(
     record.queued_prompt_durability_holds.insert(
         prompt_id,
         QueuedPromptDurabilityHold {
+            wait_key: None,
             nonce: nonce.clone(),
             content: queued_prompt_durability_content(&queued),
             failure: None,
@@ -124,14 +140,13 @@ pub(crate) fn queue_durable_orchestrator_prompt_on_record(
         },
     );
     record.queued_prompts.push_back(queued);
-    sync_pending_prompts(record);
     nonce
 }
 
 /// Whether `queued` waits for its durability acknowledgement. Every
 /// promotion path consults this; a held head also blocks the entries behind
-/// it, since the queue is first in, first out, and like an Engram-retained
-/// head it is never overtaken by reordering or front insertion.
+/// it. Boot materializes missing mailbox and restart predecessors ahead
+/// of reconstructed wait markers before their first proof is requested.
 pub(crate) fn queued_prompt_held_for_durability(
     record: &SessionRecord,
     queued: &QueuedPromptRecord,
@@ -287,7 +302,7 @@ impl AppState {
         session_id: &str,
         prompt_id: &str,
     ) -> bool {
-        let (target, nonce) = {
+        let (target, nonce, tagged) = {
             let inner = self.inner.lock().expect("state mutex poisoned");
             let Some(index) = inner.find_session_index(session_id) else {
                 return false;
@@ -305,6 +320,7 @@ impl AppState {
                     content: queued_prompt_durability_fence_content(&hold.nonce, &hold.content),
                 },
                 hold.nonce.clone(),
+                hold.wait_key.is_some(),
             )
         };
         #[cfg(test)]
@@ -324,6 +340,10 @@ impl AppState {
             target,
             std::time::Instant::now() + QUEUED_PROMPT_DURABILITY_BUDGET,
         );
+        // Dropping an undeliverable fence also schedules settlement. Keep
+        // the same nonce for the synchronous failure path when settlement
+        // spawning has already closed. Neither can settle a later retry.
+        let wait_failure = tagged.then(|| (session_id, prompt_id, nonce.clone()));
         let state = self.clone();
         let session_id = session_id.to_owned();
         let prompt_id = prompt_id.to_owned();
@@ -357,9 +377,19 @@ impl AppState {
                 ),
             }
         });
-        self.persist_tx
+        let sent = self
+            .persist_tx
             .send(PersistRequest::Fence(Box::new(fence)))
-            .is_ok()
+            .is_ok();
+        if !sent && let Some((session, id, nonce)) = wait_failure {
+            self.settle_queued_prompt_durability(
+                session,
+                id,
+                &nonce,
+                Err(crate::persist::PersistFenceError::WorkerStopped),
+            );
+        }
+        sent
     }
 
     /// Applies a durability fence's outcome. Only the outcome for the current,
@@ -381,6 +411,7 @@ impl AppState {
         if let Some(hook) = TEST_QUEUED_PROMPT_SETTLEMENT_ENTRY.with(|slot| slot.borrow().clone()) {
             hook();
         }
+        let mut wait_release = None;
         let settlement = {
             let mut inner = self.inner.lock().expect("state mutex poisoned");
             let Some(index) = inner.find_session_index(session_id) else {
@@ -395,7 +426,11 @@ impl AppState {
                 .find(|queued| queued.pending_prompt.id == prompt_id)
                 .map(queued_prompt_durability_content);
             let settlement = match record.queued_prompt_durability_holds.get_mut(prompt_id) {
-                Some(hold) if hold.nonce == nonce && !hold.acknowledged => {
+                Some(hold)
+                    if hold.nonce == nonce
+                        && !hold.acknowledged
+                        && (hold.wait_key.is_none() || hold.failure.is_none()) =>
+                {
                     match (current, result) {
                         (None, _) => QueuedPromptDurabilitySettlement::Orphaned,
                         (Some(current), _) if current != hold.content => {
@@ -443,6 +478,36 @@ impl AppState {
                 | QueuedPromptDurabilitySettlement::Failed(_)
                 | QueuedPromptDurabilitySettlement::Retired(_) => {}
             }
+            if record
+                .queued_prompt_durability_holds
+                .get(prompt_id)
+                .is_some_and(|h| h.wait_key.is_some())
+            {
+                record.wait_prompt_ids.touch_projection();
+            }
+            if matches!(settlement, QueuedPromptDurabilitySettlement::Acknowledged)
+                && let Some(resume) = record
+                    .prompt_deliveries
+                    .get_mut(prompt_id)
+                    .and_then(|d| d.wait_resume.as_mut())
+            {
+                resume.awaiting_row = false;
+                let key = resume.key.clone();
+                // Persistence cannot create a wake. Release only a grant made
+                // by the producer or a later independent queue drain.
+                let owner = super::wait_delivery::take_row_activation(record, prompt_id);
+                wait_release = Some(
+                    owner
+                        .filter(|owner| {
+                            owner.prompt_id == prompt_id
+                                && owner.matches(record)
+                                && !record.orchestrator_auto_dispatch_blocked
+                                && !record.runtime_stop_in_progress
+                        })
+                        .map(|owner| (owner, super::wait_delivery::queued_kind(record, prompt_id))),
+                );
+                super::wait_delivery::release_marker(&mut inner, &key, prompt_id);
+            }
             if let QueuedPromptDurabilitySettlement::Retired(reason) = &settlement {
                 let message_id = inner.next_message_id();
                 let record = inner
@@ -463,7 +528,11 @@ impl AppState {
             QueuedPromptDurabilitySettlement::Acknowledged => {
                 #[cfg(test)]
                 test_queued_prompt_settlement_boundary("acknowledged");
-                self.dispatch_released_queued_prompt(session_id, prompt_id);
+                match wait_release {
+                    Some(Some((owner, kind))) => self.wake_receipted_owner(session_id, owner, kind),
+                    Some(None) => {}
+                    None => self.dispatch_released_queued_prompt(session_id, prompt_id),
+                }
                 #[cfg(test)]
                 test_queued_prompt_settlement_boundary("released");
             }

@@ -8,7 +8,7 @@
 // consuming waits (completed, Stop, a removed or unavailable session), and
 // dispatching resumes. The prompt
 // queue and its dispatch rules are the delegation-wait ones
-// (`queue_delegation_wait_resume_locked`), reused unchanged.
+// (`queue_native_wait_resume_locked`), reused unchanged.
 //
 // Does not own: the index (index.rs, whose rescan thread refreshes waits
 // after each scan and exempts their runs from retention), delegation waits
@@ -17,12 +17,11 @@
 //
 // New module, not split from another file.
 
-use crate::api::deliver_turn_dispatch;
 use crate::delegations::{
     DELEGATION_WAIT_RESUME_TRUNCATED_MARKER, DelegationWaitParentEligibility,
     DelegationWaitQueueResult, MAX_DELEGATION_TITLE_CHARS,
-    delegation_wait_parent_eligibility_locked, non_empty_trimmed,
-    queue_delegation_wait_resume_locked, truncate_to_byte_limit_with_marker,
+    delegation_wait_parent_eligibility_locked, non_empty_trimmed, queue_native_wait_resume_locked,
+    truncate_to_byte_limit_with_marker,
 };
 use crate::engram::check::engram_unassociated_launch_remedy;
 use crate::engram::verification_record::{
@@ -30,6 +29,7 @@ use crate::engram::verification_record::{
     engram_verification_record_unassociable_locked,
 };
 use crate::paths::normalize_optional_identifier;
+use crate::prompt_queue::wait_delivery::{self, Source};
 use crate::state::{AppState, StateInner};
 use crate::test_run::cards::{
     TestRunCardFailure, TestRunCardFailurePhase, TestRunCardFailureRead, TestRunCardUnknownReason,
@@ -52,7 +52,7 @@ use crate::turns::stamp_now;
 use crate::wire::{ApiError, ApiErrorKind, DelegationWaitMode, DeltaEvent};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path as FsPath, PathBuf};
 #[cfg(not(test))]
@@ -1305,8 +1305,15 @@ impl AppState {
         // when an indexed summary is still nonterminal. This is only an I/O
         // upper bound; phase 2 decides the actual verdicts and consumption.
         let (checks, reads, input_reads) = {
-            let inner = self.inner.lock().expect("state mutex poisoned");
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
             if inner.test_run_waits.is_empty() {
+                return TestRunWaitRefresh::default();
+            }
+            // The first index scan can finish before post-listen mailbox
+            // recovery. Replay the refresh once predecessors have their
+            // slots, even if this index never changes again.
+            if !inner.boot_queue_predecessors_ready {
+                inner.wait_rows.deferred_test_refresh = true;
                 return TestRunWaitRefresh::default();
             }
             let mut checks: Vec<(String, TestRunWaitRunLabel)> = Vec::new();
@@ -1434,6 +1441,18 @@ impl AppState {
                     .iter()
                     .any(|label| label.registration_progress.record_follow_up)
                 {
+                    if wait_delivery::exclude_reported(&inner, &mut wait) {
+                        progress_changed = true;
+                        progress_sessions.push(wait.session_id.clone());
+                        if !wait
+                            .runs
+                            .iter()
+                            .any(|label| label.registration_progress.record_follow_up)
+                        {
+                            consumed.push((wait, TestRunWaitConsumedReason::Completed));
+                            continue;
+                        }
+                    }
                     let deferred_before = test_run_wait_deferred_runs(&wait);
                     let follow_up = test_run_wait_record_follow_up_locked(&inner, &mut wait);
                     progress_changed |= test_run_wait_deferred_runs(&wait) > deferred_before;
@@ -1441,16 +1460,18 @@ impl AppState {
                         remaining.push(wait);
                         continue;
                     };
-                    let queued =
-                        queue_delegation_wait_resume_locked(&mut inner, &wait.session_id, prompt);
-                    if queued.dispatch_requested {
-                        refresh.dispatch_sessions.push(wait.session_id.clone());
-                    }
+                    let queued = queue_native_wait_resume_locked(
+                        &mut inner,
+                        &wait.session_id,
+                        prompt,
+                        Source::Records(&wait, &reported),
+                        &mut refresh.dispatch_sessions,
+                    );
                     refresh.queue_results.insert(wait.id.clone(), queued);
                     for label in wait
                         .runs
                         .iter_mut()
-                        .filter(|label| reported.contains(&label.run_id))
+                        .filter(|label| reported.iter().any(|(id, _)| id == &label.run_id))
                     {
                         label.registration_progress.record_follow_up = false;
                     }
@@ -1696,11 +1717,13 @@ impl AppState {
                 let prompt = build_test_run_wait_prompt(
                     &wait, &summaries, &verdicts, &failures, &evidence, &records,
                 );
-                let queued =
-                    queue_delegation_wait_resume_locked(&mut inner, &wait.session_id, prompt);
-                if queued.dispatch_requested {
-                    refresh.dispatch_sessions.push(wait.session_id.clone());
-                }
+                let queued = queue_native_wait_resume_locked(
+                    &mut inner,
+                    &wait.session_id,
+                    prompt,
+                    Source::Verdicts(&wait, &verdicts),
+                    &mut refresh.dispatch_sessions,
+                );
                 refresh.queue_results.insert(wait.id.clone(), queued);
                 if follow_up {
                     // Resumed, and kept for the later resumes its marks ask.
@@ -1743,57 +1766,12 @@ impl AppState {
             }
         }
         if let Some(revision) = refresh.revision {
-            self.dispatch_test_run_wait_resumes(revision, refresh.dispatch_sessions.clone());
+            self.dispatch_delegation_wait_resumes(
+                revision,
+                std::mem::take(&mut refresh.dispatch_sessions),
+            );
         }
         refresh
-    }
-
-    /// Starts a queued resume now for a session that is idle and not
-    /// latched, as for delegation waits.
-    fn dispatch_test_run_wait_resumes(&self, _revision: u64, session_ids: Vec<String>) {
-        let mut seen = BTreeSet::new();
-        for session_id in session_ids {
-            if !seen.insert(session_id.clone()) {
-                continue;
-            }
-            let error = match self.dispatch_next_queued_turn(&session_id, false) {
-                Ok(Some(dispatch)) => deliver_turn_dispatch(self, dispatch)
-                    .into_background_result("test run wait resume")
-                    .err()
-                    .map(|err| {
-                        format!(
-                            "failed to dispatch the queued resume for session `{session_id}`: {}",
-                            err.message
-                        )
-                    }),
-                Ok(None) => None,
-                Err(err) => Some(format!(
-                    "failed to inspect the queued resume for session `{session_id}`: {err:#}"
-                )),
-            };
-            if let Some(error) = error {
-                eprintln!("test run wait warning> {error}");
-                let mut inner = self.inner.lock().expect("state mutex poisoned");
-                let revision = match self.commit_delta_locked(&mut inner) {
-                    Ok(revision) => revision,
-                    Err(error) => {
-                        eprintln!(
-                            "test run wait warning> failed committing dispatch failure: {error:#}"
-                        );
-                        continue;
-                    }
-                };
-                self.publish_delta_locked(
-                    &inner,
-                    DeltaEvent::TestRunWaitResumeDispatchFailed {
-                        revision,
-                        session_id: session_id.clone(),
-                        error,
-                        server_instance_id: self.server_instance_id.clone(),
-                    },
-                );
-            }
-        }
     }
 }
 
@@ -1803,7 +1781,7 @@ impl AppState {
 pub(crate) struct TestRunWaitRefresh {
     pub(crate) revision: Option<u64>,
     queue_results: BTreeMap<String, DelegationWaitQueueResult>,
-    dispatch_sessions: Vec<String>,
+    dispatch_sessions: Vec<(String, String)>,
 }
 
 fn normalize_test_run_wait_ids(ids: Vec<String>) -> Result<Vec<String>, ApiError> {

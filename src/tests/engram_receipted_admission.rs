@@ -12,9 +12,10 @@ fn receipt(turn: &OrdinaryRoot, id: &str) -> PromptDelivery {
 pub(super) fn mark_pending_receipt(turn: &OrdinaryRoot, id: &str) {
     turn.edit(|record| {
         let sequence = next_prompt_delivery_sequence(record);
-        record.prompt_deliveries.insert(
+        record.prompt_deliveries.insert_mut(
             id.into(),
             PromptDelivery {
+                wait_resume: None,
                 remote_prompt: None,
                 federation_operation: None,
                 federation_handoff_started: false,

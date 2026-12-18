@@ -1070,6 +1070,8 @@ fn stop_session_rolls_back_queued_successor_when_persist_fails() {
 // a later successful retry.
 #[test]
 fn stop_session_restores_parent_delegation_wait_when_persist_fails() {
+    use crate::prompt_queue::wait_delivery;
+    use crate::tests::session_stop_idle_wait::seeded_delegation_wait;
     let mut state = test_app_state();
     let session_id = test_session_id(&state, Agent::Cursor);
     let process_owner = phase_sync::ParkedProcess::spawn();
@@ -1116,7 +1118,7 @@ fn stop_session_restores_parent_delegation_wait_when_persist_fails() {
         test_run_wait_record("test-run-wait-stopped-session", &session_id),
         test_run_wait_record("test-run-wait-other-session", "session-other-parent"),
     ];
-    {
+    let (report, nonce) = {
         let mut inner = state.inner.lock().expect("state mutex poisoned");
         let index = inner
             .find_session_index(&session_id)
@@ -1125,8 +1127,20 @@ fn stop_session_restores_parent_delegation_wait_when_persist_fails() {
         inner.sessions[index].session.status = SessionStatus::Active;
         *inner.delegation_waits = baseline_waits.clone();
         *inner.test_run_waits = baseline_run_waits.clone();
+        let source = seeded_delegation_wait("completed-while-active", &session_id);
+        let report = wait_delivery::queue(
+            &mut inner,
+            index,
+            wait_delivery::Source::Delegation(&source),
+            "completed".into(),
+        )
+        .unwrap();
+        let nonce = inner.sessions[index].queued_prompt_durability_holds[&report]
+            .nonce
+            .clone();
         state.commit_locked(&mut inner).unwrap();
-    }
+        (report, nonce)
+    };
 
     let failing_persistence_path =
         test_temp_dir().join(format!("termal-stop-wait-rollback-{}", Uuid::new_v4()));
@@ -1135,6 +1149,23 @@ fn stop_session_restores_parent_delegation_wait_when_persist_fails() {
     state.shutdown_persist_blocking();
     state.persistence_path = Arc::new(failing_persistence_path.clone());
 
+    // Public Stop first persists the claim. A failure there precedes
+    // interruption, so the original turn and queued report still exist.
+    let error = state
+        .request_stop_session(&session_id)
+        .err()
+        .expect("the Stop claim must fail");
+    assert_eq!(error.status, StatusCode::INTERNAL_SERVER_ERROR);
+    {
+        let inner = state.inner.lock().unwrap();
+        let parent = &inner.sessions[inner.find_session_index(&session_id).unwrap()];
+        assert_eq!(parent.session.status, SessionStatus::Active);
+        assert_eq!(parent.queued_prompts[0].pending_prompt.id, report);
+        assert_eq!(parent.queued_prompt_durability_holds[&report].nonce, nonce);
+        assert!(!parent.runtime_stop_in_progress);
+    }
+
+    // Drive the synchronous Stop to the later failure after actual interruption.
     let mut delta_events = state.subscribe_delta_events();
     let error = match state.stop_session(&session_id) {
         Ok(_) => panic!("persistence failure should reject stop"),
@@ -1159,7 +1190,22 @@ fn stop_session_restores_parent_delegation_wait_when_persist_fails() {
         .expect("stopped parent should remain present");
     assert_eq!(parent.session.status, SessionStatus::Idle);
     assert!(parent.orchestrator_auto_dispatch_blocked);
+    assert!(parent.queued_prompts.is_empty());
+    assert!(!parent.queued_prompt_durability_holds.contains_key(&report));
+    assert!(parent.prompt_deliveries[&report].entry.is_none());
+    assert_eq!(
+        parent.prompt_deliveries[&report].disposition,
+        PromptDeliveryDisposition::Rejected
+    );
     drop(inner);
+    state.settle_queued_prompt_durability(&session_id, &report, &nonce, Ok(()));
+    {
+        let inner = state.inner.lock().unwrap();
+        let parent = &inner.sessions[inner.find_session_index(&session_id).unwrap()];
+        assert!(parent.orchestrator_auto_dispatch_blocked);
+        assert!(parent.queued_prompts.is_empty());
+        assert_eq!(parent.prompt_deliveries[&report].attempt, 0);
+    }
     assert!(matches!(
         delta_events.try_recv(),
         Err(broadcast::error::TryRecvError::Empty)
@@ -2216,15 +2262,8 @@ fn engram_mcp_revocation_publishes_terminal_state_when_persist_fails() {
     state.persistence_path = Arc::new(failing_persistence_path.clone());
     let mut state_events = state.subscribe_events();
 
-    let finalization = state.finish_revoked_engram_mcp_runtime_if_matches(
-        &session_id,
-        &target.token,
-        target.owner_generation,
-        target.stop_options.as_ref(),
-        false,
-        false,
-        None,
-    );
+    let finalization =
+        state.finish_revoked_engram_mcp_runtime_if_matches(&target, false, false, None);
     let error = finalization.failures.join("; ");
     assert!(
         error.contains("failed to persist revocation state"),

@@ -79,8 +79,9 @@ use crate::persist::{persist_observe, record_test_metadata_write_stat};
 use crate::project_environment::AppliedProjectEnvironment;
 use crate::prompt_queue::QueuePauseReason;
 use crate::prompt_queue::QueuedPromptDurabilityHold;
+use crate::prompt_queue::wait_delivery::{self, StoredWait, WaitRows};
 use crate::prompt_queue::{
-    PromptDelivery, PromptDeliveryDisposition, ProviderHandoffObservations,
+    DeliveryReceipts, PromptDeliveryDisposition, ProviderHandoffObservations,
     settle_prompt_deliveries_after_load,
 };
 use crate::prompt_queue::{ProviderCapacityRetry, clear_provider_capacity_retry};
@@ -187,7 +188,7 @@ pub(crate) struct PersistedState {
     #[serde(skip)]
     pub(crate) delegation_inventory: DelegationInventoryState,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) delegation_waits: PersistTracked<Vec<DelegationWaitRecord>>,
+    pub(crate) delegation_waits: PersistTracked<Vec<StoredWait<DelegationWaitRecord>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) test_run_cards_epoch: PersistTracked<Option<String>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -199,7 +200,7 @@ pub(crate) struct PersistedState {
     #[serde(default)]
     pub(crate) test_run_compacted: PersistTracked<BTreeMap<String, TestRunCompacted>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) test_run_waits: PersistTracked<Vec<TestRunWaitRecord>>,
+    pub(crate) test_run_waits: PersistTracked<Vec<StoredWait<TestRunWaitRecord>>>,
     #[serde(default)]
     pub(crate) remote_test_run_facts: PersistTracked<BTreeMap<String, RemoteTestRunFacts>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -498,6 +499,21 @@ impl PersistedState {
                 }
             }};
         }
+        macro_rules! wait_collection {
+            ($field:literal,$waits:ident,$markers:ident) => {{
+                let pending: PersistTracked<Vec<_>> = collection!($field, &inner.$waits);
+                if omitted.contains($field) {
+                    Default::default()
+                } else {
+                    wait_delivery::capture(
+                        pending.into_iter().collect(),
+                        &inner.wait_rows.$markers,
+                        |wait| &wait.id,
+                    )
+                    .into()
+                }
+            }};
+        }
         let mut metadata = Self {
             metadata_capture,
             federation: collection!("federation", &inner.federation),
@@ -561,7 +577,7 @@ impl PersistedState {
             ),
             delegations: Vec::new(),
             delegation_inventory: inner.delegation_inventory.clone(),
-            delegation_waits: collection!("delegationWaits", &inner.delegation_waits,),
+            delegation_waits: wait_collection!("delegationWaits", delegation_waits, delegations),
             test_run_cards_epoch: collection!("testRunCardsEpoch", &inner.test_run_cards_epoch),
             test_run_cards: collection!("testRunCards", &inner.test_run_cards),
             test_run_registrations: patchable_map!(
@@ -573,7 +589,7 @@ impl PersistedState {
                 &inner.test_run_observations,
             ),
             test_run_compacted: patchable_map!("testRunCompacted", &inner.test_run_compacted,),
-            test_run_waits: collection!("testRunWaits", &inner.test_run_waits),
+            test_run_waits: wait_collection!("testRunWaits", test_run_waits, tests),
             remote_test_run_facts: collection!("remoteTestRunFacts", &inner.remote_test_run_facts),
             workspace_layouts: collection!("workspaceLayouts", &inner.workspace_layouts,),
             sessions: Vec::new(),
@@ -720,6 +736,7 @@ impl PersistedState {
         self.engram_session_obligations.validate()?;
         // Historical mirrors are validated before any row is converted. They
         // remain passive JSON and cannot reconstruct dispatch ownership.
+        let mut wait_rows = WaitRows::default();
         let mut consumed_carried_launch_indices = Vec::new();
         let sessions = self
             .sessions
@@ -745,6 +762,7 @@ impl PersistedState {
                 }
                 let consumed_carried_launches = !persisted.engram_carried_launches.is_empty();
                 let record = persisted.into_record()?;
+                wait_rows.remember_loaded_waits(&record);
                 if consumed_carried_launches && record.is_local_session() {
                     consumed_carried_launch_indices.push(index);
                 }
@@ -1016,9 +1034,11 @@ impl PersistedState {
                     )
                 })
                 .collect(),
-            test_run_waits: self.test_run_waits.into(),
+            test_run_waits: WaitRows::restore(self.test_run_waits, &mut wait_rows.tests).into(),
             remote_test_run_facts: self.remote_test_run_facts.into(),
-            delegation_waits: self.delegation_waits.into(),
+            delegation_waits: WaitRows::restore(self.delegation_waits, &mut wait_rows.delegations)
+                .into(),
+            wait_rows,
             delegation_mutation_stamps: BTreeMap::new(),
             delegation_stamps_by_stamp: BTreeSet::new(),
             session_mutation_stamps: HashMap::new(),
@@ -1072,6 +1092,8 @@ impl PersistedState {
             inner.repair_delegation_child_session_links();
         }
         inner.rebuild_running_read_only_delegations();
+        // Recover marker-only rows before Workflow removes stopped continuations.
+        wait_delivery::recover(&mut inner);
         inner.normalize_orchestrator_instances_with_persisted_non_running(
             &persisted_non_running_session_ids,
         );
@@ -1255,8 +1277,8 @@ pub(crate) struct PersistedSessionRecord {
     /// Delivery receipts. Written so a write-ahead fence can prove a hand-off
     /// record durable; loading settles a hand-off without acceptance as
     /// ambiguous (`prompt_delivery.rs`).
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub(crate) prompt_deliveries: BTreeMap<String, PromptDelivery>,
+    #[serde(default, skip_serializing_if = "DeliveryReceipts::is_empty")]
+    pub(crate) prompt_deliveries: DeliveryReceipts,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) human_queue_choices: BTreeMap<String, Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1734,6 +1756,16 @@ impl PersistedSessionRecord {
             cancelled_typed_mailbox_messages: self.cancelled_typed_mailbox_messages,
             queued_peer_messages: self.queued_peer_messages,
             queued_prompt_durability_holds,
+            last_delivery_sequence: self
+                .prompt_deliveries
+                .values()
+                .map(|d| d.sequence)
+                .max()
+                .unwrap_or_default(),
+            live_prompt_attempts: Default::default(),
+            wait_prompt_ids: crate::prompt_queue::wait_delivery::WaitIndex::from_receipts(
+                &self.prompt_deliveries,
+            ),
             prompt_deliveries: self.prompt_deliveries,
             human_queue_choices: self.human_queue_choices,
             provider_handoff_observations: ProviderHandoffObservations::default(),
@@ -1848,6 +1880,10 @@ impl PersistedSessionRecord {
         // or rebuild a token, grant, retry or admission barrier.
         sync_codex_thread_state(&mut record);
         sync_pending_prompts(&mut record);
+        record
+            .session
+            .prompt_deliveries
+            .reset_capacity_holds_after_load();
         Ok(record)
     }
 }

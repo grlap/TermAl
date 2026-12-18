@@ -27,7 +27,7 @@ use crate::mailboxes::{
 };
 use crate::prompt_queue::queued_head_held_for_durability;
 use crate::runtime::MailboxNotificationDelivery;
-use crate::session::{QueuedPromptRecord, QueuedPromptSource, sync_pending_prompts};
+use crate::session::{QueuedPromptRecord, QueuedPromptSource};
 use crate::state::AppState;
 use crate::turns::stamp_now;
 use crate::wire::{
@@ -311,7 +311,7 @@ impl AppState {
                 let inner = self.inner.lock().expect("state mutex poisoned");
                 inner
                     .find_session_index(session_id)
-                    .map(|index| mailbox_fifo_prefix(&inner.sessions[index]))
+                    .map(|index| mailbox_fifo_prefix(&inner, index))
                     .unwrap_or_default()
             };
             let relay_candidates = observed_prefix
@@ -415,9 +415,7 @@ impl AppState {
                 return Ok(MailboxWakeQueueOutcome::default());
             }
 
-            if !promote_existing_to_front
-                && mailbox_fifo_prefix(&inner.sessions[index]) != observed_prefix
-            {
+            if !promote_existing_to_front && mailbox_fifo_prefix(&inner, index) != observed_prefix {
                 // Releasing both guards is essential: preparing a newly exposed
                 // carrier performs store I/O and takes the dispatch owner's locks.
                 drop(inner);
@@ -652,10 +650,10 @@ impl AppState {
                 }
 
                 let prompt_id = inner.next_message_id();
+                let mut insert_at = mailbox_fifo_protected_floor(&inner, index);
                 let record = inner
                     .session_mut_by_index(index)
                     .expect("session index should be valid");
-                let mut insert_at = mailbox_fifo_protected_floor(record);
                 // New arrivals join the leading runnable mailbox run in FIFO
                 // order. A user prompt or protected entry remains a barrier.
                 // Failed-delivery recovery still restores the dispatched carrier
@@ -779,7 +777,8 @@ impl AppState {
                 let record = inner
                     .session_mut_by_index(index)
                     .expect("session index should be valid");
-                sync_pending_prompts(record);
+                // Recovery may move a live wake or insert one before history.
+                record.sync_queue_layout();
                 self.commit_locked(&mut inner)?;
             }
             drop(inner);

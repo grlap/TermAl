@@ -79,11 +79,23 @@ fn delegation_child_hold(child: &SessionRecord) -> Option<DelegationChildHold> {
 }
 
 fn delegation_child_admitting(child: &SessionRecord) -> bool {
-    child.prompt_deliveries.values().any(|delivery| {
-        delivery.disposition == PromptDeliveryDisposition::HandingOff
-            && (delivery.turn_generation == Some(child.active_turn_generation)
-                || (delivery.turn_generation.is_none() && delivery.resume.is_some()))
-    })
+    // A promoted attempt belongs to its turn. Before promotion an explicit
+    // Resume is attached to a live queue entry, never to delivery history.
+    child
+        .live_prompt_attempt(child.active_turn_generation)
+        .is_some()
+        || child.queued_prompts.iter().any(|row| {
+            #[cfg(test)]
+            crate::prompt_queue::TEST_RECEIPT_WORK.with(|n| n.set(n.get() + 1));
+            child
+                .prompt_deliveries
+                .get(&row.pending_prompt.id)
+                .is_some_and(|delivery| {
+                    delivery.disposition == PromptDeliveryDisposition::HandingOff
+                        && (delivery.turn_generation == Some(child.active_turn_generation)
+                            || (delivery.turn_generation.is_none() && delivery.resume.is_some()))
+                })
+        })
 }
 
 /// The hold a record carries while its stored status is `running`; none once

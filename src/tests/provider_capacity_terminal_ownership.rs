@@ -409,9 +409,10 @@ fn an_old_capacity_terminal_cannot_settle_a_new_armed_receipted_request() {
             .id
             .clone();
         let sequence = next_prompt_delivery_sequence(record);
-        record.prompt_deliveries.insert(
+        record.prompt_deliveries.insert_mut(
             head_id.clone(),
             PromptDelivery {
+                wait_resume: None,
                 remote_prompt: None,
                 federation_operation: None,
                 federation_handoff_started: false,

@@ -252,6 +252,15 @@ impl AppState {
         inner: &mut StateInner,
         session_id: &str,
     ) -> Result<u64> {
+        self.commit_session_locked_with_dispatch(inner, session_id)
+            .map(|(revision, _)| revision)
+    }
+
+    pub(crate) fn commit_session_locked_with_dispatch(
+        &self,
+        inner: &mut StateInner,
+        session_id: &str,
+    ) -> Result<(u64, PersistDispatch)> {
         let (revision, outcome, recovered_ack_runs) =
             self.commit_persisted_delta_locked_raw(inner)?;
         if let Err(error) = outcome.require_session_saved(session_id) {
@@ -259,7 +268,7 @@ impl AppState {
             return Err(error);
         }
         self.publish_state_locked(inner);
-        Ok(revision)
+        Ok((revision, outcome.dispatch))
     }
 
     pub(crate) fn commit_persisted_session_delta_locked(
@@ -842,7 +851,13 @@ impl AppState {
             .revision
             .checked_add(1)
             .context("state revision space exhausted")?;
-        let (outcome, recovered_ack_runs) = self.persist_internal_locked_with_outcome_raw(inner)?;
+        let (outcome, recovered_ack_runs) = self
+            .persist_internal_locked_with_outcome_raw(inner)
+            .inspect_err(|e| {
+                let retained = crate::prompt_queue::wait_delivery::producer_commit_failed(inner, e);
+                self.publish_session_waits_for_sessions_locked(inner, retained);
+            })?;
+        inner.wait_rows.uncommitted.clear();
         Ok((inner.revision, outcome, recovered_ack_runs))
     }
 

@@ -50,12 +50,14 @@ use crate::prompt_queue::queued_prompt_durability::{
     RESUME_QUEUE_CHANGED_REFUSAL, queue_durable_orchestrator_prompt_on_record,
 };
 use crate::prompt_queue::queued_turn_owner::QueuedTurnOwner;
-use crate::prompt_queue::selection::ordinary_queue_position;
+use crate::prompt_queue::selection::{
+    RestoredWaitAttempt, ordinary_queue_position, restored_wait_allows_dispatch,
+};
 use crate::remote_prompt::RemotePromptPrimaryAssociation;
 use crate::runtime::{DispatchTurnResult, PromptImageAttachment, TurnDispatch};
 use crate::session::{
     DeferredStopCallback, QueuedPromptRecord, QueuedPromptSource, RuntimeToken,
-    sync_pending_prompts,
+    sync_pending_prompts, sync_queue_metadata,
 };
 use crate::state::{AppState, PersistRequest, SessionRecord, StateInner, StateMutexGuard};
 use crate::turn::ordinary_queue_dispatch_is_held;
@@ -77,6 +79,11 @@ const PROMPT_DELIVERY_WRITE_AHEAD_BUDGET: Duration = Duration::from_secs(30);
 
 #[cfg(test)]
 thread_local! {
+    // Counts receipt lookups for settlement separately from publication.
+    pub(crate) static TEST_SETTLEMENT_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    // All receipt maintenance, including indirect generic queue sync.
+    pub(crate) static TEST_RECEIPT_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static TEST_WAIT_OUTPUT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     // Runs once between committing `HandingOff` and sending its write-ahead
     // fence so tests can exercise a shutdown racing the disconnected send.
     pub(crate) static TEST_PROMPT_DELIVERY_BEFORE_WRITE_AHEAD_SEND: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
@@ -85,6 +92,11 @@ thread_local! {
 
 /// Settled receipts a session keeps; the oldest settled ones go first.
 pub(crate) const PROMPT_DELIVERY_SETTLED_LIMIT: usize = 64;
+
+pub(super) fn count_receipt_work() {
+    #[cfg(test)]
+    TEST_RECEIPT_WORK.with(|count| count.set(count.get() + 1));
+}
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -111,6 +123,8 @@ impl PromptDeliveryDisposition {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PromptDelivery {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) wait_resume: Option<Box<super::wait_delivery::WaitResume>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) remote_prompt: Option<RemotePromptPrimaryAssociation>,
     // Kept beyond the ordinary receipt display limit: losing this association
@@ -161,6 +175,327 @@ pub(crate) struct PromptDelivery {
     pub(crate) runtime_write: PromptRuntimeWrite,
 }
 
+// The runtime callback supplies a turn, not a place in delivery history.
+// Only promotion establishes this association. Boot has no live handoffs.
+#[derive(Clone, Debug)]
+pub(crate) struct LivePromptAttempt {
+    // Live proof only. A restart can never infer non-delivery from it.
+    native_before_send: Option<NativeHandoff>,
+    prompt_id: String,
+    attempt: u32,
+    write_ahead: String,
+}
+
+#[derive(Clone, Debug)]
+struct NativeHandoff {
+    origin: Option<Box<WaitRowOrigin>>,
+    pause_epoch: u64,
+    stop_generation: u64,
+    // Promotion removes the head, but a Send that authorized it must
+    // still name the same queued prompt at the channel boundary.
+    carriers: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct WaitRowOrigin {
+    pub(super) row_nonce: String,
+    pub(super) pending_nonce: String,
+}
+
+pub(super) struct NativeWaitSendTarget {
+    pub(super) turn: u64,
+    prompt_id: String,
+    intent: String,
+    origin: WaitRowOrigin,
+    pub(super) attempt: Option<String>,
+}
+
+impl NativeWaitSendTarget {
+    pub(super) fn matches(&self, current: &Self) -> bool {
+        self.turn == current.turn
+            && self.prompt_id == current.prompt_id
+            && self.intent == current.intent
+            && self.origin == current.origin
+            && (self.attempt.is_none() || self.attempt == current.attempt)
+    }
+}
+
+impl SessionRecord {
+    pub(crate) fn track_promoted_prompt(&mut self, id: &str) {
+        let delivery = self
+            .prompt_deliveries
+            .get_mut(id)
+            .expect("promoted receipt");
+        let turn = delivery
+            .turn_generation
+            .expect("promoted receipt names its turn");
+        self.live_prompt_attempts.insert_mut(
+            turn,
+            LivePromptAttempt {
+                native_before_send: delivery.wait_resume.as_mut().map(|wait| NativeHandoff {
+                    origin: wait.attempt_origin.take(),
+                    pause_epoch: self.auto_dispatch_pause_epoch,
+                    stop_generation: self.runtime_stop_generation,
+                    carriers: wait
+                        .attempt_activation
+                        .take()
+                        .map(|owner| owner.required_carriers)
+                        .unwrap_or_default(),
+                }),
+                prompt_id: id.to_owned(),
+                attempt: delivery.attempt,
+                write_ahead: delivery.write_ahead.clone(),
+            },
+        );
+    }
+
+    pub(crate) fn native_wait_before_send(&self, turn: u64) -> bool {
+        self.live_prompt_attempts
+            .get(&turn)
+            .is_some_and(|live| live.native_before_send.is_some())
+            && self.live_prompt_attempt(turn).is_some_and(|(_, d)| {
+                d.wait_resume.is_some()
+                    && d.entry.is_some()
+                    && d.runtime_write != PromptRuntimeWrite::Begun
+                    && d.remote_prompt.is_none()
+                    && d.federation_operation.is_none()
+                    && !d.federation_handoff_started
+            })
+    }
+
+    // Intake can precede both writer confirmations. The Pending nonce
+    // changes on every return to Pending, even for the same durable row.
+    // Promotion replaces the queue entry with an exact live receipt.
+    pub(super) fn native_wait_send_target(&self) -> Option<NativeWaitSendTarget> {
+        let turn = self.active_turn_generation;
+        let (turn, entry, delivery, origin) = if self.native_wait_before_send(turn) {
+            let live = &self.live_prompt_attempts[&turn];
+            let grant = live.native_before_send.as_ref()?;
+            if grant.carriers.is_empty() {
+                return None;
+            }
+            let delivery = &self.prompt_deliveries[&live.prompt_id];
+            (
+                turn,
+                delivery.entry.as_ref()?,
+                delivery,
+                grant.origin.as_deref()?.clone(),
+            )
+        } else {
+            let entry = &self.queued_prompts[ordinary_queue_position(self)?];
+            let id = &entry.pending_prompt.id;
+            let delivery = self.prompt_deliveries.get(id)?;
+            let wait = delivery.wait_resume.as_ref()?;
+            let hold = self.queued_prompt_durability_holds.get(id)?;
+            if delivery.turn_generation.is_some()
+                || hold.wait_key.as_ref() != Some(&wait.key)
+                || hold.failure.is_some()
+            {
+                return None;
+            }
+            let origin = match delivery.disposition {
+                PromptDeliveryDisposition::Pending => WaitRowOrigin {
+                    row_nonce: hold.nonce.clone(),
+                    pending_nonce: delivery.write_ahead.clone(),
+                },
+                PromptDeliveryDisposition::HandingOff => {
+                    let origin = wait.attempt_origin.as_deref()?;
+                    let activation = wait.attempt_activation.as_ref()?;
+                    if origin.row_nonce != hold.nonce
+                        || activation.required_carriers.is_empty()
+                        || activation.write_ahead.as_ref() != Some(&delivery.write_ahead)
+                    {
+                        return None;
+                    }
+                    origin.clone()
+                }
+                _ => return None,
+            };
+            (turn.wrapping_add(1).max(1), entry, delivery, origin)
+        };
+        Some(NativeWaitSendTarget {
+            turn,
+            prompt_id: entry.pending_prompt.id.clone(),
+            intent: receipted_prompt_intent(entry),
+            origin,
+            attempt: (delivery.disposition == PromptDeliveryDisposition::HandingOff)
+                .then(|| delivery.write_ahead.clone()),
+        })
+    }
+
+    // Called only for a confirmed Send on this same live, unsent turn.
+    // Accept either order of Send and Cancel. A producer wake (empty
+    // carrier set) must never become dependent on a subsequent Human.
+    pub(super) fn bind_send_to_promoted_wait(&mut self, id: &str, intent: String) {
+        if !self.runtime_stop_in_progress
+            && !self.orchestrator_auto_dispatch_blocked
+            && let Some(grant) = self
+                .live_prompt_attempts
+                .get_mut(&self.active_turn_generation)
+                .and_then(|live| live.native_before_send.as_mut())
+            && !grant.carriers.is_empty()
+            && grant.stop_generation == self.runtime_stop_generation
+            && grant.pause_epoch == self.auto_dispatch_pause_epoch
+        {
+            // Drop withdrawn grants while adding the new one. Empty means
+            // independent, so never clear the last requirement on Cancel.
+            let mut live = std::collections::BTreeMap::new();
+            for row in &self.queued_prompts {
+                let key = &row.pending_prompt.id;
+                if let Some(expected) = grant.carriers.get(key)
+                    && *expected == receipted_prompt_intent(row)
+                {
+                    live.insert(key.clone(), expected.clone());
+                }
+                if key == id && intent == receipted_prompt_intent(row) {
+                    live.insert(key.clone(), intent.clone());
+                }
+            }
+            if live.contains_key(id) {
+                grant.carriers = live;
+            }
+        }
+    }
+
+    // Before promotion the grant follows the durable row into its one
+    // attempt. After promotion only a live non-enqueue proof can own it.
+    fn unsent_wait_carriers(&self) -> Option<(&str, &std::collections::BTreeMap<String, String>)> {
+        let turn = self.active_turn_generation;
+        if self.native_wait_before_send(turn) {
+            let live = &self.live_prompt_attempts[&turn];
+            return Some((&live.prompt_id, &live.native_before_send.as_ref()?.carriers));
+        }
+        let id = &self.queued_prompts[ordinary_queue_position(self)?]
+            .pending_prompt
+            .id;
+        let delivery = self.prompt_deliveries.get(id)?;
+        let wait = delivery.wait_resume.as_ref()?;
+        let row = self.queued_prompt_durability_holds.get(id)?;
+        if row.wait_key.as_ref() != Some(&wait.key) || delivery.turn_generation.is_some() {
+            return None;
+        }
+        let owner = if let Some(origin) = &wait.attempt_origin {
+            wait.attempt_activation.as_deref().filter(|_| {
+                origin.row_nonce == row.nonce
+                    && (delivery.disposition == PromptDeliveryDisposition::HandingOff
+                        || origin.pending_nonce == delivery.write_ahead)
+            })?
+        } else {
+            let (nonce, grant) = wait.row_activation.as_deref()?;
+            (nonce == &row.nonce).then_some(grant)?
+        };
+        (owner.prompt_id == *id && owner.write_ahead.as_ref() == Some(&delivery.write_ahead))
+            .then_some((id, &owner.required_carriers))
+    }
+
+    // Persist in the same session write as the removal, before a late ACK
+    // or failed attempt can drop the live grant. Independent wakes have no
+    // required carrier and cannot be revoked by a Human cancellation.
+    pub(crate) fn revoke_last_wait_carrier(&mut self, canceled: &str) -> bool {
+        let Some((id, carriers)) = self.unsent_wait_carriers() else {
+            return false;
+        };
+        if !carriers.contains_key(canceled)
+            || self.queued_prompts.iter().any(|row| {
+                carriers
+                    .get(&row.pending_prompt.id)
+                    .is_some_and(|intent| *intent == receipted_prompt_intent(row))
+            })
+        {
+            return false;
+        }
+        let id = id.to_owned();
+        self.prompt_deliveries
+            .get_mut(&id)
+            .and_then(|receipt| receipt.wait_resume.as_mut())
+            .expect("the unsent wait owns this carrier")
+            .requires_explicit_wake = true;
+        true
+    }
+
+    // Only the failed Workflow claim can carry a prepared handoff over its
+    // own generation. Keep the original pause epoch until the final send.
+    pub(crate) fn transfer_failed_workflow_handoff(&mut self) {
+        let turn = self.active_turn_generation;
+        if self.native_wait_before_send(turn)
+            && let Some(grant) = self
+                .live_prompt_attempts
+                .get_mut(&turn)
+                .and_then(|live| live.native_before_send.as_mut())
+            && grant.stop_generation.wrapping_add(1).max(1) == self.runtime_stop_generation
+        {
+            grant.stop_generation = self.runtime_stop_generation;
+        }
+    }
+
+    pub(crate) fn native_handoff_invalidated(&self, turn: u64) -> bool {
+        self.live_prompt_attempts
+            .get(&turn)
+            .and_then(|live| live.native_before_send.as_ref())
+            .is_some_and(|grant| {
+                !self.native_wait_before_send(turn)
+                    || grant.pause_epoch != self.auto_dispatch_pause_epoch
+                    || grant.stop_generation != self.runtime_stop_generation
+                    || (!grant.carriers.is_empty()
+                        && !self.queued_prompts.iter().any(|row| {
+                            grant
+                                .carriers
+                                .get(&row.pending_prompt.id)
+                                .is_some_and(|intent| *intent == receipted_prompt_intent(row))
+                        }))
+            })
+    }
+
+    /// A durable federation acknowledgement can settle a receipt without
+    /// the provider callback. Never retire another attempt at the same turn.
+    pub(crate) fn accept_confirmed_federation_receipt(&mut self, id: &str) {
+        if let Some(turn) = self
+            .prompt_deliveries
+            .get(id)
+            .and_then(|d| d.turn_generation)
+            && self
+                .live_prompt_attempt(turn)
+                .is_some_and(|(current, _)| current == id)
+        {
+            self.live_prompt_attempts.remove_mut(&turn);
+        }
+        let receipt = self
+            .prompt_deliveries
+            .get_mut(id)
+            .expect("validated executor receipt");
+        receipt.disposition = PromptDeliveryDisposition::Accepted;
+        receipt.reason = None;
+        receipt.entry = None;
+        update_delivery_view(self, id);
+        self.queued_prompt_durability_holds.remove(id);
+        let before = self.queued_prompts.len();
+        self.queued_prompts
+            .retain(|queued| queued.pending_prompt.id != id);
+        if before != self.queued_prompts.len() {
+            self.sync_promoted_queue();
+        } else {
+            prune_settled_overflow(self);
+        }
+    }
+
+    pub(crate) fn live_prompt_attempt(&self, turn: u64) -> Option<(&str, &PromptDelivery)> {
+        let current = self.live_prompt_attempts.get(&turn)?;
+        #[cfg(test)]
+        TEST_SETTLEMENT_VISITS.with(|count| count.set(count.get() + 1));
+        count_receipt_work();
+        let delivery = self.prompt_deliveries.get(&current.prompt_id)?;
+        (delivery.disposition == PromptDeliveryDisposition::HandingOff
+            && delivery.turn_generation == Some(turn)
+            && delivery
+                .entry
+                .as_ref()
+                .is_none_or(|entry| entry.pending_prompt.id == current.prompt_id)
+            && delivery.attempt == current.attempt
+            && delivery.write_ahead == current.write_ahead)
+            .then_some((current.prompt_id.as_str(), delivery))
+    }
+}
+
 /// Exact custody of a promoted receipt across a failed Stop. Ordinary
 /// promotion removes the queue row, but retains its entry in the receipt.
 /// This snapshot never authorizes a new attempt or changes the receipt.
@@ -179,20 +514,13 @@ pub(crate) struct PromotedPromptReceiptOwner {
 
 impl PromotedPromptReceiptOwner {
     pub(crate) fn capture(record: &SessionRecord) -> Option<Self> {
-        let mut current = record.prompt_deliveries.iter().filter(|(_, delivery)| {
-            delivery.disposition == PromptDeliveryDisposition::HandingOff
-                && delivery.turn_generation == Some(record.active_turn_generation)
-        });
-        let (prompt_id, delivery) = current.next()?;
-        if current.next().is_some() || !delivery.write_ahead_acknowledged {
+        let (prompt_id, delivery) = record.live_prompt_attempt(record.active_turn_generation)?;
+        if !delivery.write_ahead_acknowledged {
             return None;
         }
         let entry = delivery.entry.as_ref()?;
-        if entry.pending_prompt.id != *prompt_id {
-            return None;
-        }
         Some(Self {
-            prompt_id: prompt_id.clone(),
+            prompt_id: prompt_id.to_owned(),
             active_turn_generation: record.active_turn_generation,
             stop_generation: record.runtime_stop_generation,
             pause_epoch: record.auto_dispatch_pause_epoch,
@@ -265,7 +593,8 @@ impl PromptDeliveryResume {
             write_ahead: Some(self.write_ahead.clone()),
             promoted_message_index: self.promoted_message_index,
             receipt_resume: Some(self.clone()),
-            required_queued_prompt: None,
+            wait_release: None,
+            required_carriers: Default::default(),
             capacity_nonce: self.capacity_nonce.clone(),
             prompt_id: prompt_id.to_owned(),
             active_turn_generation: self.active_turn_generation,
@@ -466,6 +795,12 @@ pub(crate) fn observe_provider_handoff(
     turn_generation: u64,
     enqueued: bool,
 ) {
+    if enqueued
+        && record.native_wait_before_send(turn_generation)
+        && let Some(live) = record.live_prompt_attempts.get_mut(&turn_generation)
+    {
+        live.native_before_send = None;
+    }
     let observations = &mut record.provider_handoff_observations;
     if !observations
         .prepared
@@ -505,13 +840,9 @@ pub(crate) enum PromptDeliveryOutcome {
     Ambiguous(String),
 }
 
-pub(crate) fn next_prompt_delivery_sequence(record: &SessionRecord) -> u64 {
-    record
-        .prompt_deliveries
-        .values()
-        .map(|delivery| delivery.sequence)
-        .max()
-        .map_or(1, |sequence| sequence.saturating_add(1))
+pub(crate) fn next_prompt_delivery_sequence(record: &mut SessionRecord) -> u64 {
+    record.last_delivery_sequence = record.last_delivery_sequence.saturating_add(1);
+    record.last_delivery_sequence
 }
 
 /// Enqueues a held orchestrator prompt that also keeps a delivery receipt,
@@ -525,10 +856,27 @@ pub(crate) fn queue_receipted_orchestrator_prompt_on_record(
 ) -> String {
     let prompt_id = pending_prompt.id.clone();
     let nonce = queue_durable_orchestrator_prompt_on_record(record, pending_prompt, attachments);
+    insert_pending_receipt(record, prompt_id.clone());
+    update_delivery_view(record, &prompt_id);
+    nonce
+}
+
+// A new native wait is an append, never an edit or removal. Update only
+// its two public entries, ahead of any synthetic unreceipted history.
+pub(super) fn append_wait_prompt(record: &mut SessionRecord, prompt: PendingPrompt) {
+    let id = prompt.id.clone();
+    record.session.pending_prompts.push(prompt.clone());
+    super::queued_prompt_durability::append_held_prompt(record, prompt, Vec::new());
+    insert_pending_receipt(record, id.clone());
+    update_delivery_view(record, &id);
+}
+
+fn insert_pending_receipt(record: &mut SessionRecord, prompt_id: String) {
     let sequence = next_prompt_delivery_sequence(record);
-    record.prompt_deliveries.insert(
+    record.prompt_deliveries.insert_mut(
         prompt_id,
         PromptDelivery {
+            wait_resume: None,
             remote_prompt: None,
             federation_operation: None,
             federation_handoff_started: false,
@@ -546,8 +894,6 @@ pub(crate) fn queue_receipted_orchestrator_prompt_on_record(
             runtime_write: PromptRuntimeWrite::Untracked,
         },
     );
-    sync_prompt_delivery_view(record);
-    nonce
 }
 
 /// Why a receipt-less history row is shown, and kept, as an ambiguous delivery.
@@ -576,9 +922,10 @@ pub(crate) fn keep_delivery_history_of_removed_row(
         return false;
     }
     let sequence = next_prompt_delivery_sequence(record);
-    record.prompt_deliveries.insert(
+    record.prompt_deliveries.insert_mut(
         prompt_id.to_owned(),
         PromptDelivery {
+            wait_resume: None,
             remote_prompt: None,
             federation_operation: None,
             federation_handoff_started: false,
@@ -596,6 +943,9 @@ pub(crate) fn keep_delivery_history_of_removed_row(
             runtime_write: PromptRuntimeWrite::Untracked,
         },
     );
+    // A subsequent turn can settle before any full queue refresh. Count
+    // this receipt in eviction order as soon as it replaces the history row.
+    update_delivery_view(record, prompt_id);
     true
 }
 
@@ -629,84 +979,142 @@ pub(crate) fn session_has_runnable_queued_prompt(record: &SessionRecord) -> bool
 
 /// Refreshes the receipts clients see on the session.
 pub(crate) fn sync_prompt_delivery_view(record: &mut SessionRecord) {
-    let mut view = record
-        .prompt_deliveries
-        .iter()
-        .map(|(prompt_id, delivery)| {
-            (
-                delivery.sequence,
-                PromptDeliveryView {
-                    prompt_id: prompt_id.clone(),
-                    disposition: delivery.disposition,
-                    attempt: delivery.attempt,
-                    message_id: delivery.message_id.clone(),
-                    reason: delivery.reason.clone(),
-                },
-            )
-        })
-        .collect::<Vec<_>>();
-    view.sort_by_key(|(sequence, _)| *sequence);
-    let mut views = view.into_iter().map(|(_, view)| view).collect::<Vec<_>>();
-    for queued in &record.queued_prompts {
-        if !record
-            .prompt_deliveries
-            .contains_key(&queued.pending_prompt.id)
-            && unreceipted_queued_prompt_is_history(queued)
-        {
-            // No positive provider effect is inferred from a stored queue
-            // record or a transcript position. Preserve its content as history.
-            views.push(PromptDeliveryView {
-                prompt_id: queued.pending_prompt.id.clone(),
-                disposition: PromptDeliveryDisposition::Ambiguous,
-                attempt: 0,
-                message_id: None,
-                reason: Some(UNRECEIPTED_HISTORY_REASON.to_owned()),
-            });
+    let mut views = super::PromptDeliveryViews::default();
+    let mut waits = super::wait_delivery::WaitIndex::default();
+    waits.refusal = record.wait_prompt_ids.refusal.take();
+    for (id, delivery) in &record.prompt_deliveries {
+        count_receipt_work();
+        crate::session_waits::count_lookup_visit();
+        record.last_delivery_sequence = record.last_delivery_sequence.max(delivery.sequence);
+        views.update(id, delivery);
+        waits.observe(id, delivery);
+    }
+    record.wait_prompt_ids = waits;
+    record.session.prompt_deliveries = views;
+    record.sync_queue_history();
+}
+
+impl SessionRecord {
+    // Only queue-derived rows depend on position. Keep the tracked views,
+    // including actual uncertain deliveries, even when the queue is empty.
+    pub(super) fn sync_queue_history(&mut self) {
+        let views = &mut self.session.prompt_deliveries;
+        views.clear_queue_history();
+        for (position, queued) in self.queued_prompts.iter().enumerate() {
+            if unreceipted_queued_prompt_is_history(queued) {
+                let id = &queued.pending_prompt.id;
+                views.queue_history(position, id, self.prompt_deliveries.contains_key(id));
+            }
         }
     }
-    record.session.prompt_deliveries = views;
+
+    // Roll back one known receipt and its indexes. The caller synchronizes
+    // the queue layout after restoring or removing the corresponding rows.
+    pub(crate) fn discard_prompt_receipt(&mut self, id: &str) {
+        if let Some(delivery) = self.prompt_deliveries.get(id) {
+            self.session
+                .prompt_deliveries
+                .remove_receipt(id, delivery.sequence);
+            self.wait_prompt_ids.remove(id, delivery);
+            self.prompt_deliveries.remove_mut(id);
+        }
+        self.engram.non_requeueable_named_root_receipts.remove(id);
+    }
+
+    // The caller knows which rows left the queue. A promoted or settled
+    // receipt still owns its outcome even after the row itself disappears.
+    pub(crate) fn sync_removed_queue(&mut self, removed: impl IntoIterator<Item = String>) {
+        if !self.is_local_session() {
+            return;
+        }
+        for id in removed {
+            count_receipt_work();
+            if self
+                .prompt_deliveries
+                .get(&id)
+                .is_none_or(discardable_after_removal)
+            {
+                self.discard_prompt_receipt(&id);
+            }
+        }
+        self.sync_promoted_queue();
+    }
+
+    // Inserting or moving live rows can shift the position of history rows
+    // without changing any receipt.
+    pub(crate) fn sync_queue_layout(&mut self) {
+        sync_queue_metadata(self);
+        self.sync_queue_history();
+    }
+
+    // Promotion changed one known row. Its receipt, if any, has already
+    // been updated and follows the turn even after the row leaves the queue.
+    pub(crate) fn sync_promoted_queue(&mut self) {
+        self.sync_queue_layout();
+        prune_settled_overflow(self);
+    }
+}
+
+fn discardable_after_removal(delivery: &PromptDelivery) -> bool {
+    delivery.remote_prompt.is_none()
+        && delivery.federation_operation.is_none()
+        && delivery.turn_generation.is_none()
+        && !delivery.disposition.is_settled()
 }
 
 /// Drops the receipts of prompts that left the queue before any hand-off
 /// (Stop, Cancel, removal: nothing reached a runtime), and the oldest settled
-/// receipts beyond the limit. Called wherever the queue is synchronized.
+/// receipts beyond the limit. Rebuild only when restoring a complete queue.
 pub(crate) fn prune_prompt_deliveries(record: &mut SessionRecord) {
     if record.prompt_deliveries.is_empty() && record.session.prompt_deliveries.is_empty() {
         sync_prompt_delivery_view(record);
         return;
     }
     let queued = &record.queued_prompts;
-    record.prompt_deliveries.retain(|prompt_id, delivery| {
-        delivery.remote_prompt.is_some()
-            || delivery.federation_operation.is_some()
-            || delivery.turn_generation.is_some()
-            || delivery.disposition.is_settled()
-            || queued
-                .iter()
-                .any(|entry| entry.pending_prompt.id == *prompt_id)
-    });
-    let mut settled = record
+    let removed = record
         .prompt_deliveries
         .iter()
-        .filter(|(_, delivery)| {
-            delivery.disposition.is_settled()
-                && delivery.remote_prompt.is_none()
-                && delivery.federation_operation.is_none()
+        .filter(|(prompt_id, delivery)| {
+            count_receipt_work();
+            discardable_after_removal(delivery)
+                && !queued
+                    .iter()
+                    .any(|entry| entry.pending_prompt.id == **prompt_id)
         })
-        .map(|(prompt_id, delivery)| (delivery.sequence, prompt_id.clone()))
+        .map(|(id, _)| id.clone())
         .collect::<Vec<_>>();
-    if settled.len() > PROMPT_DELIVERY_SETTLED_LIMIT {
-        settled.sort();
-        let excess = settled.len() - PROMPT_DELIVERY_SETTLED_LIMIT;
-        for (_, prompt_id) in settled.into_iter().take(excess) {
-            record.prompt_deliveries.remove(&prompt_id);
-        }
+    for id in removed {
+        record.prompt_deliveries.remove_mut(&id);
     }
     record
         .engram
         .non_requeueable_named_root_receipts
         .retain(|prompt_id| record.prompt_deliveries.contains_key(prompt_id));
     sync_prompt_delivery_view(record);
+    prune_settled_overflow(record);
+}
+
+// A transition of one known receipt leaves all other views and milestones
+// intact. The sequence is stable throughout the attempt.
+pub(super) fn update_delivery_view(record: &mut SessionRecord, id: &str) {
+    count_receipt_work();
+    let delivery = &record.prompt_deliveries[id];
+    record.session.prompt_deliveries.update(id, delivery);
+    record.wait_prompt_ids.observe(id, delivery);
+}
+
+fn prune_settled_overflow(record: &mut SessionRecord) {
+    while let Some(id) = record.session.prompt_deliveries.pop_excess() {
+        count_receipt_work();
+        if let Some(delivery) = record.prompt_deliveries.get(&id) {
+            record.wait_prompt_ids.remove(&id, delivery);
+            record.prompt_deliveries.remove_mut(&id);
+        }
+        record
+            .engram
+            .non_requeueable_named_root_receipts
+            .remove(&id);
+    }
 }
 
 /// Restart settlement of a session's receipts, read back from its row. A
@@ -718,7 +1126,19 @@ pub(crate) fn settle_prompt_deliveries_after_load(record: &mut SessionRecord) {
         return;
     }
     let mut ambiguous = Vec::new();
-    for (prompt_id, delivery) in &mut record.prompt_deliveries {
+    let interrupted = record
+        .prompt_deliveries
+        .iter()
+        .filter(|(_, d)| {
+            d.write_ahead_acknowledged || d.disposition == PromptDeliveryDisposition::HandingOff
+        })
+        .map(|(id, _)| id.clone())
+        .collect::<Vec<_>>();
+    for prompt_id in interrupted {
+        let delivery = record
+            .prompt_deliveries
+            .get_mut(&prompt_id)
+            .expect("identified restart receipt");
         delivery.write_ahead_acknowledged = false;
         if delivery.disposition == PromptDeliveryDisposition::HandingOff {
             delivery.disposition = PromptDeliveryDisposition::Ambiguous;
@@ -726,7 +1146,7 @@ pub(crate) fn settle_prompt_deliveries_after_load(record: &mut SessionRecord) {
                 "TermAl restarted during the hand-off: whether the runtime received the prompt is unknown, so it is never sent again".to_owned(),
             );
             delivery.entry = None;
-            ambiguous.push(prompt_id.clone());
+            ambiguous.push(prompt_id);
         }
     }
     for prompt_id in &ambiguous {
@@ -763,7 +1183,8 @@ pub(crate) fn retire_queued_prompt(record: &mut SessionRecord, prompt_id: &str) 
     record
         .queued_prompts
         .retain(|queued| queued.pending_prompt.id != prompt_id);
-    sync_pending_prompts(record);
+    update_delivery_view(record, prompt_id);
+    record.sync_removed_queue([prompt_id.to_owned()]);
 }
 
 /// What `note_prompt_delivery_outcome` records, on the record itself, for a
@@ -790,16 +1211,12 @@ fn apply_prompt_delivery_outcome_for_prompt(
     outcome: PromptDeliveryOutcome,
     exact_prompt: Option<&str>,
 ) -> Option<String> {
-    let prompt_id = record
-        .prompt_deliveries
-        .iter()
-        .filter(|(prompt, delivery)| {
-            delivery.disposition == PromptDeliveryDisposition::HandingOff
-                && delivery.turn_generation == Some(turn_generation)
-                && exact_prompt.is_none_or(|exact| prompt.as_str() == exact)
-        })
-        .max_by_key(|(_, delivery)| delivery.sequence)
-        .map(|(prompt_id, _)| prompt_id.clone())?;
+    let (id, _) = record.live_prompt_attempt(turn_generation)?;
+    if exact_prompt.is_some_and(|exact| id != exact) {
+        return None;
+    }
+    let prompt_id = id.to_owned();
+    record.live_prompt_attempts.remove_mut(&turn_generation);
     let still_queued = record
         .queued_prompts
         .iter()
@@ -844,6 +1261,13 @@ fn apply_prompt_delivery_outcome_for_prompt(
         PromptDeliveryOutcome::Rejected(reason) => {
             delivery.disposition = PromptDeliveryDisposition::Rejected;
             delivery.reason = Some(reason);
+            if delivery.wait_resume.is_some() && turn_generation == record.active_turn_generation {
+                record.wait_prompt_ids.refusal = Some(super::wait_delivery::RefusedAttempt {
+                    prompt_id: prompt_id.clone(),
+                    turn: turn_generation,
+                    write_ahead: delivery.write_ahead.clone(),
+                });
+            }
             if record
                 .engram
                 .non_requeueable_named_root_receipts
@@ -871,10 +1295,13 @@ fn apply_prompt_delivery_outcome_for_prompt(
                     }
                 }
                 retire_queued_prompt(record, &prompt_id);
+                return Some(prompt_id);
             }
         }
     }
-    prune_prompt_deliveries(record);
+    // The queue layout is unchanged. Only this receipt moved.
+    update_delivery_view(record, &prompt_id);
+    prune_settled_overflow(record);
     Some(prompt_id)
 }
 
@@ -903,21 +1330,25 @@ fn unsent_attempt_matches(record: &SessionRecord, prompt_id: &str, write_ahead: 
 /// retired runtime had not acknowledged. Call after the retirement took the
 /// provably unsent deferred carriers (`discard_deferred_stop_callbacks`), in
 /// the same write, with the turn captured from the exact runtime that ended:
-/// what remains handing off under that turn may have reached the runtime,
-/// and no callback can say so any more, so it is ambiguous, and its entry,
-/// if still queued, is never sent again (`apply_prompt_delivery_outcome`).
+/// an exact native attempt still waiting at the provider boundary was
+/// never sent. Otherwise preserve uncertainty unless the runtime write
+/// itself proves non-delivery (`apply_prompt_delivery_outcome`).
 /// Accepted, settled and other turns' receipts are untouched. Returns
 /// whether a receipt was settled.
 pub(crate) fn settle_retired_runtime_attempt(record: &mut SessionRecord, ending_turn: u64) -> bool {
-    apply_prompt_delivery_outcome(
-        record,
-        ending_turn,
+    // A discarded deferred dispatch has already settled and removed its
+    // live slot. Only an independently surviving non-enqueue proof counts.
+    let outcome = if ending_turn == record.active_turn_generation
+        && record.native_wait_before_send(ending_turn)
+    {
+        PromptDeliveryOutcome::Rejected("the runtime was retired before provider handoff".into())
+    } else {
         PromptDeliveryOutcome::Ambiguous(
             "the runtime was retired before it acknowledged the prompt; whether it received it is unknown, so it is never sent again"
                 .to_owned(),
-        ),
-    )
-    .is_some()
+        )
+    };
+    apply_prompt_delivery_outcome(record, ending_turn, outcome).is_some()
 }
 
 /// The queue head, when it is a receipted prompt whose hand-off has not
@@ -973,10 +1404,11 @@ pub(crate) fn settle_removed_handing_off_head(
     {
         return false;
     }
-    apply_prompt_delivery_outcome(
+    apply_prompt_delivery_outcome_for_prompt(
         record,
         turn_generation,
         PromptDeliveryOutcome::Rejected(reason.to_owned()),
+        Some(&prompt_id),
     )
     .is_some()
 }
@@ -1062,6 +1494,10 @@ pub(crate) fn mark_prompt_delivery_promoted(
     let Some(delivery) = record.prompt_deliveries.get_mut(&queued.pending_prompt.id) else {
         return;
     };
+    if let Some(wait) = &mut delivery.wait_resume {
+        wait.restored_attempt = None;
+        wait.requires_explicit_wake = false;
+    }
     delivery.turn_generation = Some(active_turn_generation);
     delivery.message_id = Some(message_id.to_owned());
     delivery.attempt_key = Some(prompt_delivery_attempt_key(dispatch, delivery.attempt));
@@ -1081,7 +1517,8 @@ pub(crate) fn mark_prompt_delivery_promoted(
             write_ahead: delivery.write_ahead.clone(),
         });
     }
-    sync_prompt_delivery_view(record);
+    record.track_promoted_prompt(&queued.pending_prompt.id);
+    update_delivery_view(record, &queued.pending_prompt.id);
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -1108,6 +1545,17 @@ impl AppState {
         prompt_id: &str,
         promote: bool,
     ) -> bool {
+        self.prompt_delivery_gate_for_owner_locked(inner, index, prompt_id, promote, None)
+    }
+
+    pub(crate) fn prompt_delivery_gate_for_owner_locked(
+        &self,
+        inner: &mut StateInner,
+        index: usize,
+        prompt_id: &str,
+        promote: bool,
+        activation: Option<&QueuedTurnOwner>,
+    ) -> bool {
         if self.host_is_shutting_down() {
             return false;
         }
@@ -1118,7 +1566,74 @@ impl AppState {
         {
             return true;
         }
-        let paused = inner.sessions[index].orchestrator_auto_dispatch_blocked;
+        let record = &inner.sessions[index];
+        if !restored_wait_allows_dispatch(record, prompt_id) {
+            return false;
+        }
+        let receipt = &record.prompt_deliveries[prompt_id];
+        if activation.is_some_and(|owner| owner.wait_release.is_some() && !owner.matches(record)) {
+            return false;
+        }
+        let pending_wait = receipt
+            .wait_resume
+            .as_deref()
+            .filter(|_| receipt.disposition == PromptDeliveryDisposition::Pending);
+        let independent = pending_wait.and_then(|wait| wait.independent_row_release(record));
+        let activation = independent.as_ref().or(activation);
+        if pending_wait.is_some_and(|wait| wait.requires_explicit_wake)
+            && independent.is_none()
+            && !activation.is_some_and(|owner| {
+                if owner.prompt_id != prompt_id || !owner.matches(record) {
+                    return false;
+                }
+                let grant = if owner.wait_release.is_some() {
+                    receipt
+                        .wait_resume
+                        .as_ref()
+                        .and_then(|w| w.attempt_activation.as_deref())
+                } else {
+                    Some(owner)
+                };
+                grant.is_some_and(|grant| {
+                    record.queued_prompts.iter().any(|row| {
+                        row.source == QueuedPromptSource::Human
+                            && grant
+                                .required_carriers
+                                .get(&row.pending_prompt.id)
+                                .is_some_and(|intent| *intent == receipted_prompt_intent(row))
+                    })
+                })
+            })
+        {
+            // A revoked wait needs a live confirmed Send or the explicit
+            // Resume bound to this row proof. A bare ACK never suffices.
+            return false;
+        }
+        // Recheck even on a competing drain after the ACK. An outstanding
+        // attempt cannot borrow a different Send's authority to promote.
+        if receipt.disposition == PromptDeliveryDisposition::HandingOff
+            && let Some(wait) = receipt.wait_resume.as_ref()
+            && let Some(owner) = &wait.attempt_activation
+            && (!owner.matches(record)
+                || record
+                    .queued_prompt_durability_holds
+                    .get(prompt_id)
+                    .is_none_or(|hold| {
+                        !hold.acknowledged
+                            || hold.wait_key.as_ref() != Some(&wait.key)
+                            || wait
+                                .attempt_origin
+                                .as_ref()
+                                .is_none_or(|origin| origin.row_nonce != hold.nonce)
+                    }))
+        {
+            return false;
+        }
+        if super::workflow_waits::hold(inner, index, prompt_id, promote, activation) {
+            return false;
+        }
+        let record = &inner.sessions[index];
+        let paused = record.orchestrator_auto_dispatch_blocked;
         let resume_holds =
             paused && prompt_delivery_resume_holds(&inner.sessions[index], prompt_id);
         let record = inner
@@ -1135,7 +1650,13 @@ impl AppState {
         }
         match delivery.disposition {
             PromptDeliveryDisposition::HandingOff => {
-                if !delivery.write_ahead_acknowledged || (paused && !resume_holds) {
+                if !delivery.write_ahead_acknowledged
+                    || (paused && !resume_holds)
+                    || delivery
+                        .wait_resume
+                        .as_ref()
+                        .is_some_and(|wait| wait.stop_generation != record.runtime_stop_generation)
+                {
                     return false;
                 }
                 if promote {
@@ -1150,7 +1671,39 @@ impl AppState {
             | PromptDeliveryDisposition::Rejected
             | PromptDeliveryDisposition::Ambiguous => return false,
         }
-        let _ = self.begin_prompt_delivery_write_ahead_locked(inner, index, prompt_id, false, None);
+        // The row callback is only a reference to a grant. Resolve it
+        // before changing either nonce, under the lock starting the write.
+        let grant = match (delivery.wait_resume.as_ref(), activation) {
+            (Some(wait), Some(owner)) if owner.wait_release.is_some() => {
+                if wait.attempt_origin.as_deref()
+                    != owner.wait_release.as_ref().map(|release| &release.origin)
+                {
+                    return false;
+                }
+                let Some(grant) = wait.attempt_activation.as_deref() else {
+                    return false;
+                };
+                Some(grant.clone())
+            }
+            (Some(_), Some(owner)) => Some(owner.clone()),
+            _ => None,
+        };
+        if self.begin_prompt_delivery_write_ahead_locked(inner, index, prompt_id, false, None)
+            && let Some(mut owner) = grant
+        {
+            // Still under the lock that began this attempt. The writer cannot
+            // release it before the original activation owns the new nonce.
+            let delivery = inner.sessions[index]
+                .prompt_deliveries
+                .get_mut(prompt_id)
+                .expect("new native attempt retains its receipt");
+            owner.write_ahead = Some(delivery.write_ahead.clone());
+            delivery
+                .wait_resume
+                .as_mut()
+                .expect("native attempt retains its milestone")
+                .attempt_activation = Some(Box::new(owner));
+        }
         false
     }
 
@@ -1181,11 +1734,26 @@ impl AppState {
         let record = inner
             .session_mut_by_index(index)
             .expect("session index should be valid");
-        let content = record
+        let head = record
             .queued_prompts
             .iter()
-            .find(|head| head.pending_prompt.id == prompt_id)
-            .map(|head| (receipted_prompt_intent(head), head.promoted_message_index));
+            .find(|head| head.pending_prompt.id == prompt_id);
+        let write_ahead = Uuid::new_v4().to_string();
+        let restored_attempt = if !explicit_resume
+            && head.is_some_and(|head| head.promoted_message_index.is_some())
+            && record
+                .prompt_deliveries
+                .get(prompt_id)
+                .is_some_and(|delivery| delivery.wait_resume.is_some())
+        {
+            let Some(proof) = RestoredWaitAttempt::capture(record, prompt_id, &write_ahead) else {
+                return false;
+            };
+            Some(proof)
+        } else {
+            None
+        };
+        let content = head.map(|head| (receipted_prompt_intent(head), head.promoted_message_index));
         let active_turn_generation = record.active_turn_generation;
         let (stop_generation, pause_epoch) = (
             record.runtime_stop_generation,
@@ -1197,7 +1765,22 @@ impl AppState {
         if delivery.remote_prompt.is_some() {
             return false;
         }
-        let write_ahead = Uuid::new_v4().to_string();
+        if let Some(wait) = &mut delivery.wait_resume {
+            wait.stop_generation = stop_generation;
+            wait.restored_attempt = restored_attempt;
+            wait.explicit_retry_nonce = None;
+            wait.attempt_origin = record
+                .queued_prompt_durability_holds
+                .get(prompt_id)
+                .filter(|hold| hold.acknowledged && hold.wait_key.as_ref() == Some(&wait.key))
+                .map(|hold| {
+                    Box::new(WaitRowOrigin {
+                        row_nonce: hold.nonce.clone(),
+                        pending_nonce: delivery.write_ahead.clone(),
+                    })
+                });
+            wait.attempt_activation = None;
+        }
         delivery.disposition = PromptDeliveryDisposition::HandingOff;
         delivery.attempt = delivery.attempt.saturating_add(1);
         delivery.write_ahead = write_ahead.clone();
@@ -1217,7 +1800,7 @@ impl AppState {
             _ => None,
         };
         delivery.reason = None;
-        sync_prompt_delivery_view(record);
+        update_delivery_view(record, prompt_id);
         if let Err(error) = self.commit_locked(inner) {
             // The fence then fails, and the prompt returns to pending.
             eprintln!(
@@ -1333,13 +1916,18 @@ impl AppState {
             return;
         }
         delivery.disposition = PromptDeliveryDisposition::Pending;
+        if let Some(wait) = &mut delivery.wait_resume {
+            wait.attempt_activation = None;
+            wait.attempt_origin = None;
+            wait.restored_attempt = None;
+        }
         delivery.write_ahead = Uuid::new_v4().to_string();
         delivery.federation_handoff_started = false;
         delivery.resume = None;
         delivery.reason = Some(format!(
             "the hand-off record was not acknowledged durable ({error:?}); the prompt was not sent"
         ));
-        sync_prompt_delivery_view(record);
+        update_delivery_view(record, prompt_id);
         if let Err(error) = self.commit_locked(inner) {
             eprintln!(
                 "prompt delivery> failed to persist the return of `{prompt_id}` in session `{session_id}` to pending: {error:#}"
@@ -1607,7 +2195,7 @@ impl AppState {
         write_ahead: &str,
         resume_owner: Option<QueuedTurnOwner>,
     ) {
-        let automatic_owner = {
+        let (automatic_owner, wait_kind) = {
             let inner = self.inner.lock().expect("state mutex poisoned");
             let Some(index) = inner.find_session_index(session_id) else {
                 return;
@@ -1619,9 +2207,13 @@ impl AppState {
                 .is_some_and(|delivery| {
                     delivery.write_ahead == write_ahead
                         && delivery.write_ahead_acknowledged
+                        && delivery.wait_resume.as_ref().is_none_or(|wait| {
+                            wait.stop_generation == record.runtime_stop_generation
+                        })
                         && delivery.disposition == PromptDeliveryDisposition::HandingOff
                         && delivery.turn_generation.is_none()
                 })
+                || !restored_wait_allows_dispatch(record, prompt_id)
                 || ordinary_queue_position(record).is_none_or(|position| {
                     record.queued_prompts[position].pending_prompt.id != prompt_id
                 })
@@ -1631,8 +2223,19 @@ impl AppState {
             {
                 return;
             }
-            QueuedTurnOwner::capture(record)
+            (
+                record.prompt_deliveries[prompt_id]
+                    .wait_resume
+                    .as_ref()
+                    .and_then(|wait| wait.attempt_release())
+                    .or_else(|| QueuedTurnOwner::capture(record)),
+                super::wait_delivery::queued_kind(record, prompt_id),
+            )
         };
+        #[cfg(test)]
+        if let Some(phase) = super::wait_delivery::TEST_WAIT_ACK_OWNER_CAPTURED.take() {
+            phase();
+        }
         let drained = match resume_owner {
             Some(owner) => self.dispatch_next_queued_turn_for_resume(session_id, owner),
             None => match automatic_owner {
@@ -1645,6 +2248,14 @@ impl AppState {
                 if let TurnDispatchDeliveryOutcome::Rejected(error) =
                     deliver_turn_dispatch(self, dispatch)
                 {
+                    self.wait_dispatch_failed(
+                        session_id,
+                        wait_kind,
+                        format!(
+                            "failed to dispatch queued resume for session {}: {}",
+                            session_id, error.message
+                        ),
+                    );
                     eprintln!(
                         "prompt delivery> the runtime rejected the dispatch of `{prompt_id}` in session `{session_id}`: {}",
                         error.message
@@ -1652,9 +2263,17 @@ impl AppState {
                 }
             }
             Ok(None) => {}
-            Err(error) => eprintln!(
-                "prompt delivery> failed to dispatch `{prompt_id}` in session `{session_id}` after its hand-off record: {error:#}"
-            ),
+            Err(error) => {
+                let detail = format!(
+                    "failed to dispatch `{prompt_id}` in session `{session_id}` after its hand-off record: {error:#}"
+                );
+                eprintln!("prompt delivery> {detail}");
+                self.wait_dispatch_failed(
+                    session_id,
+                    wait_kind,
+                    format!("failed to inspect queued resume for session {session_id}: {error:#}"),
+                );
+            }
         }
     }
 
@@ -1670,19 +2289,39 @@ impl AppState {
     pub(crate) fn wake_receipted_head_after_commit(&self, session_id: &str, prompt_id: &str) {
         let owner = {
             let inner = self.inner.lock().expect("state mutex poisoned");
-            inner
-                .find_session_index(session_id)
-                .and_then(|index| QueuedTurnOwner::capture(&inner.sessions[index]))
-                .filter(|owner| owner.prompt_id == prompt_id)
+            inner.find_session_index(session_id).and_then(|index| {
+                let record = &inner.sessions[index];
+                let owner = QueuedTurnOwner::capture(record)?;
+                (owner.prompt_id == prompt_id)
+                    .then(|| (owner, super::wait_delivery::queued_kind(record, prompt_id)))
+            })
         };
-        let Some(owner) = owner else {
+        let Some((owner, wait_kind)) = owner else {
             return;
         };
+        self.wake_receipted_owner(session_id, owner, wait_kind);
+    }
+
+    pub(super) fn wake_receipted_owner(
+        &self,
+        session_id: &str,
+        owner: QueuedTurnOwner,
+        wait_kind: Option<crate::session_waits::SessionWaitKind>,
+    ) {
+        let prompt_id = owner.prompt_id.clone();
         match self.dispatch_next_queued_turn_for_activation(session_id, owner) {
             Ok(Some(dispatch)) => {
                 if let TurnDispatchDeliveryOutcome::Rejected(error) =
                     deliver_turn_dispatch(self, dispatch)
                 {
+                    self.wait_dispatch_failed(
+                        session_id,
+                        wait_kind,
+                        format!(
+                            "failed to dispatch queued resume for session {}: {}",
+                            session_id, error.message
+                        ),
+                    );
                     eprintln!(
                         "prompt delivery> the runtime rejected the dispatch after `{prompt_id}`'s wake in session `{session_id}`: {}",
                         error.message
@@ -1690,9 +2329,16 @@ impl AppState {
                 }
             }
             Ok(None) => {}
-            Err(error) => eprintln!(
-                "prompt delivery> failed to drain session `{session_id}` for `{prompt_id}`: {error:#}"
-            ),
+            Err(error) => {
+                let detail =
+                    format!("failed to drain session `{session_id}` for `{prompt_id}`: {error:#}");
+                eprintln!("prompt delivery> {detail}");
+                self.wait_dispatch_failed(
+                    session_id,
+                    wait_kind,
+                    format!("failed to inspect queued resume for session {session_id}: {error:#}"),
+                );
+            }
         }
     }
 
@@ -1755,10 +2401,19 @@ impl AppState {
         let Some(index) = inner.find_session_index(session_id) else {
             return;
         };
-        if !unsent_attempt_matches(&inner.sessions[index], prompt_id, write_ahead) {
-            return;
+        use super::workflow_waits::Cleanup;
+        match super::workflow_waits::take_cleanup(&mut inner, session_id, prompt_id, write_ahead) {
+            Cleanup::AwaitStop => {}
+            Cleanup::Retry(release) => {
+                drop(inner);
+                release.run(self);
+            }
+            Cleanup::ReturnToPending => {
+                if unsent_attempt_matches(&inner.sessions[index], prompt_id, write_ahead) {
+                    self.return_unsent_attempt_to_pending_locked(&mut inner, index, prompt_id);
+                }
+            }
         }
-        self.return_unsent_attempt_to_pending_locked(&mut inner, index, prompt_id);
     }
 
     /// Admits a Codex command to its turn/start write, the one write that
@@ -1825,7 +2480,7 @@ impl AppState {
     /// durable settlement: until the writer saves it, a restart reads the
     /// earlier row, and no send can follow before a fresh write-ahead is read
     /// back acknowledged.
-    fn return_unsent_attempt_to_pending_locked(
+    pub(super) fn return_unsent_attempt_to_pending_locked(
         &self,
         inner: &mut StateInner,
         index: usize,
@@ -1842,6 +2497,11 @@ impl AppState {
         // The superseding write ends the attempt, and with it any Resume that
         // began it: the next one needs a fresh explicit Resume or drain.
         delivery.disposition = PromptDeliveryDisposition::Pending;
+        if let Some(wait) = &mut delivery.wait_resume {
+            wait.attempt_activation = None;
+            wait.attempt_origin = None;
+            wait.restored_attempt = None;
+        }
         delivery.write_ahead = Uuid::new_v4().to_string();
         delivery.federation_handoff_started = false;
         delivery.write_ahead_acknowledged = false;
@@ -1850,7 +2510,7 @@ impl AppState {
             "not promoted when its hand-off record became durable; the prompt was not sent"
                 .to_owned(),
         );
-        sync_prompt_delivery_view(record);
+        update_delivery_view(record, prompt_id);
         if let Err(error) = self.commit_locked(inner) {
             eprintln!(
                 "prompt delivery> failed to persist the return of `{prompt_id}` in session `{session_id}` to pending: {error:#}"
@@ -1929,11 +2589,9 @@ impl AppState {
                     identity.server_instance_id == self.server_instance_id
                         && identity.matches(record)
                 }
-                None => !record.prompt_deliveries.values().any(|delivery| {
-                    delivery.disposition == PromptDeliveryDisposition::HandingOff
-                        && delivery.turn_generation == Some(turn_generation)
-                        && delivery.federation_operation.is_some()
-                }),
+                None => record
+                    .live_prompt_attempt(turn_generation)
+                    .is_some_and(|(_, delivery)| delivery.federation_operation.is_none()),
             };
             if !exact {
                 return;
@@ -1947,12 +2605,24 @@ impl AppState {
         ) else {
             return;
         };
+        let replacement = if record
+            .prompt_deliveries
+            .get(&prompt_id)
+            .is_some_and(super::wait_delivery::retryable_refusal)
+        {
+            Some(Self::replace_refused_wait(&mut inner, index, &prompt_id))
+        } else {
+            None
+        };
         if let Err(error) = self.commit_locked(&mut inner) {
             eprintln!(
                 "prompt delivery> failed to persist the delivery outcome of `{prompt_id}` in session `{session_id}`: {error:#}"
             );
         }
         drop(inner);
+        if let Some(id) = replacement {
+            self.request_queued_prompt_durability(session_id, &id);
+        }
         self.sync_federation_executor_runtime_receipt(session_id, &prompt_id);
     }
 
@@ -2043,15 +2713,13 @@ impl AppState {
             if !record.runtime.matches_runtime_token(token) {
                 return;
             }
-            let Some(turn_generation) = record
-                .prompt_deliveries
-                .values()
-                .find(|delivery| {
-                    delivery.disposition == PromptDeliveryDisposition::HandingOff
-                        && delivery.attempt_key.as_deref() == Some(attempt_key)
-                })
-                .and_then(|delivery| delivery.turn_generation)
-            else {
+            let Some(turn_generation) = record.live_prompt_attempts.keys().copied().find(|&turn| {
+                record
+                    .live_prompt_attempt(turn)
+                    .is_some_and(|(_, delivery)| {
+                        delivery.attempt_key.as_deref() == Some(attempt_key)
+                    })
+            }) else {
                 return;
             };
             turn_generation
@@ -2132,22 +2800,11 @@ impl AppState {
                     "remote operation retains its original queue identity; reconcile its original delivery"
                 );
             }
-            let mut entry = delivery
-                .entry
-                .take()
-                .ok_or_else(|| anyhow!("prompt `{prompt_id}` was already re-queued"))?;
-            entry.pending_prompt.id = new_prompt_id.clone();
-            entry.pending_prompt.timestamp = stamp_now();
-            record.remap_restart_recovery_prompt(prompt_id, &new_prompt_id);
-            queue_receipted_orchestrator_prompt_on_record(
-                record,
-                entry.pending_prompt,
-                entry.attachments,
-            );
-            if at_front && let Some(requeued) = record.queued_prompts.pop_back() {
-                record.queued_prompts.push_front(requeued);
-                sync_pending_prompts(record);
+            if delivery.wait_resume.is_some() && !super::wait_delivery::retryable_refusal(delivery)
+            {
+                bail!("wait prompt `{prompt_id}` was withdrawn before requeue");
             }
+            Self::move_rejected_prompt(record, prompt_id, &new_prompt_id, at_front)?;
             if let Err(error) = self.commit_locked(&mut inner) {
                 inner.sessions[index] = before;
                 return Err(error.context(format!(
@@ -2158,6 +2815,137 @@ impl AppState {
         };
         self.request_queued_prompt_durability(session_id, &new_prompt_id);
         Ok(new_prompt_id)
+    }
+    fn move_rejected_prompt(
+        record: &mut SessionRecord,
+        prompt_id: &str,
+        new_prompt_id: &str,
+        at_front: bool,
+    ) -> Result<()> {
+        let delivery = record
+            .prompt_deliveries
+            .get_mut(prompt_id)
+            .expect("validated rejected delivery");
+        let mut entry = delivery
+            .entry
+            .take()
+            .ok_or_else(|| anyhow!("prompt `{prompt_id}` was already re-queued"))?;
+        record.wait_prompt_ids.remove(prompt_id, delivery);
+        let mut wait_resume = delivery.wait_resume.take();
+        if let Some(resume) = &mut wait_resume {
+            record.wait_prompt_ids.refusal = None;
+            resume.attempt_activation = None;
+            resume.attempt_origin = None;
+            resume.restored_attempt = None;
+            resume.refused_turn = delivery.turn_generation;
+            resume.suppress_row_wake = true;
+            resume.row_activation = None;
+            resume.explicit_retry_nonce = None;
+        }
+        let rejection = delivery.reason.clone();
+        entry.pending_prompt.id = new_prompt_id.to_owned();
+        entry.pending_prompt.timestamp = stamp_now();
+        record.remap_restart_recovery_prompt(prompt_id, new_prompt_id);
+        if let Some(resume) = wait_resume {
+            // Only this row changes. Its queue position is independent of
+            // its new delivery sequence, and its first proof stays passive.
+            update_delivery_view(record, prompt_id);
+            if at_front {
+                record
+                    .session
+                    .pending_prompts
+                    .insert(0, entry.pending_prompt.clone());
+            } else {
+                record
+                    .session
+                    .pending_prompts
+                    .push(entry.pending_prompt.clone());
+            }
+            super::queued_prompt_durability::append_held_prompt(
+                record,
+                entry.pending_prompt,
+                entry.attachments,
+            );
+            if at_front {
+                let row = record
+                    .queued_prompts
+                    .pop_back()
+                    .expect("just appended wait replacement");
+                record.queued_prompts.push_front(row);
+                record.sync_queue_history();
+            }
+            insert_pending_receipt(record, new_prompt_id.to_owned());
+            super::wait_delivery::attach(record, new_prompt_id, resume);
+            record
+                .prompt_deliveries
+                .get_mut(new_prompt_id)
+                .expect("attached wait replacement has a receipt")
+                .reason = rejection;
+            update_delivery_view(record, new_prompt_id);
+            prune_settled_overflow(record);
+            return Ok(());
+        }
+        queue_receipted_orchestrator_prompt_on_record(
+            record,
+            entry.pending_prompt,
+            entry.attachments,
+        );
+        if at_front && let Some(requeued) = record.queued_prompts.pop_back() {
+            record.queued_prompts.push_front(requeued);
+            record.sync_queue_layout();
+        }
+
+        Ok(())
+    }
+
+    // The provider channel returned the command itself. Claim its FIFO
+    // position before another intake can observe the terminalizing turn.
+    pub(crate) fn reject_native_channel_locked(
+        inner: &mut StateInner,
+        index: usize,
+        turn: u64,
+        reason: &str,
+    ) -> Option<String> {
+        let record = &mut inner.sessions[index];
+        let (_, delivery) = record.live_prompt_attempt(turn)?;
+        if delivery.wait_resume.is_none()
+            || delivery.entry.is_none()
+            || delivery.runtime_write == PromptRuntimeWrite::Begun
+            || delivery.federation_operation.is_some()
+            || delivery.federation_handoff_started
+            || delivery.remote_prompt.is_some()
+        {
+            return None;
+        }
+        apply_prompt_delivery_outcome(
+            record,
+            turn,
+            PromptDeliveryOutcome::Rejected(reason.to_owned()),
+        )?;
+        Self::restore_refused_wait_locked(inner, index)
+    }
+
+    // A retirement can prove that the prompt-carrying write never began.
+    // Restore the head under the same lock, before exposing a FIFO successor.
+    // The caller requests its separate content fence after dropping the lock.
+    pub(crate) fn restore_refused_wait_locked(
+        inner: &mut StateInner,
+        index: usize,
+    ) -> Option<String> {
+        let record = &mut inner.sessions[index];
+        let id = super::wait_delivery::current_refusal(record).map(str::to_owned);
+        record.wait_prompt_ids.refusal = None;
+        Some(Self::replace_refused_wait(inner, index, &id?))
+    }
+
+    fn replace_refused_wait(inner: &mut StateInner, index: usize, id: &str) -> String {
+        let replacement = inner.next_message_id();
+        let record = inner
+            .session_mut_by_index(index)
+            .expect("locked wait owner");
+        Self::move_rejected_prompt(record, id, &replacement, true)
+            .expect("refused native wait retained its unsent entry");
+        replacement
     }
 }
 

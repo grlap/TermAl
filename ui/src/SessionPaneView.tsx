@@ -59,6 +59,7 @@ import { SessionQueueStatus } from "./panels/SessionQueueStatus";
 import { SessionActivityStrip } from "./panels/session-activity-cards";
 import { TestRunSessionMarker } from "./test-runs-context";
 import { TestRunWaitFailureNotice } from "./test-run-waits-context";
+import { canStopSessionWait, isActiveSessionWait } from "./session-waits";
 import { useSessionWaits } from "./session-waits-context";
 import { TestRunsPanel } from "./panels/TestRunsPanel";
 import { TranscriptActivitySlot } from "./transcript-activity-slot";
@@ -514,11 +515,14 @@ export function SessionPaneView({
     Boolean(activeSession) &&
     !isSessionBusy &&
     !isSending &&
-    activeSessionWaits.length > 0;
-  // Keep the operator's Stop control while an idle session awaits recovery.
+    activeSessionWaits.some(isActiveSessionWait);
+  // A refused handoff can leave a queued native report in Error. Stop
+  // still goes through the host's normal cleanup and withdrawal checks.
   const canStopWaitingSession =
-    activeSession?.status === "idle" &&
-    (activeSessionWaits.length > 0 || activeSession.providerCapacityWaiting);
+    (activeSession?.status === "idle" &&
+      (canStopSessionWait(activeSessionWaits) || activeSession.providerCapacityWaiting)) ||
+    (activeSession?.status === "error" &&
+      activeSessionWaits.some((wait) => wait.delivery === "queued" && wait.resume != null));
   // Busy state is independent of which transcript messages are resident.
   const showWaitingIndicator =
     isSessionTabActive &&
@@ -697,6 +701,9 @@ export function SessionPaneView({
   const queueStatus = isSessionTabActive && pane.viewMode === "session" && activeSession ? (
     <SessionQueueStatus
       activeSessionId={activeSession.id}
+      resumableWaitId={activeSessionWaits.find(wait =>
+        wait.delivery === "queued" && wait.resume?.disposition === "pending" && wait.resume.canResume
+      )?.resume?.promptId}
       onResumeSessionQueue={onResumeSessionQueue}
       onCancelQueuedPrompt={onCancelQueuedPrompt}
       onOpenMailbox={handleOpenMailboxFromPendingPrompt}
@@ -1968,7 +1975,7 @@ export function SessionPaneView({
           session={activeSession}
           isSending={isSending}
           isStopping={isStopping}
-          sessionWaits={showSessionWaitIndicator ? activeSessionWaits : undefined}
+          sessionWaits={activeSessionWaits}
         />
       ) : null}
       {isDelegatedChildSession && queueStatus}

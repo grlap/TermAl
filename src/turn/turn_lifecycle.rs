@@ -61,6 +61,7 @@ use crate::messages::{
     push_message_on_record,
 };
 use crate::orchestrators::transitions::schedule_orchestrator_transitions_for_completed_session;
+use crate::prompt_queue::wait_delivery::RefusalWake;
 use crate::prompt_queue::{
     PromptDeliveryOutcome, apply_prompt_delivery_outcome, discard_deferred_stop_callbacks,
     settle_retired_runtime_attempt,
@@ -95,6 +96,9 @@ pub(crate) struct EngramMcpRuntimeRevocationTarget {
     pub(crate) runtime: KillableRuntime,
     pub(crate) owner_generation: u64,
     pub(crate) stop_options: Option<StopSessionOptions>,
+    // Only an exact public UserStop handoff carries its turn into this
+    // session, runtime token and revocation generation.
+    pub(crate) requested_stop_turn: Option<u64>,
 }
 
 #[derive(Default)]
@@ -145,9 +149,17 @@ pub(crate) struct EngramMcpRuntimeRevocationOutcome {
     pub(crate) failures: Vec<String>,
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_REFUSAL_CLAIM: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
+    pub(crate) static TEST_REFUSAL_RELEASE: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
+}
+
 #[derive(Clone, Copy)]
 enum AtomicTurnFailureMode<'a> {
     RejectedDelivery {
+        retain_runtime: bool,
+        restored: Option<&'a str>,
         token: &'a RuntimeToken,
         active_turn_generation: u64,
         owner_generation: u64,
@@ -171,7 +183,12 @@ impl<'a> AtomicTurnFailureMode<'a> {
 
     fn retained_runtime_token(self) -> Option<&'a RuntimeToken> {
         match self {
-            Self::MatchingRuntime {
+            Self::RejectedDelivery {
+                token,
+                retain_runtime: true,
+                ..
+            }
+            | Self::MatchingRuntime {
                 token,
                 retain_runtime: true,
                 ..
@@ -240,6 +257,7 @@ pub(crate) fn claim_engram_mcp_runtime_revocations_locked(
             runtime,
             owner_generation,
             stop_options: None,
+            requested_stop_turn: None,
         });
     }
     batch
@@ -278,48 +296,6 @@ pub(crate) fn rollback_engram_mcp_runtime_revocations_locked(
                 .engram_mcp_revocation_pending = false;
         }
     }
-}
-
-/// Transfers a failed ordinary Stop's existing callback fence to the pending
-/// revocation without a lock gap in which a queued prompt could run.
-pub(crate) fn take_pending_engram_mcp_revocation_after_stop_failure_locked(
-    inner: &mut StateInner,
-    index: usize,
-    stop_owner_generation: u64,
-    stop_options: StopSessionOptions,
-) -> Option<EngramMcpRuntimeRevocationTarget> {
-    let record = &inner.sessions[index];
-    if !record.engram_mcp_revocation_pending || !record.runtime_stop_in_progress {
-        return None;
-    }
-    let token = record.runtime.runtime_token()?;
-    if !record.runtime_stop_owner.as_ref().is_some_and(|owner| {
-        owner.kind == RuntimeStopOwnerKind::UserStop
-            && owner.token.as_ref() == Some(&token)
-            && owner.generation == stop_owner_generation
-    }) {
-        return None;
-    }
-    let runtime = match &record.runtime {
-        SessionRuntime::Claude(handle) => KillableRuntime::Claude(handle.clone()),
-        SessionRuntime::Codex(handle) => KillableRuntime::Codex(handle.clone()),
-        SessionRuntime::Acp(handle) => KillableRuntime::Acp(handle.clone()),
-        SessionRuntime::None => return None,
-    };
-    let session_id = record.session.id.clone();
-    let record = inner
-        .session_mut_by_index(index)
-        .expect("session index should be valid");
-    record.engram_mcp_revocation_pending = false;
-    let owner_generation =
-        record.claim_runtime_stop(RuntimeStopOwnerKind::EngramMcpRevocation, token.clone());
-    Some(EngramMcpRuntimeRevocationTarget {
-        session_id,
-        token,
-        runtime,
-        owner_generation,
-        stop_options: Some(stop_options),
-    })
 }
 
 /// Clears exact generation-owned runtime revocation fences under an existing
@@ -493,19 +469,25 @@ impl AppState {
                 "Engram MCP revocation token unexpectedly became current again"
             ));
         }
-        {
-            let record = inner
-                .session_mut_by_index(index)
-                .expect("session index should be valid");
-            record.engram_mcp_runtime_quarantined = false;
-            record.clear_runtime_stop();
-            discard_deferred_stop_callbacks(record);
-        }
-        self.commit_locked(&mut inner).map_err(|error| {
+        let record = inner
+            .session_mut_by_index(index)
+            .expect("session index should be valid");
+        record.engram_mcp_runtime_quarantined = false;
+        record.clear_runtime_stop();
+        let replacement = if discard_deferred_stop_callbacks(record) {
+            Self::restore_refused_wait_locked(&mut inner, index)
+        } else {
+            None
+        };
+        let result = self.commit_locked(&mut inner).map_err(|error| {
             self.publish_state_locked(&inner);
             anyhow!("failed to persist released revocation fence: {error:#}")
-        })?;
-        Ok(())
+        });
+        drop(inner);
+        if let Some(id) = replacement {
+            self.request_queued_prompt_durability(session_id, &id);
+        }
+        result.map(|_| ())
     }
 
     /// Completes an Engram MCP revocation while owning the stop fence claimed
@@ -515,15 +497,19 @@ impl AppState {
     /// with automatic dispatch blocked and reports the failure to the caller.
     pub(crate) fn finish_revoked_engram_mcp_runtime_if_matches(
         &self,
-        session_id: &str,
-        token: &RuntimeToken,
-        owner_generation: u64,
-        stop_options: Option<&StopSessionOptions>,
+        target: &EngramMcpRuntimeRevocationTarget,
         suppress_codex_thread_resume: bool,
         retain_runtime_for_retry: bool,
         shutdown_error: Option<&str>,
     ) -> EngramMcpRuntimeRevocationFinalization {
+        let session_id = target.session_id.as_str();
+        let token = &target.token;
+        let owner_generation = target.owner_generation;
+        let stop_options = target.stop_options.as_ref();
+        let mut withdrawal_owner = None;
         let registered_check_notices = self.prepare_registered_check_notices(session_id);
+        let mut wait_proof = None;
+        let replacement;
         let (
             _revision,
             _pending_interaction_updates,
@@ -544,7 +530,25 @@ impl AppState {
             let Some(index) = inner.find_session_index(session_id) else {
                 return EngramMcpRuntimeRevocationFinalization::default();
             };
-            if !inner.sessions[index].runtime.matches_runtime_token(token) {
+            let record = &inner.sessions[index];
+            // A transferred public Stop must never reclaim a released fence
+            // or run ordinary revocation cleanup on a newer turn.
+            if let Some(turn) = target.requested_stop_turn
+                && (record.hidden
+                    || record.engram.observation_delete_requested
+                    || record.session.status != SessionStatus::Stopping
+                    || record.active_turn_generation != turn
+                    || !record.runtime.matches_runtime_token(token)
+                    || !record.runtime_stop_in_progress
+                    || !record.runtime_stop_is_owned_by(
+                        RuntimeStopOwnerKind::EngramMcpRevocation,
+                        token,
+                        owner_generation,
+                    ))
+            {
+                return EngramMcpRuntimeRevocationFinalization::default();
+            }
+            if !record.runtime.matches_runtime_token(token) {
                 drop(inner);
                 let failure = self
                     .release_engram_mcp_revocation_fence_after_token_mismatch(
@@ -634,7 +638,8 @@ impl AppState {
                 inner.sessions[index].session.status,
                 SessionStatus::Active | SessionStatus::Approval
             );
-            let should_write_message = was_busy || shutdown_error.is_some();
+            let should_write_message =
+                was_busy || target.requested_stop_turn.is_some() || shutdown_error.is_some();
             let message_id = should_write_message.then(|| inner.next_message_id());
             let file_change_message_id =
                 (!inner.sessions[index].active_turn_file_changes.is_empty())
@@ -675,6 +680,9 @@ impl AppState {
                 discard_deferred_stop_callbacks(record);
                 if !retain_runtime_for_retry {
                     settle_retired_runtime_attempt(record, ending_turn);
+                } else if stop_options.is_none() {
+                    #[cfg(windows)]
+                    record.remember_revoked_wait_cleanup();
                 }
                 if record.orchestrator_auto_dispatch_blocked {
                     // An earlier pause still holds; its reason stays.
@@ -689,9 +697,6 @@ impl AppState {
                         .pause_auto_dispatch(QueuePauseReason::now(QueuePauseCause::StopRequested));
                 } else {
                     record.set_auto_dispatch_blocked(false);
-                }
-                if suppress_automatic_resume {
-                    clear_queued_prompts_by_source(record, QueuedPromptSource::Orchestrator);
                 }
                 if suppress_codex_thread_resume {
                     thread_id_to_suppress = record.external_session_id.clone();
@@ -750,6 +755,29 @@ impl AppState {
                 inner.ignore_discovered_codex_thread(Some(thread_id));
             }
 
+            let withdrawal = if suppress_automatic_resume {
+                let stopped =
+                    crate::prompt_queue::wait_delivery::Withdrawal::stop(&mut inner, index);
+                clear_queued_prompts_by_source(
+                    &mut inner.sessions[index],
+                    QueuedPromptSource::Orchestrator,
+                );
+                stopped
+            } else if !retain_runtime_for_retry
+                && stop_options.is_some_and(|options| {
+                    options.orchestrator_stop_instance_id.is_none()
+                        && !options.dispatch_queued_prompts_on_success
+                })
+            {
+                crate::prompt_queue::wait_delivery::Withdrawal::stop_child(&mut inner, index)
+            } else {
+                None
+            };
+            replacement = if suppress_automatic_resume || retain_runtime_for_retry {
+                None
+            } else {
+                Self::restore_refused_wait_locked(&mut inner, index)
+            };
             let delegation_waits_before_stop =
                 suppress_automatic_resume.then(|| inner.delegation_waits.clone());
             let stopped_wait_refresh = if suppress_automatic_resume {
@@ -791,9 +819,20 @@ impl AppState {
                 }
             }
 
-            match self.commit_locked(&mut inner) {
-                Ok(revision) => (
+            match self.commit_session_locked_with_dispatch(&mut inner, session_id) {
+                Ok((revision, dispatch)) => (
                     {
+                        wait_proof =
+                            withdrawal.and_then(|w| w.committed(&inner.sessions[index], dispatch));
+                        if let Some(turn) = target.requested_stop_turn {
+                            withdrawal_owner = Some(crate::session::StopWithdrawalOwner {
+                                generation: owner_generation,
+                                turn,
+                                operator: crate::session::OperatorStopFence::capture(
+                                    &inner.sessions[index],
+                                ),
+                            });
+                        }
                         self.publish_test_run_waits_consumed(
                             &inner,
                             revision,
@@ -851,7 +890,11 @@ impl AppState {
                         .session_mut_by_index(index)
                         .expect("session index should be valid")
                         .pause_auto_dispatch(QueuePauseReason::now(QueuePauseCause::PersistFailed));
-                    self.publish_state_locked(&inner);
+                    if target.requested_stop_turn.is_some() && shutdown_error.is_none() {
+                        self.report_stop_commit_failure_locked(&mut inner, index);
+                    } else {
+                        self.publish_state_locked(&inner);
+                    }
                     (
                         None,
                         Vec::new(),
@@ -868,6 +911,9 @@ impl AppState {
             }
         };
 
+        if let Some(id) = &replacement {
+            self.request_queued_prompt_durability(session_id, id);
+        }
         let mailbox_requeued = failed_mailbox_notification
             .as_ref()
             .is_some_and(|notification| {
@@ -887,6 +933,11 @@ impl AppState {
         if let Some(error) = effective_shutdown_error {
             failures.push(format!("runtime shutdown failed: {error}"));
         }
+        let persist_error = persist_error.or_else(|| {
+            self.confirm_stop_withdrawal(session_id, wait_proof, withdrawal_owner)
+                .err()
+                .map(|e| e.message)
+        });
         let persist_succeeded = persist_error.is_none();
         if let Some(error) = persist_error {
             failures.push(format!("failed to persist revocation state: {error}"));
@@ -894,8 +945,9 @@ impl AppState {
         EngramMcpRuntimeRevocationFinalization {
             completion: Some(EngramMcpRuntimeRevocationCompletion {
                 session_id: session_id.to_owned(),
-                should_dispatch_next: should_dispatch_next
-                    || (mailbox_requeued && may_dispatch_requeued_mailbox),
+                should_dispatch_next: replacement.is_none()
+                    && (should_dispatch_next
+                        || (mailbox_requeued && may_dispatch_requeued_mailbox)),
                 should_refresh_delegation,
                 should_resume_orchestrator_transitions: persist_succeeded
                     && stop_options
@@ -951,6 +1003,8 @@ impl AppState {
         // Summarised before the state lock is taken; used only if this
         // failure pauses a mailbox-woken turn's queue.
         let pause_summary = queue_pause_summary(cleaned);
+        let replacement;
+        let refusal_wake;
         let (should_dispatch_next, failed_mailbox_notification) = {
             let Some(_observation_install) = self.runtime_observation_lifetime.enter("terminal")
             else {
@@ -1031,7 +1085,10 @@ impl AppState {
             record.session.status = SessionStatus::Error;
             record.session.preview = record.runtime_preview(make_preview(cleaned));
             finish_active_turn_file_change_tracking(record);
-            let has_queued_prompts = !record.queued_prompts.is_empty();
+            let has_queued_prompts =
+                crate::prompt_queue::wait_delivery::can_drain_after_turn(record);
+            replacement = Self::restore_refused_wait_locked(&mut inner, index);
+            refusal_wake = RefusalWake::take(&mut inner.sessions[index]);
             match self.commit_locked(&mut inner) {
                 Ok(_) => {}
                 Err(err) => {
@@ -1045,8 +1102,14 @@ impl AppState {
                     self.publish_state_locked(&inner);
                 }
             }
-            (has_queued_prompts, failed_mailbox_notification)
+            (
+                has_queued_prompts && replacement.is_none(),
+                failed_mailbox_notification,
+            )
         };
+        if let Some(id) = replacement {
+            self.request_queued_prompt_durability(session_id, &id);
+        }
 
         if let Some(notification) = failed_mailbox_notification.as_ref() {
             if let Err(error) = self.requeue_rejected_mailbox_notification(notification) {
@@ -1061,6 +1124,9 @@ impl AppState {
             eprintln!("state warning> failed to refresh delegation after turn failure: {err:#}");
         }
 
+        if let Some(wake) = refusal_wake {
+            wake.release(self, session_id);
+        }
         if should_dispatch_next {
             self.resume_pending_orchestrator_transitions()?;
             if let Some(started) = self.dispatch_next_queued_turn_with_prompt(session_id, false)? {
@@ -1105,25 +1171,78 @@ impl AppState {
         error_message: &str,
         federation_identity: Option<&FederationExecutorHandoffIdentity>,
     ) -> Result<bool> {
-        let Some(owner_generation) = self
+        let Some((owner_generation, restored)) = self
             .claim_turn_terminalization_if_runtime_matches_with_federation(
                 session_id,
                 token,
                 active_turn_generation,
                 federation_identity,
+                Some(error_message),
             )?
         else {
             return Ok(false);
         };
+        self.finish_rejected_turn_delivery(
+            session_id,
+            token,
+            active_turn_generation,
+            error_message,
+            (owner_generation, restored),
+        )
+    }
+
+    // A Workflow abort can invalidate permission before the channel was
+    // tried. The unsent report needs the same FIFO restore as a refusal,
+    // but the live runtime has not rejected a command.
+    pub(crate) fn finish_invalidated_wait(
+        &self,
+        session_id: &str,
+        token: &RuntimeToken,
+        active_turn_generation: u64,
+        reason: &str,
+        (owner_generation, restored): (u64, Option<String>),
+    ) -> Result<bool> {
         self.fail_turn_and_clear_runtime_atomically(
             session_id,
-            error_message,
+            reason,
             AtomicTurnFailureMode::RejectedDelivery {
+                retain_runtime: true,
+                restored: restored.as_deref(),
                 token,
                 active_turn_generation,
                 owner_generation,
             },
         )
+    }
+
+    pub(crate) fn finish_rejected_turn_delivery(
+        &self,
+        session_id: &str,
+        token: &RuntimeToken,
+        active_turn_generation: u64,
+        error_message: &str,
+        (owner_generation, restored): (u64, Option<String>),
+    ) -> Result<bool> {
+        #[cfg(test)]
+        if let Some(hook) = TEST_REFUSAL_CLAIM.take() {
+            hook();
+        }
+        let outcome = self.fail_turn_and_clear_runtime_atomically(
+            session_id,
+            error_message,
+            AtomicTurnFailureMode::RejectedDelivery {
+                retain_runtime: false,
+                restored: restored.as_deref(),
+                token,
+                active_turn_generation,
+                owner_generation,
+            },
+        );
+        #[cfg(test)]
+        if let Some(hook) = TEST_REFUSAL_RELEASE.take() {
+            hook();
+        }
+        outcome
     }
 
     /// Terminalizes an Active/Approval turn only when its runtime has already
@@ -1179,7 +1298,9 @@ impl AppState {
             token,
             active_turn_generation,
             None,
+            None,
         )
+        .map(|claim| claim.map(|(generation, _)| generation))
     }
 
     fn claim_turn_terminalization_if_runtime_matches_with_federation(
@@ -1188,16 +1309,36 @@ impl AppState {
         token: &RuntimeToken,
         active_turn_generation: u64,
         federation_identity: Option<&FederationExecutorHandoffIdentity>,
-    ) -> Result<Option<u64>> {
+        channel_refusal: Option<&str>,
+    ) -> Result<Option<(u64, Option<String>)>> {
         let mut inner = self.inner.lock().expect("state mutex poisoned");
         let index = inner
             .find_session_index(session_id)
             .ok_or_else(|| anyhow!("session `{session_id}` not found"))?;
+        Ok(self.claim_terminalization_locked(
+            &mut inner,
+            index,
+            token,
+            active_turn_generation,
+            federation_identity,
+            channel_refusal,
+        ))
+    }
+
+    pub(crate) fn claim_terminalization_locked(
+        &self,
+        inner: &mut StateInner,
+        index: usize,
+        token: &RuntimeToken,
+        active_turn_generation: u64,
+        federation_identity: Option<&FederationExecutorHandoffIdentity>,
+        channel_refusal: Option<&str>,
+    ) -> Option<(u64, Option<String>)> {
         if federation_identity.is_some_and(|identity| {
             identity.server_instance_id != self.server_instance_id
                 || !identity.matches(&inner.sessions[index])
         }) {
-            return Ok(None);
+            return None;
         }
         if !inner.sessions[index].runtime.matches_runtime_token(token)
             || inner.sessions[index].active_turn_generation != active_turn_generation
@@ -1207,7 +1348,7 @@ impl AppState {
                 SessionStatus::Active | SessionStatus::Approval
             )
         {
-            return Ok(None);
+            return None;
         }
         let generation = inner
             .session_mut_by_index(index)
@@ -1216,7 +1357,12 @@ impl AppState {
                 RuntimeStopOwnerKind::LostRuntimeTerminalization,
                 token.clone(),
             );
-        Ok(Some(generation))
+        let restored = channel_refusal
+            .filter(|_| federation_identity.is_none())
+            .and_then(|reason| {
+                Self::reject_native_channel_locked(inner, index, active_turn_generation, reason)
+            });
+        Some((generation, restored))
     }
 
     /// Releases an exact lost-runtime terminalization claim when a later
@@ -1271,7 +1417,7 @@ impl AppState {
         )
     }
 
-    fn fail_turn_and_retain_runtime_if_owned(
+    pub(crate) fn fail_turn_and_retain_runtime_if_owned(
         &self,
         session_id: &str,
         token: &RuntimeToken,
@@ -1303,6 +1449,8 @@ impl AppState {
         // failure pauses a mailbox-woken turn's queue.
         let pause_summary = queue_pause_summary(cleaned);
         let preserve_accepted_turn_state = mode.preserves_accepted_turn_state();
+        let refusal_wake;
+        let replacement;
         let (
             commit_result,
             _created_messages,
@@ -1324,6 +1472,7 @@ impl AppState {
                     token,
                     active_turn_generation,
                     owner_generation,
+                    ..
                 } => {
                     inner.sessions[index].runtime.matches_runtime_token(token)
                         && inner.sessions[index].active_turn_generation == active_turn_generation
@@ -1509,14 +1658,28 @@ impl AppState {
                 (
                     message_created_delta_parts_for_indices(record, created_message_indices),
                     message_updated_delta_parts_for_indices(record, pending_interaction_indices),
-                    !record.queued_prompts.is_empty(),
+                    crate::prompt_queue::wait_delivery::can_drain_after_turn(record),
                     failed_mailbox_notification,
                     deferred_stop_callbacks,
                 )
             };
 
+            replacement = match mode {
+                AtomicTurnFailureMode::RejectedDelivery { restored, .. } => {
+                    restored.map(str::to_owned)
+                }
+                _ => Self::restore_refused_wait_locked(&mut inner, index),
+            };
+            refusal_wake = RefusalWake::take(&mut inner.sessions[index]);
             let commit_result = self.commit_persisted_delta_locked(&mut inner);
-            if commit_result.is_err() {
+            if let Err(error) = &commit_result {
+                if let Some(id) = &replacement {
+                    crate::prompt_queue::wait_delivery::fail_row_commit(
+                        &mut inner.sessions[index],
+                        id,
+                        error,
+                    );
+                }
                 // The dead runtime cannot be restored. Keep memory
                 // authoritative and make the terminal state visible even
                 // when the persistence fallback itself failed.
@@ -1528,6 +1691,9 @@ impl AppState {
                 self.publish_state_locked(&inner);
             }
             if let Ok(revision) = &commit_result {
+                if replacement.is_some() {
+                    self.publish_session_waits_for_sessions_locked(&inner, [session_id.to_owned()]);
+                }
                 self.publish_message_created_delta_parts(
                     &inner,
                     *revision,
@@ -1549,6 +1715,11 @@ impl AppState {
             )
         };
 
+        if commit_result.is_ok()
+            && let Some(id) = &replacement
+        {
+            self.request_queued_prompt_durability(session_id, id);
+        }
         if let Some(token) = mode.retained_runtime_token() {
             self.replay_deferred_runtime_stop_callbacks(session_id, token, deferred_stop_callbacks);
             // The runtime is kept, but its failed turn ends here: once the
@@ -1585,7 +1756,17 @@ impl AppState {
             );
         }
         self.resume_pending_orchestrator_transitions()?;
-        if preserve_accepted_turn_state && has_queued_prompts {
+        if let Some(wake) = refusal_wake {
+            wake.release(self, session_id);
+        }
+        // Deferred callbacks on a retained runtime may themselves have
+        // returned an unsent wait to the front after the earlier queue cut.
+        if preserve_accepted_turn_state && has_queued_prompts && replacement.is_none() && {
+            let inner = self.inner.lock().expect("state mutex poisoned");
+            inner.indexed_session(session_id).is_some_and(|index| {
+                crate::prompt_queue::wait_delivery::can_drain_after_turn(&inner.sessions[index])
+            })
+        } {
             if let Some(started) = self.dispatch_next_queued_turn_with_prompt(session_id, false)? {
                 self.deliver_queued_turn_dispatch(started)
                     .into_background_result("turn failure queue drain")
@@ -1789,6 +1970,7 @@ impl AppState {
         // Summarised before the state lock is taken; used only if this
         // failure pauses a mailbox-woken turn's queue.
         let pause_summary = queue_pause_summary(cleaned);
+        let refusal_wake;
         let (commit_result, should_dispatch_next, failed_mailbox_notification) = {
             let Some(_observation_install) = self.runtime_observation_lifetime.enter("terminal")
             else {
@@ -1846,7 +2028,9 @@ impl AppState {
                     .session_mut_by_index(index)
                     .expect("session index should be valid"),
             );
-            let has_queued_prompts = !inner.sessions[index].queued_prompts.is_empty();
+            let has_queued_prompts =
+                crate::prompt_queue::wait_delivery::can_drain_after_turn(&inner.sessions[index]);
+            refusal_wake = RefusalWake::take(&mut inner.sessions[index]);
             (
                 self.commit_locked(&mut inner),
                 has_queued_prompts,
@@ -1866,6 +2050,9 @@ impl AppState {
             eprintln!("state warning> failed to refresh delegation after turn error: {err:#}");
         }
 
+        if let Some(wake) = refusal_wake {
+            wake.release(self, session_id);
+        }
         if should_dispatch_next {
             self.resume_pending_orchestrator_transitions()?;
             if let Some(started) = self.dispatch_next_queued_turn_with_prompt(session_id, false)? {
@@ -2251,6 +2438,8 @@ impl AppState {
         let _ = root_exit;
         let cleaned = error_message.map(str::trim).unwrap_or("");
         let registered_check_notices = self.prepare_registered_check_notices(session_id);
+        let replacement;
+        let refusal_wake;
         let (
             should_dispatch_next,
             _pending_interaction_updates,
@@ -2408,21 +2597,23 @@ impl AppState {
                 }
                 record.engram.operator_paused = operator_paused;
                 record.clear_runtime_stop();
-                // Unsent deferred hand-offs first; then the runtime went away
-                // before it acknowledged a receipted prompt, so whether it
-                // received it is unknown (prompt_delivery.rs).
                 discard_deferred_stop_callbacks(record);
                 let exited_turn = record.active_turn_generation;
-                apply_prompt_delivery_outcome(
-                    record,
-                    exited_turn,
+                // The exact runtime and turn are still locked. A successful
+                // provider enqueue would already have cleared this live proof.
+                let outcome = if record.native_wait_before_send(exited_turn) {
+                    PromptDeliveryOutcome::Rejected(
+                        "the runtime exited before provider handoff".into(),
+                    )
+                } else {
                     PromptDeliveryOutcome::Ambiguous(format!(
                         "the runtime exited before it acknowledged the prompt{}",
                         error_message
                             .map(|message| format!(": {}", message.trim()))
                             .unwrap_or_default()
-                    )),
-                );
+                    ))
+                };
+                apply_prompt_delivery_outcome(record, exited_turn, outcome);
                 if quarantined_exit && !retain_cleanup_owner {
                     // This is the delayed success condition for a runtime that
                     // earlier failed revocation teardown and now confirms
@@ -2466,12 +2657,19 @@ impl AppState {
                 let updated_parts =
                     message_updated_delta_parts_for_indices(record, pending_interaction_indices);
                 (
-                    !record.orchestrator_auto_dispatch_blocked && !record.queued_prompts.is_empty(),
+                    !record.orchestrator_auto_dispatch_blocked
+                        && crate::prompt_queue::wait_delivery::can_drain_after_turn(record),
                     updated_parts,
                     created_parts,
                     exited_mailbox_notification,
                 )
             };
+            replacement = if retain_cleanup_owner {
+                None
+            } else {
+                Self::restore_refused_wait_locked(&mut inner, index)
+            };
+            refusal_wake = RefusalWake::take(&mut inner.sessions[index]);
             let previous_revision = inner.revision;
             let commit_result = self.commit_locked(&mut inner);
             if commit_result.is_err() {
@@ -2497,13 +2695,16 @@ impl AppState {
                 );
             }
             (
-                has_queued_prompts,
+                has_queued_prompts && replacement.is_none(),
                 pending_interaction_updates,
                 created_messages,
                 exited_mailbox_notification,
                 commit_result,
             )
         };
+        if let Some(id) = replacement {
+            self.request_queued_prompt_durability(session_id, &id);
+        }
         if let Some(notification) = exited_mailbox_notification.as_ref() {
             if let Err(error) = self.requeue_rejected_mailbox_notification(notification) {
                 eprintln!(
@@ -2535,7 +2736,7 @@ impl AppState {
         // runtime-exit path has cleared this session's stale handle, any queued
         // prompt must spawn or attach to a fresh shared app-server rather than
         // reusing the dying runtime still stored on AppState.
-        let clear_codex_runtime_result = if should_dispatch_next {
+        let clear_codex_runtime_result = if should_dispatch_next || refusal_wake.is_some() {
             match token {
                 RuntimeToken::Codex(runtime_id) => {
                     Some(self.clear_shared_codex_runtime_if_matches(runtime_id))
@@ -2546,6 +2747,9 @@ impl AppState {
             None
         };
 
+        if let Some(wake) = refusal_wake {
+            wake.release(self, session_id);
+        }
         if should_dispatch_next {
             self.resume_pending_orchestrator_transitions()?;
             if let Some(started) = self.dispatch_next_queued_turn_with_prompt(session_id, false)? {

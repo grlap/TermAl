@@ -93,16 +93,34 @@ fn mailbox_wake_exact_metadata_with_and_without_topic() {
 
 #[test]
 fn mailbox_wake_coalescing_uses_latest_topic_and_unread_count() {
+    assert_eq!(
+        coalesce_and_cancel_wake(&[]),
+        coalesce_and_cancel_wake(&["earlier-a", "earlier-b"])
+    );
+}
+
+fn coalesce_and_cancel_wake(unknown: &[&str]) -> (usize, usize) {
+    use crate::prompt_queue::TEST_RECEIPT_WORK;
+    use crate::tests::prompt_delivery::native_waits::seed_unknowns;
+
     let (state, sender_id, target_id) = mailbox_test_state();
+    {
+        let mut inner = state.inner.lock().unwrap();
+        let index = inner.find_session_index(&target_id).unwrap();
+        seed_unknowns(&mut inner, index, &target_id, unknown, &Default::default());
+        sync_pending_prompts(&mut inner.sessions[index]);
+    }
     state
         .append_mailbox_message_and_notify(&sender_id, mailbox_send_request(&target_id))
         .unwrap();
     let mut request = mailbox_send_request(&target_id);
     request.idempotency_key = "new-topic".to_owned();
     request.topic = Some("review".to_owned());
+    TEST_RECEIPT_WORK.set(0);
     let receipt = state
         .append_mailbox_message_and_notify(&sender_id, request)
         .unwrap();
+    let merge_work = TEST_RECEIPT_WORK.get();
     let inner = state.inner.lock().expect("state mutex poisoned");
     let target = &inner.sessions[inner.find_session_index(&target_id).unwrap()];
     assert_eq!(target.queued_prompts.len(), 1);
@@ -116,6 +134,24 @@ fn mailbox_wake_coalescing_uses_latest_topic_and_unread_count() {
             receipt.mailbox_id
         )
     );
+    let id = target.queued_prompts[0].pending_prompt.id.clone();
+    drop(inner);
+    TEST_RECEIPT_WORK.set(0);
+    state.cancel_queued_prompt(&target_id, &id).unwrap();
+    let cancel_work = TEST_RECEIPT_WORK.get();
+    let inner = state.inner.lock().unwrap();
+    let target = &inner.sessions[inner.find_session_index(&target_id).unwrap()];
+    assert!(target.session.pending_prompts.is_empty());
+    assert_eq!(
+        target
+            .session
+            .prompt_deliveries
+            .iter()
+            .filter(|view| view.disposition == PromptDeliveryDisposition::Ambiguous)
+            .count(),
+        unknown.len()
+    );
+    (merge_work, cancel_work)
 }
 
 #[test]
@@ -1877,15 +1913,8 @@ fn engram_runtime_revocation_restores_the_active_mailbox_wake() {
         claim_engram_mcp_runtime_revocations_locked(&mut inner, std::slice::from_ref(&target_id))
     };
     let target = batch.targets.pop().expect("runtime should be claimable");
-    let finalization = state.finish_revoked_engram_mcp_runtime_if_matches(
-        &target_id,
-        &target.token,
-        target.owner_generation,
-        target.stop_options.as_ref(),
-        false,
-        false,
-        None,
-    );
+    let finalization =
+        state.finish_revoked_engram_mcp_runtime_if_matches(&target, false, false, None);
     assert!(finalization.failures.is_empty());
     assert!(
         finalization

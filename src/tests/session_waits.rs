@@ -97,7 +97,7 @@ fn pause_child_as_held(inner: &mut StateInner, delegation_id: &str, child_sessio
     let _ = refresh_delegation_from_child_locked(inner, delegation_index);
 }
 
-fn make_bound_registration(
+pub(super) fn make_bound_registration(
     run_id: &str,
     request_identity: &str,
     run_dir: &FsPath,
@@ -155,7 +155,7 @@ fn make_bound_registration(
     }
 }
 
-fn make_local_run_label(
+pub(super) fn make_local_run_label(
     run_id: &str,
     run_dir: &FsPath,
     worktree: &FsPath,
@@ -183,7 +183,9 @@ fn make_local_run_label(
     }
 }
 
-fn drain_session_wait_deltas(rx: &mut tokio::sync::broadcast::Receiver<String>) -> Vec<DeltaEvent> {
+pub(super) fn drain_session_wait_deltas(
+    rx: &mut tokio::sync::broadcast::Receiver<String>,
+) -> Vec<DeltaEvent> {
     let mut events = Vec::new();
     while let Ok(payload) = rx.try_recv() {
         if let Ok(event @ DeltaEvent::SessionWaitsUpdated { .. }) =
@@ -443,7 +445,11 @@ fn v2_v3_v5_delegation_wait_separates_held_attention_from_done_and_clears_on_con
         state.commit_locked(&mut inner).unwrap();
     }
     let snap = state.snapshot();
-    assert!(!snap.session_waits.contains_key(&owner));
+    let resume = &snap.session_waits[&owner][0];
+    assert_eq!(resume.registration, SessionWaitRegistrationState::Consumed);
+    assert_eq!(resume.delivery, SessionWaitDeliveryState::Queued);
+    assert_eq!(resume.attention_count, 1);
+    assert_eq!(resume.satisfied_count, 1);
     {
         let inner = state.inner.lock().unwrap();
         let owner_idx = inner.find_session_index(&owner).unwrap();
@@ -479,7 +485,12 @@ fn v2_v3_v5_delegation_wait_separates_held_attention_from_done_and_clears_on_con
         state.commit_locked(&mut inner).unwrap();
     }
     let snap = state.snapshot();
-    assert!(!snap.session_waits.contains_key(&owner));
+    assert_eq!(snap.session_waits[&owner].len(), 2);
+    assert!(
+        snap.session_waits[&owner]
+            .iter()
+            .all(|w| w.registration == SessionWaitRegistrationState::Consumed)
+    );
     {
         let inner = state.inner.lock().unwrap();
         let idx2 = inner.indexed_delegation("d-any-2").unwrap();
@@ -512,12 +523,17 @@ fn v2_v3_v5_delegation_wait_separates_held_attention_from_done_and_clears_on_con
         let _ = refresh_delegation_waits_locked(&mut inner);
         state.commit_locked(&mut inner).unwrap();
     }
-    assert!(!state.snapshot().session_waits.contains_key(&owner));
+    let snap = state.snapshot();
+    assert_eq!(snap.session_waits[&owner].len(), 3);
+    assert_eq!(
+        snap.session_waits[&owner][0].members[0].reason,
+        "recordMissing"
+    );
 }
 
 #[test]
 fn v4_v5_test_run_follow_up_evidence_reused_run_id_isolation_and_remote_origin() {
-    let state = test_app_state();
+    let mut state = test_app_state();
     let root = state
         .test_temp_root
         .as_ref()
@@ -824,12 +840,19 @@ fn v4_v5_test_run_follow_up_evidence_reused_run_id_isolation_and_remote_origin()
     // Low 1 (V4): running the producer's follow-up refresh clears awaitingRecord on
     // the already-rejected member (and on the mismatched reused-id member) while the
     // sibling with pending BindingRetry evidence keeps the wait alive with awaitingRecord=true.
+    let writer = super::prompt_delivery::DeliveryWriter::attach(&mut state);
     let refresh_seq_before = state.snapshot().session_waits_seq;
     let _ = state.refresh_test_run_waits();
+    let _held_row = writer.take(super::prompt_delivery::HeldFence::Durability);
     let refresh_deltas = drain_session_wait_deltas(&mut rx);
     assert_eq!(refresh_deltas.len(), 1);
     let after_refresh = state.snapshot();
     assert!(after_refresh.session_waits_seq > refresh_seq_before);
+    assert!(
+        after_refresh.session_waits[&owner]
+            .iter()
+            .any(|w| w.wait_id == "w-followup" && w.delivery == SessionWaitDeliveryState::Queued)
+    );
     let refreshed = after_refresh
         .session_waits
         .get(&owner)
@@ -1264,151 +1287,12 @@ async fn v6_agent_inventory_matches_api_state_and_distinguishes_empty_from_unava
     assert_eq!(fed_foreign_same_id["waits"], json!("unavailable"));
 }
 
+#[path = "session_waits_projection_cost.rs"]
+mod projection_cost;
+
 #[tokio::test]
 async fn v7_reads_have_no_side_effects_and_projection_visits_are_constant_across_history_sizes() {
-    fn measure_projection_visits(unrelated_count: usize) -> (usize, usize, usize) {
-        let state = test_app_state();
-        let root = state
-            .test_temp_root
-            .as_ref()
-            .unwrap()
-            .path()
-            .join(format!("v7-hist-{unrelated_count}"));
-        fs::create_dir_all(&root).unwrap();
-        let owner = test_session_id(&state, Agent::Codex);
-        let child_held = test_session_id(&state, Agent::Claude);
-        let child_run = test_session_id(&state, Agent::Codex);
-        let mut extra_sessions = Vec::with_capacity(unrelated_count);
-        for _ in 0..unrelated_count {
-            extra_sessions.push(test_session_id(&state, Agent::Codex));
-        }
-        let target_run_dir = root.join(".git").join("review-runs").join("target-run");
-        fs::create_dir_all(&target_run_dir).unwrap();
-        {
-            let mut inner = state.inner.lock().unwrap();
-            for (i, s) in extra_sessions.iter().enumerate() {
-                inner.delegations.push(make_delegation(
-                    &format!("unrelated-del-{i}"),
-                    s,
-                    s,
-                    DelegationStatus::Completed,
-                ));
-                let extra_run_id = format!("unrelated-run-{i}");
-                let extra_dir = root.join(".git").join("review-runs").join(&extra_run_id);
-                let extra_reg = make_bound_registration(
-                    &extra_run_id,
-                    &format!("req-unrelated-{i}"),
-                    &extra_dir,
-                    s,
-                    None,
-                );
-                inner
-                    .test_run_registrations
-                    .insert(extra_run_id.clone(), extra_reg);
-                inner.test_runs.registered.insert(extra_run_id.clone());
-                let extra_summary = TestRunSummary {
-                    registration: TestRunRegistrationView::default(),
-                    run_id: extra_run_id.clone(),
-                    project_id: None,
-                    worktree: test_run_display_path(&root),
-                    run_dir: test_run_display_path(&extra_dir),
-                    preset: TestRunPreset::Focused,
-                    command: None,
-                    command_truncated: false,
-                    detached: Some(false),
-                    state: TestRunState::Passed,
-                    unknown_reason: None,
-                    interrupted: false,
-                    current_stage: None,
-                    stages: Vec::new(),
-                    owner_session_id: Some(s.clone()),
-                    notify_to: None,
-                    notify_session_id: None,
-                    started_at: Some("2026-12-15T05:00:00Z".to_owned()),
-                    ended_at: Some("2026-12-15T05:01:00Z".to_owned()),
-                    exit_code: Some(0),
-                    error: None,
-                    detail_version: None,
-                };
-                inner.test_run_compacted.insert(
-                    format!("unrelated-compacted-{i}"),
-                    TestRunCompacted {
-                        compacted: true,
-                        request_identity: Some(format!("req-compacted-{i}")),
-                        summary: extra_summary,
-                        registration: None,
-                        observations: Vec::new(),
-                        request_stamp: TestRunFileStamp::default(),
-                        results_stamp: TestRunFileStamp::default(),
-                        reason: "settled".to_owned(),
-                        artifact_conflict: false,
-                        artifact_unavailable: false,
-                    },
-                );
-            }
-            inner.delegations.push(make_delegation(
-                "target-held",
-                &owner,
-                &child_held,
-                DelegationStatus::Running,
-            ));
-            inner.delegations.push(make_delegation(
-                "target-run",
-                &owner,
-                &child_run,
-                DelegationStatus::Running,
-            ));
-            pause_child_as_held(&mut inner, "target-held", &child_held);
-            inner.delegation_waits.push(DelegationWaitRecord {
-                id: "target-wait".to_owned(),
-                parent_session_id: owner.clone(),
-                delegation_ids: vec!["target-held".to_owned(), "target-run".to_owned()],
-                mode: DelegationWaitMode::All,
-                created_at: "2026-12-15T06:00:00Z".to_owned(),
-                title: None,
-            });
-            let target_reg =
-                make_bound_registration("target-run", "req-target", &target_run_dir, &owner, None);
-            inner
-                .test_run_registrations
-                .insert("target-run".to_owned(), target_reg);
-            inner.test_runs.registered.insert("target-run".to_owned());
-            inner.test_run_waits.push(TestRunWaitRecord {
-                id: "target-run-wait".to_owned(),
-                session_id: owner.clone(),
-                run_ids: vec!["target-run".to_owned()],
-                mode: DelegationWaitMode::All,
-                created_at: "2026-12-15T06:01:00Z".to_owned(),
-                title: None,
-                runs: vec![make_local_run_label(
-                    "target-run",
-                    &target_run_dir,
-                    &root,
-                    &owner,
-                    Some("req-target"),
-                    true,
-                    false,
-                )],
-            });
-            // Warm indexes before measuring steady-state projection.
-            let _ = project_session_waits_locked(&inner, &owner);
-        }
-
-        TEST_SESSION_WAIT_PROJECTION_VISITS.with(|c| c.set(0));
-        TEST_SESSION_WAIT_LOOKUP_VISITS.with(|c| c.set(0));
-        TEST_TEST_RUN_INDEX_FINDS.with(|c| c.set(0));
-        {
-            let inner = state.inner.lock().unwrap();
-            let views = project_session_waits_locked(&inner, &owner);
-            assert_eq!(views.len(), 2);
-            assert_eq!(views[0].attention_count, 1);
-            assert_eq!(views[1].kind, SessionWaitKind::TestRuns);
-        }
-        let proj = TEST_SESSION_WAIT_PROJECTION_VISITS.with(|c| c.get());
-        let lookups = TEST_SESSION_WAIT_LOOKUP_VISITS.with(|c| c.get());
-        let run_finds = TEST_TEST_RUN_INDEX_FINDS.with(|c| c.get());
-        (proj, lookups, run_finds)
-    }
+    use projection_cost::measure_projection_visits;
 
     let small = measure_projection_visits(1);
     let larger = measure_projection_visits(4);
@@ -1780,9 +1664,17 @@ fn v8_unclassified_ack_writer_publishes_refused_by_host_and_rolls_back_on_persis
         Some(true)
     );
 
-    // Follow-up refresh consumes the final wait and clears published session waits cleanly.
+    // The pending condition leaves, but the queued follow-up remains observable.
+    let writer = super::prompt_delivery::DeliveryWriter::attach(&mut state);
     let _ = state.refresh_test_run_waits();
-    assert!(!state.snapshot().session_waits.contains_key(&owner));
+    let _held_row = writer.take(super::prompt_delivery::HeldFence::Durability);
+    let snapshot = state.snapshot();
+    let follow = &snapshot.session_waits[&owner][0];
+    assert_eq!(follow.delivery, SessionWaitDeliveryState::Queued);
+    assert_eq!(
+        follow.resume.as_ref().unwrap().milestone,
+        crate::prompt_queue::wait_delivery::Milestone::RecordFollowUp
+    );
     let cleared = drain_session_wait_deltas(&mut rx);
     assert_eq!(cleared.len(), 1);
     match &cleared[0] {
@@ -1790,7 +1682,7 @@ fn v8_unclassified_ack_writer_publishes_refused_by_host_and_rolls_back_on_persis
             session_id, waits, ..
         } => {
             assert_eq!(session_id, &owner);
-            assert!(waits.is_empty());
+            assert_eq!(waits, &snapshot.session_waits[&owner]);
         }
         _ => panic!("expected SessionWaitsUpdated"),
     }

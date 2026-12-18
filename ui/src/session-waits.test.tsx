@@ -310,3 +310,41 @@ describe("unified session wait rendering", () => {
     expect(intervalSpy).not.toHaveBeenCalled();
   });
 });
+
+it("distinguishes wait delivery from a pending condition and only names an accepted turn", () => {
+  const started = makeDelegationWait({
+    registration: "consumed",
+    delivery: "started",
+    resume: {
+      milestone: "firstResume", promptId: "prompt-a", disposition: "accepted",
+      messageId: "msg-a", turnGeneration: 4,
+    },
+  });
+  const unknown = makeTestRunWait({
+    registration: "consumed",
+    delivery: "unknown",
+    resume: {
+      milestone: "recordFollowUp", promptId: "prompt-b", disposition: "ambiguous",
+      messageId: "msg-b", turnGeneration: 5, reason: "Restart during handoff",
+    },
+  });
+  expect(describeSessionWaitActivity([started])).toBeNull();
+  const indicator = (waits: SessionWaitView[]) => (
+    <SessionWaitsContext.Provider value={{ "session-owner": waits }}>
+      <SessionWaitIndicator sessionId="session-owner" status="idle" />
+    </SessionWaitsContext.Provider>
+  );
+  const canvas = render(indicator([started]));
+  expect(canvas.container).toBeEmptyDOMElement();
+  canvas.rerender(indicator([started, unknown]));
+  expect(canvas.container).toHaveTextContent("Restart during handoff");
+  expect(canvas.container).not.toHaveTextContent("message msg-a");
+  expect(describeSessionWaitActivity([started, unknown])?.prompt).toContain("Restart during handoff");
+  const details = formatSessionWaitsPrompt([started, unknown]);
+  expect(details).toContain("Wait resume started");
+  expect(details).toContain("message msg-a · turn 4");
+  expect(details).toContain("Verification follow-up unknown");
+  expect(details).toContain("run-local-1 (passed, verdict pass, evidence rejected)");
+  expect(details).toContain("Restart during handoff");
+  expect(details).not.toContain("turn 5");
+});

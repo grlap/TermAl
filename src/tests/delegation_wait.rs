@@ -5,7 +5,7 @@
 //! delta, read-only enforcement, or result recovery tests.
 
 use super::delegation_support::{
-    boot_on_delegation_root, finish_delegation_child_with_assistant_text,
+    boot_on_delegation_root, confirm_parent_wake, finish_delegation_child_with_assistant_text,
     install_delegation_codex_runtime, install_required_review_delegation,
     mark_delegation_as_unstructured_explorer, structured_review_request,
     temp_delegation_state_paths, test_app_state_with_delegation_codex_runtime,
@@ -375,7 +375,7 @@ fn explorer_packet_non_findings_sections_and_heading_depth_boundaries() {
 
 #[test]
 fn explorer_stopped_after_partial_findings_marks_incomplete() {
-    let state = test_app_state();
+    let (mut state, wake_rx) = test_app_state_with_delegation_codex_runtime("wait-parent");
     let parent_id = test_session_id(&state, Agent::Codex);
     let created = state
         .create_read_only_delegation(
@@ -401,6 +401,7 @@ fn explorer_stopped_after_partial_findings_marks_incomplete() {
             },
         )
         .unwrap();
+    let writer = super::prompt_delivery::DeliveryWriter::attach(&mut state);
     {
         let mut inner = state.inner.lock().unwrap();
         let child_index = inner
@@ -449,6 +450,7 @@ fn explorer_stopped_after_partial_findings_marks_incomplete() {
     assert_eq!(raw.output, "## Findings\n- **High · Validate the header.**");
     assert!(raw.complete);
     assert!(!raw.summary_fallback);
+    confirm_parent_wake(&writer, &wake_rx, &parent_id);
     let inner = state.inner.lock().unwrap();
     let parent = inner
         .sessions
@@ -919,7 +921,7 @@ fn explorer_runtime_error_and_missing_runtime_after_plain_findings_mark_incomple
         ("runtime-error", SessionStatus::Error, false),
         ("missing-runtime", SessionStatus::Active, true),
     ] {
-        let state = test_app_state();
+        let (mut state, wake_rx) = test_app_state_with_delegation_codex_runtime("wait-parent");
         let parent_id = test_session_id(&state, Agent::Codex);
         let created = state
             .create_read_only_delegation(
@@ -945,6 +947,7 @@ fn explorer_runtime_error_and_missing_runtime_after_plain_findings_mark_incomple
                 },
             )
             .unwrap();
+        let writer = super::prompt_delivery::DeliveryWriter::attach(&mut state);
         let output = "## Findings\n- **High · Validate the header.**";
         {
             let mut inner = state.inner.lock().unwrap();
@@ -988,6 +991,7 @@ fn explorer_runtime_error_and_missing_runtime_after_plain_findings_mark_incomple
             .unwrap();
         assert_eq!(raw.output, output);
         assert!(!raw.summary_fallback);
+        confirm_parent_wake(&writer, &wake_rx, &parent_id);
         let inner = state.inner.lock().unwrap();
         let parent = inner
             .sessions
@@ -1160,7 +1164,7 @@ fn explorer_prose_results_mark_incomplete_even_with_valid_findings_while_structu
     let long_summary_output = format!(
         "## Result\nStatus: completed\nSummary: {long_summary_prefix}{hidden_high_tail}\nFindings:\n- **Low · Minor wording nit in error message.**\nFiles Inspected:\n- None"
     );
-    let state = test_app_state();
+    let (mut state, wake_rx) = test_app_state_with_delegation_codex_runtime("wait-parent");
     let parent_id = test_session_id(&state, Agent::Codex);
     let created = state
         .create_read_only_delegation(
@@ -1186,6 +1190,7 @@ fn explorer_prose_results_mark_incomplete_even_with_valid_findings_while_structu
             },
         )
         .unwrap();
+    let writer = super::prompt_delivery::DeliveryWriter::attach(&mut state);
     finish_delegation_child_with_assistant_text(
         &state,
         &created.delegation.child_session_id,
@@ -1203,6 +1208,7 @@ fn explorer_prose_results_mark_incomplete_even_with_valid_findings_while_structu
     assert_eq!(response.result.findings.len(), 1);
     assert_eq!(response.result.findings[0].severity, "Low");
     let wake = {
+        confirm_parent_wake(&writer, &wake_rx, &parent_id);
         let inner = state.inner.lock().unwrap();
         let parent = inner
             .sessions
@@ -1401,7 +1407,8 @@ fn explorer_prose_results_mark_incomplete_even_with_valid_findings_while_structu
     // Removing a still-active Explorer child session after it emitted partial
     // assistant prose must inspect resident output before removal and fail
     // closed (not certify `failed_without_output`).
-    let removal_state = test_app_state();
+    let (mut removal_state, removal_rx) =
+        test_app_state_with_delegation_codex_runtime("removal-parent");
     let removal_parent = test_session_id(&removal_state, Agent::Codex);
     let removal_created = removal_state
         .create_read_only_delegation(
@@ -1427,6 +1434,7 @@ fn explorer_prose_results_mark_incomplete_even_with_valid_findings_while_structu
             },
         )
         .unwrap();
+    let removal_writer = super::prompt_delivery::DeliveryWriter::attach(&mut removal_state);
     {
         let mut inner = removal_state.inner.lock().unwrap();
         let child_index = inner
@@ -1465,6 +1473,7 @@ fn explorer_prose_results_mark_incomplete_even_with_valid_findings_while_structu
     )
     .unwrap();
     assert!(removal_wire["delegation"]["attempt"]["originalOutputUnavailable"].is_null());
+    confirm_parent_wake(&removal_writer, &removal_rx, &removal_parent);
     let removal_wake = {
         let inner = removal_state.inner.lock().unwrap();
         let parent = inner
@@ -1675,7 +1684,7 @@ fn explorer_prose_results_mark_incomplete_even_with_valid_findings_while_structu
 #[test]
 fn completed_explorer_removed_before_all_wait_fan_in_reports_unavailable_original_instead_of_dead_locator()
  {
-    let state = test_app_state();
+    let (mut state, wake_rx) = test_app_state_with_delegation_codex_runtime("wait-parent");
     let parent_id = test_session_id(&state, Agent::Codex);
     let hidden_high_tail = "High - Tail finding past the summary cutoff.";
     let long_summary_output = format!(
@@ -1722,6 +1731,7 @@ fn completed_explorer_removed_before_all_wait_fan_in_reports_unavailable_origina
             },
         )
         .unwrap();
+    let writer = super::prompt_delivery::DeliveryWriter::attach(&mut state);
 
     // First child completes while second child keeps the all-mode wait pending.
     finish_delegation_child_with_assistant_text(
@@ -1845,6 +1855,7 @@ fn completed_explorer_removed_before_all_wait_fan_in_reports_unavailable_origina
     assert!(second_wire["delegation"]["result"]["originalOutputUnavailable"].is_null());
 
     let wake = {
+        confirm_parent_wake(&writer, &wake_rx, &parent_id);
         let inner = state.inner.lock().unwrap();
         let parent = inner
             .sessions
@@ -1919,7 +1930,8 @@ fn completed_explorer_removed_before_all_wait_fan_in_reports_unavailable_origina
     // Legacy restored record whose child session is absent and whose persisted
     // `original_output_unavailable` flag defaulted to false must also avoid a dead locator
     // during all-mode fan-in without any transcript I/O.
-    let legacy_state = test_app_state();
+    let (mut legacy_state, legacy_rx) =
+        test_app_state_with_delegation_codex_runtime("legacy-parent");
     let legacy_parent = test_session_id(&legacy_state, Agent::Codex);
     let legacy_sibling = legacy_state
         .create_read_only_delegation(
@@ -1980,6 +1992,7 @@ fn completed_explorer_removed_before_all_wait_fan_in_reports_unavailable_origina
             },
         )
         .unwrap();
+    let legacy_writer = super::prompt_delivery::DeliveryWriter::attach(&mut legacy_state);
     let legacy_page = legacy_state
         .get_delegation_result_output(&legacy_parent, "delegation-explorer-legacy-absent", 0, 4096)
         .unwrap();
@@ -2031,6 +2044,7 @@ fn completed_explorer_removed_before_all_wait_fan_in_reports_unavailable_origina
     legacy_state
         .refresh_delegation_for_child_session(&legacy_sibling.delegation.child_session_id)
         .unwrap();
+    confirm_parent_wake(&legacy_writer, &legacy_rx, &legacy_parent);
     let legacy_wake = {
         let inner = legacy_state.inner.lock().unwrap();
         let parent = inner
@@ -2183,7 +2197,7 @@ fn completed_explorer_removed_before_all_wait_fan_in_reports_unavailable_origina
     // non-result command records: fan-in must not perform transcript I/O or promise
     // unconditional original availability, and must emit conditional cold-tail
     // guidance acknowledging `summaryFallback: true` in both guidance sections.
-    let cold_state = test_app_state();
+    let (mut cold_state, cold_rx) = test_app_state_with_delegation_codex_runtime("cold-parent");
     let cold_parent = test_session_id(&cold_state, Agent::Codex);
     let cold_first = cold_state
         .create_read_only_delegation(
@@ -2226,6 +2240,7 @@ fn completed_explorer_removed_before_all_wait_fan_in_reports_unavailable_origina
             },
         )
         .unwrap();
+    let cold_writer = super::prompt_delivery::DeliveryWriter::attach(&mut cold_state);
     {
         let mut inner = cold_state.inner.lock().unwrap();
         let child_index = inner
@@ -2294,6 +2309,7 @@ fn completed_explorer_removed_before_all_wait_fan_in_reports_unavailable_origina
     cold_state
         .refresh_delegation_for_child_session(&cold_second.delegation.child_session_id)
         .unwrap();
+    confirm_parent_wake(&cold_writer, &cold_rx, &cold_parent);
     let cold_wake = {
         let inner = cold_state.inner.lock().unwrap();
         // Rendering the fan-in must not hydrate the cold child in memory.
@@ -2444,7 +2460,7 @@ fn assert_explorer_result_delivery(
 }
 
 fn explorer_result_and_resume_wake(output: &str) -> (DelegationResultResponse, String) {
-    let state = test_app_state();
+    let (mut state, wake_rx) = test_app_state_with_delegation_codex_runtime("wait-parent");
     let parent_id = test_session_id(&state, Agent::Codex);
     let created = state
         .create_read_only_delegation(
@@ -2470,6 +2486,7 @@ fn explorer_result_and_resume_wake(output: &str) -> (DelegationResultResponse, S
             },
         )
         .unwrap();
+    let writer = super::prompt_delivery::DeliveryWriter::attach(&mut state);
     finish_delegation_child_with_assistant_text(
         &state,
         &created.delegation.child_session_id,
@@ -2487,6 +2504,7 @@ fn explorer_result_and_resume_wake(output: &str) -> (DelegationResultResponse, S
     assert_eq!(raw.output, output);
     assert!(raw.complete);
     assert!(!raw.summary_fallback);
+    confirm_parent_wake(&writer, &wake_rx, &parent_id);
     let inner = state.inner.lock().unwrap();
     let parent = inner
         .sessions
@@ -2703,10 +2721,14 @@ fn delegation_wait_resume_respects_a_preexisting_user_queue_barrier() {
         Vec::new(),
     );
 
-    let result = queue_delegation_wait_resume_locked(
+    let result = queue_native_wait_resume_locked(
         &mut inner,
         &parent_session_id,
         "workflow resume queued during boot".to_owned(),
+        crate::prompt_queue::wait_delivery::Source::Delegation(
+            &super::session_stop_idle_wait::seeded_delegation_wait("barrier", &parent_session_id),
+        ),
+        &mut Vec::new(),
     );
 
     assert!(result.prompt_queued);
@@ -2729,7 +2751,7 @@ fn delegation_wait_resume_respects_a_preexisting_user_queue_barrier() {
 
 #[test]
 fn delegation_wait_all_queues_consolidated_parent_resume_after_children_finish() {
-    let state = test_app_state();
+    let (mut state, wake_rx) = test_app_state_with_delegation_codex_runtime("wait-parent");
     let parent_session_id = test_session_id(&state, Agent::Codex);
     let first = state
         .create_read_only_delegation(
@@ -2772,6 +2794,7 @@ fn delegation_wait_all_queues_consolidated_parent_resume_after_children_finish()
             },
         )
         .expect("wait should be scheduled");
+    let writer = super::prompt_delivery::DeliveryWriter::attach(&mut state);
     assert!(!wait.resume_prompt_queued);
     assert!(!wait.resume_dispatch_requested);
     assert_delegation_wait_response_serializes_queue_flags(&wait, false, false);
@@ -2814,6 +2837,7 @@ fn delegation_wait_all_queues_consolidated_parent_resume_after_children_finish()
         .refresh_delegation_for_child_session(&second.delegation.child_session_id)
         .expect("second refresh should complete and resume parent");
 
+    confirm_parent_wake(&writer, &wake_rx, &parent_session_id);
     let inner = state.inner.lock().expect("state mutex poisoned");
     assert!(inner.delegation_waits.is_empty());
     let parent = inner
@@ -3640,7 +3664,8 @@ fn delegation_wait_missing_record_prompt_uses_resume_prompt_cap() {
 
 #[test]
 fn delegation_wait_dispatches_resume_prompt_to_idle_parent_runtime() {
-    let (state, input_rx) =
+    use super::prompt_delivery::{DeliveryWriter, HeldFence};
+    let (mut state, input_rx) =
         test_app_state_with_delegation_codex_runtime("delegation-wait-parent-dispatch");
     let parent_session_id = test_session_id(&state, Agent::Codex);
     let created = state
@@ -3689,6 +3714,7 @@ fn delegation_wait_dispatches_resume_prompt_to_idle_parent_runtime() {
         )
         .expect("wait should be scheduled");
 
+    let writer = DeliveryWriter::attach(&mut state);
     finish_delegation_child_with_assistant_text(
         &state,
         &created.delegation.child_session_id,
@@ -3698,6 +3724,9 @@ fn delegation_wait_dispatches_resume_prompt_to_idle_parent_runtime() {
         .refresh_delegation_for_child_session(&created.delegation.child_session_id)
         .expect("child completion should resume the parent");
 
+    writer.take(HeldFence::Durability).finish(Ok(()));
+    assert!(input_rx.try_recv().is_err());
+    writer.take(HeldFence::WriteAhead).finish(Ok(()));
     match recv_within_guard(&input_rx, "parent resume prompt should dispatch to runtime")
         .expect("parent resume prompt should dispatch to runtime")
     {
@@ -3981,6 +4010,24 @@ fn delegation_wait_reconciles_after_restart_recovery() {
         state.shutdown_persist_blocking();
     }
 
+    // Keep the wait row held throughout boot. A fast ACK must not be the
+    // reason the recovered mailbox wake can take its earlier FIFO slot.
+    let release = phase_sync::ReleaseGateOnDrop::new();
+    let gate = release.gate();
+    let (settled_tx, settled_rx) = mpsc::channel();
+    TEST_QUEUED_PROMPT_FENCE_CLOCK.with(|slot| {
+        *slot.borrow_mut() = Some(EngramBudgetClock::scripted());
+    });
+    TEST_QUEUED_PROMPT_SETTLEMENT_ENTRY.with(|slot| {
+        *slot.borrow_mut() = Some(Arc::new(move || phase_sync::wait_for_gate(&gate, true)));
+    });
+    TEST_QUEUED_PROMPT_SETTLEMENT.with(|slot| {
+        *slot.borrow_mut() = Some(Arc::new(move |phase| {
+            if phase == "released" {
+                let _ = settled_tx.send(());
+            }
+        }));
+    });
     let restarted = boot_on_delegation_root(&temp_root, || {
         AppState::new_with_paths(
             project_root.to_string_lossy().into_owned(),
@@ -4006,6 +4053,9 @@ fn delegation_wait_reconciles_after_restart_recovery() {
         assert_eq!(parent.queued_prompts.len(), 2);
         assert_eq!(parent.queued_prompts[0].source, QueuedPromptSource::Mailbox);
         let resume_prompt = &parent.queued_prompts[1];
+        assert!(
+            !parent.queued_prompt_durability_holds[&resume_prompt.pending_prompt.id].acknowledged
+        );
         assert_eq!(resume_prompt.source, QueuedPromptSource::Orchestrator);
         assert!(resume_prompt.pending_prompt.text.contains("Restart fan-in"));
         assert!(resume_prompt.pending_prompt.text.contains(&delegation_id));
@@ -4017,6 +4067,8 @@ fn delegation_wait_reconciles_after_restart_recovery() {
         );
     }
 
+    release.release();
+    phase_sync::receive(&settled_rx, "wait row settled after mailbox recovery");
     let (runtime, input_rx, _process) =
         test_shared_codex_runtime("delegation-wait-mailbox-order-runtime");
     install_single_wire_codex_fixture(&restarted, Some(runtime));
@@ -4111,7 +4163,7 @@ fn delegation_wait_reconciles_missing_parent_after_restart() {
 
 #[test]
 fn delegation_wait_reconciles_when_child_session_is_removed() {
-    let state = test_app_state();
+    let (mut state, wake_rx) = test_app_state_with_delegation_codex_runtime("wait-parent");
     state.select_test_scripted_engram_budget_clock();
     let parent_session_id = test_session_id(&state, Agent::Codex);
     let created = state
@@ -4138,11 +4190,13 @@ fn delegation_wait_reconciles_when_child_session_is_removed() {
             },
         )
         .expect("wait should be scheduled");
+    let writer = super::prompt_delivery::DeliveryWriter::attach(&mut state);
 
     state
         .kill_session(&created.delegation.child_session_id)
         .expect("child session removal should succeed");
 
+    confirm_parent_wake(&writer, &wake_rx, &parent_session_id);
     let inner = state.inner.lock().expect("state mutex poisoned");
     assert!(inner.delegation_waits.is_empty());
     let delegation = inner

@@ -26,12 +26,13 @@ struct PromotedCodexReceipt {
 
 impl PromotedCodexReceipt {
     fn new(label: &str) -> Self {
-        Self::prepare(label, false).0
+        Self::prepare(label, false, false).0
     }
 
     fn prepare(
         label: &str,
         restored_resume: bool,
+        native_wait: bool,
     ) -> (
         Self,
         Option<QueuedTurnOwner>,
@@ -57,7 +58,18 @@ impl PromotedCodexReceipt {
             });
             record.session.status = SessionStatus::Idle;
         }
-        let id = {
+        let id = if native_wait {
+            let mut inner = state.inner.lock().unwrap();
+            inner
+                .delegation_waits
+                .push(super::session_stop_idle_wait::seeded_delegation_wait(
+                    "exit-before-write",
+                    &session,
+                ));
+            let refresh = crate::delegations::refresh_delegation_waits_locked(&mut inner);
+            state.commit_locked(&mut inner).unwrap();
+            refresh.dispatch_parents[0].1.clone()
+        } else {
             let mut inner = state.inner.lock().unwrap();
             let prompt = PendingPrompt {
                 engram_interrupted: false,
@@ -232,7 +244,8 @@ impl PromotedCodexReceipt {
 
 #[test]
 fn a_restored_promoted_resume_delivers_once_and_cannot_replay_after_its_provider_write() {
-    let (promoted, owner, input) = PromotedCodexReceipt::prepare("restored-resume-write", true);
+    let (promoted, owner, input) =
+        PromotedCodexReceipt::prepare("restored-resume-write", true, false);
     let owner = owner.expect("the restored head was owned by its explicit Resume");
     let nonce = promoted.receipt().write_ahead;
     assert!(
@@ -510,6 +523,530 @@ fn a_receipt_settled_before_the_write_keeps_codex_from_writing_turn_start() {
     promoted.finish();
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn composer_send_inside_codex_refusal_claim_needs_the_row_proof_and_cleanup() {
+    use super::prompt_delivery::native_waits::composer_send;
+    use crate::persist::PersistFenceError;
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Order {
+        AckFirst,
+        CleanupFirst,
+        FailedBeforeSend,
+        FailedAfterSend,
+        Paused,
+    }
+    for order in [
+        Order::AckFirst,
+        Order::CleanupFirst,
+        Order::FailedBeforeSend,
+        Order::FailedAfterSend,
+        Order::Paused,
+    ] {
+        let (promoted, _, input) = PromotedCodexReceipt::prepare("claimed-refusal", false, true);
+        let state = &promoted.state;
+        let session = &promoted.session;
+        let writer = promoted.writer.as_ref().unwrap();
+        let turn = promoted.command.active_turn_generation;
+        let token = RuntimeToken::Codex(promoted.runtime.runtime_id.clone());
+        state.note_prompt_delivery_outcome(
+            session,
+            Some(turn),
+            PromptDeliveryOutcome::Rejected("refused before write".into()),
+        );
+        let row = writer.take(HeldFence::Durability);
+        let id = state.snapshot().session_waits[session][0]
+            .resume
+            .as_ref()
+            .unwrap()
+            .prompt_id
+            .clone();
+        assert_ne!(id, promoted.id);
+        let nonce = || {
+            let inner = state.inner.lock().unwrap();
+            inner.sessions[inner.find_session_index(session).unwrap()]
+                .queued_prompt_durability_holds[&id]
+                .nonce
+                .clone()
+        };
+        let first = nonce();
+        let claim = state
+            .claim_turn_terminalization_if_runtime_matches(session, &token, turn)
+            .unwrap()
+            .unwrap();
+        if order == Order::FailedBeforeSend {
+            state.settle_queued_prompt_durability(
+                session,
+                &id,
+                &first,
+                Err(PersistFenceError::Deadline),
+            );
+        }
+        composer_send(state, session, "human during claim").await;
+        let current = nonce();
+        let row = if order == Order::FailedBeforeSend {
+            assert_ne!(current, first);
+            row.finish(Ok(()));
+            writer.take(HeldFence::Durability)
+        } else {
+            assert_eq!(current, first);
+            row
+        };
+        let receipt = || PromotedCodexReceipt::receipt_of(state, session, &id);
+        if order != Order::CleanupFirst {
+            let result = if order == Order::FailedAfterSend {
+                Err(PersistFenceError::Deadline)
+            } else {
+                Ok(())
+            };
+            state.settle_queued_prompt_durability(session, &id, &current, result);
+        }
+        assert_eq!(receipt().attempt, 0, "{order:?}");
+        if order == Order::Paused {
+            let mut inner = state.inner.lock().unwrap();
+            let record = inner.session_mut(session).unwrap();
+            record.set_auto_dispatch_blocked(true);
+            record.set_auto_dispatch_blocked(false);
+            state.commit_locked(&mut inner).unwrap();
+        }
+        assert!(
+            state
+                .fail_turn_and_retain_runtime_if_owned(session, &token, turn, claim, "refused")
+                .unwrap()
+        );
+        if order == Order::CleanupFirst {
+            assert_eq!(receipt().attempt, 0);
+            state.settle_queued_prompt_durability(session, &id, &current, Ok(()));
+        }
+        row.finish(Ok(()));
+        if matches!(order, Order::FailedAfterSend | Order::Paused) {
+            state.persist_settlement_lifetime.stop_and_join();
+            assert_eq!(receipt().attempt, 0);
+            if order == Order::FailedAfterSend {
+                let inner = state.inner.lock().unwrap();
+                let record = &inner.sessions[inner.find_session_index(session).unwrap()];
+                assert!(
+                    record.queued_prompt_durability_holds[&id]
+                        .failure
+                        .as_ref()
+                        .unwrap()
+                        .contains("Deadline")
+                );
+            }
+        } else {
+            assert_eq!(receipt().attempt, 1, "{order:?}");
+            writer.take(HeldFence::WriteAhead).finish(Ok(()));
+            let next = || match recv_within_guard(&input, "Codex FIFO command") {
+                Ok(CodexRuntimeCommand::Prompt { command, .. }) => command,
+                _ => panic!("missing Codex prompt for {order:?}"),
+            };
+            let report = next();
+            assert!(report.prompt.contains("exit-before-write"));
+            assert!(input.try_recv().is_err());
+            state.note_prompt_delivery_outcome(
+                session,
+                Some(report.active_turn_generation),
+                PromptDeliveryOutcome::Accepted,
+            );
+            state
+                .finish_turn_ok_if_runtime_matches(session, &token)
+                .unwrap();
+            assert!(next().prompt.contains("human during claim"));
+        }
+        assert!(input.try_recv().is_err());
+        drop(input);
+        promoted.finish();
+    }
+}
+
+#[test]
+fn recovered_wait_keeps_its_boot_activation_across_codex_login_and_row_proof() {
+    use crate::persist::PersistedState;
+    use crate::prompt_queue::{TEST_QUEUED_PROMPT_FENCE_CLOCK, TEST_QUEUED_PROMPT_SETTLEMENT};
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Order {
+        LoginFirst,
+        RowFirst,
+        PauseBeforeLogin,
+        StopBeforeLogin,
+        CancelBeforeLogin,
+    }
+    for (order, during_attempt) in [
+        (Order::LoginFirst, false),
+        (Order::RowFirst, false),
+        (Order::PauseBeforeLogin, false),
+        (Order::StopBeforeLogin, false),
+        (Order::CancelBeforeLogin, false),
+        (Order::RowFirst, true),
+        (Order::PauseBeforeLogin, true),
+        (Order::StopBeforeLogin, true),
+        (Order::CancelBeforeLogin, true),
+    ] {
+        let mut state = test_app_state();
+        state.select_test_scripted_engram_budget_clock();
+        let session = test_session_id(&state, Agent::Codex);
+        let writer = DeliveryWriter::attach(&mut state);
+        let id = {
+            let mut inner = state.inner.lock().unwrap();
+            // Only the producer marker landed before the crash.
+            let before = PersistedState::from_inner(&inner);
+            inner
+                .delegation_waits
+                .push(super::session_stop_idle_wait::seeded_delegation_wait(
+                    "waiting-for-login",
+                    &session,
+                ));
+            let refresh = crate::delegations::refresh_delegation_waits_locked(&mut inner);
+            let mut saved = PersistedState::from_inner(&inner);
+            saved.sessions = before.sessions;
+            *inner = saved.into_inner().unwrap();
+            refresh.dispatch_parents[0].1.clone()
+        };
+        let boot_login = (!during_attempt).then(|| state.hold_codex_login_for_test(false));
+        let (runtime, input, _process) = test_shared_codex_runtime("boot-login");
+        install_single_wire_codex_fixture(&state, Some(runtime));
+        state.resume_ready_named_root_continuations_after_boot();
+        TEST_QUEUED_PROMPT_FENCE_CLOCK.with(|slot| {
+            *slot.borrow_mut() = Some(EngramBudgetClock::scripted());
+        });
+        let (tx, released) = mpsc::channel();
+        TEST_QUEUED_PROMPT_SETTLEMENT.with(|slot| {
+            *slot.borrow_mut() = Some(Arc::new(move |phase| {
+                if phase == "released" {
+                    tx.send(()).unwrap();
+                }
+            }));
+        });
+        state.request_recovered_wait_rows();
+        let row = writer.take(HeldFence::Durability);
+        state.dispatch_orphaned_workflow_prompts();
+        let receipt = || PromotedCodexReceipt::receipt_of(&state, &session, &id);
+        assert_eq!(receipt().attempt, 0);
+        let acknowledge = || {
+            row.finish(Ok(()));
+            phase_sync::receive(&released, "recovered row release");
+        };
+        if order == Order::LoginFirst {
+            boot_login.unwrap()();
+            assert_eq!(receipt().attempt, 0);
+            acknowledge();
+        } else {
+            acknowledge();
+            assert_eq!(receipt().attempt, u32::from(during_attempt), "{order:?}");
+            let login = boot_login.unwrap_or_else(|| {
+                // Admission closes after the row ACK. Let the entire attempt
+                // callback (including cleanup) finish before reopening it.
+                let proof = writer.take(HeldFence::WriteAhead);
+                let first = receipt();
+                assert_eq!(first.attempt, 1);
+                let login = state.hold_codex_login_for_test(true);
+                proof.finish(Ok(()));
+                state.persist_settlement_lifetime.stop_and_join();
+                state.persist_settlement_lifetime.reopen();
+                let pending = receipt();
+                assert_eq!(pending.disposition, PromptDeliveryDisposition::Pending);
+                assert_ne!(pending.write_ahead, first.write_ahead);
+                assert_eq!(pending.attempt, 1);
+                assert!(matches!(input.try_recv(), Err(mpsc::TryRecvError::Empty)));
+                login
+            });
+            if order == Order::PauseBeforeLogin {
+                let mut inner = state.inner.lock().unwrap();
+                let record = inner.session_mut(&session).unwrap();
+                record.set_auto_dispatch_blocked(true);
+                record.set_auto_dispatch_blocked(false);
+                state.commit_locked(&mut inner).unwrap();
+            } else if order == Order::StopBeforeLogin {
+                state.stop_idle_waiting_session(&session).unwrap().unwrap();
+            } else if order == Order::CancelBeforeLogin {
+                let mut inner = state.inner.lock().unwrap();
+                let successor = PendingPrompt {
+                    id: inner.next_message_id(),
+                    timestamp: stamp_now(),
+                    text: "keep queued after login".into(),
+                    expanded_text: None,
+                    source: None,
+                    attachments: Vec::new(),
+                    engram_interrupted: false,
+                    is_engram_retained: false,
+                };
+                queue_prompt_on_record(inner.session_mut(&session).unwrap(), successor, Vec::new());
+                drop(inner);
+                state.cancel_queued_prompt(&session, &id).unwrap();
+            }
+            login();
+        }
+        assert!(matches!(input.try_recv(), Err(mpsc::TryRecvError::Empty)));
+        if matches!(order, Order::LoginFirst | Order::RowFirst) {
+            assert_eq!(
+                receipt().attempt,
+                1 + u32::from(during_attempt),
+                "{order:?}"
+            );
+            writer.take(HeldFence::WriteAhead).finish(Ok(()));
+            match phase_sync::receive(&input, "recovered Codex report") {
+                CodexRuntimeCommand::Prompt { command, .. } => {
+                    assert!(command.prompt.contains("waiting-for-login"));
+                }
+                _ => panic!("expected the recovered report"),
+            }
+        } else {
+            assert_eq!(receipt().attempt, u32::from(during_attempt), "{order:?}");
+            if order == Order::CancelBeforeLogin {
+                let inner = state.inner.lock().unwrap();
+                let record = &inner.sessions[inner.find_session_index(&session).unwrap()];
+                assert_eq!(record.queued_prompts.len(), 1);
+                assert_eq!(
+                    record.queued_prompts[0].pending_prompt.text,
+                    "keep queued after login"
+                );
+            }
+        }
+        state.persist_settlement_lifetime.stop_and_join();
+        assert!(matches!(input.try_recv(), Err(mpsc::TryRecvError::Empty)));
+        drop(input);
+        drop(writer);
+        release_state(state);
+    }
+}
+
+#[test]
+fn exit_before_codex_writes_a_native_wait_restores_it_ahead_of_the_successor() {
+    let baseline = measure_unsent_exit(&[]);
+    let with_unknown = measure_unsent_exit(&["older-a", "older-b"]);
+    assert_eq!(baseline, with_unknown, "only the published wait list grows");
+}
+
+fn measure_unsent_exit(unknown: &[&str]) -> usize {
+    use crate::prompt_queue::{TEST_RECEIPT_WORK, TEST_WAIT_OUTPUT, wait_delivery};
+    use crate::session_waits::SessionWaitDeliveryState as Stage;
+    let (promoted, _, input) = PromotedCodexReceipt::prepare("exit-before-wait", false, true);
+    let state = &promoted.state;
+    let session = &promoted.session;
+    let token = RuntimeToken::Codex(promoted.runtime.runtime_id.clone());
+    assert_eq!(
+        promoted.receipt().runtime_write,
+        PromptRuntimeWrite::Pending
+    );
+    assert!(matches!(
+        state
+            .dispatch_turn(
+                session,
+                SendMessageRequest {
+                    text: "successor".into(),
+                    expanded_text: None,
+                    attachments: Vec::new(),
+                    source_session_id: None,
+                    source_mailbox: None,
+                }
+            )
+            .unwrap(),
+        DispatchTurnResult::Queued
+    ));
+
+    // A crash with only the handoff on disk cannot prove non-delivery.
+    let boot = crate::persist::PersistedState::from_inner(&state.inner.lock().unwrap())
+        .into_inner()
+        .unwrap();
+    let owner = &boot.sessions[boot.find_session_index(session).unwrap()];
+    assert_eq!(owner.queued_prompts.len(), 1);
+    assert_eq!(owner.queued_prompts[0].pending_prompt.text, "successor");
+    assert_eq!(
+        boot.published_session_waits.lock().unwrap().by_session[session][0].delivery,
+        Stage::Unknown
+    );
+
+    // Model older unresolved attempts alongside a full bounded history.
+    // The new rejection must evict one settled receipt, never an Unknown.
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let copies = Arc::new(AtomicUsize::new(0));
+    let limit = crate::prompt_queue::PROMPT_DELIVERY_SETTLED_LIMIT;
+    {
+        let mut inner = state.inner.lock().unwrap();
+        let index = inner.find_session_index(session).unwrap();
+        super::prompt_delivery::native_waits::seed_unknowns(
+            &mut inner, index, session, unknown, &copies,
+        );
+        let record = &mut inner.sessions[index];
+        let mut settled = record.prompt_deliveries[&promoted.id].clone();
+        settled.wait_resume = None;
+        settled.entry = None;
+        settled.disposition = PromptDeliveryDisposition::Accepted;
+        for n in 0..limit {
+            settled.sequence = n as u64 + 1;
+            record
+                .prompt_deliveries
+                .insert_mut(format!("settled-{n}"), settled.clone());
+        }
+        record
+            .prompt_deliveries
+            .get_mut(&promoted.id)
+            .unwrap()
+            .sequence = (limit + 1) as u64;
+        sync_pending_prompts(record);
+        state.commit_locked(&mut inner).unwrap();
+    }
+    let before = state.snapshot().session_waits[session]
+        .iter()
+        .filter(|view| view.wait_id != "exit-before-write")
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(before.len(), unknown.len());
+    assert!(before.iter().all(|view| view.delivery == Stage::Unknown));
+    let mut deltas = state.subscribe_delta_events();
+    // Keep the production SSE capture alive through the first mutable
+    // access. Check both other consumers of this exact pre-exit revision.
+    copies.store(0, Ordering::Relaxed);
+    let (cut, saved, rollback) = {
+        let inner = state.inner.lock().unwrap();
+        let record = &inner.sessions[inner.find_session_index(session).unwrap()];
+        (
+            state.immutable_state_snapshot_locked(&inner),
+            crate::persist::PersistedSessionRecord::from_record(record),
+            record.capture_queue_promotion_snapshot(),
+        )
+    };
+    let captured_copies = copies.swap(0, Ordering::Relaxed);
+    // Live retirement knows the writer never started. No refusal callback.
+    TEST_RECEIPT_WORK.with(|n| n.set(0));
+    TEST_WAIT_OUTPUT.with(|n| n.set(0));
+    state
+        .handle_runtime_exit_if_matches(session, &token, Some("exit before turn/start"))
+        .unwrap();
+    let exit_copies = copies.swap(0, Ordering::Relaxed);
+    let work = TEST_RECEIPT_WORK.with(|n| n.get());
+    assert!(work > 0);
+    assert_eq!(TEST_WAIT_OUTPUT.with(|n| n.get()), 1 + unknown.len());
+    let old = cut.materialize();
+    let snapshot = state.snapshot();
+    assert!(old.revision < snapshot.revision);
+    let previous = old.session_waits[session]
+        .iter()
+        .find(|view| view.wait_id == "exit-before-write")
+        .unwrap();
+    assert_eq!(previous.delivery, Stage::Unknown);
+    assert_eq!(previous.resume.as_ref().unwrap().prompt_id, promoted.id);
+    for receipts in [&saved.prompt_deliveries, &rollback.prompt_deliveries] {
+        assert_eq!(
+            receipts[&promoted.id].disposition,
+            PromptDeliveryDisposition::HandingOff
+        );
+        assert_eq!(
+            receipts[&promoted.id].runtime_write,
+            PromptRuntimeWrite::Pending
+        );
+        assert!(receipts.contains_key("settled-0"));
+    }
+    assert!(saved.prompt_deliveries.ptr_eq(&rollback.prompt_deliveries));
+    let views = &snapshot.session_waits[session];
+    assert_eq!(&views[1..], before.as_slice());
+    let mut updates = Vec::new();
+    while let Ok(payload) = deltas.try_recv() {
+        if let DeltaEvent::SessionWaitsUpdated {
+            revision,
+            session_id,
+            waits,
+            ..
+        } = serde_json::from_str(&payload).unwrap()
+            && &session_id == session
+        {
+            updates.push((revision, waits));
+        }
+    }
+    assert_eq!(updates, vec![(snapshot.revision, views.clone())]);
+    assert_eq!(views[0].wait_id, "exit-before-write");
+    assert_eq!(views[0].delivery, Stage::Queued);
+    let replacement = &views[0].resume.as_ref().unwrap().prompt_id;
+    assert_ne!(replacement, &promoted.id);
+    let mut restored = {
+        let inner = state.inner.lock().unwrap();
+        let owner = &inner.sessions[inner.find_session_index(session).unwrap()];
+        assert_eq!(owner.queued_prompts.len(), 2);
+        assert_eq!(&owner.queued_prompts[0].pending_prompt.id, replacement);
+        assert_eq!(owner.queued_prompts[1].pending_prompt.text, "successor");
+        assert_eq!(owner.prompt_deliveries[replacement].attempt, 0);
+        assert!(!owner.prompt_deliveries.contains_key("settled-0"));
+        assert_eq!(owner.prompt_deliveries.size(), limit + unknown.len() + 1);
+        let wire = serde_json::to_value(&owner.session.prompt_deliveries).unwrap();
+        let decoded: crate::prompt_queue::PromptDeliveryViews =
+            serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(serde_json::to_value(decoded).unwrap(), wire);
+        let rows = wire.as_array().unwrap();
+        assert_eq!(rows.len(), owner.prompt_deliveries.size());
+        assert_eq!(rows[rows.len() - 2]["promptId"], promoted.id);
+        assert_eq!(rows[rows.len() - 2]["disposition"], "rejected");
+        assert_eq!(rows.last().unwrap()["promptId"], *replacement);
+        assert_eq!(rows.last().unwrap()["disposition"], "pending");
+        assert_eq!(owner.session.pending_prompts[0].id, *replacement);
+        assert_eq!(owner.session.pending_prompts[1].text, "successor");
+        assert!(
+            owner
+                .queued_prompt_durability_holds
+                .contains_key(replacement)
+        );
+        owner.clone()
+    };
+    // Model a later failed promotion on an isolated copy. The saved and
+    // rollback roots must keep their own queue and exact pre-mutation facts.
+    let persisted = crate::persist::PersistedSessionRecord::from_record(&restored);
+    let undo = restored.capture_queue_promotion_snapshot();
+    let head = restored.queued_prompts.pop_front().unwrap();
+    restored.prompt_deliveries.remove_mut(replacement);
+    restored.wait_prompt_ids = Default::default();
+    restored.session.prompt_deliveries = Default::default();
+    restored.restore_queue_promotion(undo, head, "no-committed-message");
+    assert!(
+        restored
+            .prompt_deliveries
+            .ptr_eq(&persisted.prompt_deliveries)
+    );
+    assert_eq!(&restored.queued_prompts[0].pending_prompt.id, replacement);
+    assert_eq!(
+        restored.prompt_deliveries[replacement].disposition,
+        PromptDeliveryDisposition::Pending
+    );
+    assert!(!restored.prompt_deliveries.contains_key("settled-0"));
+    let mut restored_views = Vec::new();
+    wait_delivery::append_views(&restored, &mut restored_views);
+    assert_eq!(&restored_views, views);
+    assert_eq!(
+        serde_json::to_value(&restored.session.prompt_deliveries).unwrap(),
+        serde_json::to_value(&persisted.session.prompt_deliveries).unwrap()
+    );
+    let rollback_copies = copies.swap(0, Ordering::Relaxed);
+
+    // Check both directions against the previous on-disk map, outside the lock.
+    let bytes = serde_json::to_vec(&persisted.prompt_deliveries).unwrap();
+    let legacy: std::collections::BTreeMap<String, PromptDelivery> =
+        serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(legacy.len(), limit + unknown.len() + 1);
+    let old_bytes = serde_json::to_vec(&legacy).unwrap();
+    let decoded: crate::prompt_queue::DeliveryReceipts =
+        serde_json::from_slice(&old_bytes).unwrap();
+    assert_eq!(serde_json::to_vec(&decoded).unwrap(), bytes);
+    let serialization_copies = copies.swap(0, Ordering::Relaxed);
+    promoted
+        .writer
+        .as_ref()
+        .unwrap()
+        .take(HeldFence::Durability)
+        .finish(Ok(()));
+    state.persist_settlement_lifetime.stop_and_join();
+    assert_eq!(
+        PromotedCodexReceipt::receipt_of(state, session, replacement).disposition,
+        PromptDeliveryDisposition::Pending
+    );
+    assert!(input.try_recv().is_err());
+    promoted.finish();
+    assert_eq!(
+        (captured_copies, exit_copies),
+        (0, 0),
+        "copies of unrelated private wait receipts during (capture, exit with held SSE cut)"
+    );
+    assert_eq!((rollback_copies, serialization_copies), (0, 0));
+    work
+}
+
 /// The two orders of a failure racing the writer. Failure first: the turn
 /// fails while the prompt is still unwritten, so the receipt is rejected and
 /// the writer, arriving later, writes nothing. Writer first: once turn/start
@@ -598,7 +1135,7 @@ fn a_receipted_command_whose_receipt_is_gone_is_denied_and_an_ordinary_prompt_is
             .session_mut_by_index(index)
             .unwrap()
             .prompt_deliveries
-            .remove(&promoted.id);
+            .remove_mut(&promoted.id);
     }
     let mut wire = Vec::new();
     let _ = handle_shared_codex_start_turn(

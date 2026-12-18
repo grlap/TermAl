@@ -5,7 +5,7 @@ import { registerAmbiguousNoticeReader } from "../app-live-state-hydration";
 import { hasDeliveryStatusRow } from "../queued-prompt-runnable";
 import { useSessionRecordSnapshot } from "../session-store";
 import { useTemporaryConversationNotices } from "../use-temporary-conversation-notices";
-import type { PendingPrompt, PromptDeliveryView } from "../types";
+import type { PendingPrompt, PromptDeliveryView, QueueResumeChoice } from "../types";
 import type { AgentSessionPanelProps } from "./AgentSessionPanel.types";
 import { MessageSlot } from "./session-message-leaves";
 import { PendingPromptCard, QueuePausedIndicator } from "./session-activity-cards";
@@ -41,15 +41,18 @@ function settledNotice(previous: PromptDeliveryView, current?: PromptDeliveryVie
   return { label: wasAmbiguous ? "Delivery was uncertain" : "Prompt handoff ended", reason: "This delivery notice is no longer active." };
 }
 
-type Props = Pick<AgentSessionPanelProps, "activeSessionId" | "onResumeSessionQueue" | "onCancelQueuedPrompt"
+type Props = Pick<AgentSessionPanelProps, "activeSessionId" | "onCancelQueuedPrompt"
   | "conversationSearchQuery" | "conversationSearchActiveItemKey" | "conversationSearchMatchedItemKeys"
-  | "onConversationSearchItemMount" | "onOpenMailbox">;
+  | "onConversationSearchItemMount" | "onOpenMailbox"> & {
+  resumableWaitId?: string;
+  onResumeSessionQueue?: (sessionId: string, choice?: QueueResumeChoice) => void;
+};
 
 export function SessionQueueStatus(props: Props) {
   return <QueueStatusForSession key={props.activeSessionId} {...props} />;
 }
 
-function QueueStatusForSession({ activeSessionId, onResumeSessionQueue, onCancelQueuedPrompt, onOpenMailbox = () => {},
+function QueueStatusForSession({ activeSessionId, resumableWaitId, onResumeSessionQueue, onCancelQueuedPrompt, onOpenMailbox = () => {},
   conversationSearchQuery, conversationSearchActiveItemKey, conversationSearchMatchedItemKeys,
   onConversationSearchItemMount }: Props) {
   const session = useSessionRecordSnapshot(activeSessionId);
@@ -105,10 +108,29 @@ function QueueStatusForSession({ activeSessionId, onResumeSessionQueue, onCancel
       const disposition = deliveries.get(prompt.id)?.disposition;
       return !prompt.localOnly && (disposition === undefined || disposition === "pending");
     }).length;
-    if (confirmedCount && session.queuePaused && !session.sourceTrackingRecovery &&
+    if (confirmedCount && !session.sourceTrackingRecovery &&
         session.status !== "active" && session.status !== "approval" && session.status !== "stopping") {
-      pause = <QueuePausedIndicator agent={session.agent} preview={session.preview} queuedCount={confirmedCount}
-        onResume={() => onResumeSessionQueue?.(session.id)} />;
+      if (session.queuePaused) {
+        pause = <QueuePausedIndicator agent={session.agent} preview={session.preview} queuedCount={confirmedCount}
+          onResume={() => onResumeSessionQueue?.(session.id)} />;
+      } else if (resumableWaitId && onResumeSessionQueue && deliveries.get(resumableWaitId)?.disposition === "pending") {
+        const prompt = prompts.find(row => row.id === resumableWaitId && !row.localOnly);
+        const { sessionMutationStamp } = session;
+        if (prompt && typeof sessionMutationStamp === "number") {
+          pause = (
+            <article className="activity-card activity-card-queue-paused" role="status">
+              <details className="queue-pause-details">
+                <summary>Wait result ready to resume</summary>
+                <p>Resume to send the queued result to this session.</p>
+              </details>
+              <button type="button" className="queue-resume-button" aria-label="Resume wait result"
+                onClick={() => onResumeSessionQueue(session.id, { prompt, sessionMutationStamp })}>
+                Resume
+              </button>
+            </article>
+          );
+        }
+      }
     }
   }
 

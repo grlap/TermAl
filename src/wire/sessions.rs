@@ -8,7 +8,7 @@
 use crate::MessageSequence;
 use crate::gemini::GeminiReasoning;
 use crate::orchestrators::is_false;
-use crate::prompt_queue::{PromptDeliveryView, ProviderHandoffHistoryView, ProviderHandoffView};
+use crate::prompt_queue::{PromptDeliveryViews, ProviderHandoffHistoryView, ProviderHandoffView};
 use crate::test_run::SessionTestRunActivitySnapshot;
 use crate::wire::agents::{
     Agent, ClaudeApprovalMode, ClaudeEffortLevel, CodexApprovalPolicy, CodexReasoningEffort,
@@ -140,8 +140,8 @@ pub(crate) struct Session {
     /// Delivery receipts of the session's receipted prompts, oldest first:
     /// pending, handing-off, accepted, rejected or ambiguous
     /// (`prompt_delivery.rs`).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) prompt_deliveries: Vec<PromptDeliveryView>,
+    #[serde(default, skip_serializing_if = "PromptDeliveryViews::is_empty")]
+    pub(crate) prompt_deliveries: PromptDeliveryViews,
     /// Actual provider-channel enqueues observed by this host process.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) provider_handoffs: Vec<ProviderHandoffView>,

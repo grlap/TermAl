@@ -1516,7 +1516,8 @@ fn a_late_wait_registration_is_proven_by_metadata_without_a_new_mutation() {
         .unwrap()
         .unwrap()
         .delegation_waits
-        .contains(&expected)
+        .iter()
+        .any(|stored| stored.source == expected)
     );
     fixture.write(&next).unwrap();
     let after = {

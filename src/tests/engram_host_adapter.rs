@@ -3258,6 +3258,7 @@ fn engram_mcp_disable_defers_behind_existing_stop_owner_without_waiting() {
             index,
             stop_owner_generation,
             StopSessionOptions::default(),
+            None,
         )
         .expect("failed Stop should transfer its fence to revocation")
     };
@@ -3624,15 +3625,8 @@ fn engram_mcp_revocation_fence_queues_dispatch_and_token_mismatch_releases_clean
             });
     }
 
-    let finalization = state.finish_revoked_engram_mcp_runtime_if_matches(
-        &session_id,
-        &target.token,
-        target.owner_generation,
-        target.stop_options.as_ref(),
-        false,
-        false,
-        None,
-    );
+    let finalization =
+        state.finish_revoked_engram_mcp_runtime_if_matches(&target, false, false, None);
     assert!(
         finalization.failures.is_empty(),
         "stale revocation finish should release its fence: {:?}",
@@ -3703,15 +3697,8 @@ fn stale_engram_mcp_revocation_cannot_release_a_newer_owner_fence() {
         generation
     };
 
-    let finalization = state.finish_revoked_engram_mcp_runtime_if_matches(
-        &session_id,
-        &stale_target.token,
-        stale_target.owner_generation,
-        stale_target.stop_options.as_ref(),
-        false,
-        false,
-        None,
-    );
+    let finalization =
+        state.finish_revoked_engram_mcp_runtime_if_matches(&stale_target, false, false, None);
     assert!(
         finalization.failures.is_empty(),
         "stale completion should no-op against a newer owner: {:?}",
@@ -3773,15 +3760,8 @@ fn engram_mcp_revocation_reclaims_an_unowned_fence_for_the_same_runtime() {
         record.engram_mcp_revocation_pending = true;
     }
 
-    let finalization = state.finish_revoked_engram_mcp_runtime_if_matches(
-        &session_id,
-        &target.token,
-        target.owner_generation,
-        target.stop_options.as_ref(),
-        false,
-        false,
-        None,
-    );
+    let finalization =
+        state.finish_revoked_engram_mcp_runtime_if_matches(&target, false, false, None);
     assert!(finalization.failures.is_empty());
     let inner = state.inner.lock().expect("state mutex poisoned");
     let record = inner

@@ -4,7 +4,6 @@
 use crate::api::TurnDispatchDeliveryOutcome;
 use crate::engram::host_adapter::sha256_hex;
 use crate::persist::{PersistFence, PersistFenceTarget, PersistFenceWaiter};
-use crate::prompt_queue::prompt_delivery::PromptDeliveryDisposition;
 use crate::prompt_queue::queue_pause_reason::{QueuePauseCause, QueuePauseReason};
 use crate::prompt_queue::queued_turn_owner::QueuedTurnOwner;
 use crate::prompt_queue::selection::session_resource_reset_in_progress;
@@ -70,10 +69,10 @@ fn provider_capacity_manual_hold(record: &SessionRecord) -> bool {
         || record.engram.operator_paused
         || record.runtime_stop_in_progress
         || record.engram_mcp_runtime_quarantined
-        || record.prompt_deliveries.values().any(|delivery| {
-            delivery.disposition == PromptDeliveryDisposition::Ambiguous
-                && delivery.turn_generation == Some(record.active_turn_generation)
-        })
+        || record
+            .session
+            .prompt_deliveries
+            .has_current_ambiguous_turn(record.active_turn_generation)
 }
 
 pub(crate) fn provider_capacity_resume_owned(record: &SessionRecord, nonce: &str) -> bool {

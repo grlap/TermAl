@@ -4,7 +4,9 @@
 
 import { createContext, useContext } from "react";
 import {
+  canStopSessionWait,
   formatSessionWaitsPrompt,
+  isActiveSessionWait,
   type SessionWaitsMap,
   type SessionWaitView,
 } from "./session-waits";
@@ -24,7 +26,7 @@ export function useSessionWaits(sessionId: string | undefined): readonly Session
 }
 
 export function useHasPendingSessionWait(sessionId: string | undefined): boolean {
-  return useSessionWaits(sessionId).length > 0;
+  return canStopSessionWait(useSessionWaits(sessionId));
 }
 
 export function SessionWaitIndicator({
@@ -35,10 +37,10 @@ export function SessionWaitIndicator({
   status: SessionStatus;
 }) {
   const waits = useSessionWaits(sessionId);
-  if (status !== "idle" || waits.length === 0) {
+  if (status !== "idle") {
     return null;
   }
-  const prompt = formatSessionWaitsPrompt(waits);
+  const prompt = formatSessionWaitsPrompt(waits.filter(isActiveSessionWait));
   return prompt ? (
     <span className="test-run-wait-indicator" title={prompt}>
       {prompt}

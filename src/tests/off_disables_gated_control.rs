@@ -583,9 +583,7 @@ fn receive_prompt(f: &OffFixture, text: &str) {
     let CodexRuntimeCommand::Prompt {
         session_id,
         command,
-    } = f
-        .receiver
-        .try_recv()
+    } = recv_within_guard(&f.receiver, "ordinary work delivery")
         .expect("eligible ordinary work must reach the provider without control settlement")
     else {
         panic!("expected a provider prompt");
@@ -1451,9 +1449,10 @@ fn off_review_reload_keeps_receipt_settlement_and_legacy_normalization() {
         record.session.preview =
             "Engram recovered authorization retained. Resume to recover the exact queued prompt."
                 .into();
-        record.prompt_deliveries.insert(
+        record.prompt_deliveries.insert_mut(
             head.pending_prompt.id.clone(),
             PromptDelivery {
+                wait_resume: None,
                 remote_prompt: None,
                 federation_operation: None,
                 federation_handoff_started: false,
@@ -1498,8 +1497,9 @@ fn off_review_reload_keeps_receipt_settlement_and_legacy_normalization() {
 
 #[test]
 fn off_review_wait_resume_starts_beside_a_retained_only_queue() {
+    use super::prompt_delivery::{DeliveryWriter, HeldFence};
     for known in [false, true] {
-        let f = fixture();
+        let mut f = fixture();
         let head = queue_retained(&f, "historical attempt is not runnable", known);
         switch_off(&f);
         if known {
@@ -1522,12 +1522,18 @@ fn off_review_wait_resume_starts_beside_a_retained_only_queue() {
                 .unwrap()
                 .set_auto_dispatch_blocked(false);
         }
+        let writer = DeliveryWriter::attach(&mut f.state);
+        let mut rows = Vec::new();
         let queued = {
             let mut inner = f.state.inner.lock().unwrap();
-            let queued = queue_delegation_wait_resume_locked(
+            let queued = queue_native_wait_resume_locked(
                 &mut inner,
                 &f.session,
                 "completed wait ordinary resume".into(),
+                crate::prompt_queue::wait_delivery::Source::Delegation(
+                    &super::session_stop_idle_wait::seeded_delegation_wait("retained", &f.session),
+                ),
+                &mut rows,
             );
             f.state.commit_locked(&mut inner).unwrap();
             queued
@@ -1537,12 +1543,9 @@ fn off_review_wait_resume_starts_beside_a_retained_only_queue() {
             queued.dispatch_requested,
             "retained history cannot strand delegation or test-run fan-in"
         );
-        let dispatch = f
-            .state
-            .dispatch_next_queued_turn(&f.session, false)
-            .unwrap()
-            .unwrap();
-        deliver_turn_dispatch(&f.state, dispatch).unwrap();
+        f.state.dispatch_delegation_wait_resumes(0, rows);
+        writer.take(HeldFence::Durability).finish(Ok(()));
+        writer.take(HeldFence::WriteAhead).finish(Ok(()));
         receive_prompt(&f, "completed wait ordinary resume");
         let inner = f.state.inner.lock().unwrap();
         assert!(

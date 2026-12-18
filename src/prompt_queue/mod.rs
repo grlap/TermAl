@@ -1,4 +1,6 @@
-// What surrounds a session's prompt queue. Ten children:
+// What surrounds a session's prompt queue. Twelve children:
+// - workflow_waits: native drains held by a member Workflow Stop;
+// - wait_delivery: native wait milestones across queue and runtime receipts;
 // - human_prompts: explicit Human intake and exact ordinary promotion;
 // - human_queue_choices: the explicit exact-content choice on the queue
 //   Resume action;
@@ -33,6 +35,7 @@
 // src/engram_queued_admission.rs; each other child was the file of its own
 // name in src/.
 
+mod delivery_views;
 mod human_prompts;
 mod human_queue_choices;
 mod prompt_delivery;
@@ -43,7 +46,13 @@ mod queue_resume_all;
 mod queued_prompt_durability;
 mod queued_turn_owner;
 mod selection;
+pub(crate) mod wait_delivery;
+pub(crate) mod workflow_waits;
 
+// Session snapshots, promotion rollback and persisted rows retain the same
+// immutable root. Updating one key shares untouched nodes and receipt values.
+pub(crate) type DeliveryReceipts = rpds::RedBlackTreeMapSync<String, PromptDelivery>;
+pub(crate) use self::delivery_views::PromptDeliveryViews;
 pub(crate) use self::human_prompts::{
     HumanIntakeGenerations, HumanPromptDrain, HumanPromptOwnerChanged, HumanPromptPersistenceImage,
     HumanPromptTurn, HumanResetTarget, explicit_human_request, human_prompt_handoff_allowed,
@@ -54,9 +63,11 @@ pub(crate) use self::human_prompts::{capture_human_reset_resume, transfer_human_
 pub(crate) use self::human_queue_choices::{
     HumanResumeOwner, ordinary_known_unpromoted_head, selected_ordinary_resume_matches,
 };
+#[cfg(test)]
+pub(crate) use self::prompt_delivery::PromptDeliveryView;
 pub(crate) use self::prompt_delivery::{
-    CodexPromptReceipt, PromotedPromptReceiptOwner, PromptDelivery, PromptDeliveryDisposition,
-    PromptDeliveryOutcome, PromptDeliveryView, ProviderHandoffHistoryView,
+    CodexPromptReceipt, LivePromptAttempt, PromotedPromptReceiptOwner, PromptDelivery,
+    PromptDeliveryDisposition, PromptDeliveryOutcome, ProviderHandoffHistoryView,
     ProviderHandoffObservations, ProviderHandoffOutcome, ProviderHandoffPrompt,
     ProviderHandoffView, QUEUE_REMOVAL_UNSENT_REASON, ReceiptedResume,
     apply_prompt_delivery_outcome, claude_lifecycle_receipt_uuid, discard_deferred_stop_callbacks,
@@ -68,7 +79,10 @@ pub(crate) use self::prompt_delivery::{
     settle_retired_runtime_attempt, sync_prompt_delivery_view,
 };
 #[cfg(test)]
-pub(crate) use self::prompt_delivery::{PROMPT_DELIVERY_SETTLED_LIMIT, PromptDeliveryResume};
+pub(crate) use self::prompt_delivery::{
+    PROMPT_DELIVERY_SETTLED_LIMIT, PromptDeliveryResume, TEST_RECEIPT_WORK, TEST_SETTLEMENT_VISITS,
+    TEST_WAIT_OUTPUT,
+};
 pub(crate) use self::provider_capacity_retry::{
     ProviderCapacityRetry, RuntimeRetrySlot, RuntimeRetrySlots, clear_provider_capacity_retry,
     is_typed_provider_capacity, provider_capacity_resume_owned,

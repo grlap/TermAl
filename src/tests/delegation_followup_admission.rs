@@ -2354,7 +2354,7 @@ fn followup_wait_commit_failure_retains_idle_parent_wake_for_exactly_once_retry(
         DelegationStatus::Failed,
         DelegationStatus::Canceled,
     ] {
-        let (state, parent, _) = mailbox_test_state();
+        let (mut state, parent, _) = mailbox_test_state();
         let (delegation, child) = install_required_review_delegation(&state, &parent);
         let wait = state
             .create_delegation_wait(
@@ -2423,13 +2423,28 @@ fn followup_wait_commit_failure_retains_idle_parent_wake_for_exactly_once_retry(
                     .is_empty()
             );
         }
+        {
+            let inner = state.inner.lock().unwrap();
+            let record = &inner.sessions[inner.find_session_index(&parent).unwrap()];
+            assert!(!inner.wait_rows.delegations.contains_key(&wait.wait.id));
+            assert!(
+                record
+                    .prompt_deliveries
+                    .values()
+                    .all(|d| d.wait_resume.is_none())
+            );
+            assert!(
+                record
+                    .queued_prompt_durability_holds
+                    .values()
+                    .all(|h| h.wait_key.is_none())
+            );
+        }
+        let writer = super::prompt_delivery::DeliveryWriter::attach(&mut state);
         let (runtime, input_rx, _) = test_shared_codex_runtime("retry-wait-parent");
         install_single_wire_codex_fixture(&state, Some(runtime));
         state.get_delegation(&parent, &delegation).unwrap();
-        assert!(matches!(
-            phase_sync::receive(&input_rx, "retried parent wake"),
-            CodexRuntimeCommand::Prompt { .. }
-        ));
+        super::delegation_support::confirm_parent_wake(&writer, &input_rx, &parent);
         state.get_delegation(&parent, &delegation).unwrap();
         assert!(input_rx.try_recv().is_err());
         let inner = state.inner.lock().unwrap();

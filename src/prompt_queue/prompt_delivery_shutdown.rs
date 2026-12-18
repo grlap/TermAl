@@ -4,13 +4,12 @@
 use crate::federation::executor::federation_executor_read;
 use crate::messages::{cached_message_index_on_record, global_message_index};
 use crate::prompt_queue::prompt_delivery::{
-    PromptDeliveryDisposition, PromptRuntimeWrite, retire_queued_prompt, sync_prompt_delivery_view,
+    PromptDeliveryDisposition, PromptRuntimeWrite, retire_queued_prompt, update_delivery_view,
 };
 use crate::prompt_queue::queued_prompt_durability::{
     QueuedPromptDurabilityHold, queued_prompt_durability_content,
 };
 use crate::runtime::TurnDispatch;
-use crate::session::sync_pending_prompts;
 use crate::state::AppState;
 use crate::wire::SessionStatus;
 use uuid::Uuid;
@@ -77,16 +76,14 @@ impl AppState {
             return;
         }
         let prompt = record
-            .prompt_deliveries
-            .iter()
+            .live_prompt_attempt(turn)
             .filter(|(prompt, delivery)| {
-                delivery.disposition == PromptDeliveryDisposition::HandingOff
-                    && delivery.turn_generation == Some(turn)
-                    && !delivery.federation_handoff_started
+                !delivery.federation_handoff_started
                     && delivery.runtime_write != PromptRuntimeWrite::Begun
+                    && (delivery.wait_resume.is_none() || record.native_wait_before_send(turn))
                     && match identity {
                         Some(identity) => {
-                            prompt.as_str() == identity.prompt_id
+                            *prompt == identity.prompt_id
                                 && delivery.federation_operation.as_ref()
                                     == Some(&identity.operation)
                                 && delivery.write_ahead == identity.write_ahead
@@ -94,8 +91,7 @@ impl AppState {
                         None => delivery.federation_operation.is_none(),
                     }
             })
-            .max_by_key(|(_, delivery)| delivery.sequence)
-            .map(|(prompt, _)| prompt.clone());
+            .map(|(prompt, _)| prompt.to_owned());
         let Some(prompt) = prompt else {
             return;
         };
@@ -120,6 +116,8 @@ impl AppState {
         let record = inner
             .session_mut_by_index(index)
             .expect("session index checked");
+        let revoked = record.native_handoff_invalidated(turn);
+        record.live_prompt_attempts.remove_mut(&turn);
         let is_named_root_continuation = record
             .engram
             .non_requeueable_named_root_receipts
@@ -146,6 +144,9 @@ impl AppState {
             });
             retire_queued_prompt(record, &prompt);
         } else {
+            if let Some(wait) = &mut delivery.wait_resume {
+                wait.requires_explicit_wake = revoked;
+            }
             delivery.disposition = PromptDeliveryDisposition::Pending;
             delivery.turn_generation = None;
             delivery.write_ahead = Uuid::new_v4().to_string();
@@ -166,21 +167,25 @@ impl AppState {
             record.queued_prompt_durability_holds.insert(
                 prompt.clone(),
                 QueuedPromptDurabilityHold {
+                    wait_key: delivery
+                        .wait_resume
+                        .as_ref()
+                        .map(|resume| resume.key.clone()),
                     nonce: Uuid::new_v4().to_string(),
                     content: queued_prompt_durability_content(&entry),
                     failure: None,
                     acknowledged: false,
                 },
             );
-            record.queued_prompts.push_front(entry.clone());
+            record.queued_prompts.push_front(entry);
+            update_delivery_view(record, &prompt);
+            record.sync_promoted_queue();
         }
         if record.session.status == SessionStatus::Active {
             record.session.status = SessionStatus::Idle;
         }
         record.file_change_tracking = None;
         record.active_turn_mailbox_notification = None;
-        sync_pending_prompts(record);
-        sync_prompt_delivery_view(record);
         if let Err(error) = self.commit_locked(&mut inner) {
             eprintln!("shutdown prompt retention persistence failed: {error:#}");
         }

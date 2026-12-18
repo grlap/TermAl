@@ -20,6 +20,10 @@ impl CapacityFixture {
     }
 
     fn mailbox_turn(started: bool) -> Self {
+        Self::mailbox_turn_with_history(started, false)
+    }
+
+    fn mailbox_turn_with_history(started: bool, reload_unknown: bool) -> Self {
         let (state, sender_id, session_id) = mailboxes::mailbox_test_state();
         let (runtime, input_rx, process) = test_shared_codex_runtime("capacity-recovery");
         {
@@ -33,6 +37,36 @@ impl CapacityFixture {
             record.session = codex_session;
             record.session.id = session_id.clone();
             record.session.name = "Capacity root".to_owned();
+            if reload_unknown {
+                record.session.status = SessionStatus::Idle;
+                crate::tests::prompt_delivery::native_waits::seed_unknowns(
+                    &mut inner,
+                    index,
+                    &session_id,
+                    &["prior-boot"],
+                    &Default::default(),
+                );
+                let record = &mut inner.sessions[index];
+                let id = record.prompt_deliveries.keys().next().unwrap().clone();
+                record
+                    .prompt_deliveries
+                    .get_mut(&id)
+                    .unwrap()
+                    .turn_generation = Some(1);
+                sync_pending_prompts(record);
+                assert!(
+                    record
+                        .session
+                        .prompt_deliveries
+                        .has_current_ambiguous_turn(1)
+                );
+                *record = PersistedSessionRecord::from_record(record)
+                    .into_record()
+                    .unwrap();
+                assert_eq!(record.active_turn_generation, 0);
+                assert_eq!(record.prompt_deliveries[&id].turn_generation, Some(1));
+            }
+            let record = &mut inner.sessions[index];
             record.session.status = SessionStatus::Active;
             record.runtime = SessionRuntime::Codex(CodexRuntimeHandle {
                 runtime_id: runtime.runtime_id.clone(),
@@ -711,9 +745,10 @@ fn a_delayed_receipt_ack_cannot_outlive_capacity_cancellation_or_settings() {
             let tail_id = tail.pending_prompt.id.clone();
             record.queued_prompts.push_back(tail);
             let sequence = next_prompt_delivery_sequence(record);
-            record.prompt_deliveries.insert(
+            record.prompt_deliveries.insert_mut(
                 id.clone(),
                 PromptDelivery {
+                    wait_resume: None,
                     remote_prompt: None,
                     federation_operation: None,
                     federation_handoff_started: false,
@@ -975,6 +1010,95 @@ fn provider_owned_retry_and_stale_turn_or_generation_never_start_capacity_recove
 }
 
 #[test]
+fn capacity_retry_after_reload_ignores_a_previous_boot_with_the_same_turn_number() {
+    let fixture = CapacityFixture::mailbox_turn_with_history(true, true);
+    assert_eq!(fixture.failed_generation, 1);
+    fixture.capacity_failure();
+    fixture.fire();
+    let command = fixture.start_recovery();
+    assert_eq!(command.active_turn_generation, 2);
+    let inner = fixture.state.inner.lock().unwrap();
+    let record = &inner.sessions[inner.find_session_index(&fixture.session_id).unwrap()];
+    let prior = record
+        .prompt_deliveries
+        .values()
+        .find(|d| d.wait_resume.is_some())
+        .unwrap();
+    assert_eq!(prior.turn_generation, Some(1));
+    assert_eq!(prior.disposition, PromptDeliveryDisposition::Ambiguous);
+    assert!(
+        record
+            .session
+            .prompt_deliveries
+            .iter()
+            .any(|v| v.disposition == PromptDeliveryDisposition::Ambiguous)
+    );
+}
+
+#[test]
+fn capacity_admission_and_retry_only_check_the_owned_generation() {
+    use crate::prompt_queue::TEST_RECEIPT_WORK;
+    use crate::tests::prompt_delivery::native_waits::seed_unknowns;
+
+    let measure = |unknown: &[&str]| {
+        let fixture = CapacityFixture::started_mailbox_turn();
+        {
+            let mut inner = fixture.state.inner.lock().unwrap();
+            let index = inner.find_session_index(&fixture.session_id).unwrap();
+            seed_unknowns(
+                &mut inner,
+                index,
+                &fixture.session_id,
+                unknown,
+                &Default::default(),
+            );
+            let record = &mut inner.sessions[index];
+            let previous = fixture.failed_generation - 1;
+            let ids: Vec<_> = record
+                .prompt_deliveries
+                .iter()
+                .filter(|(_, receipt)| receipt.wait_resume.is_some())
+                .map(|(id, _)| id.clone())
+                .collect();
+            assert_eq!(ids.len(), unknown.len());
+            for id in ids {
+                record
+                    .prompt_deliveries
+                    .get_mut(&id)
+                    .unwrap()
+                    .turn_generation = Some(previous);
+            }
+            sync_pending_prompts(record);
+            assert_eq!(
+                record
+                    .session
+                    .prompt_deliveries
+                    .has_current_ambiguous_turn(previous),
+                !unknown.is_empty()
+            );
+        }
+        TEST_RECEIPT_WORK.set(0);
+        fixture.capacity_failure();
+        let admission = TEST_RECEIPT_WORK.get();
+        assert!(admission >= 2, "prepare and finish both checked ownership");
+        let due = fixture.due();
+        TEST_RECEIPT_WORK.set(0);
+        fixture
+            .state
+            .provider_capacity_retry_tick(due - chrono::Duration::milliseconds(1));
+        let tick = TEST_RECEIPT_WORK.get();
+        assert!(tick > 0);
+        assert_eq!(fixture.due(), due);
+        assert!(matches!(
+            fixture.input_rx.try_recv(),
+            Err(mpsc::TryRecvError::Empty)
+        ));
+        (admission, tick)
+    };
+    assert_eq!(measure(&[]), measure(&["older-a", "older-b"]));
+}
+
+#[test]
 fn unknown_delivery_and_remote_compaction_keep_manual_recovery() {
     for boundary in [
         "ambiguous-delivery",
@@ -988,7 +1112,8 @@ fn unknown_delivery_and_remote_compaction_keep_manual_recovery() {
                 let mut inner = fixture.state.inner.lock().unwrap();
                 let index = inner.find_session_index(&fixture.session_id).unwrap();
                 let record = inner.session_mut_by_index(index).unwrap();
-                record.prompt_deliveries.insert("unknown-delivery".into(), PromptDelivery {
+                record.prompt_deliveries.insert_mut("unknown-delivery".into(), PromptDelivery {
+                    wait_resume: None,
                     remote_prompt: None,
                     federation_operation: None, federation_handoff_started: false,
                     disposition: PromptDeliveryDisposition::Ambiguous, attempt: 1,
@@ -998,6 +1123,7 @@ fn unknown_delivery_and_remote_compaction_keep_manual_recovery() {
                     entry: None, write_ahead_acknowledged: true, resume: None,
                     runtime_write: PromptRuntimeWrite::Untracked,
                 });
+                sync_prompt_delivery_view(record);
             }
             "not-started" => {}
             _ => fixture.event(json!({ "method": if boundary == "compaction-start" { "item/started" } else { "item/completed" }, "params": {

@@ -167,6 +167,7 @@ async fn mailbox_continuation_coverage_durability_and_stopped_barriers_keep_prov
                     record.queued_prompt_durability_holds.insert(
                         queued.pending_prompt.id.clone(),
                         QueuedPromptDurabilityHold {
+                            wait_key: None,
                             nonce: "held-proof".into(),
                             content: queued_prompt_durability_content(queued),
                             failure: None,
@@ -397,8 +398,23 @@ async fn mailbox_continuation_coverage_off_lock_races_keep_the_obligation() {
 
 #[tokio::test]
 async fn mailbox_continuation_coverage_failed_queue_commit_restores_the_entry_and_counter() {
+    use crate::prompt_queue::TEST_RECEIPT_WORK;
+    use crate::tests::prompt_delivery::native_waits::seed_unknowns;
+
     let _temp = TestTempRootDirectoryScope::repository_local();
     let (mut state, sender, target, receiver) = active_fixture();
+    {
+        let mut inner = state.inner.lock().unwrap();
+        let index = inner.find_session_index(&target).unwrap();
+        seed_unknowns(
+            &mut inner,
+            index,
+            &target,
+            &["earlier-a", "earlier-b"],
+            &Default::default(),
+        );
+        sync_pending_prompts(&mut inner.sessions[index]);
+    }
     let message = send(&state, &sender, &target, "queue-write-failure");
     let page = read_page(&state, &target, &message.mailbox_id, None).await;
     ack(&state, &target, &message.mailbox_id, &page["receipt"], true).await;
@@ -413,14 +429,28 @@ async fn mailbox_continuation_coverage_failed_queue_commit_restores_the_entry_an
     state.shutdown_persist_blocking();
     let original_path = state.persistence_path.clone();
     state.persistence_path = Arc::new(failing_path.path().to_path_buf());
+    TEST_RECEIPT_WORK.set(0);
     assert!(
         state
             .settle_covered_mailbox_continuations(&target, None)
             .is_err()
     );
+    assert!(
+        TEST_RECEIPT_WORK.get() <= 1,
+        "only the covered wake can require receipt work"
+    );
     state.persistence_path = original_path;
     let inner = state.inner.lock().unwrap();
     let record = &inner.sessions[inner.find_session_index(&target).unwrap()];
+    assert_eq!(
+        record
+            .session
+            .prompt_deliveries
+            .iter()
+            .filter(|view| view.disposition == PromptDeliveryDisposition::Ambiguous)
+            .count(),
+        2
+    );
     assert_eq!(
         serde_json::to_value(&record.queued_prompts).unwrap(),
         before

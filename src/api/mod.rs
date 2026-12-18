@@ -90,7 +90,7 @@ use crate::runtime::{
     AcpRuntimeCommand, ClaudeRuntimeCommand, CodexRuntimeCommand, DispatchTurnResult,
     MailboxNotificationDelivery, TurnDispatch,
 };
-use crate::session::{DeferredStopCallback, RuntimeToken, sync_pending_prompts};
+use crate::session::{DeferredStopCallback, RuntimeToken};
 use crate::state::{
     AppState, SESSION_HISTORY_PAGE_MAX_MESSAGES, SESSION_TAIL_DEFAULT_MESSAGES,
     SESSION_TAIL_HYDRATION_MAX_MESSAGES,
@@ -452,6 +452,12 @@ pub(crate) enum HandoffPreparedTurnDispatchOutcome {
     HeldBeforeSend,
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_BEFORE_PROVIDER_SEND: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
+    pub(crate) static TEST_CHANNEL_REFUSED: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
+}
+
 // Admission and its durable receipt are complete. The Stop fence and provider
 // enqueue are arbitrated under the same lock; a pending Stop is not yet final.
 pub(crate) fn handoff_prepared_turn_dispatch(
@@ -615,6 +621,10 @@ pub(crate) fn handoff_prepared_turn_dispatch(
         Ok(admission) => admission,
         Err(error) => return reject_federation(mailbox_api_error(error)),
     };
+    #[cfg(test)]
+    if let Some(hook) = TEST_BEFORE_PROVIDER_SEND.take() {
+        hook();
+    }
     // Keep this exact relay admission ordered with disable/revoke and the
     // unbounded provider enqueue, not merely with an earlier off-lock read.
     let (mut inner, relay_link) = match admission {
@@ -683,24 +693,59 @@ pub(crate) fn handoff_prepared_turn_dispatch(
         let Some(index) = index else {
             return Ok(HandoffPreparedTurnDispatchOutcome::Superseded);
         };
+        let guarded_wait = crate::prompt_queue::workflow_waits::guards_handoff(
+            &inner,
+            index,
+            active_turn_generation,
+        );
         let record = &mut inner.sessions[index];
         if !record.runtime.matches_runtime_token(&runtime_token)
             || record.active_turn_generation != active_turn_generation
         {
             return Ok(HandoffPreparedTurnDispatchOutcome::Superseded);
         }
-        if record.runtime_stop_in_progress {
-            {
-                record
-                    .deferred_stop_callbacks
-                    .push(DeferredStopCallback::TurnHandoff {
-                        active_turn_generation,
-                        dispatch: DeferredTurnHandoff(Arc::new(Mutex::new(Some(dispatch)))),
-                    });
-                return Ok(HandoffPreparedTurnDispatchOutcome::Scheduled);
+        if record.runtime_stop_in_progress || guarded_wait {
+            let callback = DeferredStopCallback::TurnHandoff {
+                active_turn_generation,
+                dispatch: DeferredTurnHandoff(Arc::new(Mutex::new(Some(dispatch)))),
+            };
+            if record.runtime_stop_in_progress {
+                record.deferred_stop_callbacks.push(callback);
+            } else {
+                crate::prompt_queue::workflow_waits::hold_handoff(
+                    &mut inner,
+                    &session_id,
+                    callback,
+                );
             }
+            return Ok(HandoffPreparedTurnDispatchOutcome::Scheduled);
         }
         if record.session.status != SessionStatus::Active {
+            return Ok(HandoffPreparedTurnDispatchOutcome::Superseded);
+        }
+        if record.native_handoff_invalidated(active_turn_generation) {
+            let reason = "Queue authority changed before native wait handoff";
+            let claim = state.claim_terminalization_locked(
+                &mut inner,
+                index,
+                &runtime_token,
+                active_turn_generation,
+                None,
+                Some(reason),
+            );
+            drop(inner);
+            drop(relay_link);
+            if let Some(claim) = claim {
+                state
+                    .finish_invalidated_wait(
+                        &session_id,
+                        &runtime_token,
+                        active_turn_generation,
+                        reason,
+                        claim,
+                    )
+                    .map_err(|error| ApiError::internal(format!("{reason}: {error:#}")))?;
+            }
             return Ok(HandoffPreparedTurnDispatchOutcome::Superseded);
         }
         let named_root_refusal = if resource_held {
@@ -887,9 +932,46 @@ pub(crate) fn handoff_prepared_turn_dispatch(
         }
     }
     if let Err(error) = sent {
+        let detail = format!("failed to queue prompt for {agent} session: {error}");
+        // Once the channel has returned the native command, no intake may
+        // observe its turn without the exact replacement at the FIFO head.
+        let claim = index
+            .filter(|&index| {
+                mailbox_notification.is_none()
+                    && federation_identity.is_none()
+                    && inner.sessions[index].native_wait_before_send(active_turn_generation)
+            })
+            .and_then(|index| {
+                state.claim_terminalization_locked(
+                    &mut inner,
+                    index,
+                    &runtime_token,
+                    active_turn_generation,
+                    None,
+                    Some(&detail),
+                )
+            });
         drop(inner);
         drop(relay_link);
-        let detail = format!("failed to queue prompt for {agent} session: {error}");
+        #[cfg(test)]
+        if let Some(hook) = TEST_CHANNEL_REFUSED.take() {
+            hook();
+        }
+        if let Some(claim) = claim {
+            return match state.finish_rejected_turn_delivery(
+                &session_id,
+                &runtime_token,
+                active_turn_generation,
+                &detail,
+                claim,
+            ) {
+                Ok(false) => Ok(HandoffPreparedTurnDispatchOutcome::Superseded),
+                Ok(true) => Err(ApiError::internal(detail)),
+                Err(error) => Err(ApiError::internal(format!(
+                    "{detail}. Failed recording rejection: {error:#}"
+                ))),
+            };
+        }
         let rejected = record_rejected_turn_dispatch_with_federation(
             state,
             &session_id,
@@ -935,7 +1017,7 @@ pub(crate) fn handoff_prepared_turn_dispatch(
             .position(|queued| queued.pending_prompt.id == prompt_id)
         {
             record.queued_prompts.remove(position);
-            sync_pending_prompts(record);
+            record.sync_removed_queue([prompt_id]);
             inner.stamp_session_at_index(index);
             if let Err(error) = state.commit_locked(&mut inner) {
                 eprintln!("human prompt> failed persisting provider handoff: {error:#}");

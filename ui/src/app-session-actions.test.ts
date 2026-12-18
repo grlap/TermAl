@@ -1173,6 +1173,21 @@ describe("useAppSessionActions", () => {
     expect(params.setters.setRequestError).toHaveBeenCalledWith(null);
   });
 
+  it("never retargets an explicit wait Resume to a successor after a stale click", async () => {
+    const prompt = { id: "report", timestamp: "2026-11-01T00:00:00Z", text: "Wait completed" };
+    const choice = { prompt, sessionMutationStamp: 42 };
+    const changed = new Error("the selected queued prompt changed");
+    const resume = vi.spyOn(api, "resumeSessionQueue").mockRejectedValue(changed);
+    const reportRequestError = vi.fn();
+    const params = makeSessionActionsParams({ reportRequestError });
+    params.refs.sessionsRef.current = [makeSession("session-1", {
+      pendingPrompts: [{ ...prompt, id: "successor" }], sessionMutationStamp: 43,
+    })];
+    await useAppSessionActions(params).handleResumeSessionQueue("session-1", choice);
+    expect(resume).toHaveBeenCalledExactlyOnceWith("session-1", choice);
+    expect(reportRequestError).toHaveBeenCalledWith(changed);
+  });
+
   it("binds a human queue choice to the displayed head without changing unknown content", async () => {
     const prompt = { id: "legacy-head", timestamp: "2026-11-01T00:00:00Z", text: "original input" };
     const originalError = new Error("the original delivery remains unknown");

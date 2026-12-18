@@ -46,7 +46,7 @@ use crate::prompt_queue::selection::{
 use crate::runtime::{DispatchTurnResult, TurnDispatch};
 use crate::session::{
     QueuedPromptRecord, QueuedPromptSource, prioritize_user_queued_prompts,
-    queue_prompt_on_record_with_source, record_has_archived_codex_thread, sync_pending_prompts,
+    queue_prompt_on_record_with_source, record_has_archived_codex_thread,
 };
 use crate::state::{AppState, PersistRequest, QueuePromotionSnapshot, SessionRecord, StateInner};
 use crate::turn::{QueuedResumeIntent, StartedQueuedTurn, claude_reset_needs_off_lock_cleanup};
@@ -381,6 +381,9 @@ fn human_position_may_start(
     position: usize,
     explicit: bool,
 ) -> bool {
+    let bypass = explicit
+        && record.orchestrator_auto_dispatch_blocked
+        && !super::wait_delivery::replacement_at_head(record);
     !record
         .queued_prompts
         .iter()
@@ -388,8 +391,7 @@ fn human_position_may_start(
         .any(|queued| queued_prompt_held_for_durability(record, queued))
         && record.queued_prompts.iter().take(position).all(|queued| {
             !ordinary_queue_entry_is_runnable(record, queued)
-                || (explicit
-                    && record.orchestrator_auto_dispatch_blocked
+                || (bypass
                     && matches!(
                         queued.source,
                         QueuedPromptSource::Mailbox
@@ -543,7 +545,7 @@ impl AppState {
         let review_recut = self.capture_followup_review_recut(followup)?;
         self.prepare_codex_child_followup(session_id)?;
         self.refresh_followup_review_custody(review_recut.as_ref())?;
-        let (accepted_id, fence, intake_generations) = {
+        let (accepted_id, fence, intake_generations, wait_carrier) = {
             let mut inner = self.inner.lock().expect("state mutex poisoned");
             let index = inner
                 .find_visible_session_index(session_id)
@@ -643,7 +645,7 @@ impl AppState {
                     inner.sessions[index] = intake_before;
                 } else {
                     inner.sessions[index].queued_prompts = intake_before.queued_prompts;
-                    sync_pending_prompts(&mut inner.sessions[index]);
+                    inner.sessions[index].sync_removed_queue([id.clone()]);
                 }
                 inner.stamp_session_at_index(index);
                 let restored = self.persist_internal_locked(&inner);
@@ -659,10 +661,19 @@ impl AppState {
             // This invocation owns a committed envelope, even if final provider
             // delivery instead attempts an older ordinary FIFO head.
             *accepted_prompt_id = Some(id.clone());
+            let record = &inner.sessions[index];
+            let wait_carrier = record.native_wait_send_target().and_then(|target| {
+                record
+                    .queued_prompts
+                    .iter()
+                    .find(|row| row.pending_prompt.id == id)
+                    .map(|row| (target, receipted_prompt_intent(row)))
+            });
             (
                 id,
                 human_prompt_persistence_fence(&inner, session_id),
-                HumanIntakeGenerations::capture(&inner.sessions[index]),
+                HumanIntakeGenerations::capture(record),
+                wait_carrier,
             )
         };
         let confirmation = fence
@@ -681,6 +692,41 @@ impl AppState {
                 Some(intake_generations),
                 deadline,
             ));
+        }
+        // Confirmation can cross both native proofs. Join an existing
+        // release under its own lock without issuing a second drain.
+        if let Some((target, intent)) = &wait_carrier {
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
+            if let Some(index) = inner.find_session_index(session_id) {
+                let record = &mut inner.sessions[index];
+                let current = HumanIntakeGenerations::capture(record);
+                if let Some(now) = record.native_wait_send_target()
+                    && target.matches(&now)
+                {
+                    if current
+                        == (HumanIntakeGenerations {
+                            turn: target.turn,
+                            ..intake_generations
+                        })
+                    {
+                        record.bind_send_to_promoted_wait(&accepted_id, intent.clone());
+                        return Ok(DispatchTurnResult::Queued);
+                    }
+                    if current == intake_generations
+                        && let Some(mut owner) = QueuedTurnOwner::capture(record)
+                    {
+                        owner
+                            .required_carriers
+                            .insert(accepted_id.clone(), intent.clone());
+                        if super::wait_delivery::bind_fresh_send(record, &owner)
+                            || now.attempt.is_some()
+                            || super::wait_delivery::activate_held_head(record, &owner)
+                        {
+                            return Ok(DispatchTurnResult::Queued);
+                        }
+                    }
+                }
+            }
         }
         let started = match self.start_human_queued_turn_owned(
             session_id,
@@ -725,8 +771,22 @@ impl AppState {
                             .iter()
                             .find(|row| row.pending_prompt.id == accepted_id)?;
                         let mut owner = QueuedTurnOwner::capture(record)?;
-                        owner.required_queued_prompt =
-                            Some((accepted_id.clone(), receipted_prompt_intent(accepted)));
+                        // Do not recapture a superseding native attempt as
+                        // the destination of an older Human confirmation.
+                        if let Some((target, intent)) = &wait_carrier
+                            && record
+                                .prompt_deliveries
+                                .get(&owner.prompt_id)
+                                .is_some_and(|delivery| delivery.wait_resume.is_some())
+                            && (intake_generations != HumanIntakeGenerations::capture(record)
+                                || *intent != receipted_prompt_intent(accepted)
+                                || !target.matches(&record.native_wait_send_target()?))
+                        {
+                            return None;
+                        }
+                        owner
+                            .required_carriers
+                            .insert(accepted_id.clone(), receipted_prompt_intent(accepted));
                         Some(owner)
                     })
                 };
@@ -1131,7 +1191,6 @@ impl AppState {
                         queued.clone(),
                         &queued.pending_prompt.id,
                     );
-                    sync_pending_prompts(record);
                     // A failed start may reset the runtime and change
                     // durable checks outside the queue snapshot.
                     inner.stamp_session_at_index(index);
@@ -1165,7 +1224,7 @@ impl AppState {
                 .pop_front()
                 .expect("selected human prompt");
             record.queued_prompts.insert(position, promoted);
-            sync_pending_prompts(record);
+            record.sync_promoted_queue();
             EngramHost::turn_started(&mut inner, index);
             inner.stamp_session_at_index(index);
             let revision = match self.commit_followup_prompt_locked_for_session(
@@ -1184,7 +1243,6 @@ impl AppState {
                         queued.clone(),
                         &queued.pending_prompt.id,
                     );
-                    sync_pending_prompts(record);
                     inner.stamp_session_at_index(index);
                     let restore_error = self.persist_internal_locked(&inner).err();
                     self.publish_state_locked(&inner);
@@ -1213,6 +1271,7 @@ impl AppState {
                 StartedQueuedTurn {
                     dispatch: started.dispatch,
                     queued,
+                    is_native_wait: false,
                     is_named_root_continuation: false,
                 },
                 fence,
@@ -1300,7 +1359,10 @@ impl AppState {
         // entry had no write-ahead receipt before or during its promotion.
         snapshot.queued_prompt_durability_holds =
             std::mem::take(&mut record.queued_prompt_durability_holds);
+        snapshot.delivery_views = std::mem::take(&mut record.session.prompt_deliveries);
         snapshot.prompt_deliveries = std::mem::take(&mut record.prompt_deliveries);
+        snapshot.live_prompt_attempts = std::mem::take(&mut record.live_prompt_attempts);
+        snapshot.wait_prompt_ids = std::mem::take(&mut record.wait_prompt_ids);
         snapshot.work_binding = record.engram.work_binding.take();
         snapshot.unheld_work_binding = record.engram.unheld_work_binding.take();
         snapshot.named_root = record.engram.named_root.take();
@@ -1313,6 +1375,10 @@ impl AppState {
             .observed_source_root()
             .map(|source| source.root.clone());
         record.restore_queue_promotion(snapshot, started.queued.clone(), prompt_id);
+        // The current roots include the provisional Human handoff. Our exact
+        // unsent owner just restored its runnable row. Drop the synthetic
+        // ambiguity while retaining receipts published during the fence.
+        record.sync_queue_history();
         // The earlier Active state was already published. Never recycle its
         // generation or the transcript sequence consumed by its message.
         record.active_turn_generation = started.dispatch.active_turn_generation();

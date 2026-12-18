@@ -214,7 +214,7 @@ fn federation_m4_runtime_queue_boundaries_reopen_one_exact_association_without_r
         let inner = reloaded.0.inner.lock().unwrap();
         let record = &inner.sessions[inner.find_session_index(&fixture.native).unwrap()];
         assert!(record.orchestrator_auto_dispatch_blocked);
-        assert_eq!(record.prompt_deliveries.len(), 1);
+        assert_eq!(record.prompt_deliveries.size(), 1);
     }
 }
 
@@ -404,6 +404,7 @@ async fn federation_m4_runtime_provider_handoff_is_once_and_queueing_is_not_a_ru
         receipt.disposition = PromptDeliveryDisposition::HandingOff;
         receipt.turn_generation = Some(1);
         receipt.write_ahead_acknowledged = true;
+        record.track_promoted_prompt(&prompt);
         fixture.satellite.commit_locked(&mut inner).unwrap();
     }
     let dispatch = || TurnDispatch::PersistentClaude {
@@ -500,7 +501,7 @@ async fn federation_m4_runtime_receipt_pruning_and_cancel_cannot_recreate_a_remo
         ordinary.disposition = PromptDeliveryDisposition::Accepted;
         for number in 0..(PROMPT_DELIVERY_SETTLED_LIMIT + 10) {
             ordinary.sequence = number as u64 + 100;
-            record.prompt_deliveries.insert(format!("ordinary-{number}"), ordinary.clone());
+            record.prompt_deliveries.insert_mut(format!("ordinary-{number}"), ordinary.clone());
         }
         record.queued_prompts.clear(); // local cancellation retires the original queue entry
         prune_prompt_deliveries(record);

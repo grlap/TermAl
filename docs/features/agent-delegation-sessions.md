@@ -918,8 +918,8 @@ the UI can show "waiting for delegations" even after reload.
 
 When the wait is satisfied, TermAl queues a synthesized prompt to the parent
 session and removes the wait from the pending-wait list. If the parent is idle,
-the prompt dispatches immediately. If the parent is still in a turn, the prompt
-waits behind the current turn and resumes the parent through the existing
+the prompt can dispatch once the queue row and handoff attempt are durable.
+If the parent is still in a turn, the prompt waits behind the current turn and resumes the parent through the existing
 queued-prompt path.
 
 This means a caller must choose between synchronous polling and backend resume
@@ -932,10 +932,14 @@ A user Stop of the parent consumes its pending waits with
 `reason: "parentSessionStopped"` and queues no resume prompt. That holds while
 the parent runs a turn and also while it is idle, having ended its turn to
 wait: Stop then interrupts nothing, consumes the waits in one durable commit,
-drops queued workflow continuations, and leaves the parent behind the
-explicit-resume latch until an explicit Resume or a new user prompt. The
-session view offers Stop for an idle parent with a pending wait. Stop of an
-idle session with no pending wait still answers 409. Run waits follow the same
+and leaves the parent behind the explicit-resume latch until an explicit
+Resume or a new user prompt. With pending waits alone, idle Stop drops queued
+Workflow continuations. If an unsent wait report is already queued, idle Stop
+withdraws it and keeps the other queued prompts paused. The session view offers
+Stop in either case. If the runtime refuses the handoff and leaves a queued
+report in Error, Stop can still withdraw it after runtime cleanup. An unknown
+start alone does not enable Stop. With neither a pending wait nor an unsent report, idle
+Stop answers 409. Run waits follow the same
 rule ([Test Runs](./test-runs.md)).
 
 If the parent session is removed or becomes unavailable before a wait can
@@ -1023,9 +1027,29 @@ rendering and evidence semantics.
     completed.
   - Missing delegation or run records report `condition: "unknown"` with
     `reason: "recordMissing"` instead of guessing.
-  - Queued follow-up or resume delivery reports
-    `delivery: "resumeQueuedStartUnknown"` rather than claiming the resumed
-    turn started.
+  - Each delegation wait produces one resume, including when a held child
+    needs attention. The original wait remains recoverable until the writer
+    confirms the queue row. A separate write confirms the attempt before
+    runtime handoff. Both can add queue latency.
+  - Pending conditions and promised verification follow-ups remain visible.
+    A consumed milestone carries the wait and prompt IDs, disposition and
+    reason. Only runtime acceptance with a message ID and turn generation
+    establishes `started`. An uncertain handoff becomes `unknown` on
+    restart. Consult the original result and transcript before acting.
+  - A failed write leaves the resume `queued`. Explicit Resume or a later
+    independent dispatch can retry the unpaused head. If the last Send
+    authorizing a report is canceled, a successful queue write alone cannot
+    start it. The host sets `resume.canResume` on the eligible queue head.
+    The pane offers Resume for that exact report even on an unpaused queue.
+    Idle Stop can
+    withdraw an unsent resume and mark it `stopped` while keeping adjacent
+    Workflow, mailbox and user prompts paused. The view includes at most
+    16 settled resumes per session. Consumed wait reports appear newest
+    first. The session's `promptDeliveries` array lists tracked receipts
+    oldest first, followed by queue history without receipts.
+    An unconfirmed start stays visible as
+    unknown until reconciled against its original result. It falls outside
+    both the display and settled receipt limits and cannot trigger a replay.
   - Verification-record follow-up keeps verdict, evidence, and credit distinct,
     and remote runs omit local evidence.
 - **Read-only and O(wait) projection:** Reading published wait data via
@@ -1655,8 +1679,9 @@ render the parent waiting state. Wait records are removed from the snapshot when
 they are consumed. The synchronous `DelegationWaitResponse` still returns the
 created wait even if it is instantly satisfied and consumed by a follow-up
 revision. `resumePromptQueued` means TermAl queued a parent resume prompt.
-`resumeDispatchRequested` is separate and only means that the parent was idle
-enough for TermAl to dispatch that queued prompt immediately.
+`resumeDispatchRequested` means the producer requested dispatch because the
+parent was eligible. The queue and handoff writes may still be pending.
+The accepted delivery receipt identifies the started message and turn generation.
 
 Delegation lifecycle changes should be revisioned delta events so normal SSE
 gap detection and `/api/state` repair keep working:

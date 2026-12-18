@@ -19,6 +19,9 @@ fn enable_fixture_mailbox(state: &mut AppState) {
 
 fn fixture(outcome: &str, mode: DelegationWaitMode) -> RefreshFixture {
     let state = test_app_state_with_drained_delegation_codex_runtime("refresh-cut-fixture");
+    // This fixture uses the disconnected writer's synchronous fallback.
+    // Do not race the same refusal from a dropped fence's callback.
+    state.persist_settlement_lifetime.stop_and_join();
     let parent = test_session_id(&state, Agent::Codex);
     let mut children = Vec::new();
     let mut substitutions = vec![
@@ -258,6 +261,22 @@ fn delegation_refresh_normalization_masks_overlapping_timestamps() {
 
 fn image(fixture: &RefreshFixture, events: &mut broadcast::Receiver<String>) -> serde_json::Value {
     let inner = fixture.state.inner.lock().unwrap();
+    // Each fixture allocates its own two proofs. Use one mapping across
+    // memory, SQLite and events so mismatched copies still fail comparison.
+    let mut substitutions = fixture.substitutions.clone();
+    let mut proofs = BTreeSet::new();
+    for record in &inner.sessions {
+        for (id, receipt) in record.prompt_deliveries.iter() {
+            if receipt.wait_resume.is_none() {
+                continue;
+            }
+            let hold = &record.queued_prompt_durability_holds[id];
+            for (kind, value) in [("row", &hold.nonce), ("attempt", &receipt.write_ahead)] {
+                assert!(proofs.insert(uuid::Uuid::parse_str(value).unwrap()));
+                substitutions.push((value.clone(), format!("${kind}-{}-{id}", record.session.id)));
+            }
+        }
+    }
     let memory = serde_json::to_value(PersistedState::from_inner(&inner)).unwrap();
     let runtime_present = inner
         .sessions
@@ -276,7 +295,6 @@ fn image(fixture: &RefreshFixture, events: &mut broadcast::Receiver<String>) -> 
         .unwrap();
     // Each disposable database acquires its own identity on load, independently
     // of the delegation transaction under comparison.
-    let mut substitutions = fixture.substitutions.clone();
     substitutions.push((
         disk.federation.local.as_ref().unwrap().host_id.clone(),
         "$fixture-host".to_owned(),
@@ -328,12 +346,20 @@ fn delegation_refresh_equivalence_preserves_lifecycle_waits_runtime_and_persiste
 
 #[test]
 fn delegation_refresh_does_not_capture_the_global_state() {
-    let fixture = fixture("completed", DelegationWaitMode::Any);
+    use super::prompt_delivery::{DeliveryWriter, HeldFence};
+    let mut fixture = fixture("completed", DelegationWaitMode::Any);
+    // The disconnected writer settles its refusal inline. Hold that second
+    // transaction until we have checked every event from the refresh itself.
+    let writer = DeliveryWriter::attach(&mut fixture.state);
+    TEST_QUEUED_PROMPT_FENCE_CLOCK.with(|slot| {
+        *slot.borrow_mut() = Some(EngramBudgetClock::scripted());
+    });
     let mut stream = fixture.state.subscribe_stream_events();
     fixture
         .state
         .refresh_delegation_for_child_session(&fixture.child)
         .unwrap();
+    let row = writer.take(HeldFence::Durability);
     let mut delta_count = 0;
     while let Ok(event) = stream.try_recv() {
         assert!(
@@ -343,6 +369,22 @@ fn delegation_refresh_does_not_capture_the_global_state() {
         delta_count += 1;
     }
     assert!(delta_count > 0, "the lifecycle change must still publish");
+
+    row.finish(Err(PersistFenceError::WorkerStopped));
+    fixture.state.persist_settlement_lifetime.stop_and_join();
+    let PersistFenceTarget::QueuedPromptDurability {
+        session_id,
+        prompt_id,
+        ..
+    } = &row.target
+    else {
+        panic!("expected the report row");
+    };
+    let inner = fixture.state.inner.lock().unwrap();
+    let parent = &inner.sessions[inner.find_session_index(session_id).unwrap()];
+    let hold = &parent.queued_prompt_durability_holds[prompt_id];
+    assert!(!hold.acknowledged && hold.failure.is_some());
+    assert_eq!(parent.prompt_deliveries[prompt_id].attempt, 0);
 }
 
 #[test]

@@ -10,7 +10,7 @@ use crate::mailboxes::wake_queue::mailbox_notification_text;
 use crate::mailboxes::{FrontMailboxHead, FrontMailboxRevalidation, MailboxWakeupRecovery};
 use crate::prompt_queue::dispatch_queue_position;
 use crate::prompt_queue::queued_prompt_has_durability_hold;
-use crate::session::{QueuedPromptSource, sync_pending_prompts};
+use crate::session::{QueuedPromptSource, sync_queue_metadata};
 use crate::state::AppState;
 use crate::turns::stamp_now;
 use crate::wire::{MailboxMessageSource, MessageSource};
@@ -191,7 +191,7 @@ impl AppState {
                 record
                     .queued_prompts
                     .remove(position.expect("validated mailbox queue position"));
-                sync_pending_prompts(record);
+                record.sync_removed_queue([head.prompt_id]);
                 self.commit_locked(&mut inner)?;
                 return Ok(true);
             };
@@ -203,7 +203,9 @@ impl AppState {
                 boundary,
             );
             if changed {
-                sync_pending_prompts(record);
+                if record.is_local_session() {
+                    sync_queue_metadata(record);
+                }
                 self.commit_locked(&mut inner)?;
             }
             return Ok(false);
@@ -239,7 +241,11 @@ impl AppState {
             queued.pending_prompt.timestamp = stamp_now();
             queued.pending_prompt.text = text;
             queued.pending_prompt.source = Some(source);
-            sync_pending_prompts(record);
+            // A second arrival can refresh the head here before coalescing.
+            // The validated row keeps its ID, position and delivery state.
+            if record.is_local_session() {
+                sync_queue_metadata(record);
+            }
             self.commit_locked(&mut inner)?;
         }
         Ok(false)

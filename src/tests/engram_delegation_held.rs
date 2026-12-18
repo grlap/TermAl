@@ -270,7 +270,8 @@ fn a_creation_that_cannot_be_saved_names_its_delegation_and_starts_no_turn() {
 
 #[test]
 fn ordinary_follow_up_never_reuses_the_previous_result_and_completes_its_own_wait() {
-    let turn = OrdinaryRoot::new("ordinary-delegation-followup");
+    use crate::tests::prompt_delivery::{DeliveryWriter, HeldFence};
+    let mut turn = OrdinaryRoot::new("ordinary-delegation-followup");
     let created = turn
         .state
         .create_read_only_delegation(&turn.session, explorer_request("initial", "Follow up"))
@@ -308,6 +309,7 @@ fn ordinary_follow_up_never_reuses_the_previous_result_and_completes_its_own_wai
         DelegationWaitMode::All,
     );
     assert!(!wait.resume_prompt_queued);
+    let writer = DeliveryWriter::attach(&mut turn.state);
     finish_child_turn(
         &turn.state,
         &child,
@@ -317,6 +319,12 @@ fn ordinary_follow_up_never_reuses_the_previous_result_and_completes_its_own_wai
     assert_eq!(notifications.len(), 1);
     let text = notifications.values().next().unwrap();
     assert!(text.contains("follow-up completed") && !text.contains("initial completed"));
+    let row = writer.take(HeldFence::Durability);
+    turn.assert_no_prompt();
+    row.finish(Ok(()));
+    let attempt = writer.take(HeldFence::WriteAhead);
+    turn.assert_no_prompt();
+    attempt.finish(Ok(()));
     let continuation = turn.prompt();
     assert!(continuation.prompt.contains(&wait.wait.id));
     assert!(continuation.prompt.contains("follow-up completed"));

@@ -388,6 +388,108 @@ async fn federation_m4_runtime_acceptance_is_durable_and_keeps_mailbox_queue_sou
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn confirmed_receipt_retires_only_its_matching_live_attempt() {
+    use crate::prompt_queue::{TEST_RECEIPT_WORK, TEST_WAIT_OUTPUT};
+    for superseded in [false, true] {
+        let mut baseline = None;
+        for unknown in [&[][..], &["older", "newer"][..]] {
+            let fixture = Fixture::new();
+            assert_eq!(
+                fixture.receive(&fixture.request).await.0,
+                StatusCode::ACCEPTED
+            );
+            let mut journal = fixture.inbox().unwrap();
+            let id = journal.operation.queue_identity();
+            journal.effect_state = "confirmed".into();
+            journal.runtime_ack = Some(format!("runtime-accepted:{id}"));
+            journal.queue_entry_id = Some(id.clone());
+            let state = &fixture.satellite;
+            {
+                let mut inner = state.inner.lock().unwrap();
+                let index = inner.find_session_index(&fixture.native).unwrap();
+                super::prompt_delivery::native_waits::seed_unknowns(
+                    &mut inner,
+                    index,
+                    &fixture.native,
+                    unknown,
+                    &Default::default(),
+                );
+                let record = &mut inner.sessions[index];
+                let receipt = record.prompt_deliveries.get_mut(&id).unwrap();
+                receipt.disposition = PromptDeliveryDisposition::HandingOff;
+                receipt.turn_generation = Some(1);
+                record.track_promoted_prompt(&id);
+                if superseded {
+                    let mut later = record.prompt_deliveries[&id].clone();
+                    later.federation_operation = None;
+                    later.write_ahead = "later-write".into();
+                    record.prompt_deliveries.insert_mut("later".into(), later);
+                    record.track_promoted_prompt("later");
+                }
+                sync_pending_prompts(record);
+            }
+            TEST_RECEIPT_WORK.set(0);
+            TEST_WAIT_OUTPUT.set(0);
+            state
+                .reconcile_federation_executor_runtime_receipt(&journal)
+                .unwrap();
+            let inner = state.inner.lock().unwrap();
+            let record = &inner.sessions[inner.find_session_index(&fixture.native).unwrap()];
+            assert_eq!(
+                record.prompt_deliveries[&id].disposition,
+                PromptDeliveryDisposition::Accepted
+            );
+            assert_eq!(record.live_prompt_attempts.contains_key(&1), superseded);
+            let visits = TEST_RECEIPT_WORK.get();
+            let outputs = TEST_WAIT_OUTPUT.get();
+            assert_eq!(outputs, unknown.len());
+            assert!(
+                record
+                    .session
+                    .pending_prompts
+                    .iter()
+                    .all(|row| row.id != id)
+            );
+            assert!(
+                record
+                    .queued_prompts
+                    .iter()
+                    .all(|row| row.pending_prompt.id != id)
+            );
+            assert!(
+                record
+                    .session
+                    .prompt_deliveries
+                    .iter()
+                    .any(|view| view.prompt_id == id
+                        && view.disposition == PromptDeliveryDisposition::Accepted)
+            );
+            assert_eq!(
+                record
+                    .session
+                    .prompt_deliveries
+                    .iter()
+                    .filter(|view| view.disposition == PromptDeliveryDisposition::Ambiguous)
+                    .count(),
+                unknown.len()
+            );
+            let revision = inner.revision;
+            drop(inner);
+            state
+                .reconcile_federation_executor_runtime_receipt(&journal)
+                .unwrap();
+            assert_eq!(state.inner.lock().unwrap().revision, revision);
+            assert_eq!(TEST_RECEIPT_WORK.get(), visits);
+            assert_eq!(
+                *baseline.get_or_insert(visits),
+                visits,
+                "receipt maintenance grew with unrelated Unknowns"
+            );
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn federation_m4_runtime_concurrent_duplicate_has_one_logical_queue_entry() {
     let fixture = Fixture::new();
     let (left, right) = tokio::join!(

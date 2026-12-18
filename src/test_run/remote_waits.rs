@@ -375,6 +375,11 @@ impl AppState {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_remote_wait_durable(&self, wait: &TestRunWaitRecord) -> bool {
+        self.remote_test_run_waits_durable(wait)
+    }
+
     fn remote_test_run_waits_durable(&self, wait: &TestRunWaitRecord) -> bool {
         let Ok(mut connection) = open_sqlite_state_read_connection(self.persistence_path.as_path())
         else {
@@ -383,12 +388,20 @@ impl AppState {
         let Ok(transaction) = connection.transaction() else {
             return false;
         };
+        let Ok(expected) = serde_json::to_value(wait) else {
+            return false;
+        };
+        // Compare the durable registration, ignoring independent resume-row
+        // proofs and process-local observations skipped by serialization.
         read_metadata_for_fence(&transaction, &["testRunWaits"])
             .ok()
             .flatten()
             .is_some_and(|metadata| {
                 metadata.test_run_waits.iter().any(|stored| {
-                    serde_json::to_value(stored).ok() == serde_json::to_value(wait).ok()
+                    stored.pending_source().is_some_and(|source| {
+                        source.id == wait.id
+                            && serde_json::to_value(source).is_ok_and(|value| value == expected)
+                    })
                 })
             })
     }

@@ -201,8 +201,8 @@ fn human_prompt_unknown_handoff_is_retained_after_reload_and_never_replayed() {
             &loaded.queued_prompts[0]
         ));
         assert_eq!(
-            loaded.prompt_deliveries.len(),
-            record.prompt_deliveries.len()
+            loaded.prompt_deliveries.size(),
+            record.prompt_deliveries.size()
         );
         assert!(
             record

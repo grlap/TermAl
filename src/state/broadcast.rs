@@ -758,7 +758,7 @@ mod state_broadcast_mailbox_tests {
             test_run_overview: TestRunOverviewSnapshot::default(),
             test_run_waits: Vec::new(),
             session_waits_seq: 0,
-            session_waits: BTreeMap::new(),
+            session_waits: Default::default(),
             pending_engram_mcp_revocation_session_ids: Vec::new(),
         }
     }

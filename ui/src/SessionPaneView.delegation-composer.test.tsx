@@ -221,6 +221,8 @@ function renderSessionPaneView({
   isStopping = false,
   pane,
   testRuns = [],
+  nativeWait,
+  awaitingVerification = false,
   delegationWaits = [],
   testRunWaits = [],
 }: {
@@ -233,6 +235,8 @@ function renderSessionPaneView({
   isStopping?: boolean;
   pane?: WorkspacePane;
   testRuns?: TestRunSummary[];
+  nativeWait?: SessionWaitView;
+  awaitingVerification?: boolean;
   delegationWaits?: DelegationWaitRecord[];
   testRunWaits?: TestRunWaitRecord[];
 }) {
@@ -307,6 +311,7 @@ function renderSessionPaneView({
     onMcpElicitationSubmit: vi.fn(),
     onCodexAppRequestSubmit: vi.fn(),
     onStopSession: vi.fn(),
+    onResumeSessionQueue: vi.fn(),
     onKillSession: vi.fn(),
     onRenameSessionRequest: vi.fn(),
     onScrollToBottomRequestHandled: vi.fn(),
@@ -330,6 +335,18 @@ function renderSessionPaneView({
 
   const openTestRuns = vi.fn();
   const sessionWaitsMap: Record<string, SessionWaitView[]> = {};
+  if (nativeWait) {
+    sessionWaitsMap[session.id] = [nativeWait];
+    if (awaitingVerification) {
+      const { resume: _resume, ...registration } = nativeWait;
+      sessionWaitsMap[session.id].unshift({
+        ...registration,
+        registration: "resumedAwaitingEvidence",
+        delivery: "awaitingCondition",
+        members: registration.members.map((member) => ({ ...member, awaitingRecord: true })),
+      });
+    }
+  }
   for (const wait of delegationWaits) {
     (sessionWaitsMap[wait.parentSessionId] ??= []).push({
       waitId: wait.id,
@@ -375,8 +392,8 @@ function renderSessionPaneView({
       delivery: "awaitingCondition",
     });
   }
-  const view = (runs: TestRunSummary[]) => (
-    <SessionWaitsContext.Provider value={sessionWaitsMap}>
+  const view = (runs: TestRunSummary[], waits = sessionWaitsMap) => (
+    <SessionWaitsContext.Provider value={waits}>
       <TestRunsProvider snapshotReady runs={runs} waits={testRunWaits} open={openTestRuns}>
         <SessionPaneView {...props} />
       </TestRunsProvider>
@@ -388,6 +405,8 @@ function renderSessionPaneView({
     onComposerError,
     onDraftCommit,
     onStopSession: props.onStopSession,
+    onResumeSessionQueue: props.onResumeSessionQueue,
+    updateWait: (wait: SessionWaitView) => rendered.rerender(view(testRuns, { [session.id]: [wait] })),
     openTestRuns,
     rerenderRuns: (runs: TestRunSummary[]) => rendered.rerender(view(runs)),
     textarea: expectComposer
@@ -780,6 +799,89 @@ describe("SessionPaneView composer delegation click-through", () => {
     });
 
     expect(onStopSession).toHaveBeenCalledWith("child-session-1");
+  });
+
+  it.each([
+    ["queued", "idle", false], ["unknown", "idle", false], ["started", "idle", false],
+    ["stopped", "idle", false], ["unknown", "active", false], ["started", "active", false],
+    ["started", "idle", true],
+    ["queued", "error", false], ["unknown", "error", false],
+  ] as const)(
+    "shows the original result for a %s wait in an %s session (awaiting verification %s)",
+    async (delivery, status, awaitingVerification) => {
+      const session = makeSession({ id: "session-parent", status,
+        ...(status === "active" ? { liveActivity: { prompt: "Current request" } } : {}),
+      });
+      const reason = delivery === "queued" ? "Queue write failed" : "Handoff uncertain";
+      const { onStopSession } = renderSessionPaneView({
+        session, draft: "", awaitingVerification,
+        nativeWait: {
+          waitId: "native-test", kind: "testRuns", sessionId: session.id, mode: "all",
+          createdAt: "2026-10-09T01:00:00Z", registration: "consumed", delivery,
+          members: [{ id: "test-result", origin: { kind: "local" }, condition: "satisfied", reason: "failed", verdict: "fail" }],
+          satisfiedCount: 1, totalCount: 1, attentionCount: 0,
+          resume: {
+            milestone: "firstResume", promptId: "prompt-x",
+            ...(delivery === "started" ? { disposition: "accepted", messageId: "accepted-x", turnGeneration: 8 } as const
+              : delivery === "stopped" ? { disposition: "rejected" } as const
+              : { disposition: delivery === "queued" ? "pending" : "ambiguous", reason } as const),
+          },
+        },
+      });
+      const report = screen.getByRole("tooltip");
+      if (status === "active") {
+        expect(report).toHaveTextContent("is working");
+        expect(report).toHaveTextContent("Current request");
+      }
+      expect(report).toHaveTextContent(`Wait resume ${delivery}`);
+      expect(report).toHaveTextContent("test-result (failed, verdict fail)");
+      if (delivery === "queued" || delivery === "unknown") expect(report).toHaveTextContent(reason);
+      if (delivery === "started") expect(report).toHaveTextContent("message accepted-x · turn 8");
+      const stop = screen.queryByRole("button", { name: "Stop" });
+      if (awaitingVerification) {
+        expect(report).toHaveTextContent("is waiting for test runs");
+        expect(report).toHaveTextContent("awaiting verification record");
+      }
+      if (delivery === "queued" || status === "active" || awaitingVerification) expect(stop).toBeEnabled();
+      else expect(stop).not.toBeInTheDocument();
+      if (delivery === "queued" && status === "error") {
+        await act(async () => { stop!.click(); });
+        expect(onStopSession).toHaveBeenCalledWith(session.id);
+      }
+    },
+  );
+
+  it("offers Resume for the exact unpaused report only after the host authorizes it", () => {
+    const report = { id: "report", timestamp: "2026-10-09T01:00:00Z", text: "Wait finished" };
+    const session = makeSession({
+      queuePaused: false, sessionMutationStamp: 42,
+      pendingPrompts: [{ ...report, id: "history" }, report],
+      promptDeliveries: [
+        { promptId: "history", disposition: "ambiguous", attempt: 1 },
+        { promptId: report.id, disposition: "pending", attempt: 0 },
+      ],
+    });
+    const pending: SessionWaitView = {
+      waitId: "first", kind: "delegations", sessionId: session.id, mode: "all",
+      createdAt: report.timestamp, registration: "consumed", delivery: "queued",
+      members: [], totalCount: 0, attentionCount: 0, satisfiedCount: 0,
+      resume: { milestone: "firstResume", promptId: report.id, disposition: "pending" },
+    };
+    const { onResumeSessionQueue, updateWait } = renderSessionPaneView({ session, draft: "", nativeWait: pending });
+    const resume = () => screen.queryByRole("button", { name: "Resume wait result" });
+    expect(resume()).toBeNull();
+    const ready = { ...pending.resume!, canResume: true };
+    updateWait({ ...pending, resume: { ...ready, promptId: "history" } });
+    expect(resume()).toBeNull();
+    updateWait({ ...pending, resume: ready });
+    expect(screen.queryByText("The queue is paused")).toBeNull();
+    expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Resume wait result" }));
+    expect(onResumeSessionQueue).toHaveBeenCalledExactlyOnceWith(session.id, {
+      prompt: report, sessionMutationStamp: 42,
+    });
+    updateWait({ ...pending, resume: { ...ready, disposition: "handingOff" } });
+    expect(resume()).toBeNull();
   });
 
   it("offers Stop for an Idle parent with a pending delegation wait and stops it", async () => {

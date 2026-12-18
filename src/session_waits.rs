@@ -28,6 +28,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[cfg(test)]
 thread_local! {
+    pub(crate) static TEST_REPORT_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static TEST_PENDING_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static TEST_WAIT_COMPARISONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static TEST_WAIT_COPIED_VIEWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static TEST_SESSION_WAIT_PROJECTION_VISITS: std::cell::Cell<usize> =
         const { std::cell::Cell::new(0) };
     pub(crate) static TEST_SESSION_WAIT_LOOKUP_VISITS: std::cell::Cell<usize> =
@@ -39,7 +43,7 @@ fn count_projection_visit() {
     TEST_SESSION_WAIT_PROJECTION_VISITS.with(|count| count.set(count.get() + 1));
 }
 
-fn count_lookup_visit() {
+pub(crate) fn count_lookup_visit() {
     #[cfg(test)]
     TEST_SESSION_WAIT_LOOKUP_VISITS.with(|count| count.set(count.get() + 1));
 }
@@ -144,7 +148,7 @@ impl SessionIdIndex {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum SessionWaitKind {
     Delegations,
@@ -172,6 +176,7 @@ impl From<DelegationWaitMode> for SessionWaitMode {
 pub(crate) enum SessionWaitRegistrationState {
     Pending,
     ResumedAwaitingEvidence,
+    Consumed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -179,6 +184,10 @@ pub(crate) enum SessionWaitRegistrationState {
 pub(crate) enum SessionWaitDeliveryState {
     AwaitingCondition,
     ResumeQueuedStartUnknown,
+    Queued,
+    Started,
+    Stopped,
+    Unknown,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -238,9 +247,27 @@ pub(crate) struct SessionWaitMemberView {
     pub(crate) awaiting_record: Option<bool>,
 }
 
+// A clone witness attached only to an unchanged owner's published reports.
+#[cfg(test)]
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct ReportCopyProbe(pub(crate) bool);
+
+#[cfg(test)]
+impl Clone for ReportCopyProbe {
+    fn clone(&self) -> Self {
+        if self.0 {
+            TEST_REPORT_COPIES.with(|n| n.set(n.get() + 1));
+        }
+        Self(self.0)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SessionWaitView {
+    #[cfg(test)]
+    #[serde(skip)]
+    pub(crate) copy_probe: ReportCopyProbe,
     pub(crate) wait_id: String,
     pub(crate) kind: SessionWaitKind,
     pub(crate) session_id: String,
@@ -260,22 +287,75 @@ pub(crate) struct SessionWaitView {
     pub(crate) attention_count: usize,
     pub(crate) total_count: usize,
     pub(crate) delivery: SessionWaitDeliveryState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) resume: Option<crate::prompt_queue::wait_delivery::ResumeView>,
 }
+
+/// Snapshots and state diffs keep this ordered root alongside its sequence.
+/// Replacing one session shares every other entry, including its report vector.
+/// Serde traverses the same map shape when the consumer writes the response.
+pub(crate) type SessionWaitTable = rpds::RedBlackTreeMapSync<String, Vec<SessionWaitView>>;
 
 /// Single in-memory published wait-view table and its process-local monotonic
 /// sequence. Snapshots, state diffs, derived deltas, and the agent inventory
 /// all serve this table; reads never recompute into it or advance `seq`.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PublishedSessionWaits {
+    // Full commits revisit pending registrations and only the delivery owners
+    // touched since the last cut. Settled history never enlarges that walk.
+    pending: BTreeSet<String>,
+    dirty: BTreeSet<String>,
+    // The ordinary head and session availability can change without a
+    // receipt mutation, for example when an older prompt is canceled.
+    report_versions: BTreeMap<String, (std::sync::Arc<()>, Option<String>)>,
     pub(crate) seq: u64,
-    pub(crate) by_session: BTreeMap<String, Vec<SessionWaitView>>,
+    pub(crate) by_session: SessionWaitTable,
 }
 
 impl PublishedSessionWaits {
+    pub(crate) fn touch(&mut self, id: &str) {
+        if self.by_session.contains_key(id) {
+            self.dirty.insert(id.to_owned());
+        }
+    }
+
+    pub(crate) fn new_resume(&mut self, id: &str) {
+        self.dirty.insert(id.to_owned());
+    }
+
     pub(crate) fn from_state_inner(inner: &StateInner) -> Self {
+        let mut map = project_all_session_waits_locked(inner);
+        let mut report_versions = BTreeMap::new();
         Self {
+            pending: map.keys().cloned().collect(),
+            dirty: BTreeSet::new(),
             seq: 0,
-            by_session: project_all_session_waits_locked(inner),
+            by_session: {
+                for record in inner
+                    .sessions
+                    .iter()
+                    .filter(|r| !r.hidden && r.is_local_session())
+                {
+                    // Merge with any pending verification condition just as
+                    // a live update does. Only the receipt describes start.
+                    let Some(version) = record.wait_prompt_ids.projection() else {
+                        continue;
+                    };
+                    let manual = crate::prompt_queue::wait_delivery::manual_resume_head(record);
+                    report_versions.insert(
+                        record.session.id.clone(),
+                        (version.clone(), manual.map(str::to_owned)),
+                    );
+                    let mut resumes = Vec::new();
+                    let views = map.get_mut(&record.session.id).unwrap_or(&mut resumes);
+                    crate::prompt_queue::wait_delivery::append_report_views(record, views, manual);
+                    if !resumes.is_empty() {
+                        map.insert(record.session.id.clone(), resumes);
+                    }
+                }
+                map.into_iter().collect()
+            },
+            report_versions,
         }
     }
 }
@@ -367,6 +447,9 @@ fn project_delegation_wait_locked(
     }
     let total_count = members.len();
     SessionWaitView {
+        #[cfg(test)]
+        copy_probe: ReportCopyProbe::default(),
+        resume: None,
         wait_id: wait.id.clone(),
         kind: SessionWaitKind::Delegations,
         session_id: wait.parent_session_id.clone(),
@@ -813,6 +896,9 @@ fn project_test_run_wait_locked(
         )
     };
     SessionWaitView {
+        #[cfg(test)]
+        copy_probe: ReportCopyProbe::default(),
+        resume: None,
         wait_id: wait.id.clone(),
         kind: SessionWaitKind::TestRuns,
         session_id: wait.session_id.clone(),
@@ -831,9 +917,19 @@ fn project_test_run_wait_locked(
     }
 }
 
-fn project_grouped_session_waits_locked(
+// Both from_state_inner and live publication append consumed reports after
+// the registrations, including any still awaiting verification evidence.
+fn pending_registrations(views: &[SessionWaitView]) -> impl Iterator<Item = &SessionWaitView> {
+    views.iter().take_while(|view| {
+        #[cfg(test)]
+        TEST_PENDING_VISITS.with(|n| n.set(n.get() + 1));
+        view.registration != SessionWaitRegistrationState::Consumed
+    })
+}
+
+pub(crate) fn project_grouped_session_waits_locked(
     inner: &StateInner,
-    prior_by_session: Option<&BTreeMap<String, Vec<SessionWaitView>>>,
+    prior_by_session: Option<&SessionWaitTable>,
     session_id: &str,
     delegation_waits: &[&DelegationWaitRecord],
     test_run_waits: &[&TestRunWaitRecord],
@@ -866,8 +962,8 @@ fn project_grouped_session_waits_locked(
         prior_by_session
             .and_then(|by_session| by_session.get(session_id))
             .map(|waits| {
-                waits
-                    .iter()
+                pending_registrations(waits)
+                    .filter(|view| view.kind == SessionWaitKind::TestRuns)
                     .map(|view| {
                         count_lookup_visit();
                         (view.wait_id.as_str(), view)
@@ -1099,13 +1195,12 @@ impl AppState {
                 .lock()
                 .expect("published session waits mutex poisoned");
             for session_id in unique {
-                let next = if preserve_prior_delegation_waits {
+                let mut next = if preserve_prior_delegation_waits {
                     let mut combined = published
                         .by_session
                         .get(&session_id)
                         .map(|prior| {
-                            prior
-                                .iter()
+                            pending_registrations(prior)
                                 .filter(|view| view.kind == SessionWaitKind::Delegations)
                                 .cloned()
                                 .collect::<Vec<_>>()
@@ -1139,8 +1234,49 @@ impl AppState {
                         },
                     )
                 };
+                let has_pending = !next.is_empty();
+                published.dirty.remove(&session_id);
+                let visible = inner
+                    .indexed_session(&session_id)
+                    .map(|index| &inner.sessions[index])
+                    .filter(|r| !r.hidden && r.is_local_session());
+                if let Some((record, version)) =
+                    visible.and_then(|r| Some((r, r.wait_prompt_ids.projection()?)))
+                {
+                    let manual = crate::prompt_queue::wait_delivery::manual_resume_head(record);
+                    // A transcript stamp can dirty the session without changing
+                    // any wait. Pending registrations still need their join.
+                    if !has_pending
+                        && !published.pending.contains(&session_id)
+                        && published.report_versions.get(&session_id).is_some_and(
+                            |(prior, head)| {
+                                std::sync::Arc::ptr_eq(prior, version) && head.as_deref() == manual
+                            },
+                        )
+                    {
+                        continue;
+                    }
+                    published.report_versions.insert(
+                        session_id.clone(),
+                        (version.clone(), manual.map(str::to_owned)),
+                    );
+                    crate::prompt_queue::wait_delivery::append_report_views(
+                        record, &mut next, manual,
+                    );
+                } else {
+                    published.report_versions.remove(&session_id);
+                }
+                if has_pending {
+                    published.pending.insert(session_id.clone());
+                } else {
+                    published.pending.remove(&session_id);
+                }
                 let unchanged = match published.by_session.get(&session_id) {
-                    Some(current) => current == &next,
+                    Some(current) => {
+                        #[cfg(test)]
+                        TEST_WAIT_COMPARISONS.with(|n| n.set(n.get() + 1));
+                        current == &next
+                    }
                     None => next.is_empty(),
                 };
                 if unchanged {
@@ -1152,11 +1288,13 @@ impl AppState {
                     .expect("session waits sequence exhausted");
                 let seq = published.seq;
                 if next.is_empty() {
-                    published.by_session.remove(&session_id);
+                    published.by_session.remove_mut(&session_id);
                 } else {
+                    #[cfg(test)]
+                    TEST_WAIT_COPIED_VIEWS.with(|n| n.set(n.get() + next.len()));
                     published
                         .by_session
-                        .insert(session_id.clone(), next.clone());
+                        .insert_mut(session_id.clone(), next.clone());
                 }
                 updates.push((seq, session_id, next));
             }
@@ -1293,8 +1431,7 @@ impl AppState {
     }
 
     /// Publishes wait-view updates for every session that currently owns a
-    /// pending wait or still holds a published entry. When no session has any
-    /// wait or published entry, returns after three emptiness checks.
+    /// pending wait or has changed its delivery state since publication.
     pub(crate) fn publish_session_waits_for_active_owners_locked(&self, inner: &StateInner) {
         let published_owners: Vec<String> = {
             let published = inner
@@ -1303,11 +1440,12 @@ impl AppState {
                 .expect("published session waits mutex poisoned");
             if inner.delegation_waits.is_empty()
                 && inner.test_run_waits.is_empty()
-                && published.by_session.is_empty()
+                && published.pending.is_empty()
+                && published.dirty.is_empty()
             {
                 return;
             }
-            published.by_session.keys().cloned().collect()
+            published.pending.union(&published.dirty).cloned().collect()
         };
         let owners = published_owners
             .into_iter()

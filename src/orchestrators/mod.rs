@@ -66,7 +66,7 @@ use crate::orchestrators::transitions::{
     update_orchestrator_delivery_cursor,
 };
 use crate::output::encoding::Json;
-use crate::session::{QueuedPromptSource, clear_stopped_orchestrator_queued_prompts};
+use crate::session::clear_stopped_orchestrator_queued_prompts;
 use crate::state::{AppState, StateInner};
 use crate::turns::LOCAL_REMOTE_ID;
 use crate::wire::{Agent, ApiError, DeltaEvent, StateResponse};
@@ -939,18 +939,14 @@ impl StateInner {
             };
             // Check before stamped access: unchanged stopped children must
             // not replay their durable transcript tails on the first tick.
-            if !self.sessions[session_index]
-                .queued_prompts
-                .iter()
-                .any(|queued| queued.source == QueuedPromptSource::Orchestrator)
-            {
+            if !crate::prompt_queue::wait_delivery::has_workflow_prompt(
+                &self.sessions[session_index],
+            ) {
                 continue;
             }
             // Actual queue clears still need a fresh stamp so both boot and
             // delete-session callers persist the change through their delta.
-            if let Some(record) = self.session_mut_by_index(session_index) {
-                clear_stopped_orchestrator_queued_prompts(record);
-            }
+            clear_stopped_orchestrator_queued_prompts(self, session_index);
         }
     }
 }

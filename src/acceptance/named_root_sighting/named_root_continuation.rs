@@ -25,9 +25,9 @@ use crate::engram::unadmitted::ordinary_runtime_observation_enabled;
 use crate::messages::{clear_active_turn_file_change_tracking, push_message_on_record};
 use crate::prompt_queue::QueuedTurnOwner;
 use crate::prompt_queue::{
-    PromotedPromptReceiptOwner, PromptDelivery, PromptDeliveryOutcome, QUEUE_REMOVAL_UNSENT_REASON,
-    apply_prompt_delivery_outcome, handing_off_head, queue_receipted_orchestrator_prompt_on_record,
-    settle_removed_handing_off_head,
+    DeliveryReceipts, PromotedPromptReceiptOwner, PromptDeliveryOutcome,
+    QUEUE_REMOVAL_UNSENT_REASON, apply_prompt_delivery_outcome, handing_off_head,
+    queue_receipted_orchestrator_prompt_on_record, settle_removed_handing_off_head,
 };
 use crate::prompt_queue::{QueuedPromptDurabilityHold, queued_prompt_held_for_durability};
 use crate::prompt_queue::{
@@ -35,7 +35,7 @@ use crate::prompt_queue::{
     session_resource_reset_in_progress,
 };
 use crate::session::{
-    QueuedPromptRecord, QueuedPromptSource, record_has_archived_codex_thread, sync_pending_prompts,
+    QueuedPromptRecord, QueuedPromptSource, record_has_archived_codex_thread, sync_queue_metadata,
 };
 use crate::state::{AppState, SessionRecord, StateInner};
 use crate::turn::{QueuedDrainOwner, QueuedResumeIntent, ordinary_queue_dispatch_is_held};
@@ -802,7 +802,11 @@ pub(crate) fn prune_invalid_named_root_continuations_for_work_locked(
         }
     }
     if record.queued_prompts.len() != before {
-        sync_pending_prompts(record);
+        record.sync_removed_queue(
+            invalid_ids
+                .into_iter()
+                .filter(|id| Some(id) != preserved_head.as_ref()),
+        );
         return true;
     }
     pruned_settled
@@ -855,12 +859,8 @@ pub(crate) fn retire_unsaved_named_root_continuation_on_record(
         .queued_prompts
         .retain(|queued| queued.pending_prompt.id != prompt_id);
     record.queued_prompt_durability_holds.remove(prompt_id);
-    record.prompt_deliveries.remove(prompt_id);
-    record
-        .engram
-        .non_requeueable_named_root_receipts
-        .remove(prompt_id);
-    sync_pending_prompts(record);
+    record.discard_prompt_receipt(prompt_id);
+    record.sync_queue_layout();
     push_message_on_record(
         record,
         Message::Text {
@@ -886,7 +886,10 @@ pub(crate) fn retire_unsaved_named_root_continuation_on_record(
 pub(crate) struct RetiredNamedRootContinuationQueue {
     queued_prompts: VecDeque<QueuedPromptRecord>,
     durability_holds: BTreeMap<String, QueuedPromptDurabilityHold>,
-    deliveries: BTreeMap<String, PromptDelivery>,
+    deliveries: DeliveryReceipts,
+    attempts: rpds::RedBlackTreeMapSync<u64, crate::prompt_queue::LivePromptAttempt>,
+    views: crate::prompt_queue::PromptDeliveryViews,
+    waits: crate::prompt_queue::wait_delivery::WaitIndex,
 }
 
 impl RetiredNamedRootContinuationQueue {
@@ -896,7 +899,10 @@ impl RetiredNamedRootContinuationQueue {
         record.queued_prompts = self.queued_prompts;
         record.queued_prompt_durability_holds = self.durability_holds;
         record.prompt_deliveries = self.deliveries;
-        sync_pending_prompts(record);
+        record.live_prompt_attempts = self.attempts;
+        record.session.prompt_deliveries = self.views;
+        record.wait_prompt_ids = self.waits;
+        sync_queue_metadata(record);
     }
 }
 
@@ -930,9 +936,13 @@ pub(crate) fn retire_named_root_continuations_for_association_reset(
         queued_prompts: record.queued_prompts.clone(),
         durability_holds: record.queued_prompt_durability_holds.clone(),
         deliveries: record.prompt_deliveries.clone(),
+        attempts: record.live_prompt_attempts.clone(),
+        views: record.session.prompt_deliveries.clone(),
+        waits: record.wait_prompt_ids.clone(),
     };
     let several = retired.len() > 1;
     let mut named = Vec::with_capacity(retired.len());
+    let mut removed = Vec::with_capacity(retired.len());
     for (prompt_id, continuation) in retired {
         let removed_head = handing_off_head(record).filter(|(head, _)| *head == prompt_id);
         record
@@ -949,11 +959,12 @@ pub(crate) fn retire_named_root_continuations_for_association_reset(
             "`{}` (generation {})",
             continuation.work_ref, continuation.generation
         );
+        removed.push(prompt_id);
         if !named.contains(&name) {
             named.push(name);
         }
     }
-    sync_pending_prompts(record);
+    record.sync_removed_queue(removed);
     let (subject, verb, object) = if !several {
         ("continuation", "was", "it")
     } else {
@@ -1453,12 +1464,8 @@ impl AppState {
                         .retain(|queued| queued.pending_prompt.id != message_id);
                     record.engram.named_root_continuations.remove(&message_id);
                     record.queued_prompt_durability_holds.remove(&message_id);
-                    record.prompt_deliveries.remove(&message_id);
-                    record
-                        .engram
-                        .non_requeueable_named_root_receipts
-                        .remove(&message_id);
-                    sync_pending_prompts(record);
+                    record.discard_prompt_receipt(&message_id);
+                    record.sync_queue_layout();
                     if let Err(commit_error) =
                         self.commit_session_locked(&mut inner, parent_session_id)
                     {
@@ -1726,7 +1733,7 @@ impl AppState {
         record.queued_prompts.remove(position);
         record.engram.named_root_continuations.remove(prompt_id);
         settle_removed_handing_off_head(record, removed_head, QUEUE_REMOVAL_UNSENT_REASON);
-        sync_pending_prompts(record);
+        record.sync_removed_queue([prompt_id.to_owned()]);
         if let Some(message) = notice_message {
             push_message_on_record(record, message);
         }
@@ -1750,7 +1757,7 @@ impl AppState {
                 }
                 if let Some(next_owner) =
                     QueuedTurnOwner::capture(next_record).and_then(|mut next| {
-                        next.required_queued_prompt = old.required_queued_prompt.clone();
+                        next.required_carriers = old.required_carriers.clone();
                         next.capacity_nonce = old.capacity_nonce.clone();
                         next.matches(next_record).then_some(next)
                     })

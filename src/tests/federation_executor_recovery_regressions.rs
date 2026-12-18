@@ -64,6 +64,7 @@ fn prepare_channel(fixture: &Fixture, label: &str, turn: u64)
     receipt.disposition = PromptDeliveryDisposition::HandingOff;
     receipt.turn_generation = Some(turn);
     receipt.write_ahead_acknowledged = true;
+    record.track_promoted_prompt(&fixture.operation().queue_identity());
     // Model the production write-ahead callback: this exact record is already
     // committed before the final provider enqueue, including after replacement.
     fixture.satellite.commit_locked(&mut inner).unwrap();

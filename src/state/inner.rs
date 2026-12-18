@@ -250,6 +250,7 @@ pub(crate) struct StateInner {
     pub(crate) sessions: SessionSequence,
     /// Runtime-only keyed `session_id -> index` lookup aligned with `sessions`.
     pub(crate) session_id_index: Mutex<SessionIdIndex>,
+    pub(crate) wait_rows: crate::prompt_queue::wait_delivery::WaitRows,
     /// Single in-memory published wait-view table and its monotonic view sequence.
     pub(crate) published_session_waits: Mutex<PublishedSessionWaits>,
     /// Runtime-only prior persisted `verification_record` values for runs whose
@@ -601,6 +602,7 @@ impl StateInner {
             remote_confirmed_native_session_ids: HashMap::new(),
             sessions: SessionSequence::default(),
             session_id_index: Mutex::new(SessionIdIndex::default()),
+            wait_rows: Default::default(),
             published_session_waits: Mutex::new(PublishedSessionWaits::default()),
             unpersisted_verification_ack_overrides: Mutex::new(HashMap::new()),
             quarantined_persisted_session_ids: BTreeSet::new(),

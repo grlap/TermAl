@@ -93,6 +93,7 @@ import type {
   PendingPrompt,
   Project,
   SandboxMode,
+  QueueResumeChoice,
   Session,
   SessionModelOptionsRefreshOptions,
   SessionModelOptionsRefreshOutcome,
@@ -1175,15 +1176,15 @@ export function useAppSessionActions(
     }
   }
 
-  // No optimistic update: whether the queue head actually starts is the
-  // backend's decision, so the card flips only when the adopted snapshot
-  // reports `queuePaused: false`.
-  async function handleResumeSessionQueue(sessionId: string) {
+  // A wait action selects the displayed report even when history precedes
+  // it. Never retarget a stale click to a newer head or fall back to a bare
+  // Resume. The server checks the selection and publishes the outcome.
+  async function handleResumeSessionQueue(sessionId: string, choice?: QueueResumeChoice) {
     try {
       let session = sessionsRef.current.find((entry) => entry.id === sessionId);
       let prompt = session?.pendingPrompts?.[0];
       let stamp = session?.sessionMutationStamp;
-      if (canSelectPlainQueueHead(session, prompt) && prompt?.localOnly === true) {
+      if (!choice && canSelectPlainQueueHead(session, prompt) && prompt?.localOnly === true) {
         const response = await fetchSessionTail(sessionId);
         if (!isMountedRef.current) {
           return;
@@ -1200,9 +1201,9 @@ export function useAppSessionActions(
         prompt = head;
         stamp = response.session.sessionMutationStamp;
       }
-      const state = canSelectPlainQueueHead(session, prompt) && prompt && typeof stamp === "number"
-        ? await resumeSessionQueue(sessionId, { prompt, sessionMutationStamp: stamp })
-        : await resumeSessionQueue(sessionId);
+      const selection = choice ?? (canSelectPlainQueueHead(session, prompt) && prompt && typeof stamp === "number"
+        ? { prompt, sessionMutationStamp: stamp } : undefined);
+      const state = selection ? await resumeSessionQueue(sessionId, selection) : await resumeSessionQueue(sessionId);
       if (!isMountedRef.current) {
         return;
       }

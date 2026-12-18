@@ -356,6 +356,7 @@ impl AppState {
                 // Publication is linearized while external SQL writers are
                 // excluded. Release before recovery can synchronously persist.
                 drop(publication.take());
+                crate::prompt_queue::wait_delivery::reconcile_loaded_children(&mut inner);
                 inner.recover_interrupted_delegations();
                 if let Err(error) = self.commit_locked(&mut inner) {
                     inner.delegation_inventory = DelegationInventoryState::Failed {

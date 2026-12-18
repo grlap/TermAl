@@ -46,8 +46,8 @@ use crate::orchestrators::{
     OrchestratorInstanceStatus, PendingTransitionAction, stamp_orchestrator_template_now,
 };
 use crate::session::{
-    QueuedPromptSource, SessionRuntime, clear_stopped_orchestrator_queued_prompts,
-    queue_orchestrator_prompt_on_record, record_has_archived_codex_thread,
+    SessionRuntime, clear_stopped_orchestrator_queued_prompts, queue_orchestrator_prompt_on_record,
+    record_has_archived_codex_thread,
 };
 use crate::state::{AppState, SESSION_NOT_RUNNING_CONFLICT_MESSAGE, StopSessionOptions};
 use crate::turns::stamp_now;
@@ -212,6 +212,7 @@ impl AppState {
                     "failed to persist orchestrator stop state: {err:#}"
                 )));
             }
+            crate::prompt_queue::workflow_waits::begin(&mut inner, instance_index);
             Ok(())
         })();
         if let Err(err) = result {
@@ -224,6 +225,7 @@ impl AppState {
 
     /// Finishes orchestrator stop.
     pub(crate) fn finish_orchestrator_stop(&self, instance_id: &str) {
+        let releases = self.finish_workflow_waits(instance_id);
         self.stopping_orchestrator_ids
             .lock()
             .expect("orchestrator stop mutex poisoned")
@@ -232,6 +234,9 @@ impl AppState {
             .lock()
             .expect("orchestrator stop session mutex poisoned")
             .remove(instance_id);
+        for release in releases {
+            release.run(self);
+        }
     }
 
     /// Records stopped orchestrator session.
@@ -331,6 +336,7 @@ impl AppState {
             }
 
             for session_id in &stopped_session_ids {
+                crate::prompt_queue::workflow_waits::withdrawn(&mut inner, instance_id, session_id);
                 let Some(session_index) = inner.find_session_index(session_id) else {
                     continue;
                 };
@@ -345,24 +351,14 @@ impl AppState {
                 // direct `inner.sessions[…]` index) for
                 // consistency with the sibling read-first
                 // callers in `session/sync.rs`.
-                let has_orchestrator_prompt = inner
+                let record = inner
                     .session_by_index(session_index)
-                    .expect("session index should be valid")
-                    .queued_prompts
-                    .iter()
-                    .any(|queued| queued.source == QueuedPromptSource::Orchestrator);
-                if !has_orchestrator_prompt {
+                    .expect("session index should be valid");
+                if !crate::prompt_queue::wait_delivery::has_workflow_prompt(record) {
                     continue;
                 }
-                clear_stopped_orchestrator_queued_prompts(
-                    inner
-                        .session_mut_by_index(session_index)
-                        .expect("session index should be valid"),
-                );
-                // `clear_stopped_orchestrator_queued_prompts`
-                // always removes at least one prompt on this
-                // branch (pre-check established the source was
-                // present), so the session is genuinely dirty.
+                clear_stopped_orchestrator_queued_prompts(&mut inner, session_index);
+                // Retiring a refused wait also changes its session row.
                 changed = true;
             }
 
@@ -458,7 +454,7 @@ impl AppState {
             }
 
             let mut inner = self.inner.lock().expect("state mutex poisoned");
-            let (revision, orchestrators) = {
+            let (revision, orchestrators, withdrawn) = {
                 let instance_index = inner
                     .orchestrator_instances
                     .iter()
@@ -480,24 +476,29 @@ impl AppState {
                     instance.active_session_ids_during_stop = None;
                     instance.stopped_session_ids_during_stop.clear();
                 }
+                let mut withdrawn = Vec::new();
                 for session_id in &session_ids {
+                    crate::prompt_queue::workflow_waits::withdrawn(
+                        &mut inner,
+                        instance_id,
+                        session_id,
+                    );
                     let Some(session_index) = inner.find_session_index(session_id) else {
                         continue;
                     };
-                    clear_stopped_orchestrator_queued_prompts(
-                        inner
-                            .session_mut_by_index(session_index)
-                            .expect("session index should be valid"),
-                    );
+                    if clear_stopped_orchestrator_queued_prompts(&mut inner, session_index) {
+                        withdrawn.push(session_id.clone());
+                    }
                 }
                 let revision = self
                     .commit_persisted_delta_locked(&mut inner)
                     .map_err(|err| {
                         ApiError::internal(format!("failed to persist orchestrator state: {err:#}"))
                     })?;
-                (revision, inner.orchestrator_instances.clone())
+                (revision, inner.orchestrator_instances.clone(), withdrawn)
             };
             self.publish_orchestrators_updated(&inner, revision, orchestrators);
+            self.publish_session_waits_for_sessions_locked(&inner, withdrawn);
             Ok(self.immutable_state_snapshot_locked(&inner))
         })();
         if stop_result.is_err() && resume_after_abort {

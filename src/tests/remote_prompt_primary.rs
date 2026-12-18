@@ -65,13 +65,13 @@ fn remote_prompt_primary_association_dedup_keeps_settled_missing_queue_history()
         ordinary.sequence = u64::try_from(sequence).unwrap() + 100;
         record
             .prompt_deliveries
-            .insert(format!("ordinary-{sequence}"), ordinary.clone());
+            .insert_mut(format!("ordinary-{sequence}"), ordinary.clone());
     }
     record.queued_prompts.clear();
     prune_prompt_deliveries(record);
     assert!(record.prompt_deliveries.contains_key(&id));
     assert_eq!(
-        record.prompt_deliveries.len(),
+        record.prompt_deliveries.size(),
         PROMPT_DELIVERY_SETTLED_LIMIT + 1
     );
     let stored = serde_json::to_string(&PersistedSessionRecord::from_record(record)).unwrap();

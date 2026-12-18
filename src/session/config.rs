@@ -1140,6 +1140,11 @@ impl AppState {
             .session_mut_by_index(index)
             .expect("session index should be valid");
         if agent == Agent::Claude {
+            if crate::prompt_queue::wait_delivery::quarantined_wait(record) {
+                return Err(ApiError::conflict(
+                    "Claude cleanup changed during model refresh. Retry the refresh.",
+                ));
+            }
             if record.runtime_reset_required {
                 if let SessionRuntime::Claude(handle) = &record.runtime {
                     handle.kill_for_locked_reset().map_err(|err| {

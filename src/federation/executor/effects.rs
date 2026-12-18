@@ -16,7 +16,7 @@ use crate::federation::mailbox::FederationMailboxBinding;
 use crate::federation::rpc::federation_transport_unavailable;
 use crate::mailboxes::{MailboxSummary, mailbox_api_error};
 use crate::persist::PersistFenceTarget;
-use crate::prompt_queue::{PromptDeliveryDisposition, sync_prompt_delivery_view};
+use crate::prompt_queue::PromptDeliveryDisposition;
 use crate::session::RuntimeToken;
 use crate::state::{AppState, SessionRecord};
 use crate::wire::ApiError;
@@ -64,7 +64,7 @@ impl AppState {
             .find_session_index(&journal.operation.session_id)
             .expect("binding checked");
         let record = inner.session_mut_by_index(index).expect("binding checked");
-        let Some(receipt) = record.prompt_deliveries.get_mut(&prompt) else {
+        let Some(receipt) = record.prompt_deliveries.get(&prompt) else {
             return Ok(());
         };
         if receipt.federation_operation.as_ref() != Some(&journal.operation) {
@@ -73,14 +73,7 @@ impl AppState {
         if receipt.disposition == PromptDeliveryDisposition::Accepted {
             return Ok(());
         }
-        receipt.disposition = PromptDeliveryDisposition::Accepted;
-        receipt.reason = None;
-        receipt.entry = None;
-        record
-            .queued_prompts
-            .retain(|queued| queued.pending_prompt.id != prompt);
-        record.queued_prompt_durability_holds.remove(&prompt);
-        sync_prompt_delivery_view(record);
+        record.accept_confirmed_federation_receipt(&prompt);
         self.commit_locked(&mut inner)
             .map_err(|_| federation_transport_unavailable())?;
         Ok(())

@@ -1531,7 +1531,7 @@ fn sample_remote_orchestrator_state(
                 message_count: 0,
                 markers: Vec::new(),
                 pending_prompts: Vec::new(),
-                prompt_deliveries: Vec::new(),
+                prompt_deliveries: Default::default(),
                 provider_handoffs: Vec::new(),
                 provider_handoff_history: None,
                 queue_paused: false,
@@ -1620,7 +1620,7 @@ fn sample_remote_orchestrator_state(
             test_run_overview: TestRunOverviewSnapshot::default(),
             test_run_waits: Vec::new(),
             session_waits_seq: 0,
-            session_waits: BTreeMap::new(),
+            session_waits: Default::default(),
             pending_engram_mcp_revocation_session_ids: Vec::new(),
         },
     }

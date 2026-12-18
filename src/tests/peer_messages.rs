@@ -17,10 +17,22 @@ fn create_peer_session(state: &AppState, name: &str) -> String {
 
 #[test]
 fn adjacent_queued_peer_messages_dispatch_as_one_fifo_envelope() {
+    assert_eq!(
+        dispatch_peer_batch(&[]),
+        dispatch_peer_batch(&["earlier-a", "earlier-b"])
+    );
+}
+
+fn dispatch_peer_batch(unknown: &[&str]) -> [usize; 2] {
+    use crate::prompt_queue::TEST_RECEIPT_WORK;
+    use crate::tests::prompt_delivery::native_waits::seed_unknowns;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     let state = test_app_state();
     let sender_a = create_peer_session(&state, "LegalCodex");
     let sender_b = create_peer_session(&state, "FableLegal");
     let target_id = create_peer_session(&state, "Receiver");
+    let copies = Arc::new(AtomicUsize::new(0));
 
     {
         let mut inner = state.inner.lock().expect("state mutex poisoned");
@@ -28,17 +40,24 @@ fn adjacent_queued_peer_messages_dispatch_as_one_fifo_envelope() {
             .find_session_index(&target_id)
             .expect("target session should exist");
         let (runtime, _input_rx) = test_claude_runtime_handle("peer-batch-runtime");
+        seed_unknowns(&mut inner, index, &target_id, unknown, &copies);
         let target = inner
             .session_mut_by_index(index)
             .expect("target session index should be valid");
         target.runtime = SessionRuntime::Claude(runtime);
         target.session.status = SessionStatus::Active;
+        sync_pending_prompts(target);
     }
 
-    for (sender_id, text) in [
+    // Measure the fresh append and the same-ID merge independently on
+    // the thread doing intake. Dispatch and visible output are separate.
+    copies.store(0, Ordering::Relaxed);
+    let work = [
         (&sender_a, "first queued peer message"),
         (&sender_b, "second queued peer message"),
-    ] {
+    ]
+    .map(|(sender_id, text)| {
+        TEST_RECEIPT_WORK.set(0);
         let result = state
             .dispatch_turn(
                 &target_id,
@@ -52,7 +71,9 @@ fn adjacent_queued_peer_messages_dispatch_as_one_fifo_envelope() {
             )
             .expect("busy target should accept the peer message");
         assert!(matches!(result, DispatchTurnResult::Queued));
-    }
+        TEST_RECEIPT_WORK.get()
+    });
+    assert_eq!(copies.load(Ordering::Relaxed), 0);
 
     {
         let mut inner = state.inner.lock().expect("state mutex poisoned");
@@ -66,6 +87,8 @@ fn adjacent_queued_peer_messages_dispatch_as_one_fifo_envelope() {
         assert_eq!(target.session.pending_prompts.len(), 1);
         assert_eq!(target.queued_peer_messages.len(), 1);
         let pending = &target.queued_prompts[0].pending_prompt;
+        assert_eq!(target.session.pending_prompts[0].text, pending.text);
+        assert_eq!(target.queued_peer_messages[&pending.id][0].id, pending.id);
         assert!(pending.text.starts_with(PEER_MESSAGE_BATCH_PREFIX));
         assert!(pending.text.contains("2 pending messages"));
         assert!(pending.text.contains("FIFO order; newest is last"));
@@ -107,6 +130,15 @@ fn adjacent_queued_peer_messages_dispatch_as_one_fifo_envelope() {
     assert!(target.queued_prompts.is_empty());
     assert!(target.queued_peer_messages.is_empty());
     assert!(target.session.pending_prompts.is_empty());
+    assert_eq!(
+        target
+            .session
+            .prompt_deliveries
+            .iter()
+            .filter(|view| view.disposition == PromptDeliveryDisposition::Ambiguous)
+            .count(),
+        unknown.len()
+    );
     assert_eq!(target.session.messages.len(), 1);
     match &target.session.messages[0] {
         Message::Text { source, text, .. } => {
@@ -117,6 +149,7 @@ fn adjacent_queued_peer_messages_dispatch_as_one_fifo_envelope() {
         }
         other => panic!("expected one visible peer batch message, got {other:?}"),
     }
+    work
 }
 
 #[test]

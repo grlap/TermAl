@@ -1564,11 +1564,13 @@ of the reviewed `/review-changes` contract.
     rejected, which leaves at least 16 KiB for excerpts.
 - **`mode`.** Defaults to `all`.
 - **Result.** `{ waitId, runIds, mode }`, plus the record (`wait`), the
-  revision, whether a resume was queued (`resumePromptQueued`) and
-  dispatched (`resumeDispatchRequested`) at once, and optional `notices`
+  revision, whether a resume was queued (`resumePromptQueued`), whether the
+  producer requested dispatch (`resumeDispatchRequested`), and optional `notices`
   (omitted when empty) reporting immediate launch-association warnings for
   waited local bound runs that are already unassociated or currently lack an
-  associated or open direct launcher observation.
+  associated or open direct launcher observation. A dispatch request can
+  precede confirmation of both queue and handoff writes. The accepted
+  delivery receipt identifies the started message and turn generation.
 - **HTTP.** The tool posts to `POST /api/sessions/{id}/test-run-waits`, where
   `{id}` is the waiting session; it answers `201`.
 - **Already settled.** A wait on runs that have already settled queues its
@@ -1638,6 +1640,20 @@ unpublished executor is never described as proven gone.
     not defer the wait, even one that found nothing or could not read
     results.json whole (a replacement race, or a file over the 1 MiB read
     limit): the prompt then says the diagnostics are not available here.
+- Each native wait queues its verdict report as `firstResume`. Only a
+  promised verification notification can produce `recordFollowUp`. A
+  registration can appear once in the verdict and once in a verification
+  follow-up. Each follow-up batch lists only newly reported verifications
+  in registration order. Reading or acknowledging a report creates no wake.
+  The queue waits for two writer confirmations before runtime dispatch,
+  first for the exact row and then for the handoff attempt. These writes
+  can delay a turn. On a failed write the reason stays visible. Resume
+  or a later independent dispatch, including a new Send, can retry an
+  unpaused head. A report proven unsent returns ahead of its successors.
+  If you send a message while that replacement is being saved, the same
+  write confirmation can release the report ahead of your message.
+  An uncertain start stays visible outside the settled history limits
+  without automatic replay. Check the original run and transcript before acting.
 - **Stop or archive.** A Stop or an archive consumes the session's pending
   run waits. Runs and cards stay, and nothing reactivates on its own. An
   archived session gets no new card and no wait resume.
@@ -1648,11 +1664,16 @@ unpublished executor is never described as proven gone.
     to interrupt, but it is still the brake on the resume: it consumes the
     session's run waits (`sessionStopped`) and delegation waits
     (`parentSessionStopped`) in one durable commit, sets the
-    explicit-resume latch, drops queued workflow continuations, keeps user
-    and mailbox prompts queued behind the latch, and records "Turn stopped
-    by user." A failed commit restores all of it. An idle session with no
-    pending wait still answers 409. An explicit Resume or a new user prompt
+    explicit-resume latch and records "Turn stopped by user." If a wait
+    has already queued an unsent resume, Stop withdraws that resume and
+    keeps Workflow, user and mailbox prompts paused. With pending waits
+    alone the existing Workflow cancellation rule applies. A failed commit
+    restores the previous state. Idle Stop answers 409 when neither a
+    pending wait nor an unsent wait resume remains. An explicit Resume or a new user prompt
     lifts the latch. The session view offers Stop in this state.
+  - If a refused handoff leaves a queued report in Error, Stop can withdraw
+    the unsent report once runtime cleanup has finished. An unknown start
+    alone does not enable Stop.
   - A session that became an archived Codex thread (`sessionUnavailable`) or
     was removed (`sessionRemoved`) has its waits consumed by the next
     refresh, within one rescan. A thread archived and unarchived again
@@ -1932,13 +1953,14 @@ them:
   the UI adopts a snapshot from a different server and the failure did not
   come from that server (see "Server identity"). A dismissed error does not
   come back when the same event repeats. The notice lives in the browser
-  session only, so a reload drops it; the backend's `test run wait warning>`
-  line on stderr is the lasting record. Opened in the pane toolbar, its error
-  text (at most 12rem tall) grows the toolbar and moves the transcript down by
-  that height; this is accepted. Only the pane's notice carries a live region;
-  the board's copy is a plain label, so two mounted notices do not both
-  announce. The region mounts with its text already in place, which screen
-  readers do not always announce.
+  session only, so a reload drops it. Check the backend's stderr for
+  `prompt delivery>` and the session ID to find a dispatch failure. If the
+  backend could not commit the failure notice, look for `wait delivery>`.
+  Opening the notice in the pane toolbar expands the toolbar and moves the
+  transcript down by the height of the error text (at most 12rem). Only
+  the pane's notice carries a live region. The board uses a plain label
+  to avoid duplicate announcements. Some screen readers skip the notice
+  because the live region mounts with its text already in place.
 - **Server identity.** The event carries the `serverInstanceId` of the server
   that failed to dispatch. When the UI adopts a snapshot from a different
   server, it keeps the failures tagged with that new server and drops the
@@ -1977,9 +1999,11 @@ for the shared wire contract, truth rules, and `sessionWaitsSeq` ordering.
 - Verdict, evidence, and verification credit remain separate facts: a passing
   test run awaiting its Engram verification acknowledgement keeps
   `registration: "resumedAwaitingEvidence"` and
-  `delivery: "resumeQueuedStartUnknown"` (explicitly stating that whether the
-  resumed turn actually started is unknown) while any member still has
-  `awaitingRecord` set — an acknowledgement writer may publish terminal
+  `delivery: "awaitingCondition"` while any member still has
+  `awaitingRecord` set and the first resume receipt is retained. The receipt
+  reports dispatch separately, even if the display limit hides it. Without
+  that receipt the pending view uses `resumeQueuedStartUnknown`.
+  An acknowledgement writer may publish terminal
   `evidence` first while `awaitingRecord` remains `true` until the subsequent
   wait follow-up refresh queues its follow-up report and clears that member's
   mark (keeping the wait listed if another member still awaits follow-up).

@@ -6,6 +6,25 @@
 
 use super::*;
 
+pub(super) fn confirm_parent_wake(
+    writer: &super::prompt_delivery::DeliveryWriter,
+    input: &mpsc::Receiver<CodexRuntimeCommand>,
+    parent: &str,
+) {
+    use super::prompt_delivery::HeldFence;
+    // Earlier commands on this shared wire belong to the children.
+    assert!(!input.try_iter().any(
+        |c| matches!(c, CodexRuntimeCommand::Prompt { session_id, .. } if session_id == parent)
+    ));
+    writer.take(HeldFence::Durability).finish(Ok(()));
+    let attempt = writer.take(HeldFence::WriteAhead);
+    assert!(matches!(input.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    attempt.finish(Ok(()));
+    assert!(
+        matches!(phase_sync::receive(input, "parent wait resume"), CodexRuntimeCommand::Prompt {session_id, ..} if session_id == parent)
+    );
+}
+
 pub(super) fn install_required_review_delegation(
     state: &AppState,
     parent_session_id: &str,

@@ -723,7 +723,7 @@ fn test_run_wait_pending_text(
 pub(super) fn test_run_wait_record_follow_up_locked(
     inner: &StateInner,
     wait: &mut TestRunWaitRecord,
-) -> Option<(String, Vec<String>)> {
+) -> Option<(String, Vec<(String, String)>)> {
     let mut lines = Vec::new();
     let mut reported = Vec::new();
     let mut open = 0usize;
@@ -760,7 +760,7 @@ pub(super) fn test_run_wait_record_follow_up_locked(
             continue;
         };
         lines.push(format!("- `{}`: {state}", label.run_id));
-        reported.push(label.run_id.clone());
+        reported.push((label.run_id.clone(), state));
     }
     if reported.is_empty() {
         return None;

@@ -117,7 +117,7 @@ use crate::session::TestAcpRuntimeOverride;
 use crate::session::{
     AcpAgent, AcpRuntimeHandle, QueuedPromptRecord, QueuedPromptSource, RuntimeToken,
     SessionRuntime, prioritize_user_queued_prompts, queue_prompt_on_record_with_source,
-    record_has_archived_codex_thread, sync_pending_prompts,
+    record_has_archived_codex_thread, sync_queue_metadata,
 };
 use crate::state::{AppState, SessionRecord, StateInner};
 use crate::turns::{
@@ -155,12 +155,6 @@ pub(crate) struct StartedTurnMessageDelta {
     pub(crate) session_seq: u64,
 }
 
-pub(crate) struct OrphanedWorkflowDispatch {
-    pub(crate) dispatch: TurnDispatch,
-    pub(crate) queued: QueuedPromptRecord,
-    pub(crate) is_named_root_continuation: bool,
-}
-
 pub(crate) fn engram_context_runtime_prompt(context: &str, runtime_prompt: &str) -> String {
     format!("{}\n\n{runtime_prompt}", engram_context_fence(context))
 }
@@ -169,6 +163,9 @@ pub(crate) struct StartedQueuedTurn {
     pub(crate) dispatch: TurnDispatch,
     pub(crate) queued: QueuedPromptRecord,
     pub(crate) is_named_root_continuation: bool,
+    // Captured with the promoted attempt. A synchronous refusal can already
+    // have replaced the native row and evicted its old receipt by return.
+    pub(crate) is_native_wait: bool,
 }
 
 enum InnerQueuedTurnStep {
@@ -366,6 +363,18 @@ impl AppState {
         revision: u64,
         delta: StartedTurnMessageDelta,
     ) {
+        // Promotion can use a message-only commit. Publish the uncertain
+        // handoff before a runtime receipt can identify the actual turn.
+        if inner
+            .indexed_session(&delta.session_id)
+            .and_then(|i| inner.sessions[i].prompt_deliveries.get(&delta.message_id))
+            .is_some_and(|d| d.wait_resume.is_some())
+        {
+            self.publish_session_waits_for_sessions_locked(
+                inner,
+                std::iter::once(delta.session_id.clone()),
+            );
+        }
         self.publish_delta_locked(
             &inner,
             DeltaEvent::MessageCreated {
@@ -605,7 +614,7 @@ impl AppState {
                 .dispatch
                 .set_named_root_continuation(cont, opening_binding, resume_pause_epoch);
         }
-        sync_pending_prompts(record);
+        record.sync_promoted_queue();
         started.message_delta.session_mutation_stamp = record.mutation_stamp;
         Ok(Some(started))
     }
@@ -686,6 +695,11 @@ impl AppState {
             }
         }
 
+        if crate::prompt_queue::wait_delivery::quarantined_wait(record) {
+            return Err(ApiError::conflict(
+                "Claude reset must settle the previous wait before starting a turn",
+            ));
+        }
         let message_attachments = attachments
             .iter()
             .map(|attachment| attachment.metadata.clone())
@@ -1286,6 +1300,7 @@ impl AppState {
                             }
                             QueuedPromptSource::Orchestrator => {
                                 if !started.is_named_root_continuation
+                                    && !started.is_native_wait
                                     && let Err(requeue_err) = self
                                         .requeue_rejected_orphaned_workflow_prompt(
                                             &session_id,
@@ -1329,7 +1344,7 @@ impl AppState {
     pub(crate) fn start_orphaned_workflow_turn(
         &self,
         session_id: &str,
-    ) -> Result<Option<OrphanedWorkflowDispatch>> {
+    ) -> Result<Option<StartedQueuedTurn>> {
         if let Err(err) = self.reconcile_never_woken_mailbox_notifications_for_session(session_id) {
             eprintln!(
                 "mailbox> failed reconciling notifications before workflow recovery for `{session_id}`: {err:#}"
@@ -1339,14 +1354,7 @@ impl AppState {
             return consume_mailbox_relay_hold(Err(error));
         }
 
-        let Some(started) = self.start_next_queued_turn_off_lock(session_id, false, true)? else {
-            return Ok(None);
-        };
-        Ok(Some(OrphanedWorkflowDispatch {
-            dispatch: started.dispatch,
-            queued: started.queued,
-            is_named_root_continuation: started.is_named_root_continuation,
-        }))
+        self.start_next_queued_turn_off_lock(session_id, false, true)
     }
 
     /// Restores a workflow prompt whose runtime channel rejected the boot
@@ -1405,7 +1413,7 @@ impl AppState {
             .expect("session index should be valid");
         record.remap_restart_recovery_prompt(&previous_prompt_id, &queued.pending_prompt.id);
         record.queued_prompts.push_front(queued);
-        sync_pending_prompts(record);
+        record.sync_queue_layout();
         self.commit_locked(&mut inner)?;
         Ok(())
     }
@@ -1430,6 +1438,7 @@ impl AppState {
                     );
                     if started.queued.source == QueuedPromptSource::Orchestrator
                         && !started.is_named_root_continuation
+                        && !started.is_native_wait
                     {
                         if let Err(requeue_err) = self
                             .requeue_rejected_orphaned_workflow_prompt(session_id, started.queued)
@@ -1494,6 +1503,7 @@ impl AppState {
         let outcome = deliver_turn_dispatch(self, started.dispatch);
         if matches!(&outcome, TurnDispatchDeliveryOutcome::Rejected(_))
             && !started.is_named_root_continuation
+            && !started.is_native_wait
         {
             if let Err(error) =
                 self.requeue_rejected_workflow_prompt(&session_id, started.queued, true)
@@ -1639,6 +1649,9 @@ impl AppState {
         orphaned_workflow_only: bool,
         mut owner: Option<QueuedDrainOwner>,
     ) -> Result<Option<StartedQueuedTurn>> {
+        if !orphaned_workflow_only && self.prepare_wait_drain(session_id, owner.as_ref())? {
+            return Ok(None);
+        }
         loop {
             if let Some(
                 QueuedDrainOwner::Resume {
@@ -2128,21 +2141,35 @@ impl AppState {
                 }
             }
             let record = &inner.sessions[index];
+            // The account gate only remembers durable heads. Bind this
+            // completion or orphan drain to the exact pending wait row first,
+            // so its ACK can hand the same activation to a closed gate.
+            if queued_prompt_held_for_durability(record, &queued) {
+                if let Some(owner) = automatic_owner.as_ref() {
+                    crate::prompt_queue::wait_delivery::activate_held_head(
+                        &mut inner.sessions[index],
+                        owner,
+                    );
+                }
+                return Ok(InnerQueuedTurnStep::Done(None));
+            }
             if record.session.agent == Agent::Codex
                 && if bypass_owner.is_some() {
                     self.codex_account.check_dispatch().is_err()
+                } else if let Some(owner) = activation_owner.as_mut() {
+                    self.codex_activation_is_held(&mut inner, index, &queued, owner)
                 } else {
                     let owner = live_owner
                         .clone()
                         .map(QueuedDrainOwner::FederationWake)
-                        .or_else(|| relay_owner.clone().map(QueuedDrainOwner::MailboxRelay))
-                        .or_else(|| activation_owner.clone().map(QueuedDrainOwner::Activation));
+                        .or_else(|| relay_owner.clone().map(QueuedDrainOwner::MailboxRelay));
                     self.codex_account
                         .workflow_dispatch_is_held(record, &queued, owner)
                 }
             {
                 return Ok(InnerQueuedTurnStep::Done(None));
             }
+            let record = &inner.sessions[index];
             let checked_engram_mcp = if explicit_human
                 && is_local_root_claude_locked(&inner, index)
                 && ordinary_known_unpromoted_head(record, &queued)
@@ -2177,16 +2204,13 @@ impl AppState {
             } else {
                 None
             };
-            // Write-ahead acknowledgement belongs to this exact prompt;
-            // a held entry never writes or consumes a handoff.
-            if !queued_prompt_held_for_durability(record, &queued)
-                && !self.prompt_delivery_gate_locked(
-                    &mut inner,
-                    index,
-                    &queued.pending_prompt.id,
-                    false,
-                )
-            {
+            if !self.prompt_delivery_gate_for_owner_locked(
+                &mut inner,
+                index,
+                &queued.pending_prompt.id,
+                false,
+                activation_owner.as_ref().or(bypass_owner.as_ref()),
+            ) {
                 return Ok(InnerQueuedTurnStep::Done(None));
             }
             let promoted_continuation_hold = validated_continuation
@@ -2212,6 +2236,10 @@ impl AppState {
             else {
                 return Ok(InnerQueuedTurnStep::Done(None));
             };
+            let is_native_wait = inner.sessions[index]
+                .prompt_deliveries
+                .get(&queued.pending_prompt.id)
+                .is_some_and(|receipt| receipt.wait_resume.is_some());
             let revision = match self.commit_persisted_session_delta_locked(&mut inner, session_id)
             {
                 Ok(revision) => revision,
@@ -2259,6 +2287,7 @@ impl AppState {
                 dispatch,
                 queued,
                 is_named_root_continuation,
+                is_native_wait,
             })));
         }
     }
@@ -2556,11 +2585,12 @@ impl AppState {
             });
         let orchestrator_auto_dispatch_blocked =
             inner.sessions[index].orchestrator_auto_dispatch_blocked;
-        let paused_human_queue = orchestrator_auto_dispatch_blocked
-            && inner.sessions[index].queued_prompts.iter().any(|queued| {
-                ordinary_queue_entry_is_runnable(&inner.sessions[index], queued)
-                    && queued.source == QueuedPromptSource::Human
-            });
+        let paused_fifo_queue = orchestrator_auto_dispatch_blocked
+            && (crate::prompt_queue::wait_delivery::replacement_at_head(&inner.sessions[index])
+                || inner.sessions[index].queued_prompts.iter().any(|queued| {
+                    ordinary_queue_entry_is_runnable(&inner.sessions[index], queued)
+                        && queued.source == QueuedPromptSource::Human
+                }));
         let typed_request = typed_request && inner.sessions[index].session.agent == Agent::Codex;
         let queued_prompt_source = if typed_request {
             QueuedPromptSource::TypedMailbox
@@ -2582,7 +2612,7 @@ impl AppState {
                 queued_prompt_source,
                 QueuedPromptSource::Mailbox | QueuedPromptSource::TypedMailbox
             ) || capacity_automatic_prompt
-                || paused_human_queue);
+                || paused_fifo_queue);
 
         let mut message_id = inner.next_message_id();
         let still_refused = refused_relay_head
@@ -2710,7 +2740,8 @@ impl AppState {
                     }
                     message_id = existing.pending_prompt.id.clone();
                     note_mailbox_continuation_boundary(record, &message_id);
-                    sync_pending_prompts(record);
+                    // Coalescing replaces the payload in the same live slot.
+                    sync_queue_metadata(record);
                     self.commit_followup_prompt_locked_for_session(
                         &mut inner,
                         followup,
@@ -2775,7 +2806,7 @@ impl AppState {
             }
         }
         let recover_blocked_queue_with_existing_user_prompt = !session_is_busy
-            && !paused_human_queue
+            && !paused_fifo_queue
             && has_queued_prompts
             && orchestrator_auto_dispatch_blocked
             && blocked_queue_contains_user_prompt
@@ -2784,6 +2815,7 @@ impl AppState {
         // A head held for its durability acknowledgement is never
         // overtaken: the manual send queues behind it instead.
         let prioritize_manual_dispatch_over_blocked_queue = !session_is_busy
+            && !paused_fifo_queue
             && has_queued_prompts
             && orchestrator_auto_dispatch_blocked
             && !blocked_queue_contains_user_prompt

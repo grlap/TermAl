@@ -1365,6 +1365,7 @@ impl AppState {
         // after boot has materialized unread mailbox wakes and restart-recovery
         // prompts ahead of them in FIFO order.
         self.resume_ready_named_root_continuations_after_boot();
+        self.request_recovered_wait_rows();
         if let Err(err) = self.reconcile_delegation_waits_after_boot() {
             eprintln!("delegation wait> failed reconciling pending waits after boot: {err:#}");
         }

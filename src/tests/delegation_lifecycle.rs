@@ -1,8 +1,10 @@
+use super::delegation_support::confirm_parent_wake;
 use super::delegation_support::{
     finish_delegation_child_with_assistant_text, mark_delegation_as_unstructured_explorer,
     test_app_state_with_delegation_codex_runtime,
     test_app_state_with_drained_delegation_codex_runtime,
 };
+use super::prompt_delivery::{DeliveryWriter, HeldFence};
 use super::*;
 
 fn mark_delegation_child_stale_with_result_packet(
@@ -163,7 +165,8 @@ fn already_terminal_delegation_wait_reports_queued_prompt_without_dispatch_for_b
 
 #[test]
 fn stale_busy_delegation_child_without_runtime_fails_and_releases_wait() {
-    let state = test_app_state_with_drained_delegation_codex_runtime("stale-runtime-release-wait");
+    let (mut state, input) =
+        test_app_state_with_delegation_codex_runtime("stale-runtime-release-wait");
     let parent_session_id = test_session_id(&state, Agent::Codex);
     let created = state
         .create_read_only_delegation(
@@ -205,10 +208,12 @@ fn stale_busy_delegation_child_without_runtime_fails_and_releases_wait() {
         state.commit_locked(&mut inner).unwrap();
     }
 
+    let writer = DeliveryWriter::attach(&mut state);
     state
         .refresh_delegation_for_child_session(&created.delegation.child_session_id)
         .expect("refresh should terminalize the stale child");
 
+    confirm_parent_wake(&writer, &input, &parent_session_id);
     let inner = state.inner.lock().expect("state mutex poisoned");
     let delegation = inner
         .delegations
@@ -255,8 +260,8 @@ fn stale_busy_delegation_child_without_runtime_fails_and_releases_wait() {
 
 #[test]
 fn stale_busy_delegation_child_without_runtime_keeps_completed_result_packet() {
-    let state =
-        test_app_state_with_drained_delegation_codex_runtime("stale-runtime-completed-result");
+    let (mut state, input) =
+        test_app_state_with_delegation_codex_runtime("stale-runtime-completed-result");
     let parent_session_id = test_session_id(&state, Agent::Codex);
     let created = state
         .create_read_only_delegation(
@@ -292,10 +297,12 @@ fn stale_busy_delegation_child_without_runtime_keeps_completed_result_packet() {
         "Completed before stale runtime cleanup.",
     );
 
+    let writer = DeliveryWriter::attach(&mut state);
     state
         .refresh_delegation_for_child_session(&created.delegation.child_session_id)
         .expect("refresh should use the completed result packet");
 
+    confirm_parent_wake(&writer, &input, &parent_session_id);
     let inner = state.inner.lock().expect("state mutex poisoned");
     let delegation = inner
         .delegations
@@ -430,7 +437,7 @@ fn stale_busy_delegation_child_without_runtime_keeps_failed_result_summary() {
 
 #[test]
 fn stale_busy_delegation_child_without_runtime_uses_agent_name_in_summary() {
-    let state = test_app_state_with_drained_delegation_codex_runtime("stale-cursor-runtime");
+    let (mut state, input) = test_app_state_with_delegation_codex_runtime("stale-cursor-runtime");
     let (cursor_runtime, _cursor_input_rx) =
         test_acp_runtime_handle(AcpAgent::Cursor, "stale-cursor-runtime");
     state.install_test_acp_runtime_override(AcpAgent::Cursor, cursor_runtime);
@@ -473,10 +480,12 @@ fn stale_busy_delegation_child_without_runtime_uses_agent_name_in_summary() {
         state.commit_locked(&mut inner).unwrap();
     }
 
+    let writer = DeliveryWriter::attach(&mut state);
     state
         .refresh_delegation_for_child_session(&created.delegation.child_session_id)
         .expect("refresh should terminalize the stale child");
 
+    confirm_parent_wake(&writer, &input, &parent_session_id);
     let inner = state.inner.lock().expect("state mutex poisoned");
     let delegation = inner
         .delegations
@@ -519,7 +528,7 @@ fn stale_busy_delegation_child_without_runtime_uses_agent_name_in_summary() {
 
 #[test]
 fn already_terminal_delegation_wait_reports_dispatch_for_idle_parent() {
-    let (state, input_rx) =
+    let (mut state, input_rx) =
         test_app_state_with_delegation_codex_runtime("already-terminal-idle-parent-dispatch");
     let parent_session_id = test_session_id(&state, Agent::Codex);
     let created = state
@@ -548,6 +557,7 @@ fn already_terminal_delegation_wait_reports_dispatch_for_idle_parent() {
         .refresh_delegation_for_child_session(&created.delegation.child_session_id)
         .expect("delegation should be marked terminal");
 
+    let writer = DeliveryWriter::attach(&mut state);
     let wait = state
         .create_delegation_wait(
             &parent_session_id,
@@ -563,11 +573,20 @@ fn already_terminal_delegation_wait_reports_dispatch_for_idle_parent() {
     assert!(wait.resume_dispatch_requested);
     assert_delegation_wait_response_serializes_queue_flags(&wait, true, true);
 
+    let row = writer.take(HeldFence::Durability);
+    state
+        .refresh_delegation_for_child_session(&created.delegation.child_session_id)
+        .unwrap();
+    assert!(input_rx.try_recv().is_err());
+    row.finish(Ok(()));
+    let attempt = writer.take(HeldFence::WriteAhead);
+    assert!(input_rx.try_recv().is_err());
+    attempt.finish(Ok(()));
     match recv_within_guard(
         &input_rx,
-        "parent resume prompt should dispatch immediately",
+        "parent resume prompt after both acknowledgements",
     )
-    .expect("parent resume prompt should dispatch immediately")
+    .expect("parent resume prompt after both acknowledgements")
     {
         CodexRuntimeCommand::Prompt {
             session_id,
@@ -585,6 +604,7 @@ fn already_terminal_delegation_wait_reports_dispatch_for_idle_parent() {
         _ => panic!("delegation wait should dispatch a parent resume prompt"),
     }
 
+    assert!(input_rx.try_recv().is_err());
     let inner = state.inner.lock().expect("state mutex poisoned");
     assert!(inner.delegation_waits.is_empty());
     let parent = inner
@@ -600,7 +620,7 @@ fn already_terminal_delegation_wait_reports_dispatch_for_idle_parent() {
 
 #[test]
 fn delegation_wait_resume_dispatch_failure_emits_structured_delta() {
-    let state =
+    let mut state =
         test_app_state_with_drained_delegation_codex_runtime("wait-resume-dispatch-failure");
     let parent_session_id = test_session_id(&state, Agent::Codex);
     let created = state
@@ -630,6 +650,7 @@ fn delegation_wait_resume_dispatch_failure_emits_structured_delta() {
     let (wrong_runtime, _wrong_runtime_rx) =
         test_claude_runtime_handle("delegation-wait-resume-dispatch-failure");
 
+    let writer = DeliveryWriter::attach(&mut state);
     let mut delta_events = state.subscribe_delta_events();
     while delta_events.try_recv().is_ok() {}
     {
@@ -653,6 +674,9 @@ fn delegation_wait_resume_dispatch_failure_emits_structured_delta() {
         .refresh_delegation_for_child_session(&created.delegation.child_session_id)
         .expect("child completion should consume the wait");
 
+    writer.take(HeldFence::Durability).finish(Ok(()));
+    writer.take(HeldFence::WriteAhead).finish(Ok(()));
+    state.persist_settlement_lifetime.stop_and_join();
     let inner = state.inner.lock().expect("state mutex poisoned");
     assert!(
         inner.delegation_waits.is_empty(),

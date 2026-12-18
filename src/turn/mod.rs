@@ -40,8 +40,8 @@ pub(crate) use self::turn_dispatch::{
 pub(crate) use self::turn_lifecycle::{
     EngramMcpRuntimeRevocationBatch, EngramMcpRuntimeRevocationOutcome,
     EngramMcpRuntimeRevocationShutdown, EngramMcpRuntimeRevocationShutdownBatch,
-    claim_engram_mcp_runtime_revocations_locked, rollback_engram_mcp_runtime_revocations_locked,
-    take_pending_engram_mcp_revocation_after_stop_failure_locked,
+    EngramMcpRuntimeRevocationTarget, claim_engram_mcp_runtime_revocations_locked,
+    rollback_engram_mcp_runtime_revocations_locked,
 };
 
 #[cfg(test)]

@@ -5,7 +5,7 @@
 
 use crate::orchestrators::OrchestratorInstance;
 use crate::prompt_queue::QueuePauseReason;
-use crate::session_waits::SessionWaitView;
+use crate::session_waits::SessionWaitTable;
 use crate::test_run::{TestRunOverviewSnapshot, TestRunWaitRecord};
 use crate::turns::AppPreferences;
 use crate::wire::agents::Agent;
@@ -131,7 +131,7 @@ pub(crate) struct StateResponse {
     /// Always serialized (even when empty `{}`) so peers can distinguish a
     /// known empty wait table from an older host that omits the field.
     #[serde(default)]
-    pub(crate) session_waits: BTreeMap<String, Vec<SessionWaitView>>,
+    pub(crate) session_waits: SessionWaitTable,
     /// Sessions whose stale Engram MCP runtime will be revoked by the Stop
     /// operation that already owns their runtime fence. Normal snapshots and
     /// SSE state events preserve this durable-in-memory pending state so a

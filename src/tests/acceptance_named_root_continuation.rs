@@ -2386,7 +2386,8 @@ fn direct_send_behind_parked_continuation_transient_read_and_reload_recovery_wor
             for cont in record.engram.named_root_continuations.values_mut() {
                 cont.wait_for_turn_ref = None;
             }
-            for delivery in record.prompt_deliveries.values_mut() {
+            for id in record.prompt_deliveries.keys().cloned().collect::<Vec<_>>() {
+                let delivery = record.prompt_deliveries.get_mut(&id).unwrap();
                 delivery.disposition = PromptDeliveryDisposition::HandingOff;
                 delivery.write_ahead_acknowledged = true;
             }
@@ -2903,7 +2904,7 @@ fn boot_fifo_defers_continuation_until_predecessors_and_human_prompt_behind_drop
         });
     }
 
-    // Subcase C: Advancing a queue owner with `required_queued_prompt` across
+    // Subcase C: Advancing a queue owner with a required carrier across
     // a stale continuation drop preserves the exact activation fence: an intact
     // required prompt stays attached, while a cancelled/edited required prompt
     // invalidates the owner instead of promoting an unrelated successor.
@@ -2946,11 +2947,13 @@ fn boot_fifo_defers_continuation_until_predecessors_and_human_prompt_behind_drop
         sync_pending_prompts(record);
 
         let mut intact_owner = QueuedTurnOwner::capture(record).expect("capture owner");
-        intact_owner.required_queued_prompt =
-            Some((required_id.clone(), original_required_intent.clone()));
+        intact_owner
+            .required_carriers
+            .insert(required_id.clone(), original_required_intent.clone());
         let mut edited_owner = intact_owner.clone();
-        edited_owner.required_queued_prompt =
-            Some((required_id.clone(), "different-edited-intent".to_owned()));
+        edited_owner
+            .required_carriers
+            .insert(required_id.clone(), "different-edited-intent".to_owned());
 
         let mut auto_owner = None;
         let mut bypass_intact = Some(intact_owner.clone());
@@ -2976,11 +2979,12 @@ fn boot_fifo_defers_continuation_until_predecessors_and_human_prompt_behind_drop
             "invalidated activation owner must stop the drain instead of clearing the fence"
         );
         assert_eq!(
-            bypass_intact
-                .as_ref()
-                .and_then(|owner| owner.required_queued_prompt.clone()),
-            Some((required_id, original_required_intent)),
-            "intact required_queued_prompt must be preserved across stale continuation drop"
+            bypass_intact.as_ref().map(|owner| &owner.required_carriers),
+            Some(&std::collections::BTreeMap::from([(
+                required_id,
+                original_required_intent
+            )])),
+            "the exact required carrier must be preserved across stale continuation drop"
         );
         assert_eq!(
             activation_edited
@@ -2992,7 +2996,7 @@ fn boot_fifo_defers_continuation_until_predecessors_and_human_prompt_behind_drop
     }
 
     // Subcase D: Drain-level verification that an Activation owner whose
-    // `required_queued_prompt` is edited concurrently (or pause/stop changes)
+    // required carrier is edited concurrently (or pause/stop changes)
     // drops the stale continuation and stops the drain WITHOUT promoting the
     // unrelated successor behind it. Also verify overlapping naming guards
     // retain pending post-pruning wakes until the last guard exits.
@@ -3033,13 +3037,13 @@ fn boot_fifo_defers_continuation_until_predecessors_and_human_prompt_behind_drop
                 cont.wait_for_turn_ref = None;
             }
             sync_pending_prompts(record);
-            // Attach required_queued_prompt pinned to the continuation itself so
+            // Pin the required carrier to the continuation itself so
             // owner.matches passes at drain entry, the stale continuation drops
             // cleanly, and advancing the owner fails next.matches(next_record)
             // -> owner_invalidated: true must stop the drain without promoting
             // the unrelated successor behind it.
             let mut owner = QueuedTurnOwner::capture(record).expect("capture owner");
-            owner.required_queued_prompt = Some((cont_id, cont_intent));
+            owner.required_carriers.insert(cont_id, cont_intent);
             (owner, unrel_id)
         };
         let mut unfocused = fixture.focused_claim();

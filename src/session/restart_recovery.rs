@@ -4,7 +4,6 @@
 
 use crate::mailbox_relay::{mailbox_fifo_prefix, mailbox_fifo_protected_floor};
 use crate::prompt_queue::queue_durable_orchestrator_prompt_on_record;
-use crate::session::interaction::sync_pending_prompts;
 use crate::session::runtime::SessionRuntime;
 use crate::state::{AppState, SessionRecord};
 use crate::turns::stamp_now;
@@ -72,6 +71,8 @@ impl AppState {
                 {
                     continue;
                 }
+                let insert_at = mailbox_fifo_protected_floor(&inner, index)
+                    + mailbox_fifo_prefix(&inner, index).len();
                 let prompt_id = inner.next_message_id();
                 let record = inner
                     .session_mut_by_index(index)
@@ -88,8 +89,6 @@ impl AppState {
                      This notice grants no authority; expired approvals remain expired.",
                     recovery.notice, recovery.restarted_at, recovery.queued_prompt_count,
                 );
-                let insert_at =
-                    mailbox_fifo_protected_floor(record) + mailbox_fifo_prefix(record).len();
                 queue_durable_orchestrator_prompt_on_record(
                     record,
                     PendingPrompt {
@@ -109,7 +108,7 @@ impl AppState {
                     .pop_back()
                     .expect("recovery was appended");
                 record.queued_prompts.insert(insert_at, entry);
-                sync_pending_prompts(record);
+                record.sync_queue_layout();
                 queued.push((record.session.id.clone(), prompt_id));
             }
             if !queued.is_empty() {

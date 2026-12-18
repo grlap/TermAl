@@ -35,6 +35,8 @@ pub(crate) struct HumanResumeOwner {
     pub(crate) source: QueuedPromptSource,
     pub(crate) write_ahead: Option<String>,
     pub(crate) persistence_recovery: Option<PersistSessionWriteStamp>,
+    #[cfg(windows)]
+    pub(crate) operator_selected: bool,
 }
 
 impl HumanResumeOwner {
@@ -61,6 +63,8 @@ impl HumanResumeOwner {
                 .get(&head.pending_prompt.id)
                 .map(|receipt| receipt.write_ahead.clone()),
             persistence_recovery: None,
+            #[cfg(windows)]
+            operator_selected: false,
         })
     }
 
@@ -122,9 +126,15 @@ pub(crate) fn selected_ordinary_resume_matches(
     record: &SessionRecord,
     selection: &HumanPromptSelection,
 ) -> bool {
-    ordinary_queue_position(record) == Some(0)
+    let Some(position) = ordinary_queue_position(record) else {
+        return false;
+    };
+    // History may precede the published native action. Only that exact
+    // report can be selected past history. Keep ordinary choices at zero.
+    (position == 0
+        || super::wait_delivery::manual_resume_head(record) == Some(selection.prompt.id.as_str()))
         && projected_pending_prompts(record)
-            .first()
+            .get(position)
             .is_some_and(|head| {
                 serde_json::to_value(head).ok() == serde_json::to_value(&selection.prompt).ok()
             })
@@ -169,6 +179,10 @@ impl AppState {
             }
         }
         self.cancel_observation_delete_for_resume(session_id)?;
+        #[cfg(windows)]
+        {
+            owner.operator_selected = true;
+        }
         match self.start_human_queued_turn_with_selection(session_id, true, Some(&mut owner)) {
             Ok(HumanPromptDrain::Started(started)) => {
                 deliver_turn_dispatch(self, started.dispatch).into_public_result()?;
@@ -225,7 +239,10 @@ impl AppState {
                 let human = record
                     .queued_prompts
                     .front()
-                    .filter(|head| head.source == QueuedPromptSource::Human)
+                    .filter(|head| {
+                        head.source == QueuedPromptSource::Human
+                            && head.pending_prompt.id == owner.prompt_id
+                    })
                     .and_then(|_| HumanResumeOwner::capture(record, owner.clone()));
                 (owner, human)
             };

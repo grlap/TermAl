@@ -18,20 +18,28 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub(super) enum HeldFence {
     Durability,
     WriteAhead,
+    Withdrawal,
+    Human,
 }
 
 /// A persist writer that writes nothing and acknowledges every fence at
 /// once, except a receipted prompt's durability and write-ahead fences: those
-/// are handed to the test, which decides how they resolve.
+/// are handed to the test, which decides how they resolve. A test may also
+/// hold withdrawal fences or the next Human intake confirmation.
 pub(super) struct DeliveryWriter {
     tx: mpsc::Sender<PersistRequest>,
     held: mpsc::Receiver<(HeldFence, Box<PersistFence>)>,
+    hold_next_human: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
 impl DeliveryWriter {
     pub(super) fn attach(state: &mut AppState) -> Self {
+        Self::controlled(state, false)
+    }
+
+    pub(super) fn controlled(state: &mut AppState, hold_withdrawal: bool) -> Self {
         state.shutdown_persist_blocking();
         let (tx, rx) = mpsc::channel::<PersistRequest>();
         state.persist_tx = tx.clone();
@@ -39,6 +47,8 @@ impl DeliveryWriter {
         let (held_tx, held) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let writer_stop = stop.clone();
+        let hold_next_human = Arc::new(AtomicBool::new(false));
+        let human = hold_next_human.clone();
         let thread = std::thread::spawn(move || {
             while let Ok(request) = rx.recv() {
                 if writer_stop.load(Ordering::SeqCst) {
@@ -48,6 +58,14 @@ impl DeliveryWriter {
                     continue;
                 };
                 let kind = match &fence.target {
+                    PersistFenceTarget::HumanPromptRow { .. }
+                        if human.swap(false, Ordering::SeqCst) =>
+                    {
+                        HeldFence::Human
+                    }
+                    PersistFenceTarget::WaitWithdrawal(_) if hold_withdrawal => {
+                        HeldFence::Withdrawal
+                    }
                     PersistFenceTarget::QueuedPromptDurability { .. } => HeldFence::Durability,
                     PersistFenceTarget::PromptDeliveryWriteAhead { .. } => HeldFence::WriteAhead,
                     _ => {
@@ -61,6 +79,7 @@ impl DeliveryWriter {
         Self {
             tx,
             held,
+            hold_next_human,
             stop,
             thread: Mutex::new(Some(thread)),
         }
@@ -153,7 +172,12 @@ impl Fixture {
     fn view(&self) -> Vec<PromptDeliveryView> {
         let inner = self.state.inner.lock().expect("state mutex poisoned");
         let index = inner.find_session_index(&self.session).unwrap();
-        inner.sessions[index].session.prompt_deliveries.clone()
+        inner.sessions[index]
+            .session
+            .prompt_deliveries
+            .iter()
+            .cloned()
+            .collect()
     }
 
     fn queue_ids(&self) -> Vec<String> {
@@ -489,9 +513,10 @@ fn codex_handing_off(state: &AppState, generation: u64) -> (String, SharedCodexR
         });
         record.session.status = SessionStatus::Active;
         record.active_turn_generation = generation;
-        record.prompt_deliveries.insert(
+        record.prompt_deliveries.insert_mut(
             prompt_id.clone(),
             PromptDelivery {
+                wait_resume: None,
                 remote_prompt: None,
                 federation_operation: None,
                 federation_handoff_started: false,
@@ -509,6 +534,7 @@ fn codex_handing_off(state: &AppState, generation: u64) -> (String, SharedCodexR
                 runtime_write: PromptRuntimeWrite::Untracked,
             },
         );
+        record.track_promoted_prompt(&prompt_id);
     }
     runtime.sessions.lock().unwrap().insert(
         session_id.clone(),
@@ -708,9 +734,10 @@ fn acp_handing_off(state: &AppState, runtime_id: &str, generation: u64) -> (Stri
     record.runtime = SessionRuntime::Acp(runtime);
     record.session.status = SessionStatus::Active;
     record.active_turn_generation = generation;
-    record.prompt_deliveries.insert(
+    record.prompt_deliveries.insert_mut(
         prompt_id.clone(),
         PromptDelivery {
+            wait_resume: None,
             remote_prompt: None,
             federation_operation: None,
             federation_handoff_started: false,
@@ -728,6 +755,7 @@ fn acp_handing_off(state: &AppState, runtime_id: &str, generation: u64) -> (Stri
             runtime_write: PromptRuntimeWrite::Untracked,
         },
     );
+    record.track_promoted_prompt(&prompt_id);
     (session_id, prompt_id)
 }
 
@@ -1982,7 +2010,7 @@ fn a_manual_send_after_the_acknowledgement_inherits_nothing() {
     let inner = fixture.state.inner.lock().unwrap();
     let index = inner.find_session_index(&fixture.session).unwrap();
     assert_eq!(
-        inner.sessions[index].prompt_deliveries.len(),
+        inner.sessions[index].prompt_deliveries.size(),
         1,
         "the manual prompt keeps no receipt"
     );
@@ -2177,6 +2205,7 @@ fn promoted_retained_receipt(fixture: &Fixture, writer: &DeliveryWriter) -> (Str
     delivery.attempt = 1;
     delivery.write_ahead_acknowledged = true;
     delivery.turn_generation = Some(turn_generation);
+    record.track_promoted_prompt(&id);
     assert_eq!(
         handing_off_head(record),
         Some((id.clone(), turn_generation)),
@@ -3016,7 +3045,7 @@ fn a_failed_requeue_commit_leaves_the_rejected_receipt_retryable() {
     let inner = fixture.state.inner.lock().unwrap();
     let index = inner.find_session_index(&fixture.session).unwrap();
     assert_eq!(
-        inner.sessions[index].prompt_deliveries.len(),
+        inner.sessions[index].prompt_deliveries.size(),
         1,
         "no tentative receipt"
     );
@@ -3212,3 +3241,6 @@ fn a_codex_thread_setup_whose_request_was_never_written_rejects_its_parked_recei
     assert_ne!(new_id, prompt_id);
     drop(writer);
 }
+
+#[path = "prompt_delivery_waits.rs"]
+pub(super) mod native_waits;

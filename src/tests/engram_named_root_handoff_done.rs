@@ -2478,6 +2478,7 @@ fn unsent_human_promotion_retain_preserves_concurrent_unheld_marker() {
             StartedQueuedTurn {
                 dispatch: started.dispatch,
                 queued,
+                is_native_wait: false,
                 is_named_root_continuation: false,
             },
             unsent,

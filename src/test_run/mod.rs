@@ -219,7 +219,7 @@ pub(crate) use self::waits::{
     TestRunWaitRecord, TestRunWaitResponse, TestRunWaitRunLabel, TestRunWaitVerdict,
     consume_test_run_waits_for_stopped_session_locked, test_run_wait_identity_matches,
     test_run_wait_label_registration_any_locked, test_run_wait_observation_verdict,
-    test_run_wait_record_verdict_effective_locked,
+    test_run_wait_record_verdict_effective_locked, test_run_wait_verdict_label,
 };
 
 #[cfg(test)]

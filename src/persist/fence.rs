@@ -94,6 +94,8 @@ pub(crate) enum PersistFenceTarget {
         session_id: String,
         content: Value,
     },
+    /// Withdrawal requires both a session write and consumed producer markers.
+    WaitWithdrawal(Box<crate::prompt_queue::wait_delivery::Withdrawal>),
     /// Exact ordinary queue/receipt content, read back from its owning row.
     OrdinarySessionRow {
         session_id: String,
@@ -231,7 +233,8 @@ impl PersistFenceTarget {
             }
             // Session serialization may isolate an invalid row from a delta.
             // Only read-back on the writer connection proves this content.
-            Self::OrdinarySessionRow { .. }
+            Self::WaitWithdrawal(_)
+            | Self::OrdinarySessionRow { .. }
             | Self::GeminiConversation { .. }
             | Self::HumanPromptRow { .. }
             | Self::EngramObservation { .. }
@@ -254,7 +257,7 @@ impl PersistFenceTarget {
                 .metadata
                 .delegation_waits
                 .iter()
-                .any(|actual| actual == expected),
+                .any(|actual| &actual.source == expected),
             Self::TestRunCardsEpoch(expected) => {
                 !delta
                     .metadata
@@ -350,7 +353,7 @@ impl PersistFenceTarget {
         match self {
             // Runtime-only writer proof; stored bytes or a delta watermark
             // cannot certify the captured incarnation and own-row write.
-            Self::HumanPromptRow { .. } => Ok(false),
+            Self::HumanPromptRow { .. } | Self::WaitWithdrawal(_) => Ok(false),
             Self::Federation(expected) => federation_committed_image_matches(connection, expected),
             Self::FederationBindings(expected) => expected.is_already_durable(connection),
             Self::GeminiConversation {
@@ -530,7 +533,7 @@ impl PersistFenceTarget {
                 metadata
                     .delegation_waits
                     .iter()
-                    .any(|actual| actual == expected)
+                    .any(|actual| &actual.source == expected)
             })),
             Self::TestRunCardsEpoch(expected) => Ok(read_metadata_for_fence(
                 connection,
@@ -1302,7 +1305,20 @@ impl PersistFenceBatch {
             {
                 return false;
             }
-            let proof = if let PersistFenceTarget::HumanPromptRow {
+            let proof = if let PersistFenceTarget::WaitWithdrawal(target) = &fence.target {
+                // The session stamp covers the pause, queue and terminal receipts.
+                // The two producer collections can commit apart from that row.
+                let saved = committed_rows
+                    .and_then(|rows| rows.get(&target.session_id))
+                    .and_then(|row| row.row_stamp.as_ref())
+                    .is_some_and(|written| written.covers(&target.minimum));
+                if let (true, Some(connection)) = (saved, connection) {
+                    read_metadata_for_fence(connection, &["delegationWaits", "testRunWaits"])
+                        .map(|metadata| metadata.is_some_and(|m| target.consumed(&m)))
+                } else {
+                    Ok(false)
+                }
+            } else if let PersistFenceTarget::HumanPromptRow {
                 session_id,
                 minimum,
             } = &fence.target

@@ -362,9 +362,10 @@ fn shared_codex_terminal_effect_refuses_successor_generation_and_attachment() {
                 record.active_turn_generation = generation;
                 record.session.status = SessionStatus::Active;
                 record.session.preview = "successor stays active".to_owned();
-                record.prompt_deliveries.insert(
+                record.prompt_deliveries.insert_mut(
                     "successor-receipt".to_owned(),
                     PromptDelivery {
+                        wait_resume: None,
                         remote_prompt: None,
                         federation_operation: None,
                         federation_handoff_started: false,
@@ -382,6 +383,7 @@ fn shared_codex_terminal_effect_refuses_successor_generation_and_attachment() {
                         runtime_write: PromptRuntimeWrite::Begun,
                     },
                 );
+                record.track_promoted_prompt("successor-receipt");
             }
             if replacement == "attachment" {
                 fixture.runtime.sessions.lock().unwrap().insert(

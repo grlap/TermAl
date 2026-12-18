@@ -199,6 +199,13 @@ fn registered_run_loss_or_replacement_settles_as_named_unknown_before_indexing()
             prompts[0]
         );
         assert!(!prompts[0].contains("- Verdict: PASS"));
+        let snapshot = fixture.state.snapshot();
+        let member = &snapshot.session_waits[&fixture.session][0].members[0];
+        assert_eq!(
+            member.verdict,
+            Some(crate::session_waits::SessionWaitRunVerdict::Unknown)
+        );
+        assert_eq!(member.reason, format!("UNKNOWN ({expected})"));
         assert!(fixture.pending_waits().is_empty());
         fixture.state.refresh_test_run_waits();
         assert_eq!(fixture.queued_prompts(), prompts);

@@ -28,9 +28,7 @@ use crate::prompt_queue::{
     QUEUE_REMOVAL_UNSENT_REASON, discard_deferred_stop_callbacks, handing_off_head,
     settle_removed_handing_off_head, settle_retired_runtime_attempt,
 };
-use crate::session::{
-    KillableRuntime, SessionRuntime, clear_all_pending_requests, sync_pending_prompts,
-};
+use crate::session::{KillableRuntime, SessionRuntime, clear_all_pending_requests};
 use crate::state::StateInner;
 use crate::turns::stamp_now;
 use crate::wire::{
@@ -615,10 +613,10 @@ pub(crate) fn settle_terminal_delegation_child_locked(
     status: SessionStatus,
     preview: &str,
 ) {
-    clear_delegation_child_queue_locked(inner, child_session_id);
     let Some(child_index) = inner.find_session_index(child_session_id) else {
         return;
     };
+    clear_delegation_child_queue_locked(inner, child_index);
     let child = inner
         .session_mut_by_index(child_index)
         .expect("child session index should be valid");
@@ -626,15 +624,19 @@ pub(crate) fn settle_terminal_delegation_child_locked(
     child.session.preview = preview.to_owned();
 }
 
-fn clear_delegation_child_queue_locked(inner: &mut StateInner, child_session_id: &str) {
-    let Some(child_index) = inner.find_session_index(child_session_id) else {
-        return;
-    };
-    let child = inner
-        .session_mut_by_index(child_index)
-        .expect("child session index should be valid");
-    child.queued_prompts.clear();
-    sync_pending_prompts(child);
+// The terminal transition commits the delegation, child and producer
+// markers together. Report a mutation even for a runtime-less detach so
+// its caller cannot skip that commit. Public Stop has its own writer fence.
+fn clear_delegation_child_queue_locked(inner: &mut StateInner, index: usize) -> bool {
+    let withdrew =
+        crate::prompt_queue::wait_delivery::Withdrawal::stop_child(inner, index).is_some();
+    let child = inner.session_mut_by_index(index).expect("locked child");
+    let removed_head = handing_off_head(child);
+    let removed = std::mem::take(&mut child.queued_prompts);
+    let changed = withdrew || !removed.is_empty();
+    settle_removed_handing_off_head(child, removed_head, QUEUE_REMOVAL_UNSENT_REASON);
+    child.sync_removed_queue(removed.into_iter().map(|row| row.pending_prompt.id));
+    changed
 }
 
 fn remove_delegation_child_session_locked(
@@ -695,15 +697,16 @@ pub(crate) fn detach_delegation_child_runtime_locked(
     child.active_turn_start_message_count = None;
     child.active_turn_file_changes.clear();
     child.active_turn_file_change_grace_deadline = None;
-    let removed_head = handing_off_head(child);
-    child.queued_prompts.clear();
-    // The queue is gone, so a head promoted for its hand-off and any deferred
-    // hand-off are retired unsent, and whatever the detached runtime never
-    // acknowledged is ambiguous, all in this same write (prompt_delivery.rs).
+    // Keep the proof of each queued wait until withdrawal. Ordinary
+    // handoffs, in contrast, must see their head removed during settlement.
+    let queue_changed = clear_delegation_child_queue_locked(inner, child_index);
+    let child = &mut inner.sessions[child_index];
     discard_deferred_stop_callbacks(child);
-    settle_removed_handing_off_head(child, removed_head, QUEUE_REMOVAL_UNSENT_REASON);
     settle_retired_runtime_attempt(child, ending_turn);
-    sync_pending_prompts(child);
+    let queue_changed =
+        crate::prompt_queue::wait_delivery::Withdrawal::stop_child(inner, child_index).is_some()
+            || queue_changed;
+    let child = &mut inner.sessions[child_index];
     clear_all_pending_requests(child);
     let changed_message_indices = cancel_pending_interaction_messages(&mut child.session.messages);
     let session_id = child.session.id.clone();
@@ -730,6 +733,7 @@ pub(crate) fn detach_delegation_child_runtime_locked(
         })
         .collect::<Vec<_>>();
     DetachedDelegationChildRuntime {
+        queue_changed,
         codex_release: None,
         codex_compensation_session: None,
         runtime,

@@ -949,7 +949,10 @@ fn push_remote_proxy_session_record(
         cancelled_typed_mailbox_messages: BTreeSet::new(),
         queued_peer_messages: HashMap::new(),
         queued_prompt_durability_holds: BTreeMap::new(),
-        prompt_deliveries: BTreeMap::new(),
+        prompt_deliveries: Default::default(),
+        last_delivery_sequence: 0,
+        live_prompt_attempts: Default::default(),
+        wait_prompt_ids: Default::default(),
         human_queue_choices: BTreeMap::new(),
         provider_handoff_observations: ProviderHandoffObservations::default(),
         message_start_index: if session.messages_loaded {
@@ -1237,7 +1240,7 @@ pub(crate) fn localize_remote_session_summary(
             })
             .collect(),
         pending_prompts: Vec::new(),
-        prompt_deliveries: Vec::new(),
+        prompt_deliveries: Default::default(),
         provider_handoffs: Vec::new(),
         provider_handoff_history: None,
         queue_paused: remote_session.queue_paused,

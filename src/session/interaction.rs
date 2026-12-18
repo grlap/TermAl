@@ -304,6 +304,13 @@ pub(crate) fn sync_pending_prompts(record: &mut SessionRecord) {
     if !record.is_local_session() {
         return;
     }
+    sync_queue_metadata(record);
+    prune_prompt_deliveries(record);
+}
+
+/// Reconcile only the live queue and its attachments when the receipt
+/// and delivery view indexes are already current.
+pub(crate) fn sync_queue_metadata(record: &mut SessionRecord) {
     let missing_single_peer_messages = record
         .queued_prompts
         .iter()
@@ -343,7 +350,6 @@ pub(crate) fn sync_pending_prompts(record: &mut SessionRecord) {
         .named_root_continuations
         .retain(|prompt_id, _| live_prompt_ids.contains(&prompt_id.as_str()));
     prune_queued_prompt_durability_holds(record);
-    prune_prompt_deliveries(record);
     record.session.pending_prompts = projected_pending_prompts(record);
 }
 
@@ -674,7 +680,11 @@ pub(crate) fn queue_prompt_on_record_with_source(
         && attachments.is_empty()
         && append_to_tail_peer_message_batch(record, pending_prompt.clone(), source)
     {
-        sync_pending_prompts(record);
+        // The envelope keeps the first message's ID and position. Only the
+        // projected prompt changes, never a receipt or a history row.
+        if record.is_local_session() {
+            sync_queue_metadata(record);
+        }
         return;
     }
 
@@ -708,7 +718,11 @@ pub(crate) fn queue_prompt_on_record_with_source(
             .queued_peer_messages
             .insert(prompt_id, vec![pending_prompt]);
     }
-    sync_pending_prompts(record);
+    // A fresh tail row has no delivery history and shifts no earlier row.
+    // Keep the receipt views and wait index intact, including Unknowns.
+    if record.is_local_session() {
+        sync_queue_metadata(record);
+    }
 }
 
 pub(crate) const PEER_MESSAGE_BATCH_PREFIX: &str = "[TermAl cross-session message batch]";
@@ -842,7 +856,11 @@ pub(crate) fn prioritize_user_queued_prompts(record: &mut SessionRecord) {
     for (position, queued) in positions.into_iter().zip(ordered) {
         record.queued_prompts[position] = queued;
     }
-    sync_pending_prompts(record);
+    // Only runnable slots moved. Keep the receipt indexes and refresh
+    // position-dependent history for any promoted rows.
+    if record.is_local_session() {
+        record.sync_queue_layout();
+    }
 }
 
 /// Clears queued prompts by source.
@@ -850,17 +868,7 @@ pub(crate) fn clear_queued_prompts_by_source(
     record: &mut SessionRecord,
     source: QueuedPromptSource,
 ) {
-    let original_len = record.queued_prompts.len();
-    let removed_head = handing_off_head(record);
-    record
-        .queued_prompts
-        .retain(|queued| queued.source != source);
-    if record.queued_prompts.len() != original_len {
-        // A removed head promoted for its hand-off was never sent: its
-        // receipt turns terminal in this same write (prompt_delivery.rs).
-        settle_removed_handing_off_head(record, removed_head, QUEUE_REMOVAL_UNSENT_REASON);
-        sync_pending_prompts(record);
-    }
+    clear_source_rows(record, source, None, false);
 }
 
 /// Clears queued prompts from `source`, except for the exact promoted head
@@ -873,26 +881,49 @@ pub(crate) fn clear_queued_prompts_by_source_except_delivery_owner(
     let preserved_id = admission_owner
         .filter(|owner| owner.matches(record))
         .map(|owner| owner.prompt_id.clone());
-    let keep = |_index: usize, queued: &QueuedPromptRecord| {
-        queued.source != source || preserved_id.as_ref() == Some(&queued.pending_prompt.id)
-    };
-    let original_len = record.queued_prompts.len();
-    let removed_head = handing_off_head(record);
-    let mut index = 0usize;
+    clear_source_rows(record, source, preserved_id.as_deref(), true);
+}
+
+fn clear_source_rows(
+    record: &mut SessionRecord,
+    source: QueuedPromptSource,
+    preserved_id: Option<&str>,
+    keep_native_waits: bool,
+) {
+    let head = handing_off_head(record);
+    let mut removed = Vec::new();
     record.queued_prompts.retain(|queued| {
-        let retain = keep(index, queued);
-        index = index.saturating_add(1);
-        retain
+        let id = &queued.pending_prompt.id;
+        // Requested Stop keeps native rows fenced until the finalizer
+        // withdraws them together with their producer markers.
+        let keep = queued.source != source
+            || preserved_id == Some(id.as_str())
+            || (keep_native_waits
+                && record
+                    .prompt_deliveries
+                    .get(id)
+                    .is_some_and(|delivery| delivery.wait_resume.is_some()));
+        if !keep {
+            removed.push(id.clone());
+        }
+        keep
     });
-    if record.queued_prompts.len() != original_len {
-        // A removed head promoted for its hand-off was never sent; a
-        // preserved one stays with its Stop (prompt_delivery.rs).
-        settle_removed_handing_off_head(record, removed_head, QUEUE_REMOVAL_UNSENT_REASON);
-        sync_pending_prompts(record);
+    if !removed.is_empty() {
+        settle_removed_handing_off_head(record, head, QUEUE_REMOVAL_UNSENT_REASON);
+        record.sync_removed_queue(removed);
     }
 }
 
 /// Clears stopped orchestrator queued prompts.
-pub(crate) fn clear_stopped_orchestrator_queued_prompts(record: &mut SessionRecord) {
+pub(crate) fn clear_stopped_orchestrator_queued_prompts(
+    inner: &mut crate::state::StateInner,
+    index: usize,
+) -> bool {
+    let withdrew_wait =
+        crate::prompt_queue::wait_delivery::Withdrawal::clear_workflow(inner, index);
+    let record = inner
+        .session_mut_by_index(index)
+        .expect("locked Workflow session");
     clear_queued_prompts_by_source(record, QueuedPromptSource::Orchestrator);
+    withdrew_wait
 }

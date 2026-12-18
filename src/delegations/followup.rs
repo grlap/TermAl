@@ -99,21 +99,20 @@ impl AppState {
                     reservation.canceled = true;
                 }
             }
+            inner.wait_rows.begin_child_cancel(&child_session_id);
             let lifecycle_delta = refresh_delegation_from_child_locked(&mut inner, index);
             let detached_child = detach_terminal_delegation_child_runtime_locked(&mut inner, index);
             let wait_refresh = refresh_delegation_waits_locked(&mut inner);
-            let revision = if lifecycle_delta.is_some()
+            let changed = lifecycle_delta.is_some()
                 || detached_child.did_mutate()
-                || wait_refresh.did_mutate()
-            {
-                self.commit_locked(&mut inner).map_err(|err| {
+                || wait_refresh.did_mutate();
+            let (revision, proof) = self
+                .commit_child_cancel_locked(&mut inner, &child_session_id, changed)
+                .map_err(|err| {
                     ApiError::internal(format!(
                         "failed to persist delegation status before cancel: {err:#}"
                     ))
-                })?
-            } else {
-                inner.revision
-            };
+                })?;
             let delegation = &inner.delegations[index];
             if delegation_is_terminal(delegation.status) {
                 let response = DelegationStatusResponse {
@@ -136,6 +135,7 @@ impl AppState {
                     detached_child,
                     wait_refresh,
                 );
+                self.confirm_child_cancel(proof)?;
                 return Ok(response);
             }
             let child_session_id = delegation.child_session_id.clone();
@@ -157,6 +157,7 @@ impl AppState {
                 detached_child,
                 wait_refresh,
             );
+            self.confirm_child_cancel(proof)?;
             (child_session_id, cancel_reason, review_submission_check)
         };
 
@@ -198,6 +199,7 @@ impl AppState {
         // marker. Generic terminal reads must not undo manual Unarchive.
         let canceling_unstarted_followup =
             delegation_followup_awaits_first_turn(&inner, &inner.delegations[index]);
+        inner.wait_rows.begin_child_cancel(&child_session_id);
         let lifecycle_delta = if stop_conflicted {
             let refreshed_delta = refresh_delegation_from_child_locked(&mut inner, index);
             if delegation_is_terminal(inner.delegations[index].status) {
@@ -225,16 +227,13 @@ impl AppState {
             retain_followup_archive_compensation_locked(&mut inner, index, &mut detached_child);
         }
         let wait_refresh = refresh_delegation_waits_locked(&mut inner);
-        let revision = if lifecycle_delta.is_some()
-            || detached_child.did_mutate()
-            || wait_refresh.did_mutate()
-        {
-            self.commit_locked(&mut inner).map_err(|err| {
+        let changed =
+            lifecycle_delta.is_some() || detached_child.did_mutate() || wait_refresh.did_mutate();
+        let (revision, proof) = self
+            .commit_child_cancel_locked(&mut inner, &child_session_id, changed)
+            .map_err(|err| {
                 ApiError::internal(format!("failed to persist delegation cancelation: {err:#}"))
-            })?
-        } else {
-            inner.revision
-        };
+            })?;
         let delegation = delegation_record_for_client_in_state(&inner, &inner.delegations[index]);
         self.enqueue_delegation_refresh_locked(
             &inner,
@@ -250,6 +249,7 @@ impl AppState {
             detached_child,
             wait_refresh,
         );
+        self.confirm_child_cancel(proof)?;
         Ok(DelegationStatusResponse {
             revision,
             delegation,

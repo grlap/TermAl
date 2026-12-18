@@ -917,10 +917,7 @@ impl AppState {
         for shutdown in batch.shutdowns {
             let target = shutdown.target;
             let finalization = self.finish_revoked_engram_mcp_runtime_if_matches(
-                &target.session_id,
-                &target.token,
-                target.owner_generation,
-                target.stop_options.as_ref(),
+                &target,
                 shutdown.suppress_codex_thread_resume,
                 shutdown.retain_runtime_for_retry,
                 shutdown.shutdown_error.as_deref(),

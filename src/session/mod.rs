@@ -54,9 +54,9 @@ pub(crate) use self::interaction::{
     set_codex_app_request_state_on_record, set_mcp_elicitation_request_state_on_record,
     set_record_codex_thread_state, set_record_external_session_id,
     set_user_input_request_state_on_record, sync_codex_thread_state, sync_pending_prompts,
-    sync_session_interaction_state, user_input_request_preview_text,
+    sync_queue_metadata, sync_session_interaction_state, user_input_request_preview_text,
 };
-pub(crate) use self::lifecycle::OperatorStopFence;
+pub(crate) use self::lifecycle::{OperatorStopFence, StopWithdrawalOwner};
 pub(crate) use self::markers::normalize_conversation_marker_color;
 pub(crate) use self::restart_recovery::{SessionRestartRecovery, restart_recovery_is_suppressed};
 pub(crate) use self::runtime::{

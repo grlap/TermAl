@@ -4,7 +4,7 @@ provider handoff, rewrites stored prompt history, or changes Stop/boot recovery.
 
 use crate::mailboxes::{MailboxReadResponse, mailbox_preview};
 use crate::prompt_queue::queued_prompt_kept_standalone;
-use crate::session::{QueuedPromptRecord, QueuedPromptSource, RuntimeToken, sync_pending_prompts};
+use crate::session::{QueuedPromptRecord, QueuedPromptSource, RuntimeToken, sync_queue_metadata};
 use crate::state::{AppState, SessionRecord};
 use crate::wire::{MessageSource, SessionStatus};
 use anyhow::Result;
@@ -380,7 +380,11 @@ impl AppState {
                 .expect("validated session");
             let old = record.mailbox_continuations.clone();
             let old_peer_messages = record.queued_peer_messages.clone();
+            // Capture the shared roots together so a refused commit can
+            // restore the exact views without scanning unrelated receipts.
             let old_deliveries = record.prompt_deliveries.clone();
+            let old_views = record.session.prompt_deliveries.clone();
+            let old_waits = record.wait_prompt_ids.clone();
             let removed = record
                 .queued_prompts
                 .remove(position)
@@ -393,14 +397,18 @@ impl AppState {
                 .mailbox_continuations
                 .proofs
                 .remove(&mailbox.mailbox_id);
-            sync_pending_prompts(record);
+            record.sync_removed_queue([removed.pending_prompt.id.clone()]);
             if let Err(error) = self.commit_locked(&mut inner) {
                 let record = &mut inner.sessions[index];
                 record.queued_prompts.insert(position, removed);
                 record.mailbox_continuations = old;
                 record.queued_peer_messages = old_peer_messages;
                 record.prompt_deliveries = old_deliveries;
-                sync_pending_prompts(record);
+                record.session.prompt_deliveries = old_views;
+                record.wait_prompt_ids = old_waits;
+                if record.is_local_session() {
+                    sync_queue_metadata(record);
+                }
                 return Err(error);
             }
             inner.sessions[index].mailbox_continuations.removed = old.removed.saturating_add(1);
