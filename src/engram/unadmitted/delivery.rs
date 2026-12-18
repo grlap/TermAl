@@ -21,13 +21,19 @@ use crate::engram::unadmitted::capture::{
     unadmitted_observation_timestamp,
 };
 use crate::engram::unadmitted::observation::EngramObservedCheck;
-use crate::persist::open_sqlite_state_read_connection;
+use crate::persist::{
+    lock_sqlite_state_writer, open_sqlite_state_read_connection, sqlite_state_write_lock,
+};
 use anyhow::Result;
-use rusqlite::OptionalExtension;
+use rusqlite::{OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::path::Path as FsPath;
 use std::time::Duration;
+
+#[cfg(test)]
+#[path = "../../tests/engram_runtime_observation_readback.rs"]
+mod runtime_observation_readback_tests;
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -183,19 +189,8 @@ pub(crate) fn runtime_observation_session_entry_is_durable(
             )));
         }
     };
-    let db = open_sqlite_state_read_connection(path).map_err(|error| {
-        EngramTransportError::local_state(format!("runtime observation read-back failed: {error}"))
-    })?;
-    let raw = db
-        .query_row(sql, rusqlite::params![session_id], |row| {
-            row.get::<_, Option<String>>(0)
-        })
-        .optional()
-        .map_err(|error| {
-            EngramTransportError::local_state(format!(
-                "runtime observation row read failed: {error}"
-            ))
-        })?;
+    let raw =
+        read_durable_observation_row(path, session_id, sql, |row| row.get::<_, Option<String>>(0))?;
     let Some(Some(extracted)) = raw else {
         return Ok(false);
     };
@@ -203,6 +198,29 @@ pub(crate) fn runtime_observation_session_entry_is_durable(
     Ok(parsed
         .as_array()
         .is_some_and(|entries| entries.contains(expected)))
+}
+
+fn read_durable_observation_row<T>(
+    path: &FsPath,
+    session_id: &str,
+    sql: &str,
+    project: impl FnOnce(&Row<'_>) -> rusqlite::Result<T>,
+) -> Result<Option<T>, EngramTransportError> {
+    let raw = {
+        // A read-only connection can take SQLite's WAL write lock while
+        // opening a snapshot. Keep it in the same queue through connection close.
+        let admission = sqlite_state_write_lock(path);
+        let _ticket = lock_sqlite_state_writer(&admission);
+        let db = open_sqlite_state_read_connection(path).map_err(|error| {
+            EngramTransportError::local_state(format!(
+                "runtime observation read-back failed: {error}"
+            ))
+        })?;
+        db.query_row(sql, rusqlite::params![session_id], project)
+    };
+    raw.optional().map_err(|error| {
+        EngramTransportError::local_state(format!("runtime observation row read failed: {error}"))
+    })
 }
 
 pub(crate) fn runtime_observation_row_contains(
@@ -275,28 +293,19 @@ pub(crate) fn runtime_observation_session_row(
     path: &FsPath,
     session_id: &str,
 ) -> Result<Option<Value>, EngramTransportError> {
-    let db = open_sqlite_state_read_connection(path).map_err(|error| {
-        EngramTransportError::local_state(format!("runtime observation read-back failed: {error}"))
-    })?;
-    let raw = db
-        .query_row(
-            "SELECT value_json -> '$.engramUnadmittedClosingJobs', \
-                    value_json -> '$.engramUnadmittedReports' \
-             FROM sessions WHERE id = ?1",
-            rusqlite::params![session_id],
-            |row| {
-                Ok((
-                    row.get::<_, Option<String>>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                ))
-            },
-        )
-        .optional()
-        .map_err(|error| {
-            EngramTransportError::local_state(format!(
-                "runtime observation row read failed: {error}"
+    let raw = read_durable_observation_row(
+        path,
+        session_id,
+        "SELECT value_json -> '$.engramUnadmittedClosingJobs', \
+                value_json -> '$.engramUnadmittedReports' \
+         FROM sessions WHERE id = ?1",
+        |row| {
+            Ok((
+                row.get::<_, Option<String>>(0)?,
+                row.get::<_, Option<String>>(1)?,
             ))
-        })?;
+        },
+    )?;
     let Some((closing_jobs, reports)) = raw else {
         return Ok(None);
     };
