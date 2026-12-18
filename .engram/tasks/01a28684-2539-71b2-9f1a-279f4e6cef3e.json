@@ -1,0 +1,28 @@
+{
+  "id": "01a28684-2539-71b2-9f1a-279f4e6cef3e",
+  "external_ref": null,
+  "title": "Apply ambiguous/conflicted ACP completion policy to end_native_declared_run before freezing verdict",
+  "outcome": "In src/turn/recorders.rs (recorder_command_completed_reported), extend the Skip/ConflictedUnknownOnly ACP completion policy to end_native_declared_run so an ambiguous or conflicted ACP terminal never freezes a native declared run with raw exit 0 or settles its Test Runs row Passed.",
+  "acceptance": [
+    "Apply ambiguous/conflicted ACP completion policy to end_native_declared_run before freezing verdict is done"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "carried-checks",
+    "declared-tests",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

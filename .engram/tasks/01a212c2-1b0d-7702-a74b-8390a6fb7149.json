@@ -17,12 +17,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Closed P0 w-8390a6fb7149 after exact landing on origin/master f2f8b5741943c50ace5600bbc543471113ffef17 (WinB FULL test-2a4c014b PASS 6/6, Central release binary install test-7487a806 PASS, DL560 settled Node 72357a88 + Rust 899d1304, WinB R53 focused PASS 72/0/3, clean R53 Codex + Claude reviews).",
+    "completed_at": "2026-12-18T17:10:44.673783832Z",
+    "actor": {
+      "actor_id": "dev/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

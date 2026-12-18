@@ -1,0 +1,27 @@
+{
+  "id": "01a289e9-a3ec-7a93-9677-57388b3064f0",
+  "external_ref": null,
+  "title": "Preserve plain WSL sh non-recognition for named -o physical and grouped -co physical options",
+  "outcome": "Preserve plain WSL sh non-recognition for named -o physical and grouped -co physical options",
+  "acceptance": [
+    "Plain Linux/WSL `sh` invocations using `-o physical` or grouped `-co physical` are not classified as `direct-win32` unless the shell is identified as Bash (`bash`/`bash.exe` everywhere or Git for Windows `sh`/`sh.exe` on `win32`).",
+    "Existing Bash `-o physical` / `-P` direct Cargo preflight and conservative wrapper behavior remain preserved, and regression coverage exercises plain WSL `sh -o physical -c` alongside `-P`."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "test-launcher"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

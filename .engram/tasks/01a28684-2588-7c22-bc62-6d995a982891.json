@@ -1,0 +1,28 @@
+{
+  "id": "01a28684-2588-7c22-bc62-6d995a982891",
+  "external_ref": null,
+  "title": "Extract reported-start placement helpers from lifecycle.rs and split engram_reported_command_starts.rs by concern",
+  "outcome": "Extract reported-start continuation/placement helpers out of src/engram/turn_checks/lifecycle.rs into a dedicated submodule next to reported_starts.rs, and split src/tests/engram_reported_command_starts.rs by concern (ACP placeholder/progress, eviction/history, late placement, Test Runs admission, Codex provenance).",
+  "acceptance": [
+    "Extract reported-start placement helpers from lifecycle.rs and split engram_reported_command_starts.rs by concern is done"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 4,
+  "labels": [
+    "architecture",
+    "carried-checks",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,27 @@
+{
+  "id": "01a28684-24e4-7860-9b5c-f5f9a74fcf80",
+  "external_ref": null,
+  "title": "Apply Foreign/Replaced exclusion path on refused ACP command starts before early return",
+  "outcome": "In src/engram/turn_checks/lifecycle.rs, a refused ACP start whose disposition is Foreign or Replaced also marks every open turn check overlapped and calls claude_exclude_observation (claude_exclude_current_turn) before returning false, without recording an unadmitted observation for Current/Unowned dispositions.",
+  "acceptance": [
+    "Apply Foreign/Replaced exclusion path on refused ACP command starts before early return is done"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "carried-checks",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

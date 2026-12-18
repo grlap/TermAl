@@ -20,7 +20,7 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [
@@ -29,5 +29,12 @@
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Native delegation and test wait results now track queued delivery through actual provider acceptance. Preserved producer wake eligibility, FIFO, Stop, exact Resume, recovery and Codex sign-in through both persistence proofs. Published ce74a9f2 with Windows FULL and Central release and UI confirmed by Merger #55.",
+    "completed_at": "2026-12-18T04:09:46.992359050Z",
+    "actor": {
+      "actor_id": "dev/codex",
+      "actor_kind": "agent"
+    }
+  }
 }

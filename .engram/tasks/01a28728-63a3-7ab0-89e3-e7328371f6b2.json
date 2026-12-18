@@ -1,0 +1,27 @@
+{
+  "id": "01a28728-63a3-7ab0-89e3-e7328371f6b2",
+  "external_ref": null,
+  "title": "Retire boot_requeue_rejected_workflow_prompt_ids entries dropped on successful Stop",
+  "outcome": "Retire boot_requeue_rejected_workflow_prompt_ids entries dropped on successful Stop",
+  "acceptance": [
+    "Retire boot_requeue_rejected_workflow_prompt_ids entries dropped on successful Stop is done"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "low",
+    "review-followup"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,29 @@
+{
+  "id": "01a2867b-78a0-7ab2-8a8f-08b4d2895f7a",
+  "external_ref": null,
+  "title": "Distinguish a retained pre-send refusal from an unconfirmed native wait start",
+  "outcome": "Show that a retained native wait report was refused before sending and awaits recovery. Keep uncertain delivery distinct and avoid suggesting a new manual Send when the original is recoverable.",
+  "acceptance": [
+    "A native wait refused before send during failed Claude MCP teardown shows an accurate recoverable state and reason while the runtime is quarantined, before a replacement row exists.",
+    "After confirmed cleanup, the single replacement appears in its original order. A stopped report remains stopped and a possibly sent report remains unknown. Display changes grant no dispatch, Stop or retry authority.",
+    "Cover the transitions with controlled cleanup and queue acknowledgements and operator-visible assertions."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "Low",
+    "session-waits"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

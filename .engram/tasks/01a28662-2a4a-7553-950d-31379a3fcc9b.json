@@ -1,0 +1,28 @@
+{
+  "id": "01a28662-2a4a-7553-950d-31379a3fcc9b",
+  "external_ref": null,
+  "title": "Close ambiguous ACP END Running Test Run rows as Unknown instead of leaving them Running until runtime exit",
+  "outcome": "Original unambiguous Running Test Run rows do not stay Running indefinitely when an ambiguous ACP END hits TestRunFinishPolicy::Skip; they close cleanly as Unknown without granting Passed credit.",
+  "acceptance": [
+    "An ambiguous ACP END hitting TestRunFinishPolicy::Skip no longer leaves the session's original unambiguous Running Test Runs row Running indefinitely (closes as Unknown with an explicit ambiguity detail or at the turn boundary) without ever marking it Passed",
+    "A deterministic regression test verifies the row transitions out of Running to Unknown (never Passed) while preserving unrelated owners' rows"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 3,
+  "labels": [
+    "review-low",
+    "test-runs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

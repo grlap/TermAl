@@ -1,0 +1,28 @@
+{
+  "id": "01a28742-1fc0-71a3-ac5d-794b5597fe78",
+  "external_ref": null,
+  "title": "Extract Windows fixture-budget planner out of test-counts.mjs into a dedicated module",
+  "outcome": "Extract Windows fixture-budget planner out of test-counts.mjs into a dedicated module",
+  "acceptance": [
+    "Windows fixture-budget planning and its shell/Cargo argument parsing helpers live in a dedicated module (such as scripts/windows-fixture-budget-plan.mjs) registered in helperSupportFiles and copiedLauncherFiles, keeping scripts/test-counts.mjs focused on test-count parsing.",
+    "Existing launcher and test-temp-root Node regression tests pass with unchanged Windows fixture-budget preflight behavior."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "review-low",
+    "test-launcher"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -26,12 +26,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Closed P3 w-e42a0b2d526d after exact landing on origin/master 8b091967dbd4f9da1a9be15974c8f1fc16daaec6 (Central Windows FULL PASS, Central release & binary install PASS, DL560 committed-input reported_command_starts:: 53/0/0 PASS settled at c7d45b2386224a96972d202230498d7f).",
+    "completed_at": "2026-12-18T07:17:49.883550636Z",
+    "actor": {
+      "actor_id": "dev/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }
