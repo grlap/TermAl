@@ -12,6 +12,9 @@ import { fileURLToPath } from "node:url";
 import { fullGatePlan, requiredStages } from "./test-launcher.mjs";
 import { removeFixtureOnPass } from "./test-fixture-cleanup.mjs";
 import { testTempDirectory } from "./test-temp-root.mjs";
+// The declared stage plans are checked against the same launcher stages, in
+// this file's test process.
+import "./test-stage-plan-tests.mjs";
 
 const launcher = fileURLToPath(new URL("./test-launcher.mjs", import.meta.url));
 const names = ["fmt", "cargo-check", "typescript", "node-helper-tests", "rust-tests", "vitest"];

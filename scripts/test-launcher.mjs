@@ -68,6 +68,15 @@ import { cancelKeyEnvironment, requestPrivateCancellation, requestRunCancellatio
   usesPrivateCancellation, watchRunCancellation } from "./test-run-cancellation.mjs";
 import { bootstrapUiDependencies } from "./test-ui-bootstrap.mjs";
 import {
+  applyStageEnvironment,
+  categoryStageDeclaration,
+  fullGateDeclarations,
+  liveStageDeclaration,
+  liveTestSelection,
+  ownedStageLaunchPlan,
+  stageRecord,
+} from "./test-stage-plan.mjs";
+import {
   captureSourceMetadata,
   sourceMetadataFromIdentity,
   cargoConfigSelectsRustc,
@@ -101,12 +110,10 @@ export const helperTestFiles = Object.freeze(helperTestPlan.files);
 // waiting on a barrier then see their owner gone and exit too, and the stage
 // ends.
 export const HELPER_TEST_HANG_GUARD_MS = helperTestPlan.timeoutMs;
-export const helperTestArgs = Object.freeze([
-  "--test",
-  "--test-force-exit",
-  `--test-timeout=${HELPER_TEST_HANG_GUARD_MS}`,
-  ...helperTestFiles,
-]);
+// The helper stage's own arguments, as its declaration holds them: the gate
+// has no second list.
+export const helperTestArgs = fullGateDeclarations()
+  .find(({ name }) => name === "node-helper-tests").args;
 // Also consumed by real-launcher fixtures that copy the runtime helpers.
 export const helperSupportFiles = Object.freeze([
   "scripts/source-id-budget.mjs",
@@ -128,6 +135,8 @@ export const helperSupportFiles = Object.freeze([
   "scripts/test-launcher-source-owner-fixture.mjs",
   "scripts/test-launcher-lifecycle-tests.mjs",
   "scripts/test-launcher-test-fixtures.mjs",
+  "scripts/test-stage-plan.mjs",
+  "scripts/test-stage-plan-tests.mjs",
   "scripts/test-process-owner.mjs",
   "scripts/test-process-owner-windows.mjs",
   "scripts/test-process-owner-posix.mjs",
@@ -341,45 +350,20 @@ function windowsGitBash(env) {
   return join(env.ProgramFiles ?? "C:\\Program Files", "Git", "bin", "bash.exe");
 }
 
-// `node` is the Node executable the stages run under; it defaults to this
-// process's own, and a reader rebuilding another host's plan passes that
-// host's recorded one.
+// The host values a declared stage's record depends on
+// (scripts/test-stage-plan.mjs): path rules, the Node the stages run under and
+// the shell the Rust wrapper starts in on Windows.
+function stageRecordHost(platform, env, node) {
+  return { platform, node, gitBash: windowsGitBash(env) };
+}
+
+// The full gate's stages, as a run records them: the declared stages
+// (scripts/test-stage-plan.mjs) on the described host. `node` is the Node
+// executable the stages run under; it defaults to this process's own, and a
+// reader rebuilding another host's plan passes that host's recorded one.
 export function requiredStages(platform = process.platform, env = process.env, node = process.execPath) {
-  const rustCommand = platform === "win32" ? windowsGitBash(env) : "sh";
-  const rustArgs = platform === "win32"
-    ? ["-c", "exec scripts/test-rust.sh"]
-    : ["scripts/test-rust.sh"];
-  return [
-    { name: "fmt", command: "cargo", args: ["fmt", "--check"] },
-    { name: "cargo-check", command: "cargo", args: ["check"] },
-    {
-      name: "typescript",
-      command: node,
-      args: ["node_modules/typescript/bin/tsc", "--noEmit"],
-      cwd: "ui",
-    },
-    {
-      name: "node-helper-tests",
-      command: node,
-      args: [...helperTestArgs],
-      durationReport: "node-test-events",
-    },
-    {
-      name: "rust-tests",
-      command: rustCommand,
-      args: rustArgs,
-      durationReport: "unavailable",
-    },
-    {
-      name: "vitest",
-      command: node,
-      args: ["node_modules/vitest/vitest.mjs", "run"],
-      cwd: "ui",
-      durationReport: "vitest-json",
-      // Child rows per UI project, from this run's own report.
-      uiProjects: "all",
-    },
-  ];
+  const host = stageRecordHost(platform, env, node);
+  return fullGateDeclarations().map((declaration) => stageRecord(declaration, host));
 }
 
 // The command and directory a run records for each of `stages`, rebuilt from
@@ -430,14 +414,8 @@ export function fullGatePlan(input) {
 // One UI category run: that Vitest project alone, under the same
 // configuration the full gate uses, accounted the same way.
 export function categoryStage(project) {
-  return {
-    name: categoryName(project),
-    command: process.execPath,
-    args: ["node_modules/vitest/vitest.mjs", "run", "--project", project.name],
-    cwd: "ui",
-    durationReport: "vitest-json",
-    uiProjects: [project.name],
-  };
+  return stageRecord(categoryStageDeclaration(project),
+    stageRecordHost(process.platform, process.env, process.execPath));
 }
 
 // The per-project rows of a Vitest stage, from the report this same run wrote.
@@ -487,50 +465,19 @@ export function categoryRequiredFiles(root = repository) {
   ];
 }
 
-// A live test is named by its full libtest path, as `--list` prints it: the
-// suite's tests sit in nested modules, so no prefix is assumed. Validated
-// names are plain words joined by `::` and need no shell quoting.
-const liveTestPath = /^[a-z_][a-z0-9_]*(?:::[a-z_][a-z0-9_]*)+$/u;
-
 /**
  * The named tests of a pinned live run, validated before any run directory
  * exists: each a full test path inside the root_recovery_live suite, with no
  * repeats. No names selects the whole suite.
  */
 export function liveTestNames(names) {
-  const selected = [];
-  for (const name of names) {
-    if (!liveTestPath.test(name)) {
-      throw new Error(`live test name must be a full libtest path (words of a-z, 0-9 and _ joined by ::): ${name}`);
-    }
-    if (!name.split("::").slice(0, -1).includes("root_recovery_live")) {
-      throw new Error(`live test name is outside the root_recovery_live suite: ${name}`);
-    }
-    if (selected.includes(name)) throw new Error(`live test name given twice: ${name}`);
-    selected.push(name);
-  }
-  return selected;
+  return liveTestSelection(names);
 }
 
+// The live stage as a run records it; a selection `liveTestNames` refuses is
+// refused here too.
 export function liveStage(platform = process.platform, env = process.env, names = []) {
-  const command = platform === "win32" ? windowsGitBash(env) : "sh";
-  // The whole suite is selected by its module name; named tests by their
-  // exact paths, so a name that matches nothing runs nothing.
-  // Retain fixture provenance and diagnostics in the stage log on success.
-  // Libtest otherwise discards eprintln output from passing tests.
-  const liveArgs = names.length
-    ? ["--bin", "termal", "--", "--ignored", "--exact", "--test-threads=1", "--nocapture", ...names]
-    : ["--bin", "termal", "root_recovery_live", "--", "--ignored", "--test-threads=1", "--nocapture"];
-  return {
-    name: "engram-live",
-    command,
-    args: platform === "win32"
-      // Keep long filter lists out of Bash's command string. Windows can
-      // silently lose its tail; positional arguments preserve every filter.
-      ? ["-c", 'exec scripts/test-rust.sh "$@"', "termal-live", ...liveArgs]
-      : ["scripts/test-rust.sh", ...liveArgs],
-    ...(names.length ? { liveTests: [...names] } : {}),
-  };
+  return stageRecord(liveStageDeclaration(names), stageRecordHost(platform, env, process.execPath));
 }
 
 /**
@@ -1467,6 +1414,65 @@ export function saveProgressObservation(resultPath, result, entry, observation, 
   }
 }
 
+// The launch plan of each stage of a run that TermAl declared
+// (scripts/test-stage-plan.mjs), in stage order, and `undefined` for every
+// other stage. Read from the stages as the run requested them, before their
+// commands and directories are resolved: a stage is TermAl's only when it is
+// exactly the record a declaration gives on this host, whatever its name.
+//
+// A UI category gets no plan here. Whether one is TermAl's depends on the
+// projects the checkout's manifest declares, and a run reads that manifest
+// only when it accounts a UI stage, after the stages before it have run: an
+// earlier stage may write it. A category's plan would supply nothing to the
+// run in any case: its program is the run's Node, and it adds no variable and
+// has no Rust fixtures.
+function declaredStagePlans(request, runDir, env) {
+  const host = {
+    ...stageRecordHost(process.platform, env, process.execPath),
+    root: request.root,
+    runDir,
+    full: request.full === true,
+  };
+  return (request.stages ?? []).map((stage) => {
+    try {
+      return ownedStageLaunchPlan(stage, host);
+    } catch {
+      // A root no plan can describe (a Windows path without its drive): the
+      // stage keeps the launcher's command recognition.
+      return undefined;
+    }
+  });
+}
+
+// The variable naming where the Rust wrapper records Cargo's own exit code.
+const rustExitVariable = "TERMAL_RUST_EXIT_FILE";
+
+// What a run supplies to one stage beyond its recorded command: the program
+// it resolves for the stage (`cargo` is this run's Cargo, `posix-shell` the
+// shell the Rust wrapper starts in) and the variables it adds.
+// - A stage TermAl declared: read from its launch plan.
+// - Any other stage is its caller's own command, and nothing is read from that
+//   command here. A caller's stand-in that carries a gate stage's name keeps
+//   what that name selected before stages were declared.
+function stageSupplies(request, stage, plan, runDir) {
+  if (plan) return { program: plan.program, environment: plan.environment };
+  return {
+    program: ["fmt", "cargo-check"].includes(stage.name)
+      ? "cargo"
+      : ["rust-tests", "engram-live"].includes(stage.name) ? "posix-shell" : undefined,
+    environment: request.full && stage.name === "rust-tests"
+      ? [{ name: rustExitVariable, value: join(runDir, "rust-tests.exit"), wslForward: "p" }]
+      : [],
+  };
+}
+
+// Whether a stage starts a Windows program directly, so WSL must forward the
+// validated Windows temp paths to it. A declared stage does only when its own
+// executable is one; any other stage's command is read for it.
+function startsWindowsProgram(stage, plan) {
+  return plan ? /\.exe$/iu.test(String(stage.command)) : stageUsesDirectWin32Interop(stage);
+}
+
 // A normal nonzero test exit fails FULL without ending the remaining tests.
 // Owner or launch errors and interrupted commands still stop the run.
 function completedTestFailure(request, name, outcome, owned, rustExitFile, report) {
@@ -1559,7 +1565,7 @@ export async function executeRun(runDir, env = process.env, {
   const sourceEnv = sourceObservationEnvironment(env, request.sourceBinary);
   const childEnv = runEnvironment(env, runDir);
   for (const key of Object.keys(childEnv)) {
-    if (key.toUpperCase() === "TERMAL_RUST_EXIT_FILE") delete childEnv[key];
+    if (key.toUpperCase() === rustExitVariable) delete childEnv[key];
   }
   signal ??= cancellationController?.signal;
   let cancellation;
@@ -1790,6 +1796,8 @@ export async function executeRun(runDir, env = process.env, {
     if (result.diskSpace.error) throw new Error(result.diskSpace.error);
     const resolvedStageDirectories = (request.stages ?? []).map((stage) =>
       resolveStageDirectoryPath(request.root, stage.cwd));
+    // One plan per declared stage feeds both the checks below and the launch.
+    const stagePlans = declaredStagePlans(request, runDir, env);
     try {
       let resolvedWrapperCargo;
       if (request.needsCargo && process.platform === "linux" && childEnv.WSL_INTEROP) {
@@ -1808,17 +1816,18 @@ export async function executeRun(runDir, env = process.env, {
           cwd: resolvedStageDirectories[index],
         })),
       };
-      const fixtureBudget = windowsFixtureBudgetPlan(plannedRequest, process.platform);
+      const fixtureBudget = windowsFixtureBudgetPlan(plannedRequest, process.platform, { stagePlans });
       if (process.platform === "linux" && Boolean(childEnv.WSL_INTEROP)) {
-        for (const stage of request.stages ?? []) {
-          const envConflict = wslDirectWin32StageEnvConflict(stage);
+        for (const [index, stage] of (request.stages ?? []).entries()) {
+          // A declared stage sets none of the managed temp variables itself.
+          const envConflict = stagePlans[index] ? undefined : wslDirectWin32StageEnvConflict(stage);
           if (envConflict) throw wslDirectWin32EnvConflictError(envConflict);
         }
       }
       const hasWin32Stage =
         Boolean(resolvedWrapperCargo && /\.exe$/iu.test(resolvedWrapperCargo)) ||
         fixtureBudget.repositoryRoots.some((entry) => entry.stageKind === "direct-win32") ||
-        (request.stages ?? []).some((stage) => stageUsesDirectWin32Interop(stage));
+        (request.stages ?? []).some((stage, index) => startsWindowsProgram(stage, stagePlans[index]));
       tempStorage = prepareLauncherTestTemp({
         root: request.root,
         repositoryRoots: fixtureBudget.repositoryRoots,
@@ -1898,6 +1907,7 @@ export async function executeRun(runDir, env = process.env, {
     // No prototype, so every accepted stage name, `__proto__` included, is an
     // own entry that is saved and found again.
     const executables = Object.create(null);
+    const supplies = request.stages.map((stage, index) => stageSupplies(request, stage, stagePlans[index], runDir));
     for (const [index, stage] of request.stages.entries()) {
       if (!/^[a-zA-Z0-9_-]+$/u.test(stage.name) || names.has(stage.name)) {
         throw new Error("stage names must be unique safe filenames");
@@ -1908,7 +1918,7 @@ export async function executeRun(runDir, env = process.env, {
         throw new Error("stage must contain a command and string arguments");
       }
       stage.cwd = assertStageDirectoryExists(resolvedStageDirectories[index]);
-      stage.command = request.needsCargo && ["fmt", "cargo-check"].includes(stage.name)
+      stage.command = request.needsCargo && supplies[index].program === "cargo"
         ? cargo
         : executable(stage.command, stage.cwd, childEnv,
           stage.name === "focused" && !request.full && isSdkBatchTest(stage.command, stage.args));
@@ -1937,7 +1947,7 @@ export async function executeRun(runDir, env = process.env, {
     if (request.needsCargo) {
       await probe("cargo", cargo, ["--version"]);
       await recordToolchain(cargo);
-      const shell = request.stages.find((stage) => ["rust-tests", "engram-live"].includes(stage.name));
+      const shell = request.stages.find((_, index) => supplies[index].program === "posix-shell");
       if (shell && shell.command !== cargo) {
         await probe("test-shell", shell.command, ["-c", "exit 0"]);
       }
@@ -1997,12 +2007,9 @@ export async function executeRun(runDir, env = process.env, {
       const args = report
         ? [...report.prefix, ...stage.args, ...report.suffix]
         : stage.args;
-      let rustExitFile;
-      if (request.full && stage.name === "rust-tests") {
-        rustExitFile = join(runDir, "rust-tests.exit");
-        if (fs.lstatSync(rustExitFile, { throwIfNoEntry: false })) {
-          throw new Error("Rust exit record already exists before launch");
-        }
+      const rustExitFile = supplies[index].environment.find(({ name }) => name === rustExitVariable)?.value;
+      if (rustExitFile && fs.lstatSync(rustExitFile, { throwIfNoEntry: false })) {
+        throw new Error("Rust exit record already exists before launch");
       }
       const running = { ...entry,
         state: "running",
@@ -2022,7 +2029,8 @@ export async function executeRun(runDir, env = process.env, {
       // Only adopt running after the durable proposed record fits. Refusal
       // before this point leaves this unspawned stage unrun.
       Object.assign(entry, running);
-      const wslWindowsInteropStage = Boolean(tempStorage.windowsInteropPaths) && stageUsesDirectWin32Interop(stage);
+      const wslWindowsInteropStage = Boolean(tempStorage.windowsInteropPaths) &&
+        startsWindowsProgram(stage, stagePlans[index]);
       const stageEnv = wslWindowsInteropStage
         ? applyTestTempEnvironment({ ...childEnv }, tempStorage, process.platform, { wslWindowsInterop: true })
         : childEnv;
@@ -2032,14 +2040,7 @@ export async function executeRun(runDir, env = process.env, {
         dartBatch: stage.name === "focused" && !request.full && /\.bat$/iu.test(stage.command) &&
           isSdkBatchTest(stage.command, stage.args),
       };
-      if (rustExitFile) {
-        settings.env = { ...stageEnv, TERMAL_RUST_EXIT_FILE: rustExitFile };
-        if (stageEnv.WSL_INTEROP) {
-          const forwarded = (stageEnv.WSLENV ?? "").split(":").filter((item) =>
-            item && item.split("/")[0] !== "TERMAL_RUST_EXIT_FILE");
-          settings.env.WSLENV = [...forwarded, "TERMAL_RUST_EXIT_FILE/p"].join(":");
-        }
-      }
+      if (supplies[index].environment.length) settings.env = applyStageEnvironment(supplies[index], stageEnv);
       // Decide once, before closing cancellation, and reuse the decision after accounting.
       let continuation;
       const canContinue = (outcome) =>

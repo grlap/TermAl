@@ -709,6 +709,36 @@ test("launcher refuses a native Windows Rust run before any stage starts when ch
         "non-zero Cargo exit on the same wrapper path must write the exact receipt",
       );
 
+      // The gate's own Rust stage, exactly as a full run requests it
+      // (`requiredStages`), is checked from its declared plan: refused before
+      // any stage starts at 68 bytes (`unrun`, witness absent) and started at
+      // 67 bytes (witness present).
+      const declaredEnv = (base) => ({ ...base, TERMAL_TEST_CARGO: cargoStub, TERMAL_TEST_GIT_BASH: gitBash });
+      const declaredRustStage = (base) =>
+        requiredStages(process.platform, declaredEnv(base)).find(({ name }) => name === "rust-tests");
+      const declaredOverWitness = join(shortParent, "witness-declared-over.txt");
+      writeFileSync(join(root, "test"), `require('node:fs').writeFileSync(${JSON.stringify(declaredOverWitness)}, 'ran');\n`);
+      const declaredOverRunDir = await createRun({ root, stages: [declaredRustStage(env)] }, declaredEnv(env));
+      assertOverRefusal(
+        await executeRun(declaredOverRunDir, declaredEnv(env)),
+        root,
+        declaredOverWitness,
+        "declared rust-tests stage 68-byte checkout",
+      );
+
+      const declaredExactWitness = join(shortParent, "witness-declared-exact.txt");
+      writeFileSync(
+        join(exactCheckout, "test"),
+        `require('node:fs').writeFileSync(${JSON.stringify(declaredExactWitness)}, 'ran');\n`,
+      );
+      const declaredExactRunDir = await createRun({
+        root: exactCheckout,
+        stages: [declaredRustStage(exactEnv)],
+      }, declaredEnv(exactEnv));
+      const declaredExactResult = await executeRun(declaredExactRunDir, declaredEnv(exactEnv));
+      assert.equal(declaredExactResult.state, "passed", declaredExactResult.error);
+      assert.equal(existsSync(declaredExactWitness), true, "declared rust-tests stage must start Cargo in a 67-byte checkout");
+
       // Bare `test-rust.sh` invoked via `bash -c 'exec test-rust.sh'` resolves
       // through `PATH`: launching from the 68-byte checkout with the 67-byte
       // checkout's `scripts` first on `PATH` passes (and writes the exact exit

@@ -1379,8 +1379,13 @@ function buildWrapperManifestTarget(
 /**
  * Determines the Windows Rust fixture directory budget mode and targeted
  * checkout roots for a launcher request before Cargo starts.
+ *
+ * `stagePlans` holds, by stage position, the launch plan of each stage TermAl
+ * declared (scripts/test-stage-plan.mjs). Such a stage states its own Rust
+ * fixture needs: its command and arguments are not read. Every other stage,
+ * and every stage when no plans are given, goes through command recognition.
  */
-export function windowsFixtureBudgetPlan(request, platform = process.platform) {
+export function windowsFixtureBudgetPlan(request, platform = process.platform, { stagePlans } = {}) {
   let mode = false;
   let hasDirectWin32 = false;
   const repositoryRoots = [];
@@ -1442,8 +1447,33 @@ export function windowsFixtureBudgetPlan(request, platform = process.platform) {
     seenInterop.add(key);
     wrapperInteropRoots.push(entry);
   };
+  // A declared Rust stage runs the gate's wrapper from its checkout: the same
+  // entries command recognition gives for that wrapper named from the root.
+  const addDeclaredWrapper = ({ repositoryRoot, wrapperScript }) => {
+    mode = "wrapper";
+    const windowsPath = platform === "win32";
+    // Off Windows the temp setup resolves the wrapper's checkout through the
+    // script path itself (scripts/test-temp-root.mjs).
+    const scriptPath = windowsPath ? {} : { wrapperScriptPath: wrapperScript };
+    addWrapperInteropRoot({ windowsPath, path: repositoryRoot, ...scriptPath });
+    addRoot({
+      windowsPath,
+      path: repositoryRoot,
+      ...scriptPath,
+      findManifestUpward: true,
+      stageKind: "wrapper",
+      interopRoot: repositoryRoot,
+      ...(windowsPath ? { interopRootWindows: true } : {}),
+    });
+  };
   const rootIsWindows = platform === "win32" || isWindowsAbsolutePath(String(request.root ?? ""));
-  for (const stage of request.stages ?? []) {
+  for (const [index, stage] of (request.stages ?? []).entries()) {
+    const declared = stagePlans?.[index];
+    if (declared) {
+      if (declared.rustFixtures?.budget === "wrapper") addDeclaredWrapper(declared.rustFixtures);
+      continue;
+    }
+    // Command recognition, for a stage TermAl did not declare.
     const command = typeof stage.command === "string" ? stage.command : "";
     const args = Array.isArray(stage.args) ? stage.args : [];
     const stageBase = typeof stage.cwd === "string" && stage.cwd

@@ -37,7 +37,7 @@ export const projectRoot = fileURLToPath(new URL("../", import.meta.url));
 // closure, including the native helpers selected only when a stage executes.
 export const copiedLauncherFiles = Object.freeze([
   "test-launcher.mjs", "test-launcher-source.mjs", "test-launcher-input.mjs",
-  "test-launcher-helper-plan.json",
+  "test-launcher-helper-plan.json", "test-stage-plan.mjs",
   "test-run-registration.mjs", "test-ui-bootstrap.mjs",
   "source-id-budget.mjs", "source-id-budget-ms.json", "engram-call-budget-ms.json",
   "git-environment.mjs",

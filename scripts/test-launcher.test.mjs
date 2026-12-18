@@ -377,6 +377,37 @@ test("a category run is a partial check in its request, results and summary", as
   });
 });
 
+test("a caller's UI stage is accounted against the manifest an earlier stage of its run wrote", async (t) => {
+  await uiProjectRepository(t, async (root, registrationFixtureEnv) => {
+    const manifestPath = join(root, "ui", "test-categories.ts");
+    // The earlier stage swaps the two projects' files: a.test.ts becomes heavy's.
+    const rewritten = readFileSync(manifestPath, "utf8")
+      .replace('include: ["src/a.test.ts"]', 'include: ["src/moved.test.tsx"]')
+      .replace('include: ["src/c.test.tsx"]', 'include: ["src/a.test.ts"]')
+      .replace('include: ["src/moved.test.tsx"]', 'include: ["src/c.test.tsx"]');
+    const runEnv = { ...registrationFixtureEnv, STAGE_FILES: "src/a.test.ts", STAGE_MANIFEST: rewritten };
+    const runDir = await createRun({
+      root,
+      stages: [
+        stage("write-manifest",
+          "require('node:fs').writeFileSync('ui/test-categories.ts', process.env.STAGE_MANIFEST)"),
+        uiStage({ name: "ui-heavy", uiProjects: ["heavy"] }),
+        // A real category stage later in the run does not bring the manifest
+        // forward either. This fixture has no Vitest, so it cannot pass.
+        categoryStage({ name: "unit" }),
+      ],
+    }, runEnv);
+    assert.deepEqual(json(join(runDir, "request.json")).stages[2], categoryStage({ name: "unit" }));
+    const result = await executeRun(runDir, runEnv);
+    assert.equal(readFileSync(manifestPath, "utf8"), rewritten);
+    const [, ui] = result.stages;
+    assert.equal(ui.state, "passed", ui.error);
+    assert.equal(ui.accounting.status, "complete");
+    assert.deepEqual(ui.accounting.projects.map((row) => [row.category, row.selectedFiles, row.executedFiles]),
+      [["ui-heavy", 1, 1]]);
+  });
+});
+
 test("live refuses the retired executable checksum option", () => {
   assert.throws(() => execFileSync(process.execPath, [launcherScript, "live", "--engram-sha256", "old"], {
     env: fixtureEnv, encoding: "utf8", stdio: "pipe",
@@ -1002,19 +1033,25 @@ test("FULL collects later test results after completed failures but stops on a p
     writeFileSync(helper, "import test from 'node:test'; test('failure', () => { throw Error('helper failed'); });");
     const reporter = join(root, ".git", "refused-reporter.mjs");
     writeFileSync(reporter, "console.error('reporter refused startup'); process.exit(1);");
-    const run = async (codes, { cancelAfterRust, unresolved, refuseReporter, cargoStarted = true } = {}) => {
+    // The gate's own Rust stage, exactly as a full run requests it. Its
+    // outcome is injected below, so the shell it names is pinned to a program
+    // every host of this test has: no Git Bash need be installed for it.
+    const declaredEnv = { ...env, TERMAL_TEST_GIT_BASH: process.execPath };
+    const declaredRustStage = requiredStages(process.platform, declaredEnv).find(({ name }) => name === "rust-tests");
+    const run = async (codes, { cancelAfterRust, unresolved, refuseReporter, cargoStarted = true, declaredRust } = {}) => {
       const stages = Object.keys(codes).map((name) => name === "node-helper-tests" ? {
         name, command: process.execPath, durationReport: "node-test-events",
         args: ["--test", "--test-force-exit", ...(refuseReporter ? [
           `--test-reporter=${pathToFileURL(reporter).href}`,
           "--test-reporter-destination=stderr",
         ] : []), helper],
-      } : stage(name));
-      const runDir = await createRun({ root, input: "commit", full: true, stages }, env);
+      } : declaredRust && name === "rust-tests" ? declaredRustStage : stage(name));
+      const runEnv = declaredRust ? declaredEnv : env;
+      const runDir = await createRun({ root, input: "commit", full: true, stages }, runEnv);
       const request = json(join(runDir, "request.json"));
       const resultPath = join(runDir, "results.json");
       const calls = [];
-      await executeRun(runDir, env, {
+      await executeRun(runDir, runEnv, {
         uiSetup: { run: runCommand },
         cancellationController: new AbortController(), cancellationKey: key,
         ownedCommand: async (command, args, { cwd, log, env }) => {
@@ -1050,6 +1087,12 @@ test("FULL collects later test results after completed failures but stops on a p
     const wrapperFailure = { "rust-tests": 127, vitest: 0 };
     assert.deepEqual(states(await run(wrapperFailure, { cargoStarted: false })), ["failed", "unrun"]);
     assert.deepEqual(states(await run(wrapperFailure)), ["failed", "passed"]);
+    // The declared stage gets its exit record from its plan, as the stand-in
+    // above gets it from the stage name.
+    const declared = await run(rustFailure, { declaredRust: true });
+    assert.deepEqual(states(declared), ["failed", "passed"]);
+    assert.deepEqual(declared.stages[0].command.slice(1), declaredRustStage.args);
+    assert.deepEqual(states(await run(wrapperFailure, { declaredRust: true, cargoStarted: false })), ["failed", "unrun"]);
     const helperFailure = { "node-helper-tests": 1, ...rustFailure };
     const multiple = await run(helperFailure);
     assert.match(readFileSync(multiple.stages[0].log, "utf8"), /helper failed/u);

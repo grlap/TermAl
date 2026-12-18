@@ -286,6 +286,32 @@ plan's `stages` with those request stages and its `entries` with the recorded
 stage entries, so an input inconsistent with the run fails one comparison or
 the other. It reads and runs nothing; its values are comparison data.
 
+The launcher's own stages are declared once, in `scripts/test-stage-plan.mjs`:
+the full gate's six, the live stage and each UI category. A declaration states
+what the stage is for, the program it runs, that program's arguments, its
+working directory, the variables the run adds, and whether it runs Rust tests
+through `scripts/test-rust.sh`. The stages a run records are those declarations
+rendered for its host. Before anything starts, the launcher compares each
+requested stage with them. A stage is a declared one only when it equals, field
+for field, the record a declaration gives on this host; its name alone decides
+nothing. The checks and the launch of a declared stage are read from its plan:
+the Windows fixture directory budget below takes the stage's checkout and
+wrapper from it, the run's Cargo and shell probe follow the program it names,
+and the Rust exit record's variable comes from it. Its command is never read
+back to find them, so on Windows a declared Rust stage's manifest is looked for
+upward from its checkout whatever the shell `TERMAL_TEST_GIT_BASH` selects is
+called. A UI category is the exception inside a run. Whether a stage is one
+depends on the projects `ui/test-categories.ts` declares, and a run reads that
+file only when it accounts a UI stage, after the stages before it have run. A
+category therefore gets no plan in a run, and a plan would supply it nothing:
+it runs under the run's Node, adds no variable and runs no Rust tests. Any
+other stage is its caller's command: what follows `--`
+in a focused run, or a stage whose record differs from the declaration in any
+field. It keeps the command recognition described below, unchanged. A caller
+of the launcher's functions that passes its own command under a gate stage's
+name keeps what that name selected before: the run's Cargo, the shell probe,
+the exit record and the wrapper's budget mode.
+
 `GET /api/test-runs/{run_id}/results` returns an indexed run's `results.json`
 bytes unchanged, with their SHA-256 in `x-termal-results-sha256` and their size
 as the content length. A run the index does not know, or one with no
@@ -443,7 +469,7 @@ effective temporary directory exceeds the 67-byte budget: shorten the checkout
 or worktree path when `<checkout>\.tmp` exceeds the budget (`TERMAL_TEST_USER_TEMP`
 does not move repository-local `.tmp` fixtures), or set `TERMAL_TEST_USER_TEMP`
 to a shorter local directory when the temporary directory exceeds it. Launcher preflight enforces this before any stage starts (`unrun`) for
-generated Rust stages (`rust-tests`, `engram-live`), direct `cargo` /
+the declared Rust stages (`rust-tests`, `engram-live`, from their plan), direct `cargo` /
 `cargo.exe test` (including single-command `sh`/`bash -c` invocations whose
 literal command directly runs `cargo` / `cargo.exe test`), and direct or simple
 `scripts/test-rust.sh` invocations with
