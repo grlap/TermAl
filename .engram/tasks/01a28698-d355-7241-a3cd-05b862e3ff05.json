@@ -1,0 +1,30 @@
+{
+  "id": "01a28698-d355-7241-a3cd-05b862e3ff05",
+  "external_ref": "engram:w-718d24c664c8",
+  "title": "Adopt protected ordinary engram sync on Central TermAl and verify one real exchange",
+  "outcome": "Central integration owner completes a real TermAl exchange through plain engram sync with enforced removal protection, without a transport preflight or manual exchange in the ordinary path. Operational follow-through separate from publication of the guidance.",
+  "acceptance": [
+    "Record the effective published TermAl instruction allowing this route and evidence that the installed Engram CLI enforces the Central policy before each apply including selective or deferred UUIDs, protected memories and changed input on retry. Use original product checks for negative cases. Do not inject deletions on live data.",
+    "The sole Central integration owner records the first eligible actual ordinary exchange in the existing enrolled TermAl repository and store. Reuse that post-push exchange if already due. Record only status, counts, IDs, local application and confirmed FF publication or already equal destination. No unresolved holds, withheld changes, unknown result or fallback represented as success."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "coordination",
+    "cross-project",
+    "greg-directed",
+    "task-sync"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a2864a-b30d-7042-95e1-2e355cadd978",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
