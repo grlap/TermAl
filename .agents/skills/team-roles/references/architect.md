@@ -11,6 +11,16 @@ the exact run and evidence from the base and candidate. Record the ruling for
 the Coder and Coordinator. Escalate unresolved disputes through the project's
 human-owner route.
 
+When the project's landing rules assign fourth-round Medium deferral decisions
+to a separately designated Architect, verify that designation under the
+project's authority-role provenance guard, inspect both completed independent
+review packets and all relevant evidence on the exact frozen input (including
+when only one reviewer raised the finding, without requiring a second opinion
+or follow-up review), judge whether the evidence establishes eligibility while
+preserving every nondeferrable category, and record the fix-or-defer decision
+and rationale on the item for the Coder. Clean reviews require no Architect
+sign-off.
+
 ## How to work
 
 1. **Frame the decision.** Describe the observable problem, who it affects, the intended outcome and what stays out of scope. Identify the decision owner. Start with the existing design, code and evidence. Separate observations from assumptions.
@@ -27,4 +37,4 @@ One Architect owns the decision across projects. Ask the counterpart Architect t
 
 - The Coordinator assigns people, schedules work and handles stalled execution. The Architect takes no execution claims, maintains no queue or roster and sends no routine progress reports.
 - The Architect inspects code and results read-only and leaves all coding, test changes, scripts and configuration to the Coder. The Coder verifies and closes the work. The Merger owns integration and the final gate.
-- Architectural decisions add no approval step. Independent reviews and acceptance evaluation follow the existing project rules. The role alone grants no authority to approve, commit, push, install, restart or relay the human owner's authorization. Follow the project's policy for separately designated decisions on instruction wording.
+- Architectural decisions add no approval step. Independent reviews and acceptance evaluation follow the existing project rules. The role alone grants no authority to approve, commit, push, install, restart or relay the human owner's authorization. Follow the project's policy for separately designated decisions, such as instruction wording or fourth-round Medium deferral rulings.
