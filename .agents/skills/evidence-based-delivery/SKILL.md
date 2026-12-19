@@ -9,16 +9,7 @@ Use TermAl's evidence format, validation rules, and [landing authority](../terma
 
 ## Keep one READY manifest
 
-Maintain one compact manifest in the existing Engram item note or handoff package. Use it through integration and closure. Include:
-
-- Work item and acceptance revision (confirming non-zero acceptance criteria).
-- Exact input identity (`commit`, `base`, complete `source_id` and its producer locator), attested in-scope path list (`git diff --no-renames --name-only BASE COMMIT`), `landing_surface` (`operator_required`, `md_only`, `no_install`, `ui_only`, `binary`, or `binary_and_ui`), and attested `authority_text: none | <authority paths>` (plus the deterministic authority-text exact-package verification locator citing that exact `source_id` when `authority_text != none`).
-- Each criterion, its status, and links to original evidence.
-- For `md_only` with no independently required focused check, state that independent review suffices and omit run fields. Otherwise include each required check's host, command or mode, scope, result, artifact locator, and eligibility for credit.
-- For a package touching a link source, include both lists from the original reviews ([/review-changes Step 5](../../../.claude/commands/review-changes.md#step-5-verify-freeze-and-consolidate-results)): `link_targets` and `heading_anchor_edits`, separately, with `[]` for an empty list.
-- Compact review pointers (`delegationId`, `resultId`, `submissionAttempt`, clean status, reviewer attestations of `landing_surface`, `--no-renames` path list, and `authority_text`) and finding dispositions (never paste full review transcripts). When a round-four-or-later in-scope Medium is deferred under [limited-impact Medium findings](../termal-integration/references/landing-authority.md#limited-impact-medium-findings), include the prior completed round history, both completed reviews' locators on the current input (all covering pairs in a split), the verified designated TermAl Architect provenance citation and exact `defer` decision locator (or Greg's own recorded `defer` decision) citing the exact frozen `commit` and `tree` together or complete `source_id`, preserved `Medium` severity, rationale, and the linked open, assigned P0.
-- Outstanding actions, their owners, and any evidence gaps.
-- A `READY` that invokes the [TermAl check-in exception](../termal-integration/references/landing-authority.md#unrelated-test-failures-during-full) also includes the evidence that section specifies. Any other `READY` after a returned FULL keeps the ordinary manifest.
+Maintain the [TermAl READY manifest](../termal-integration/references/landing-authority.md#ready-manifest) in the existing Engram item note or handoff package. Use that field list through integration and closure, including the evidence for any [deferred Medium](../termal-integration/references/landing-authority.md#limited-impact-medium-findings).
 
 Send `READY` through TermAl's mailbox handoff route with a pointer to the manifest. The Merger acts mechanically from the recorded manifest and tracker state (**never semantically inspecting product code or diff prose, never opening delegation review transcripts via `termal_get_session_result` to re-audit reviewers, and never editing code/tests/docs/config**) and records the package's disposition in the manifest. Recover the existing package from the work record or queue when a handoff is interrupted.
 

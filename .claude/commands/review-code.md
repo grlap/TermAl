@@ -101,11 +101,8 @@ From [round four](../../.agents/skills/termal-integration/references/landing-aut
 assess each proposed deferral and each Medium you raise independently.
 In your single structured result, include the finding, independent evidence,
 and impact — plus an optional advisory recommendation (`fix` or `defer`) and
-reason — in `notes`. Keep the original severity visible. Reviewers supply
-independent advisory evidence only and have no veto over eligible Medium
-deferrals (omitting an advisory recommendation does not disqualify complete
-evidence or block a deferral); the designated TermAl Architect alone decides
-fix or defer on the exact frozen input. The parent owns tracker writes.
+reason — in `notes`. Keep the original severity visible. Follow the linked
+rule for the decision itself. The parent owns tracker writes.
 
 For each reviewer found in Step 3, use this prompt:
 
