@@ -47,6 +47,11 @@ impl WaitRelease {
     pub(super) fn open(&self) -> bool {
         !self.closed.load(std::sync::atomic::Ordering::Relaxed)
     }
+
+    pub(super) fn close(&self) {
+        self.closed
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 impl PartialEq for WaitRelease {
@@ -62,7 +67,12 @@ pub(crate) struct QueuedTurnOwner {
     pub(crate) active_turn_generation: u64,
     pub(crate) intent: String,
     pub(crate) stop_generation: u64,
+    /// Optional operator-initiated Stop fence captured alongside `stop_generation`.
+    pub(crate) operator_stop_generation: Option<u64>,
     pub(crate) pause_epoch: u64,
+    /// Optional session status that must still hold at every revalidation
+    /// boundary (e.g. `Some(SessionStatus::Error)` for bounded boot retries).
+    pub(crate) required_status: Option<crate::wire::SessionStatus>,
     pub(crate) write_ahead: Option<String>,
     pub(crate) promoted_message_index: Option<usize>,
     pub(crate) capacity_nonce: Option<String>,
@@ -75,6 +85,25 @@ pub(crate) struct QueuedTurnOwner {
     // An independent wake needs no carrier. Otherwise at least one confirmed
     // prompt must still be queued with the exact intent that authorized it.
     pub(crate) required_carriers: std::collections::BTreeMap<String, String>,
+    /// When this owner drives a leading mailbox wake on behalf of a displaced
+    /// receipted native wait, revalidates that exact wait's open `WaitRelease`,
+    /// origin/nonces, epochs, withdrawal barriers, and live confirmed carrier
+    /// grant (`carriers_match`) at capture, re-acquisition, and final promotion
+    /// under lock without transferring wait authority onto the mail alone.
+    pub(crate) displaced_receipted_wait_owner: Option<Box<QueuedTurnOwner>>,
+    /// Optional non-Human carrier prompt `(id, intent)` that must remain queued
+    /// and runnable for this activation to proceed (kept separate from
+    /// confirmed Human Send `required_carriers`).
+    pub(crate) required_queued_prompt: Option<(String, String)>,
+    /// Optional runtime configuration snapshot pinned by a completed-reset
+    /// sibling transfer (early or late ACK) and enforced at every locked
+    /// revalidation boundary through final promotion.
+    pub(crate) expected_runtime_config:
+        Option<crate::runtime::process_tree::DedicatedResetRuntimeConfig>,
+    /// Predecessor prompt IDs whose cancellation withdrawals must have no
+    /// active `pending_wait_withdrawal_barriers` entry at capture, revalidation,
+    /// or final locked promotion.
+    pub(crate) required_confirmed_withdrawals: Vec<String>,
 }
 
 impl QueuedTurnOwner {
@@ -85,7 +114,9 @@ impl QueuedTurnOwner {
             active_turn_generation: record.active_turn_generation,
             intent: receipted_prompt_intent(queued),
             stop_generation: record.runtime_stop_generation,
+            operator_stop_generation: Some(record.operator_stop_generation),
             pause_epoch: record.auto_dispatch_pause_epoch,
+            required_status: None,
             write_ahead: record
                 .prompt_deliveries
                 .get(&queued.pending_prompt.id)
@@ -95,6 +126,10 @@ impl QueuedTurnOwner {
             receipt_resume: None,
             wait_release: None,
             required_carriers: Default::default(),
+            displaced_receipted_wait_owner: None,
+            required_queued_prompt: None,
+            expected_runtime_config: None,
+            required_confirmed_withdrawals: Vec::new(),
         })
     }
 
@@ -119,7 +154,9 @@ impl QueuedTurnOwner {
             active_turn_generation: record.active_turn_generation,
             intent: receipted_prompt_intent(queued),
             stop_generation: record.runtime_stop_generation,
+            operator_stop_generation: Some(record.operator_stop_generation),
             pause_epoch: record.auto_dispatch_pause_epoch,
+            required_status: None,
             write_ahead: record
                 .prompt_deliveries
                 .get(&queued.pending_prompt.id)
@@ -129,6 +166,10 @@ impl QueuedTurnOwner {
             receipt_resume: None,
             wait_release: None,
             required_carriers: Default::default(),
+            displaced_receipted_wait_owner: None,
+            required_queued_prompt: None,
+            expected_runtime_config: None,
+            required_confirmed_withdrawals: Vec::new(),
         })
     }
 
@@ -199,13 +240,145 @@ impl QueuedTurnOwner {
     }
 
     pub(crate) fn matches(&self, record: &SessionRecord) -> bool {
-        self.matches_queue(record) && self.carriers_match(record)
+        self.matches_queue(record)
+            && self.carriers_match(record)
+            && self
+                .displaced_receipted_wait_owner
+                .as_deref()
+                .is_none_or(|wait_owner| wait_owner.matches_displaced_by_mailbox(record))
+    }
+
+    #[cfg(any(windows, test))]
+    pub(crate) fn has_wait_release(&self) -> bool {
+        self.wait_release.is_some()
+    }
+
+    pub(crate) fn withdrawal_barriers_clear(
+        &self,
+        inner: &crate::state::StateInner,
+        record: &SessionRecord,
+        block_failed_self: bool,
+    ) -> bool {
+        let session_id = record.session.id.as_str();
+        self.required_confirmed_withdrawals
+            .iter()
+            .all(|pred| !inner.wait_withdrawal_predecessor_blocked(session_id, pred))
+            && !inner.prompt_has_pending_wait_withdrawal_barrier(session_id, &self.prompt_id)
+            && (!block_failed_self
+                || !inner.prompt_blocked_by_wait_withdrawal(session_id, &self.prompt_id))
+            && self
+                .required_queued_prompt
+                .as_ref()
+                .is_none_or(|(req_id, _)| {
+                    !inner.prompt_blocked_by_wait_withdrawal(session_id, req_id)
+                })
+    }
+
+    pub(crate) fn matches_with_withdrawal_barriers(
+        &self,
+        inner: &crate::state::StateInner,
+        record: &SessionRecord,
+    ) -> bool {
+        self.matches(record)
+            && self.withdrawal_barriers_clear(inner, record, false)
+            && self
+                .displaced_receipted_wait_owner
+                .as_deref()
+                .is_none_or(|wait_owner| wait_owner.withdrawal_barriers_clear(inner, record, true))
+    }
+
+    /// Returns `true` when this receipted-wait owner is no longer the FIFO head
+    /// solely because non-durability-held mailbox wakes sit ahead of
+    /// `self.prompt_id`, while the exact wait, its open `wait_release` / live
+    /// confirmed `required_carriers` (`carriers_match`), epochs, write-ahead
+    /// nonce, and expected runtime config all still match and the wait does not
+    /// require an explicit head wake.
+    pub(crate) fn matches_displaced_by_mailbox(&self, record: &SessionRecord) -> bool {
+        if record.active_turn_generation != self.active_turn_generation
+            || record.runtime_stop_generation != self.stop_generation
+            || self
+                .operator_stop_generation
+                .is_some_and(|expected| record.operator_stop_generation != expected)
+            || record.auto_dispatch_pause_epoch != self.pause_epoch
+            || self
+                .required_status
+                .is_some_and(|status| record.session.status != status)
+            || record
+                .prompt_deliveries
+                .get(&self.prompt_id)
+                .map(|delivery| &delivery.write_ahead)
+                != self.write_ahead.as_ref()
+            || self
+                .capacity_nonce
+                .as_ref()
+                .is_some_and(|nonce| !provider_capacity_resume_owned(record, nonce))
+            || self.receipt_resume.is_some()
+            || self
+                .expected_runtime_config
+                .as_ref()
+                .is_some_and(|expected| {
+                    *expected
+                        != crate::runtime::process_tree::dedicated_reset_runtime_config_snapshot(
+                            record,
+                        )
+                })
+            || record
+                .prompt_deliveries
+                .get(&self.prompt_id)
+                .and_then(|delivery| delivery.wait_resume.as_ref())
+                .is_none_or(|wait| wait.requires_explicit_wake)
+        {
+            return false;
+        }
+        let Some(head_pos) = ordinary_queue_position(record) else {
+            return false;
+        };
+        let Some(carrier_pos) = record.queued_prompts.iter().position(|queued| {
+            queued.pending_prompt.id == self.prompt_id
+                && queued.promoted_message_index == self.promoted_message_index
+                && receipted_prompt_intent(queued) == self.intent
+                && ordinary_queue_entry_is_runnable(record, queued)
+        }) else {
+            return false;
+        };
+        if carrier_pos <= head_pos {
+            return false;
+        }
+        if !record
+            .queued_prompts
+            .iter()
+            .skip(head_pos)
+            .take(carrier_pos - head_pos)
+            .filter(|queued| ordinary_queue_entry_is_runnable(record, queued))
+            .all(|queued| {
+                queued.source.is_mailbox()
+                    && !crate::prompt_queue::queued_prompt_held_for_durability(record, queued)
+            })
+        {
+            return false;
+        }
+        self.carriers_match(record)
+    }
+
+    pub(crate) fn matches_displaced_by_mailbox_with_withdrawal_barriers(
+        &self,
+        inner: &crate::state::StateInner,
+        record: &SessionRecord,
+    ) -> bool {
+        self.matches_displaced_by_mailbox(record)
+            && self.withdrawal_barriers_clear(inner, record, true)
     }
 
     pub(super) fn matches_queue(&self, record: &SessionRecord) -> bool {
         record.active_turn_generation == self.active_turn_generation
             && record.runtime_stop_generation == self.stop_generation
+            && self
+                .operator_stop_generation
+                .is_none_or(|expected| record.operator_stop_generation == expected)
             && record.auto_dispatch_pause_epoch == self.pause_epoch
+            && self
+                .required_status
+                .is_none_or(|status| record.session.status == status)
             && record
                 .prompt_deliveries
                 .get(&self.prompt_id)
@@ -230,6 +403,25 @@ impl QueuedTurnOwner {
                                 && delivery.write_ahead_acknowledged
                         })
             })
+            && self
+                .required_queued_prompt
+                .as_ref()
+                .is_none_or(|(required_id, required_intent)| {
+                    record.queued_prompts.iter().any(|queued| {
+                        queued.pending_prompt.id == *required_id
+                            && receipted_prompt_intent(queued) == *required_intent
+                            && ordinary_queue_entry_is_runnable(record, queued)
+                    })
+                })
+            && self
+                .expected_runtime_config
+                .as_ref()
+                .is_none_or(|expected| {
+                    *expected
+                        == crate::runtime::process_tree::dedicated_reset_runtime_config_snapshot(
+                            record,
+                        )
+                })
             && record
                 .queued_prompts
                 .iter()

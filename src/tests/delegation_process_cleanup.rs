@@ -966,6 +966,87 @@ fn runtime_fixture_identity(role: &str) -> Value {
         "cwd":fs::canonicalize(std::env::current_dir().unwrap()).unwrap()})
 }
 
+struct FixtureAcceptListener {
+    addr: std::net::SocketAddr,
+    rx: mpsc::Receiver<std::io::Result<TcpStream>>,
+    shutdown: Option<tokio::sync::oneshot::Sender<()>>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl FixtureAcceptListener {
+    fn bind() -> Self {
+        let std_listener = TcpListener::bind("127.0.0.1:0").expect("bind fixture listener");
+        let addr = std_listener
+            .local_addr()
+            .expect("fixture listener local addr");
+        std_listener
+            .set_nonblocking(true)
+            .expect("fixture listener nonblocking");
+        let (tx, rx) = mpsc::channel();
+        let (shutdown_tx, mut shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+        let handle = std::thread::Builder::new()
+            .name("fixture-accept-listener".to_owned())
+            .spawn(move || {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_io()
+                    .build()
+                    .expect("build fixture accept runtime");
+                runtime.block_on(async move {
+                    let listener = tokio::net::TcpListener::from_std(std_listener)
+                        .expect("wrap fixture tcp listener");
+                    loop {
+                        tokio::select! {
+                            biased;
+                            _ = &mut shutdown_rx => break,
+                            accepted = listener.accept() => {
+                                let delivered = accepted.and_then(|(stream, _)| stream.into_std());
+                                if tx.send(delivered).is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                });
+            })
+            .expect("spawn fixture accept thread");
+        Self {
+            addr,
+            rx,
+            shutdown: Some(shutdown_tx),
+            handle: Some(handle),
+        }
+    }
+
+    fn local_addr(&self) -> std::net::SocketAddr {
+        self.addr
+    }
+
+    fn accept_socket(&self) -> TcpStream {
+        match self.rx.recv_timeout(phase_sync::DEADLOCK_GUARD) {
+            Ok(Ok(socket)) => socket,
+            Ok(Err(error)) => panic!("fixture accept: {error}"),
+            Err(mpsc::RecvTimeoutError::Timeout) => panic!(
+                "timed out after {:?} waiting for runtime fixture readiness",
+                phase_sync::DEADLOCK_GUARD
+            ),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                panic!("fixture accept thread exited without delivering socket")
+            }
+        }
+    }
+}
+
+impl Drop for FixtureAcceptListener {
+    fn drop(&mut self) {
+        if let Some(shutdown) = self.shutdown.take() {
+            let _ = shutdown.send(());
+        }
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
 struct ProcessPeer {
     socket: TcpStream,
     description: Value,
@@ -974,17 +1055,8 @@ struct ProcessPeer {
 }
 
 impl ProcessPeer {
-    fn accept(listener: &TcpListener) -> Self {
-        let guard = phase_sync::PollGuard::new();
-        let socket = loop {
-            match listener.accept() {
-                Ok((socket, _)) => break socket,
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    guard.wait("runtime fixture readiness")
-                }
-                Err(error) => panic!("fixture accept: {error}"),
-            }
-        };
+    fn accept(listener: &FixtureAcceptListener) -> Self {
+        let socket = listener.accept_socket();
         socket.set_nonblocking(false).unwrap();
         socket
             .set_read_timeout(Some(phase_sync::DEADLOCK_GUARD))
@@ -1075,8 +1147,7 @@ struct RuntimeTree {
 
 impl RuntimeTree {
     fn spawn(cwd: &FsPath) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.set_nonblocking(true).unwrap();
+        let listener = FixtureAcceptListener::bind();
         let mut command = Command::new(std::env::current_exe().unwrap());
         command
             .args([
@@ -1085,7 +1156,7 @@ impl RuntimeTree {
                 "--nocapture",
             ])
             .env(FIXTURE_ROLE, "runtime")
-            .env(FIXTURE_ENDPOINT, listener.local_addr().unwrap().to_string())
+            .env(FIXTURE_ENDPOINT, listener.local_addr().to_string())
             .current_dir(cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -1469,12 +1540,11 @@ fn shared_codex_app_server_is_contained_before_resume_and_reaps_descendants() {
     let _directory = TestTempRootDirectoryScope::repository_local();
     let temp = TestTempRoot::create("shared-codex-job");
     let _launch = LaunchFailureScope::new();
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.set_nonblocking(true).unwrap();
+    let listener = FixtureAcceptListener::bind();
     let mut command = launch_fixture_command(temp.path());
     command
         .env(FIXTURE_ROLE, "runtime")
-        .env(FIXTURE_ENDPOINT, listener.local_addr().unwrap().to_string());
+        .env(FIXTURE_ENDPOINT, listener.local_addr().to_string());
 
     let (contained_tx, contained_rx) = mpsc::channel();
     TEST_RUNTIME_LAUNCH_HOOK.with(|hook| {
@@ -1826,8 +1896,7 @@ pub(super) struct ProductionWorkerTree {
 
 impl ProductionWorkerTree {
     pub(super) fn spawn(state: &AppState, session_id: &str, cwd: &FsPath, acp: bool) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.set_nonblocking(true).unwrap();
+        let listener = FixtureAcceptListener::bind();
         let script = cwd.join("worker.ps1");
         fs::write(&script, WORKER_TREE_SCRIPT).unwrap();
         let mut command = Command::new(
@@ -1844,7 +1913,7 @@ impl ProductionWorkerTree {
             ])
             .arg(&script)
             .args(["-Role", "runtime", "-Endpoint"])
-            .arg(listener.local_addr().unwrap().to_string())
+            .arg(listener.local_addr().to_string())
             .current_dir(cwd);
         TEST_DEDICATED_COMMAND.with(|slot| *slot.borrow_mut() = Some(command));
         let (waiter_tx, waiter) = mpsc::channel();
@@ -3281,5 +3350,45 @@ fn runtime_launch_guard_drop_recovers_poisoned_cleanup_mutex() {
     assert!(
         process.try_wait().expect("inspect child exit").is_some(),
         "abandoned suspended child should have exited"
+    );
+}
+
+#[test]
+fn fixture_accept_listener_cancels_cleanly_without_client() {
+    // 1. Live accept path delivers a connected peer socket and preserves
+    // blocking mode when configured by the caller.
+    let active = FixtureAcceptListener::bind();
+    assert!(
+        matches!(active.rx.try_recv(), Err(mpsc::TryRecvError::Empty)),
+        "no socket should arrive before a client connects"
+    );
+    let _client = TcpStream::connect(active.local_addr()).expect("connect fixture client");
+    let accepted = active.accept_socket();
+    accepted
+        .set_nonblocking(false)
+        .expect("accepted socket switches to blocking mode");
+    drop(active);
+
+    // 2. Cancelling a listener with zero clients wakes `tokio::select!` via
+    // the pre-created shutdown channel and joins cleanly without connecting
+    // to loopback or waiting for `DEADLOCK_GUARD`.
+    let mut idle = FixtureAcceptListener::bind();
+    assert!(
+        matches!(idle.rx.try_recv(), Err(mpsc::TryRecvError::Empty)),
+        "idle listener must have no pending connection"
+    );
+    idle.shutdown
+        .take()
+        .expect("shutdown sender present")
+        .send(())
+        .expect("deliver shutdown signal to accept loop");
+    idle.handle
+        .take()
+        .expect("accept thread handle present")
+        .join()
+        .expect("accept thread joins cleanly on cancel without client");
+    assert!(
+        matches!(idle.rx.try_recv(), Err(mpsc::TryRecvError::Disconnected)),
+        "accept loop must drop its sender immediately upon cancellation"
     );
 }

@@ -335,6 +335,7 @@ impl AppState {
                 stopped_session_ids = effective_stopped_session_ids;
             }
 
+            let mut cleared_session_ids = Vec::new();
             for session_id in &stopped_session_ids {
                 crate::prompt_queue::workflow_waits::withdrawn(&mut inner, instance_id, session_id);
                 let Some(session_index) = inner.find_session_index(session_id) else {
@@ -357,18 +358,40 @@ impl AppState {
                 if !crate::prompt_queue::wait_delivery::has_workflow_prompt(record) {
                     continue;
                 }
-                clear_stopped_orchestrator_queued_prompts(&mut inner, session_index);
+                if clear_stopped_orchestrator_queued_prompts(&mut inner, session_index) {
+                    cleared_session_ids.push(session_id.clone());
+                }
                 // Retiring a refused wait also changes its session row.
                 changed = true;
             }
 
-            if changed {
-                self.commit_locked(&mut inner).map_err(|err| {
-                    ApiError::internal(format!(
-                        "failed to persist orchestrator stop cleanup: {err:#}"
-                    ))
-                })?;
-            }
+            let boot_withdrawals = if changed {
+                let (_, outcome) = match self.commit_locked_with_persist_outcome(&mut inner) {
+                    Ok(res) => res,
+                    Err(err) => {
+                        crate::prompt_queue::wait_delivery::mark_staged_workflow_boot_withdrawals_failed_locked(
+                            &mut inner,
+                            &cleared_session_ids,
+                        );
+                        return Err(ApiError::internal(format!(
+                            "failed to persist orchestrator stop cleanup: {err:#}"
+                        )));
+                    }
+                };
+                crate::prompt_queue::wait_delivery::finish_committed_workflow_boot_withdrawals_locked(
+                    &mut inner,
+                    &cleared_session_ids,
+                    &outcome,
+                )
+            } else {
+                Vec::new()
+            };
+            drop(inner);
+            let guards: Vec<_> = boot_withdrawals
+                .into_iter()
+                .map(|w| w.into_guard(self))
+                .collect();
+            self.confirm_stop_withdrawal_batch(guards)?;
         }
 
         Ok(())
@@ -454,7 +477,7 @@ impl AppState {
             }
 
             let mut inner = self.inner.lock().expect("state mutex poisoned");
-            let (revision, orchestrators, withdrawn) = {
+            let (revision, orchestrators, withdrawn, boot_withdrawals) = {
                 let instance_index = inner
                     .orchestrator_instances
                     .iter()
@@ -490,17 +513,50 @@ impl AppState {
                         withdrawn.push(session_id.clone());
                     }
                 }
-                let revision = self
-                    .commit_persisted_delta_locked(&mut inner)
-                    .map_err(|err| {
-                        ApiError::internal(format!("failed to persist orchestrator state: {err:#}"))
-                    })?;
-                (revision, inner.orchestrator_instances.clone(), withdrawn)
+                let (revision, outcome) = match self
+                    .commit_persisted_delta_locked_with_outcome(&mut inner)
+                {
+                    Ok(res) => res,
+                    Err(err) => {
+                        crate::prompt_queue::wait_delivery::mark_staged_workflow_boot_withdrawals_failed_locked(
+                                &mut inner,
+                                &withdrawn,
+                            );
+                        return Err(ApiError::internal(format!(
+                            "failed to persist orchestrator state: {err:#}"
+                        )));
+                    }
+                };
+                let boot_withdrawals =
+                    crate::prompt_queue::wait_delivery::finish_committed_workflow_boot_withdrawals_locked(
+                        &mut inner,
+                        &withdrawn,
+                        &outcome,
+                    );
+                (
+                    revision,
+                    inner.orchestrator_instances.clone(),
+                    withdrawn,
+                    boot_withdrawals,
+                )
             };
             self.publish_orchestrators_updated(&inner, revision, orchestrators);
             self.publish_session_waits_for_sessions_locked(&inner, withdrawn);
-            Ok(self.immutable_state_snapshot_locked(&inner))
+            Ok((
+                self.immutable_state_snapshot_locked(&inner),
+                boot_withdrawals,
+            ))
         })();
+        let (stop_result, boot_guards) = match stop_result {
+            Ok((snapshot, boot_withdrawals)) => {
+                let guards: Vec<_> = boot_withdrawals
+                    .into_iter()
+                    .map(|w| w.into_guard(self))
+                    .collect();
+                (Ok(snapshot), guards)
+            }
+            Err(err) => (Err(err), Vec::new()),
+        };
         if stop_result.is_err() && resume_after_abort {
             if let Err(err) =
                 self.prune_pending_transitions_for_stopped_orchestrator_sessions(instance_id)
@@ -520,7 +576,10 @@ impl AppState {
                 );
             }
         }
-        stop_result.map(|snapshot| snapshot.materialize())
+        let withdrawal_confirm = self.confirm_stop_withdrawal_batch(boot_guards);
+        let snapshot = stop_result?;
+        withdrawal_confirm?;
+        Ok(snapshot.materialize())
     }
 
     /// Whether the transition prompt `prompt_id` has left the destination's
@@ -649,7 +708,7 @@ impl AppState {
                         return Ok(true);
                     }
 
-                    let should_dispatch_now = !matches!(
+                    let eligible_without_boot = !matches!(
                         inner.sessions[destination_session_index].session.status,
                         SessionStatus::Active | SessionStatus::Approval | SessionStatus::Stopping
                     ) && inner.sessions[destination_session_index]
@@ -664,6 +723,9 @@ impl AppState {
                         && !engram_opening_waits_for_predecessor(
                             &inner.sessions[destination_session_index],
                         );
+                    let boot_ready =
+                        inner.boot_queue_predecessors_ready_for_session(&destination_session_id);
+                    let should_dispatch_now = eligible_without_boot && boot_ready;
                     let message_id = inner.next_message_id();
                     let prompt_id = message_id.clone();
                     queue_orchestrator_prompt_on_record(
@@ -682,6 +744,18 @@ impl AppState {
                         },
                         Vec::new(),
                     );
+                    if eligible_without_boot && !boot_ready {
+                        // Preserve wake eligibility for live-runtime destinations
+                        // whose boot mailbox recovery is still held; cold
+                        // sessions are also deduplicated against
+                        // `dispatch_orphaned_workflow_prompt_for_session`.
+                        crate::turn::record_boot_deferred_ordinary_wake_locked(
+                            &mut inner,
+                            destination_session_index,
+                            true,
+                            false,
+                        );
+                    }
                     for pending in &pendings {
                         acknowledge_pending_orchestrator_transition(
                             &mut inner,

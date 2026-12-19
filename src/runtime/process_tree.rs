@@ -9,7 +9,7 @@
 use crate::host::command::Command;
 use crate::prompt_queue::HumanResumeOwner;
 use crate::prompt_queue::QueuedTurnOwner;
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 use crate::prompt_queue::ordinary_queue_position;
 use crate::prompt_queue::{
     HumanPromptOwnerChanged, HumanResetTarget, require_human_runtime_reset_owner,
@@ -39,7 +39,86 @@ use crate::turn::{QueuedResumeIntent, ordinary_queue_dispatch_is_held};
 use crate::wire::Agent;
 use crate::wire::SessionStatus;
 use anyhow::{Context, Result, anyhow, bail};
-#[cfg(windows)]
+
+#[cfg(test)]
+thread_local! {
+    /// Deterministic test hook invoked inside `prepare_dedicated_runtime_reset_for_ordinary_queue_off_lock`
+    /// to simulate a Windows dedicated reset advancing `runtime_stop_generation`
+    /// and returning `OrdinaryQueueOwnerChanged::after_completed_reset`.
+    pub(crate) static TEST_AFTER_ORDINARY_RESET_RETRY: std::cell::RefCell<
+        Option<Box<dyn FnOnce() -> Result<()>>>,
+    > = const { std::cell::RefCell::new(None) };
+    /// Deterministic test hook receiving the mutable ordinary queue owner so
+    /// Linux tests can exercise a completed dedicated reset updating `owner`
+    /// and populating `CompletedDedicatedResetProof` before promotion.
+    pub(crate) static TEST_COMPLETE_ORDINARY_RESET_OWNER: std::cell::RefCell<
+        Option<Box<dyn FnOnce(Option<&mut QueuedTurnOwner>) -> Result<()>>>,
+    > = const { std::cell::RefCell::new(None) };
+}
+
+/// Typed pre-promotion error returned when an explicit or captured ordinary
+/// queue head changes before or during dedicated runtime reset preparation,
+/// allowing carrier-bound recapture loops to distinguish a changed leading
+/// mailbox head from operational reset failures.
+#[derive(Debug)]
+pub(crate) struct OrdinaryQueueOwnerChanged {
+    pub(crate) message: &'static str,
+    /// When a dedicated Windows reset itself advanced `runtime_stop_generation`
+    /// and confirmed job cleanup before queue-owner transfer saw a changed
+    /// leading head, carries that exact reset-owned generation so a single
+    /// bounded carrier-bound rebind can advance past the reset without ever
+    /// crossing an operator Stop.
+    pub(crate) completed_reset_stop_generation: Option<u64>,
+    /// Populated ONLY when a rebindable Windows dedicated reset confirmed
+    /// runtime cleanup, retired the old runtime with `Ready`, and independently
+    /// validated & transferred the intact nested displaced receipted-wait owner
+    /// (with its live `attempt_activation` and post-retirement runtime config)
+    /// after a leading mailbox head changed (in-place ACK rewrite or deletion).
+    pub(crate) transferred_displaced_wait: Option<Box<QueuedTurnOwner>>,
+}
+
+impl OrdinaryQueueOwnerChanged {
+    pub(crate) fn before_reset(message: &'static str) -> Self {
+        Self {
+            message,
+            completed_reset_stop_generation: None,
+            transferred_displaced_wait: None,
+        }
+    }
+
+    #[cfg(any(windows, test))]
+    pub(crate) fn after_completed_reset(
+        message: &'static str,
+        completed_reset_stop_generation: Option<u64>,
+    ) -> Self {
+        Self {
+            message,
+            completed_reset_stop_generation,
+            transferred_displaced_wait: None,
+        }
+    }
+
+    #[cfg(any(windows, test))]
+    pub(crate) fn after_completed_reset_with_displaced_wait(
+        message: &'static str,
+        completed_reset_stop_generation: Option<u64>,
+        transferred_displaced_wait: Option<Box<QueuedTurnOwner>>,
+    ) -> Self {
+        Self {
+            message,
+            completed_reset_stop_generation,
+            transferred_displaced_wait,
+        }
+    }
+}
+
+impl std::fmt::Display for OrdinaryQueueOwnerChanged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.message)
+    }
+}
+
+impl std::error::Error for OrdinaryQueueOwnerChanged {}
 use serde_json::json;
 use shared_child::SharedChild;
 #[cfg(windows)]
@@ -67,7 +146,7 @@ fn ordinary_queue_reset_is_held(
     inner.find_session_index(session_id).is_none_or(|index| {
         let record = &inner.sessions[index];
         ordinary_queue_dispatch_is_held(inner, record, allow_blocked_dispatch)
-            || owner.is_some_and(|owner| !owner.matches(record))
+            || owner.is_some_and(|owner| !owner.matches_with_withdrawal_barriers(inner, record))
     })
 }
 
@@ -366,7 +445,6 @@ impl RuntimeProcessTree {
         // Only the first claimant owns a provider-failure checkpoint. Publish
         // that report off-lock before termination wakes competing callbacks.
         on_claim();
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
         // The claimed attempt retains the exact lease while all OS operations
         // run outside its mutex. Root exit is never the descendant proof.
         let result = (|| {
@@ -381,6 +459,7 @@ impl RuntimeProcessTree {
                 let _ = gate.claimed_tx.send(());
                 let _ = gate.release_rx.recv();
             }
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
             self.terminate_job(label)?;
             stop_root(deadline)?;
             if std::time::Instant::now() >= deadline {
@@ -986,6 +1065,233 @@ pub(crate) fn spawn_dedicated_runtime(
     })
 }
 
+/// Process-local identity of an in-flight `DedicatedReset` claimed by a
+/// rebindable wait-resume carrier. Binds mid-cleanup durability ACKs and
+/// atomic retirement sibling-target promotion strictly to this exact
+/// predecessor, turn/Stop/pause epochs, and pre-reset runtime configuration so
+/// unrelated waits are never parked or promoted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ActiveWaitCarrierDedicatedReset {
+    pub(crate) carrier_prompt_id: String,
+    pub(crate) active_turn_generation: u64,
+    pub(crate) old_stop_generation: u64,
+    pub(crate) reset_stop_generation: u64,
+    pub(crate) operator_stop_generation: u64,
+    pub(crate) pause_epoch: u64,
+    pub(crate) pre_reset_config: DedicatedResetRuntimeConfig,
+    pub(crate) expected_post_reset_config: DedicatedResetRuntimeConfig,
+}
+
+/// Shared exact-reset matching predicate used by both mid-reset durability ACK
+/// parking (`mid_reset = true`) and post-cleanup sibling retirement
+/// (`mid_reset = false`). Accepts `old_stop_generation` (for siblings queued
+/// before the reset claimed `reset_stop_generation`) OR `reset_stop_generation`
+/// (ONLY for siblings discovered during this exact active reset whose pinned
+/// `expected_runtime_config` matches `active_reset.expected_post_reset_config`
+/// and `awaiting_predecessor_reset_retirement == true`), while enforcing
+/// session, predecessor, intent, turn/operator-Stop/pause epochs, config/MCP,
+/// and durable withdrawal fences.
+pub(crate) fn wait_target_matches_active_predecessor_reset_locked(
+    inner: &StateInner,
+    record: &SessionRecord,
+    target: &crate::delegations::WaitResumeDispatchTarget,
+    active_reset: &ActiveWaitCarrierDedicatedReset,
+    mid_reset: bool,
+) -> bool {
+    let session_id = record.session.id.as_str();
+    if target.session_id != session_id
+        || !target
+            .same_batch_predecessors
+            .iter()
+            .any(|pred| pred == &active_reset.carrier_prompt_id)
+        || target.active_turn_generation != active_reset.active_turn_generation
+        || record.active_turn_generation != active_reset.active_turn_generation
+        || record.runtime_stop_generation != active_reset.reset_stop_generation
+        || target.operator_stop_generation != active_reset.operator_stop_generation
+        || record.operator_stop_generation != active_reset.operator_stop_generation
+        || target.pause_epoch != active_reset.pause_epoch
+        || record.auto_dispatch_pause_epoch != active_reset.pause_epoch
+    {
+        return false;
+    }
+    let gen_and_config_provenance_ok = if target.awaiting_predecessor_reset_retirement {
+        target.stop_generation == active_reset.reset_stop_generation
+            && target.expected_runtime_config.as_ref()
+                == Some(&active_reset.expected_post_reset_config)
+    } else {
+        target.stop_generation == active_reset.old_stop_generation
+            && target
+                .expected_runtime_config
+                .as_ref()
+                .is_none_or(|cfg| *cfg == active_reset.expected_post_reset_config)
+    };
+    if !gen_and_config_provenance_ok {
+        return false;
+    }
+    let live_state_ok = if mid_reset {
+        record.runtime_stop_in_progress
+            && dedicated_reset_runtime_config_snapshot(record) == active_reset.pre_reset_config
+    } else {
+        !record.runtime_stop_in_progress
+            && matches!(record.runtime, crate::session::SessionRuntime::None)
+            && record.engram_mcp_installed.is_none()
+            && dedicated_reset_runtime_config_snapshot(record)
+                == active_reset.expected_post_reset_config
+    };
+    if !live_state_ok {
+        return false;
+    }
+    // Separate retirement proof from dispatch right: a failed withdrawal
+    // (including on dependencies outside `same_batch_predecessors`) permanently
+    // disqualifies this sibling, while a still-pending withdrawal confirmation
+    // does NOT block transferring the completed reset proof onto the existing
+    // target (dispatch itself stays gated on `prompt_blocked_by_wait_withdrawal`
+    // and `wait_withdrawal_predecessor_blocked` until confirmation completes).
+    let withdrawal_failed = inner.prompt_failed_by_wait_withdrawal(session_id, &target.prompt_id)
+        || inner.any_predecessor_has_failed_wait_withdrawal(
+            session_id,
+            &target.same_batch_predecessors,
+        );
+    if withdrawal_failed {
+        return false;
+    }
+    record.queued_prompts.iter().any(|queued| {
+        queued.pending_prompt.id == target.prompt_id
+            && crate::prompt_queue::ordinary_queue_entry_is_runnable(record, queued)
+            && crate::prompt_queue::receipted_prompt_intent(queued) == target.required_intent
+    })
+}
+
+/// Atomically transfers the proven completed dedicated-reset stop generation
+/// and post-retirement runtime configuration onto the single first eligible
+/// linked sibling wait in `inner.wait_behind_predecessor_wakes` while still
+/// holding the retirement `StateInner` lock. Never performs a bulk bump and
+/// never accepts the old generation outside this proven reset transition.
+pub(crate) fn promote_single_linked_wait_sibling_after_completed_reset_locked(
+    inner: &mut StateInner,
+    index: usize,
+    active_reset: &ActiveWaitCarrierDedicatedReset,
+) -> bool {
+    let Some(record) = inner.sessions.get(index) else {
+        return false;
+    };
+    if !inner.boot_queue_predecessors_ready_for_session(&record.session.id) {
+        return false;
+    }
+    let fences_ok = record.active_turn_generation == active_reset.active_turn_generation
+        && record.runtime_stop_generation == active_reset.reset_stop_generation
+        && record.operator_stop_generation == active_reset.operator_stop_generation
+        && record.auto_dispatch_pause_epoch == active_reset.pause_epoch
+        && !crate::turn::ordinary_queue_dispatch_is_held(inner, record, false)
+        && matches!(record.runtime, crate::session::SessionRuntime::None)
+        && record.engram_mcp_installed.is_none()
+        && dedicated_reset_runtime_config_snapshot(record)
+            == active_reset.expected_post_reset_config;
+    if !fences_ok {
+        return false;
+    }
+    let candidate_id = record
+        .queued_prompts
+        .iter()
+        .enumerate()
+        .find_map(|(pos, queued)| {
+            if !crate::prompt_queue::ordinary_queue_entry_is_runnable(record, queued) {
+                return None;
+            }
+            let b_id = queued.pending_prompt.id.as_str();
+            let b_target = inner.wait_behind_predecessor_wakes.get(b_id)?;
+            if !wait_target_matches_active_predecessor_reset_locked(
+                inner,
+                record,
+                b_target,
+                active_reset,
+                false,
+            ) {
+                return None;
+            }
+            // Ahead of B, every runnable predecessor must be either a
+            // non-durability-held mailbox wake or the exact reset carrier A
+            // itself (still queued on `continuation.is_ok()`).
+            let predecessors_ok = record
+                .queued_prompts
+                .iter()
+                .take(pos)
+                .filter(|pred| crate::prompt_queue::ordinary_queue_entry_is_runnable(record, pred))
+                .all(|pred| {
+                    pred.pending_prompt.id == active_reset.carrier_prompt_id
+                        || (pred.source.is_mailbox()
+                            && !crate::prompt_queue::queued_prompt_held_for_durability(
+                                record, pred,
+                            ))
+                });
+            predecessors_ok.then(|| b_id.to_owned())
+        });
+    let Some(b_id) = candidate_id else {
+        return false;
+    };
+    if let Some(b_target) = inner.wait_behind_predecessor_wakes.get_mut(&b_id) {
+        b_target.stop_generation = active_reset.reset_stop_generation;
+        b_target.expected_runtime_config = Some(active_reset.expected_post_reset_config.clone());
+        b_target.awaiting_predecessor_reset_retirement = false;
+        return true;
+    }
+    false
+}
+
+/// Cross-platform snapshot of the session's runtime configuration fields used
+/// to confirm that a dedicated reset (or a sibling wait waiting on a late ACK
+/// after a completed reset) never crosses a configuration change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DedicatedResetRuntimeConfig {
+    serialized: Vec<u8>,
+    engram_mcp_installed: Option<crate::state::EngramMcpInstalledDescriptor>,
+}
+
+impl DedicatedResetRuntimeConfig {
+    /// Expected snapshot immediately after `clear_runtime()` retires the old
+    /// worker (`engram_mcp_installed` cleared to `None`), preserving all
+    /// original pre-reset session settings without re-reading current state.
+    pub(crate) fn after_runtime_retirement(&self) -> Self {
+        Self {
+            serialized: self.serialized.clone(),
+            engram_mcp_installed: None,
+        }
+    }
+}
+
+pub(crate) fn dedicated_reset_runtime_config_snapshot(
+    record: &SessionRecord,
+) -> DedicatedResetRuntimeConfig {
+    let serialized = serde_json::to_vec(&json!({
+        "agent": record.session.agent,
+        "cwd": record.session.workdir,
+        "model": record.session.model,
+        "approvalPolicy": record.session.approval_policy,
+        "reasoningEffort": record.session.reasoning_effort,
+        "codexFastMode": record.session.codex_fast_mode,
+        "sandboxMode": record.session.sandbox_mode,
+        "claudeApproval": record.session.claude_approval_mode,
+        "claudeEffort": record.session.claude_effort,
+        "geminiApproval": record.session.gemini_approval_mode,
+        "geminiReasoningRequested": record.session.gemini_reasoning.requested,
+        "geminiReasoningInherited": record.session.gemini_reasoning.inherited,
+        "kimiEffort": record.session.kimi_effort,
+        "kimiApproval": record.session.kimi_approval_mode,
+        "kimiMode": record.session.kimi_mode,
+        "cursorMode": record.session.cursor_mode,
+        "opencodeModel": record.session.opencode_model,
+        "opencodeEffort": record.session.opencode_effort,
+        "opencodeMode": record.session.opencode_mode,
+        "opencodeApproval": record.session.opencode_approval_mode,
+        "external": record.external_session_id,
+    }))
+    .expect("reset runtime config serializes");
+    DedicatedResetRuntimeConfig {
+        serialized,
+        engram_mcp_installed: record.engram_mcp_installed.clone(),
+    }
+}
+
 #[cfg(windows)]
 fn dedicated_reset_context(record: &SessionRecord) -> (Vec<u8>, Option<String>) {
     let head = ordinary_queue_position(record)
@@ -993,9 +1299,14 @@ fn dedicated_reset_context(record: &SessionRecord) -> (Vec<u8>, Option<String>) 
     let runtime = serde_json::to_vec(&json!({"agent":record.session.agent,
         "cwd":record.session.workdir,"model":record.session.model,
         "claudeApproval":record.session.claude_approval_mode,"claudeEffort":record.session.claude_effort,
-        "geminiApproval":record.session.gemini_approval_mode,"cursorMode":record.session.cursor_mode,
+        "geminiApproval":record.session.gemini_approval_mode,
+        "geminiReasoningRequested":record.session.gemini_reasoning.requested,
+        "geminiReasoningInherited":record.session.gemini_reasoning.inherited,
+        "kimiEffort":record.session.kimi_effort,"kimiApproval":record.session.kimi_approval_mode,
+        "kimiMode":record.session.kimi_mode,"cursorMode":record.session.cursor_mode,
         "opencodeModel":record.session.opencode_model,"opencodeEffort":record.session.opencode_effort,
-        "opencodeMode":record.session.opencode_mode,"external":record.external_session_id,
+        "opencodeMode":record.session.opencode_mode,"opencodeApproval":record.session.opencode_approval_mode,
+        "external":record.external_session_id,
         "reset":record.runtime_reset_required,"turn":record.active_turn_generation}))
         .expect("reset context serializes");
     (runtime, head)
@@ -1051,6 +1362,7 @@ impl AppState {
             None,
             None,
             None,
+            false,
         )
         .map(|_| ())
     }
@@ -1069,6 +1381,7 @@ impl AppState {
             None,
             None,
             None,
+            false,
         )
         .and_then(|prepared| match prepared {
             RuntimeResetPreparation::Ready => Ok(()),
@@ -1082,6 +1395,7 @@ impl AppState {
         owner: Option<&mut QueuedTurnOwner>,
         automatic_queue: Option<bool>,
         resume_intent: Option<QueuedResumeIntent>,
+        allow_completed_reset_rebind: bool,
     ) -> Result<RuntimeResetPreparation> {
         self.prepare_dedicated_runtime_reset_with_owner_off_lock(
             session_id,
@@ -1091,9 +1405,11 @@ impl AppState {
             owner,
             automatic_queue,
             resume_intent,
+            allow_completed_reset_rebind,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn prepare_dedicated_runtime_reset_with_owner_off_lock(
         &self,
         session_id: &str,
@@ -1103,6 +1419,7 @@ impl AppState {
         ordinary: Option<&mut QueuedTurnOwner>,
         ordinary_queue: Option<bool>,
         ordinary_resume: Option<QueuedResumeIntent>,
+        allow_completed_reset_rebind: bool,
     ) -> Result<RuntimeResetPreparation> {
         {
             let inner = self.inner.lock().expect("state mutex poisoned");
@@ -1114,11 +1431,13 @@ impl AppState {
                 return Ok(RuntimeResetPreparation::Held);
             }
             if ordinary.as_ref().is_some_and(|owner| {
-                inner
-                    .find_session_index(session_id)
-                    .is_none_or(|index| !owner.matches(&inner.sessions[index]))
+                inner.find_session_index(session_id).is_none_or(|index| {
+                    !owner.matches_with_withdrawal_barriers(&inner, &inner.sessions[index])
+                })
             }) {
-                bail!("ordinary queue owner changed before runtime reset");
+                return Err(anyhow!(OrdinaryQueueOwnerChanged::before_reset(
+                    "ordinary queue owner changed before runtime reset",
+                )));
             }
             if selected.as_ref().is_some_and(|owner| {
                 inner
@@ -1157,15 +1476,27 @@ impl AppState {
                         handle
                             .kill_for_locked_reset()
                             .context("failed to restart Claude session runtime")?;
-                        return self.retire_dedicated_reset_runtime_locked(inner, index, true);
+                        return self
+                            .retire_dedicated_reset_runtime_locked(inner, index, true, None);
                     }
                 }
             }
         }
         self.retry_retained_dedicated_cleanup(session_id)?;
+        #[cfg(test)]
+        if let Some(hook) = TEST_AFTER_ORDINARY_RESET_RETRY.with(|slot| slot.borrow_mut().take()) {
+            hook()?;
+        }
+        #[cfg(test)]
+        let mut ordinary = ordinary;
+        #[cfg(test)]
+        if let Some(hook) = TEST_COMPLETE_ORDINARY_RESET_OWNER.with(|slot| slot.borrow_mut().take())
+        {
+            hook(ordinary.as_deref_mut())?;
+        }
         #[cfg(not(windows))]
         {
-            let _ = (model_refresh, ordinary_resume);
+            let _ = (model_refresh, ordinary_resume, allow_completed_reset_rebind);
             if ordinary_queue.is_none() {
                 return Ok(RuntimeResetPreparation::Ready);
             }
@@ -1182,6 +1513,7 @@ impl AppState {
         }
         #[cfg(windows)]
         {
+            let mut ordinary = ordinary;
             let captured = {
                 let mut inner = self.inner.lock().expect("state mutex poisoned");
                 if ordinary_queue.is_some_and(|allow| {
@@ -1190,11 +1522,13 @@ impl AppState {
                     return Ok(RuntimeResetPreparation::Held);
                 }
                 if ordinary.as_ref().is_some_and(|owner| {
-                    inner
-                        .find_session_index(session_id)
-                        .is_none_or(|index| !owner.matches(&inner.sessions[index]))
+                    inner.find_session_index(session_id).is_none_or(|index| {
+                        !owner.matches_with_withdrawal_barriers(&inner, &inner.sessions[index])
+                    })
                 }) {
-                    bail!("ordinary queue owner changed before runtime reset");
+                    return Err(anyhow!(OrdinaryQueueOwnerChanged::before_reset(
+                        "ordinary queue owner changed before runtime reset",
+                    )));
                 }
                 if selected.as_ref().is_some_and(|owner| {
                     inner
@@ -1266,8 +1600,35 @@ impl AppState {
                 let human_resume = human
                     .as_ref()
                     .and_then(|target| capture_human_reset_resume(record, target.prompt_id));
+                let pre_reset_config = dedicated_reset_runtime_config_snapshot(record);
                 let generation =
                     record.claim_runtime_stop(RuntimeStopOwnerKind::DedicatedReset, token.clone());
+                if allow_completed_reset_rebind
+                    && let Some(owner) = ordinary.as_deref()
+                    && let Some(carrier_id) = owner
+                        .required_queued_prompt
+                        .as_ref()
+                        .map(|(id, _)| id.as_str())
+                        .or_else(|| {
+                            record
+                                .prompt_deliveries
+                                .get(&owner.prompt_id)
+                                .and_then(|d| d.wait_resume.as_ref())
+                                .map(|_| owner.prompt_id.as_str())
+                        })
+                {
+                    record.active_wait_carrier_dedicated_reset =
+                        Some(ActiveWaitCarrierDedicatedReset {
+                            carrier_prompt_id: carrier_id.to_owned(),
+                            active_turn_generation: owner.active_turn_generation,
+                            old_stop_generation: owner.stop_generation,
+                            reset_stop_generation: generation,
+                            operator_stop_generation: record.operator_stop_generation,
+                            pause_epoch: owner.pause_epoch,
+                            expected_post_reset_config: pre_reset_config.after_runtime_retirement(),
+                            pre_reset_config: pre_reset_config.clone(),
+                        });
+                }
                 (
                     tree,
                     process,
@@ -1275,13 +1636,24 @@ impl AppState {
                     token,
                     context,
                     installed,
+                    pre_reset_config,
                     generation,
                     human_resume,
                     retry,
                 )
             };
-            let (tree, process, label, token, context, installed, generation, human_resume, retry) =
-                captured;
+            let (
+                tree,
+                process,
+                label,
+                token,
+                context,
+                installed,
+                pre_reset_config,
+                generation,
+                human_resume,
+                retry,
+            ) = captured;
             let outcome = if retry.is_some() {
                 tree.terminate_owned(
                     label,
@@ -1332,6 +1704,7 @@ impl AppState {
                     .is_some_and(|(job, child, _)| {
                         Arc::ptr_eq(&job, &tree) && Arc::ptr_eq(&child, &process)
                     });
+            let active_carrier_reset = record.active_wait_carrier_dedicated_reset.clone();
             record.clear_runtime_stop();
             if retry.is_some() && (!retry_current || !tree.is_confirmed()) {
                 // A failed retry retains the FIFO barrier. Only the attempt
@@ -1367,6 +1740,56 @@ impl AppState {
                 matches!(ordinary_resume, Some(QueuedResumeIntent::HumanSend(_)))
                     || human.as_ref().is_some_and(|target| target.intake.is_some());
             if !same_context {
+                // Only callers that actually consume `completed_reset_stop_generation`
+                // may retire the confirmed old runtime without pausing when the
+                // runtime configuration still matches and only the queue head changed.
+                // Plain automatic drains keep cleanup and a visible, resumable
+                // `RuntimeResetFailed` pause.
+                if allow_completed_reset_rebind
+                    && same_runtime
+                    && ordinary.is_some()
+                    && human.is_none()
+                    && selected.is_none()
+                    && !accepted_human_send
+                    && !retiring_wait
+                    && !record.runtime_stop_in_progress
+                    && record.runtime_stop_generation == generation
+                {
+                    let transferred_displaced_wait = ordinary.as_deref().and_then(|owner| {
+                        transfer_intact_displaced_wait_after_leading_mail_change(
+                            &mut inner,
+                            index,
+                            same_runtime,
+                            generation,
+                            owner,
+                        )
+                    });
+                    let prepared = self.retire_dedicated_reset_runtime_locked(
+                        inner,
+                        index,
+                        true,
+                        active_carrier_reset.as_ref(),
+                    )?;
+                    if !matches!(prepared, RuntimeResetPreparation::Ready) {
+                        return Ok(prepared);
+                    }
+                    let transferred_displaced_wait =
+                        transferred_displaced_wait.map(|mut nested| {
+                            let post_reset_config = active_carrier_reset
+                                .as_ref()
+                                .map(|active_reset| active_reset.expected_post_reset_config.clone())
+                                .unwrap_or_else(|| pre_reset_config.after_runtime_retirement());
+                            nested.expected_runtime_config = Some(post_reset_config);
+                            nested
+                        });
+                    return Err(anyhow!(
+                        OrdinaryQueueOwnerChanged::after_completed_reset_with_displaced_wait(
+                            "ordinary queue owner changed during runtime reset",
+                            Some(generation),
+                            transferred_displaced_wait,
+                        )
+                    ));
+                }
                 record.pause_auto_dispatch(QueuePauseReason::now(
                     QueuePauseCause::RuntimeResetFailed,
                 ));
@@ -1375,7 +1798,7 @@ impl AppState {
                     // Cleanup confirmed the old runtime is gone. Retire its
                     // token before the Send reports the changed configuration,
                     // so a late exit cannot overwrite that failure or its pause.
-                    self.retire_dedicated_reset_runtime_locked(inner, index, false)?;
+                    self.retire_dedicated_reset_runtime_locked(inner, index, false, None)?;
                     return Err(anyhow!("dedicated reset configuration changed"));
                 }
                 self.commit_locked(&mut inner)?;
@@ -1392,7 +1815,7 @@ impl AppState {
                 ));
                 inner.stamp_session_at_index(index);
                 if accepted_human_send || retiring_wait {
-                    self.retire_dedicated_reset_runtime_locked(inner, index, false)?;
+                    self.retire_dedicated_reset_runtime_locked(inner, index, false, None)?;
                 } else {
                     self.commit_locked(&mut inner)?;
                 }
@@ -1400,15 +1823,96 @@ impl AppState {
                     "the exact human receipt or choice changed during dedicated reset"
                 ));
             }
-            let continuation =
-                transfer_dedicated_reset_queue_owners(record, generation, selected, ordinary);
-            if continuation.is_ok() || accepted_human_send || retiring_wait {
-                // Cancellation revokes the Send's queue owner. The confirmed
-                // cleanup still owns retirement of this exact runtime token.
-                let prepared =
-                    self.retire_dedicated_reset_runtime_locked(inner, index, continuation.is_ok())?;
+            let had_ordinary = ordinary.is_some();
+            let had_selected = selected.is_some();
+            let continuation = transfer_dedicated_reset_queue_owners(
+                &mut inner,
+                index,
+                same_runtime,
+                generation,
+                selected,
+                ordinary.as_deref_mut(),
+            );
+            let owner_changed_after_reset = continuation.as_ref().is_err_and(|error| {
+                error
+                    .downcast_ref::<OrdinaryQueueOwnerChanged>()
+                    .is_some_and(|changed| changed.completed_reset_stop_generation.is_some())
+            }) && same_runtime
+                && had_ordinary
+                && human.is_none()
+                && !had_selected
+                && !accepted_human_send
+                && !retiring_wait;
+            let retire_for_rebind = allow_completed_reset_rebind && owner_changed_after_reset;
+            if continuation.is_ok() || accepted_human_send || retiring_wait || retire_for_rebind {
+                let reset_applied = continuation.is_ok() || retire_for_rebind;
+                let sibling_reset = (reset_applied && same_runtime)
+                    .then_some(active_carrier_reset.as_ref())
+                    .flatten();
+                let transferred_displaced_wait = if retire_for_rebind {
+                    ordinary.as_deref().and_then(|owner| {
+                        transfer_intact_displaced_wait_after_leading_mail_change(
+                            &mut inner,
+                            index,
+                            same_runtime,
+                            generation,
+                            owner,
+                        )
+                    })
+                } else {
+                    None
+                };
+                // Cancellation or in-place mailbox rewrite revokes the old head
+                // owner. The confirmed cleanup still owns retirement of this
+                // exact runtime token.
+                let prepared = self.retire_dedicated_reset_runtime_locked(
+                    inner,
+                    index,
+                    reset_applied,
+                    sibling_reset,
+                )?;
+                if continuation.is_ok()
+                    && same_runtime
+                    && let Some(owner) = ordinary
+                {
+                    let post_reset_config = sibling_reset
+                        .map(|active_reset| active_reset.expected_post_reset_config.clone())
+                        .unwrap_or_else(|| pre_reset_config.after_runtime_retirement());
+                    owner.expected_runtime_config = Some(post_reset_config.clone());
+                    if let Some(nested) = owner.displaced_receipted_wait_owner.as_deref_mut() {
+                        nested.expected_runtime_config = Some(post_reset_config);
+                    }
+                }
+                if retire_for_rebind {
+                    if !matches!(prepared, RuntimeResetPreparation::Ready) {
+                        return Ok(prepared);
+                    }
+                    if let Some(mut nested) = transferred_displaced_wait {
+                        let post_reset_config = sibling_reset
+                            .map(|active_reset| active_reset.expected_post_reset_config.clone())
+                            .unwrap_or_else(|| pre_reset_config.after_runtime_retirement());
+                        nested.expected_runtime_config = Some(post_reset_config);
+                        return Err(anyhow!(
+                            OrdinaryQueueOwnerChanged::after_completed_reset_with_displaced_wait(
+                                "ordinary queue owner changed during runtime reset",
+                                Some(generation),
+                                Some(nested),
+                            )
+                        ));
+                    }
+                }
                 continuation?;
                 return Ok(prepared);
+            }
+            if owner_changed_after_reset {
+                let record = inner
+                    .session_mut_by_index(index)
+                    .expect("locked reset owner");
+                record.pause_auto_dispatch(QueuePauseReason::now(
+                    QueuePauseCause::RuntimeResetFailed,
+                ));
+                inner.stamp_session_at_index(index);
+                self.commit_locked(&mut inner)?;
             }
             continuation?;
             Ok(RuntimeResetPreparation::Ready)
@@ -1420,6 +1924,7 @@ impl AppState {
         mut inner: crate::state::StateMutexGuard<'_, StateInner>,
         index: usize,
         reset_applied: bool,
+        active_carrier_reset: Option<&ActiveWaitCarrierDedicatedReset>,
     ) -> Result<RuntimeResetPreparation> {
         let record = inner
             .session_mut_by_index(index)
@@ -1464,24 +1969,45 @@ impl AppState {
                     "prompt delivery> failed to persist the receipts settled by the reset of `{session_id}`: {error:#}"
                 );
             }
+            if replacement.is_none()
+                && reset_applied
+                && let Some(active_reset) = active_carrier_reset
+            {
+                promote_single_linked_wait_sibling_after_completed_reset_locked(
+                    &mut inner,
+                    index,
+                    active_reset,
+                );
+            }
             drop(inner);
             if let Some(id) = replacement {
                 self.request_queued_prompt_durability(&session_id, &id);
                 return Ok(RuntimeResetPreparation::Held);
             }
+            return Ok(RuntimeResetPreparation::Ready);
+        }
+        if reset_applied && let Some(active_reset) = active_carrier_reset {
+            promote_single_linked_wait_sibling_after_completed_reset_locked(
+                &mut inner,
+                index,
+                active_reset,
+            );
         }
         Ok(RuntimeResetPreparation::Ready)
     }
 }
 
-#[cfg(windows)]
-fn transfer_dedicated_reset_queue_owners(
-    record: &mut SessionRecord,
+#[cfg(any(windows, test))]
+pub(crate) fn transfer_dedicated_reset_queue_owners(
+    inner: &mut StateInner,
+    index: usize,
+    same_runtime: bool,
     generation: u64,
     selected: Option<&mut HumanResumeOwner>,
     ordinary: Option<&mut QueuedTurnOwner>,
 ) -> Result<()> {
     if let Some(owner) = selected {
+        let record = &inner.sessions[index];
         // The receipt's own transfer and exact runtime ownership prove the
         // only allowed Stop transition.
         if let Some(resume) = owner.queue.receipt_resume.as_mut() {
@@ -1494,33 +2020,210 @@ fn transfer_dedicated_reset_queue_owners(
     }
     if let Some(owner) = ordinary {
         let mut transferred = owner.clone();
+        let mut transferred_attempt_rollback: Option<(String, u64)> = None;
+        if let Some(nested) = transferred.displaced_receipted_wait_owner.as_deref_mut() {
+            let displaced_preconditions_ok = same_runtime
+                && !owner.has_wait_release()
+                && owner
+                    .required_queued_prompt
+                    .as_ref()
+                    .is_some_and(|(id, intent)| {
+                        *id == nested.prompt_id && *intent == nested.intent
+                    })
+                && nested.withdrawal_barriers_clear(inner, &inner.sessions[index], true)
+                && owner.withdrawal_barriers_clear(inner, &inner.sessions[index], false);
+            if displaced_preconditions_ok
+                && let Some(prev_gen) =
+                    crate::prompt_queue::wait_delivery::transfer_dedicated_reset_attempt_activation(
+                        &mut inner.sessions[index],
+                        nested,
+                        generation,
+                        crate::prompt_queue::wait_delivery::DedicatedResetAttemptPosition::DisplacedByMailbox,
+                    )
+            {
+                transferred_attempt_rollback = Some((nested.prompt_id.clone(), prev_gen));
+                nested.stop_generation = generation;
+            }
+        } else if same_runtime
+            && owner.withdrawal_barriers_clear(inner, &inner.sessions[index], false)
+            && let Some(prev_gen) =
+                crate::prompt_queue::wait_delivery::transfer_dedicated_reset_attempt_activation(
+                    &mut inner.sessions[index],
+                    owner,
+                    generation,
+                    crate::prompt_queue::wait_delivery::DedicatedResetAttemptPosition::DirectHead,
+                )
+        {
+            transferred_attempt_rollback = Some((owner.prompt_id.clone(), prev_gen));
+        }
         transferred.stop_generation = generation;
         let mut probe = transferred.clone();
         probe.receipt_resume = None;
-        if !probe.matches(record) {
-            bail!("ordinary queue owner changed during runtime reset");
+        let probe_ok = probe.matches_with_withdrawal_barriers(inner, &inner.sessions[index]);
+        if !probe_ok {
+            if let Some((rollback_prompt_id, prev_gen)) = transferred_attempt_rollback {
+                crate::prompt_queue::wait_delivery::restore_dedicated_reset_attempt_activation(
+                    &mut inner.sessions[index],
+                    &rollback_prompt_id,
+                    prev_gen,
+                );
+            }
+            let record = &inner.sessions[index];
+            return Err(anyhow!(OrdinaryQueueOwnerChanged::after_completed_reset(
+                "ordinary queue owner changed during runtime reset",
+                (record.runtime_stop_generation == generation && !record.runtime_stop_in_progress)
+                    .then_some(generation),
+            )));
         }
+        let mut previous_delivery_resume = None;
         if let Some(resume) = &mut transferred.receipt_resume {
-            let Some(delivery) =
-                record
-                    .prompt_deliveries
-                    .get_mut(&owner.prompt_id)
-                    .filter(|delivery| {
-                        delivery.resume == owner.receipt_resume
-                            && delivery.write_ahead == resume.write_ahead
-                            && delivery.turn_generation.is_none()
-                            && delivery.write_ahead_acknowledged
-                    })
+            let Some(delivery) = inner.sessions[index]
+                .prompt_deliveries
+                .get_mut(&owner.prompt_id)
+                .filter(|delivery| {
+                    delivery.resume == owner.receipt_resume
+                        && delivery.write_ahead == resume.write_ahead
+                        && delivery.turn_generation.is_none()
+                        && delivery.write_ahead_acknowledged
+                })
             else {
+                if let Some((rollback_prompt_id, prev_gen)) = transferred_attempt_rollback {
+                    crate::prompt_queue::wait_delivery::restore_dedicated_reset_attempt_activation(
+                        &mut inner.sessions[index],
+                        &rollback_prompt_id,
+                        prev_gen,
+                    );
+                }
                 bail!("ordinary delivery receipt changed during runtime reset");
             };
+            previous_delivery_resume = Some(delivery.resume.clone());
             resume.stop_generation = generation;
             delivery.resume = Some(resume.clone());
         }
-        if !transferred.matches(record) {
-            bail!("ordinary queue owner changed during runtime reset");
+        let transferred_ok =
+            transferred.matches_with_withdrawal_barriers(inner, &inner.sessions[index]);
+        if !transferred_ok {
+            if let Some(prev_resume) = previous_delivery_resume
+                && let Some(delivery) = inner.sessions[index]
+                    .prompt_deliveries
+                    .get_mut(&owner.prompt_id)
+            {
+                delivery.resume = prev_resume;
+            }
+            if let Some((rollback_prompt_id, prev_gen)) = transferred_attempt_rollback {
+                crate::prompt_queue::wait_delivery::restore_dedicated_reset_attempt_activation(
+                    &mut inner.sessions[index],
+                    &rollback_prompt_id,
+                    prev_gen,
+                );
+            }
+            let record = &inner.sessions[index];
+            return Err(anyhow!(OrdinaryQueueOwnerChanged::after_completed_reset(
+                "ordinary queue owner changed during runtime reset",
+                (record.runtime_stop_generation == generation && !record.runtime_stop_in_progress)
+                    .then_some(generation),
+            )));
         }
         *owner = transferred;
     }
     Ok(())
+}
+
+/// Transfers ONLY the intact nested displaced receipted-wait owner `A` and its
+/// live `attempt_activation` by one step under the confirmed `DedicatedReset`
+/// retirement lock when a rebindable reset failed solely because the leading
+/// mailbox head changed (in-place ACK rewrite OR mailbox deletion). Never
+/// promotes the stale outer mailbox owner; rolls back `A`'s live activation by
+/// `A`'s own ID on any validation failure without rolling back Stop or
+/// reopening a closed release.
+#[cfg(any(windows, test))]
+pub(crate) fn transfer_intact_displaced_wait_after_leading_mail_change(
+    inner: &mut StateInner,
+    index: usize,
+    same_runtime: bool,
+    generation: u64,
+    outer_owner: &QueuedTurnOwner,
+) -> Option<Box<QueuedTurnOwner>> {
+    let nested = outer_owner.displaced_receipted_wait_owner.as_deref()?;
+    if !same_runtime
+        || outer_owner.has_wait_release()
+        || outer_owner.receipt_resume.is_some()
+        || outer_owner.prompt_id == nested.prompt_id
+        || outer_owner
+            .required_queued_prompt
+            .as_ref()
+            .is_none_or(|(id, intent)| *id != nested.prompt_id || *intent != nested.intent)
+    {
+        return None;
+    }
+    let position = {
+        let record = &inner.sessions[index];
+        if record.active_turn_generation != outer_owner.active_turn_generation
+            || record.runtime_stop_generation != generation
+            || record.runtime_stop_in_progress
+            || record.orchestrator_auto_dispatch_blocked
+            || outer_owner.stop_generation.wrapping_add(1).max(1) != generation
+            || outer_owner
+                .operator_stop_generation
+                .is_some_and(|expected| record.operator_stop_generation != expected)
+            || record.auto_dispatch_pause_epoch != outer_owner.pause_epoch
+            || outer_owner
+                .required_status
+                .is_some_and(|status| record.session.status != status)
+            || outer_owner
+                .expected_runtime_config
+                .as_ref()
+                .is_some_and(|expected| {
+                    *expected != dedicated_reset_runtime_config_snapshot(record)
+                })
+            || !nested.withdrawal_barriers_clear(inner, record, true)
+            || !outer_owner.withdrawal_barriers_clear(inner, record, false)
+        {
+            return None;
+        }
+        let head_pos = ordinary_queue_position(record)?;
+        let head = record.queued_prompts.get(head_pos)?;
+        let leading_head_changed = head.pending_prompt.id != outer_owner.prompt_id
+            || crate::prompt_queue::receipted_prompt_intent(head) != outer_owner.intent
+            || head.promoted_message_index != outer_owner.promoted_message_index;
+        if !leading_head_changed {
+            return None;
+        }
+        if head.pending_prompt.id == nested.prompt_id {
+            crate::prompt_queue::wait_delivery::DedicatedResetAttemptPosition::DirectHeadAfterMailRemoval
+        } else if head.source.is_mailbox()
+            && !crate::prompt_queue::queued_prompt_held_for_durability(record, head)
+        {
+            crate::prompt_queue::wait_delivery::DedicatedResetAttemptPosition::DisplacedByMailbox
+        } else {
+            return None;
+        }
+    };
+    let mut transferred_nested = nested.clone();
+    let prev_gen = crate::prompt_queue::wait_delivery::transfer_dedicated_reset_attempt_activation(
+        &mut inner.sessions[index],
+        &transferred_nested,
+        generation,
+        position,
+    )?;
+    transferred_nested.stop_generation = generation;
+    let matched = match position {
+        crate::prompt_queue::wait_delivery::DedicatedResetAttemptPosition::DirectHeadAfterMailRemoval => {
+            transferred_nested.matches_with_withdrawal_barriers(inner, &inner.sessions[index])
+        }
+        crate::prompt_queue::wait_delivery::DedicatedResetAttemptPosition::DisplacedByMailbox => {
+            transferred_nested
+                .matches_displaced_by_mailbox_with_withdrawal_barriers(inner, &inner.sessions[index])
+        }
+        crate::prompt_queue::wait_delivery::DedicatedResetAttemptPosition::DirectHead => false,
+    };
+    if !matched {
+        crate::prompt_queue::wait_delivery::restore_dedicated_reset_attempt_activation(
+            &mut inner.sessions[index],
+            &transferred_nested.prompt_id,
+            prev_gen,
+        );
+        return None;
+    }
+    Some(Box::new(transferred_nested))
 }

@@ -102,9 +102,9 @@ use crate::test_run::{
     TestRunWaitConsumedReason, consume_test_run_waits_for_stopped_session_locked,
 };
 use crate::turn::{
-    EngramMcpRuntimeRevocationBatch, EngramMcpRuntimeRevocationShutdown,
-    EngramMcpRuntimeRevocationShutdownBatch, EngramMcpRuntimeRevocationTarget, QueuedResumeIntent,
-    StartedQueuedTurn,
+    BOOT_QUEUE_RECOVERY_RESUME_REFUSAL, EngramMcpRuntimeRevocationBatch,
+    EngramMcpRuntimeRevocationShutdown, EngramMcpRuntimeRevocationShutdownBatch,
+    EngramMcpRuntimeRevocationTarget, QueuedResumeIntent, StartedQueuedTurn,
 };
 use crate::turns::{LOCAL_REMOTE_ID, make_preview, stamp_now};
 use crate::wire::{
@@ -593,7 +593,12 @@ impl AppState {
         if record.queued_prompts.len() == original_len {
             return Err(ApiError::not_found("queued prompt not found"));
         }
-        let revoked_wait = canceling_human && record.revoke_last_wait_carrier(prompt_id);
+        let revoked_wait_ids = if canceling_human {
+            record.revoke_last_wait_carrier(prompt_id)
+        } else {
+            Vec::new()
+        };
+        let revoked_wait = !revoked_wait_ids.is_empty();
         clear_provider_capacity_retry(record);
         // A canceled head promoted for its hand-off was never sent: its
         // receipt turns terminal in the cancel's own write.
@@ -603,6 +608,7 @@ impl AppState {
         if withdrawal.is_none() {
             record.sync_removed_queue([prompt_id.to_owned()]);
         }
+        inner.wait_behind_predecessor_wakes.remove(prompt_id);
 
         // Dismissing delivery history never reports a follow-up as canceled
         // before it started: its delivery may already have happened.
@@ -643,10 +649,45 @@ impl AppState {
         };
         let reconcile_waits = lifecycle.is_some();
         let committed = self.commit_session_locked_with_dispatch(&mut inner, session_id);
-        let withdrawal = committed.as_ref().ok().and_then(|(_, dispatch)| {
-            withdrawal.and_then(|w| w.committed(&inner.sessions[index], *dispatch))
-        });
+        let is_boot_tracked = inner
+            .wait_rows
+            .pending_boot_rejected_proofs
+            .get(session_id)
+            .is_some_and(|ids| ids.iter().any(|existing| existing == prompt_id));
+        let (withdrawal, boot_retry_withdrawal) = match committed.as_ref() {
+            Ok((_, dispatch)) => {
+                if let Some(mut w) = withdrawal {
+                    w.retire_behind_predecessor_wakes_locked(&mut inner);
+                    w.refresh_minimum(&inner.sessions[index]);
+                    let retry_target = (is_boot_tracked
+                        && *dispatch
+                            == crate::state::sse_broadcast::PersistDispatch::BackgroundQueued)
+                        .then(|| std::sync::Arc::new(w.clone()));
+                    (w.committed(&inner.sessions[index], *dispatch), retry_target)
+                } else {
+                    (None, None)
+                }
+            }
+            Err(_) => {
+                let retry_target = withdrawal.and_then(|mut w| {
+                    is_boot_tracked.then(|| {
+                        w.refresh_minimum(&inner.sessions[index]);
+                        std::sync::Arc::new(w)
+                    })
+                });
+                (None, retry_target)
+            }
+        };
         if committed.is_ok() {
+            inner.sessions[index].close_revoked_wait_releases(&revoked_wait_ids);
+            if inner
+                .wait_behind_predecessor_wakes
+                .get(prompt_id)
+                .is_some_and(|target| target.session_id == session_id)
+            {
+                inner.wait_behind_predecessor_wakes.remove(prompt_id);
+            }
+            inner.retire_wait_predecessor_dependency(session_id, prompt_id);
             #[cfg(windows)]
             if canceling_head {
                 inner.sessions[index].note_revoked_reset_cancel(prompt_id);
@@ -677,7 +718,25 @@ impl AppState {
                 session_id: session_id.to_owned(),
                 minimum: PersistSessionWriteStamp::capture(&inner.sessions[index]),
             });
+        let boot_retry = boot_retry_withdrawal.map(|w| {
+            (
+                w,
+                committed.is_err(),
+                cancellation_row.as_ref().map(|row| row.minimum.clone()),
+            )
+        });
+        // Hold a process-local withdrawal barrier for this exact cancelled
+        // predecessor before dropping `StateInner` whenever commit failed or
+        // off-lock persistence confirmations are still required, so neither a
+        // racing sibling ACK nor a reset rebind can start ahead of confirmed
+        // withdrawal (and a failed confirmation never authorizes a late ACK).
+        let withdrawal_barrier_token =
+            (committed.is_err() || withdrawal.is_some() || cancellation_row.is_some())
+                .then(|| inner.claim_pending_wait_withdrawal_barrier(session_id, prompt_id));
         drop(inner);
+        let withdrawal_barrier_guard = withdrawal_barrier_token.map(|token| {
+            self.pending_wait_withdrawal_barrier_guard(session_id, prompt_id, token, boot_retry)
+        });
         let (wait_error, waits) = match wait_commit {
             Ok((_, waits)) => (None, waits),
             Err(error) => (Some(error), DelegationWaitRefresh::default()),
@@ -690,6 +749,29 @@ impl AppState {
         })?;
         self.confirm_wait_withdrawal(withdrawal)?;
         self.confirm_human_prompt_persistence(cancellation_row)?;
+        let unblocked_batch_target = match withdrawal_barrier_guard {
+            Some(guard) => guard.confirm_and_take_ready_target(),
+            None => {
+                let mut inner = self.inner.lock().expect("state mutex poisoned");
+                if !inner.boot_queue_predecessors_ready_for_session(session_id) {
+                    crate::prompt_queue::promote_ready_wait_behind_predecessor_to_boot_owned_locked(
+                        &mut inner, session_id, prompt_id,
+                    );
+                    None
+                } else {
+                    crate::prompt_queue::take_ready_wait_behind_predecessor_target_after_removal_locked(
+                        &mut inner, session_id, prompt_id,
+                    )
+                }
+            }
+        };
+        let _unblocked_guard = unblocked_batch_target.as_ref().map(|(target, _, token)| {
+            self.in_flight_wait_behind_predecessor_guard(&target.prompt_id, *token)
+        });
+        if let Some((target, kind, _)) = unblocked_batch_target {
+            self.dispatch_wait_behind_predecessor_target(session_id, target, kind);
+        }
+        self.reconcile_boot_rejected_wait_proof_after_withdrawal(session_id, Some(prompt_id));
         if let Some(error) = wait_error {
             return Err(ApiError::internal(format!(
                 "failed to persist delegation wait: {error:#}"
@@ -749,6 +831,20 @@ impl AppState {
             Some(fence) => Some(self.check_operator_stop_fence(session_id, fence)?),
             None => None,
         };
+        {
+            let inner = self.inner.lock().expect("state mutex poisoned");
+            if inner
+                .find_visible_session_index(session_id)
+                .is_some_and(|index| {
+                    let record = &inner.sessions[index];
+                    (ordinary_queue_position(record).is_some()
+                        || record.orchestrator_auto_dispatch_blocked)
+                        && !inner.boot_queue_predecessors_ready_for_session(session_id)
+                })
+            {
+                return Err(ApiError::conflict(BOOT_QUEUE_RECOVERY_RESUME_REFUSAL));
+            }
+        }
         // Only a session's own Resume cancels its pending Delete. A fenced
         // Resume never does: the Human drain holds on a pending Delete, and
         // the locked queue step below refuses on it.
@@ -963,6 +1059,15 @@ impl AppState {
                 && engram_closing_focus_refuses_explicit_start(record)
             {
                 return Err(ApiError::conflict(ENGRAM_CLOSING_FOCUS_PENDING_REFUSAL));
+            }
+            // Post-listen boot is still materializing mailbox and recovery
+            // predecessors; refuse with a retryable conflict rather than
+            // returning success without starting or bypassing a pause later.
+            if (ordinary_queue_position(record).is_some()
+                || record.orchestrator_auto_dispatch_blocked)
+                && !inner.boot_queue_predecessors_ready_for_session(session_id)
+            {
+                return Err(ApiError::conflict(BOOT_QUEUE_RECOVERY_RESUME_REFUSAL));
             }
             if let Some(position) = ordinary_queue_position(record)
                 && let Some(reason) = queued_prompt_durability_resume_refusal(
@@ -1222,6 +1327,7 @@ impl AppState {
                 // ordinary Orchestrator successors retain Stop's drop policy.
                 if let Some(owner) = delivery_owner.as_mut() {
                     owner.stop_generation = record.runtime_stop_generation;
+                    owner.operator_stop_generation = Some(record.operator_stop_generation);
                     owner.pause_epoch = record.auto_dispatch_pause_epoch;
                 }
                 clear_queued_prompts_by_source_except_delivery_owner(
@@ -1235,6 +1341,7 @@ impl AppState {
 
         if let Some(owner) = delivery_owner.as_mut() {
             owner.stop_generation = inner.sessions[index].runtime_stop_generation;
+            owner.operator_stop_generation = Some(inner.sessions[index].operator_stop_generation);
             owner.pause_epoch = inner.sessions[index].auto_dispatch_pause_epoch;
         }
         if let Some(owner) = receipt_owner.as_mut() {
@@ -1369,10 +1476,24 @@ impl AppState {
     pub(crate) fn confirm_stop_withdrawal(
         &self,
         session_id: &str,
-        wait_proof: Option<crate::prompt_queue::wait_delivery::Withdrawal>,
+        mut stop_withdrawal: Option<
+            crate::prompt_queue::wait_delivery::StopWaitWithdrawalBarrierGuard<'_>,
+        >,
         withdrawal_owner: Option<StopWithdrawalOwner>,
     ) -> Result<(), ApiError> {
+        let wait_proof = stop_withdrawal
+            .as_mut()
+            .and_then(|guard| guard.take_proof());
         let withdrawal = self.confirm_wait_withdrawal(wait_proof);
+        match (&withdrawal, stop_withdrawal) {
+            (Ok(()), Some(guard)) => {
+                guard.confirm_and_reconcile_boot_rejected_wait_proofs();
+            }
+            (Err(_), Some(guard)) => {
+                drop(guard);
+            }
+            (_, None) => {}
+        }
         if withdrawal.is_err()
             && let Some(owner) = withdrawal_owner
         {
@@ -1402,6 +1523,28 @@ impl AppState {
             }
         }
         withdrawal
+    }
+
+    /// Confirms every Stop/Workflow withdrawal guard in a batch without
+    /// skipping remaining members if one member's confirmation fails, returning
+    /// the first error after all members have been processed.
+    pub(crate) fn confirm_stop_withdrawal_batch(
+        &self,
+        guards: Vec<crate::prompt_queue::wait_delivery::StopWaitWithdrawalBarrierGuard<'_>>,
+    ) -> Result<(), ApiError> {
+        let mut first_error = None;
+        for guard in guards {
+            let session_id = guard.session_id().to_owned();
+            if let Err(err) = self.confirm_stop_withdrawal(&session_id, Some(guard), None)
+                && first_error.is_none()
+            {
+                first_error = Some(err);
+            }
+        }
+        match first_error {
+            Some(err) => Err(err),
+            None => Ok(()),
+        }
     }
 
     fn publish_stop_failure_locked(
@@ -2033,9 +2176,9 @@ impl AppState {
 
             match self.commit_session_locked_with_dispatch(&mut inner, session_id) {
                 Ok((revision, dispatch)) => {
-                    wait_proof =
-                        withdrawal.and_then(|w| w.committed(&inner.sessions[index], dispatch));
-                    if wait_proof.is_some()
+                    wait_proof = withdrawal
+                        .map(|w| w.finish_committed_stop_locked(&mut inner, index, dispatch));
+                    if wait_proof.as_ref().is_some_and(|w| w.has_pending_proof())
                         && let Some(claim) = requested_claim.as_ref()
                     {
                         withdrawal_owner = Some(StopWithdrawalOwner {
@@ -2080,6 +2223,9 @@ impl AppState {
                     ))
                 }
                 Err(err) => {
+                    if let Some(w) = withdrawal.as_ref() {
+                        w.note_failed_boot_withdrawals_locked(&mut inner);
+                    }
                     if let Some(delegation_waits_before_stop) = delegation_waits_before_stop {
                         inner.delegation_waits = delegation_waits_before_stop.into();
                     }
@@ -2134,6 +2280,7 @@ impl AppState {
                 }
             }
         };
+        let stop_withdrawal_guard = wait_proof.map(|w| w.into_guard(self));
         let (
             queued_turn_result,
             _pending_interaction_updates,
@@ -2189,7 +2336,8 @@ impl AppState {
 
         // A promoted successor already belongs to the committed Stop. A
         // withdrawal proof error must not strand its prepared dispatch.
-        let withdrawal = self.confirm_stop_withdrawal(session_id, wait_proof, withdrawal_owner);
+        let withdrawal =
+            self.confirm_stop_withdrawal(session_id, stop_withdrawal_guard, withdrawal_owner);
         // Publish this stop commit before any newer failed-attempt commit.
         if let Some(error) = queued_followup_start_error {
             return Err(self.finish_queued_followup_start_error(error));

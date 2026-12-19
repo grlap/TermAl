@@ -666,26 +666,29 @@ pub(crate) fn queue_orchestrator_prompt_on_record(
     );
 }
 
-/// Queues prompt on record with source.
+/// Queues prompt on record with source and returns the committed queue carrier
+/// prompt id (which is the existing tail batch id when a peer message batches
+/// into an existing carrier).
 pub(crate) fn queue_prompt_on_record_with_source(
     record: &mut SessionRecord,
     pending_prompt: PendingPrompt,
     attachments: Vec<PromptImageAttachment>,
     source: QueuedPromptSource,
-) {
+) -> String {
     if pending_prompt
         .source
         .as_ref()
         .is_some_and(MessageSource::is_peer)
         && attachments.is_empty()
-        && append_to_tail_peer_message_batch(record, pending_prompt.clone(), source)
+        && let Some(tail_id) =
+            append_to_tail_peer_message_batch(record, pending_prompt.clone(), source)
     {
         // The envelope keeps the first message's ID and position. Only the
         // projected prompt changes, never a receipt or a history row.
         if record.is_local_session() {
             sync_queue_metadata(record);
         }
-        return;
+        return tail_id;
     }
 
     let peer_prompt = pending_prompt
@@ -716,13 +719,14 @@ pub(crate) fn queue_prompt_on_record_with_source(
             .clone();
         record
             .queued_peer_messages
-            .insert(prompt_id, vec![pending_prompt]);
+            .insert(prompt_id.clone(), vec![pending_prompt]);
     }
     // A fresh tail row has no delivery history and shifts no earlier row.
     // Keep the receipt views and wait index intact, including Unknowns.
     if record.is_local_session() {
         sync_queue_metadata(record);
     }
+    prompt_id
 }
 
 pub(crate) const PEER_MESSAGE_BATCH_PREFIX: &str = "[TermAl cross-session message batch]";
@@ -731,7 +735,7 @@ fn append_to_tail_peer_message_batch(
     record: &mut SessionRecord,
     pending_prompt: PendingPrompt,
     source: QueuedPromptSource,
-) -> bool {
+) -> Option<String> {
     let Some((tail_id, tail_prompt)) = record.queued_prompts.back().and_then(|queued| {
         // A tail enqueued with a durability prerequisite keeps the exact
         // content that was (or will be) proven durable while it is queued
@@ -747,11 +751,11 @@ fn append_to_tail_peer_message_batch(
             )
         })
     }) else {
-        return false;
+        return None;
     };
 
     let Some(messages) = record.queued_peer_messages.get_mut(&tail_id) else {
-        return false;
+        return None;
     };
     if messages.is_empty() {
         messages.push(tail_prompt);
@@ -763,7 +767,7 @@ fn append_to_tail_peer_message_batch(
         .back_mut()
         .expect("peer message batch tail should exist")
         .pending_prompt = envelope;
-    true
+    Some(tail_id)
 }
 
 fn peer_message_batch_pending_prompt(messages: &[PendingPrompt]) -> PendingPrompt {
@@ -919,11 +923,17 @@ pub(crate) fn clear_stopped_orchestrator_queued_prompts(
     inner: &mut crate::state::StateInner,
     index: usize,
 ) -> bool {
-    let withdrew_wait =
-        crate::prompt_queue::wait_delivery::Withdrawal::clear_workflow(inner, index);
+    let withdrawal = crate::prompt_queue::wait_delivery::Withdrawal::clear_workflow(inner, index);
     let record = inner
         .session_mut_by_index(index)
         .expect("locked Workflow session");
     clear_queued_prompts_by_source(record, QueuedPromptSource::Orchestrator);
-    withdrew_wait
+    if let Some(mut w) = withdrawal {
+        w.retire_behind_predecessor_wakes_locked(inner);
+        w.refresh_minimum(&inner.sessions[index]);
+        inner.wait_rows.register_pending_workflow_boot_withdrawal(w);
+        true
+    } else {
+        false
+    }
 }

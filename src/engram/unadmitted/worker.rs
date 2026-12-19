@@ -32,12 +32,16 @@ use crate::engram::unadmitted::delivery::{
 };
 use crate::messages::{global_message_index, push_message_on_record, session_message_count};
 use crate::state::{AppState, SessionRecord};
-use crate::turn::ordinary_queue_dispatch_is_held;
+use crate::turn::{
+    BootDeferredOrdinaryWake, attach_boot_deferred_in_flight_wait_guards,
+    boot_deferred_human_send_can_reach_human_head_locked,
+    claim_boot_deferred_in_flight_wait_tokens_locked, ordinary_queue_dispatch_is_held,
+};
 use crate::turns::stamp_now;
 use crate::wire::{Author, DeltaEvent, Message};
 use anyhow::Result;
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
@@ -1238,10 +1242,16 @@ impl AppState {
             return Err(error);
         }
         let focus_generation = inner.sessions[index].active_turn_generation;
-        let wake_continuation = continuation_released && inner.boot_queue_predecessors_ready;
+        let ready_for_session = inner.boot_queue_predecessors_ready_for_session(session_id);
+        if !ready_for_session && (predecessor_released || continuation_released) {
+            inner
+                .engram_post_naming_boot_wakes
+                .insert(session_id.to_owned());
+        }
+        let wake_continuation = continuation_released && ready_for_session;
         drop(inner);
         drop(_install);
-        if predecessor_released || wake_continuation {
+        if (predecessor_released && ready_for_session) || wake_continuation {
             self.dispatch_after_named_predecessor_settlement(session_id);
         }
         // Both fields live in the same session row: a prospective cache
@@ -1457,7 +1467,13 @@ impl AppState {
             }
             return Err(error);
         }
-        let wake_continuation = continuation_released && inner.boot_queue_predecessors_ready;
+        let ready_for_session = inner.boot_queue_predecessors_ready_for_session(session_id);
+        if !ready_for_session && continuation_released {
+            inner
+                .engram_post_naming_boot_wakes
+                .insert(session_id.to_owned());
+        }
+        let wake_continuation = continuation_released && ready_for_session;
         drop(inner);
         drop(_install);
         if wake_continuation {
@@ -1492,34 +1508,236 @@ impl AppState {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn resume_ready_named_root_continuations_after_boot(&self) {
-        let continuation_sessions = {
+        let deferred_ordinary_sessions =
+            self.release_boot_queue_predecessors_and_wake_continuations();
+        self.dispatch_boot_deferred_ordinary_wakes(deferred_ordinary_sessions, &HashSet::new());
+    }
+
+    pub(crate) fn spawn_named_root_continuation_boot_wake(&self, session_id: &str) -> bool {
+        let state = self.clone();
+        let session_for_observer = session_id.to_owned();
+        if let Err(error) =
+            self.capture_lifetime
+                .spawn_observer("termal-named-root-continuation-boot", move || {
+                    state.dispatch_after_named_predecessor_settlement(&session_for_observer);
+                })
+        {
+            eprintln!("engram> named-root continuation boot wake failed: {error}");
+            false
+        } else {
+            true
+        }
+    }
+
+    pub(crate) fn release_boot_queue_predecessors_and_wake_continuations(
+        &self,
+    ) -> BTreeMap<String, Vec<BootDeferredOrdinaryWake>> {
+        let (continuation_sessions, deferred_ordinary, claimed_wait_tokens) = {
             let mut inner = self.inner.lock().expect("state mutex poisoned");
             inner.boot_queue_predecessors_ready = true;
-            let deferred_post_naming = std::mem::take(&mut inner.engram_post_naming_boot_wakes);
-            inner
-                .sessions
-                .iter()
-                .filter(|record| {
-                    !ordinary_queue_dispatch_is_held(&inner, record, false)
-                        && (engram_has_ready_named_root_continuation_for_boot(record)
-                            || (!record.queued_prompts.is_empty()
-                                && deferred_post_naming.contains(&record.session.id)))
-                })
-                .map(|record| record.session.id.clone())
-                .collect::<Vec<_>>()
+            let mut deferred_post_naming = std::collections::BTreeSet::new();
+            let mut retained_post_naming = std::collections::BTreeSet::new();
+            for session_id in std::mem::take(&mut inner.engram_post_naming_boot_wakes) {
+                if inner.boot_queue_predecessors_ready_for_session(&session_id) {
+                    deferred_post_naming.insert(session_id);
+                } else {
+                    retained_post_naming.insert(session_id);
+                }
+            }
+            inner.engram_post_naming_boot_wakes = retained_post_naming;
+
+            let mut deferred_ordinary = BTreeMap::new();
+            let mut retained_ordinary = BTreeMap::new();
+            for (session_id, wakes) in std::mem::take(&mut inner.boot_deferred_ordinary_wakes) {
+                if inner.boot_queue_predecessors_ready_for_session(&session_id) {
+                    deferred_ordinary.insert(session_id, wakes);
+                } else {
+                    retained_ordinary.insert(session_id, wakes);
+                }
+            }
+            inner.boot_deferred_ordinary_wakes = retained_ordinary;
+
+            // Atomically transfer live unsent wait-predecessor visibility from
+            // `boot_deferred_ordinary_wakes` onto exact
+            // `in_flight_wait_behind_predecessor_wakes` tokens under this same
+            // `StateInner` lock so a separate refresh racing boot release sees
+            // zero visibility gap, while RAII guards release each token when
+            // its deferred entry finishes, is discarded, errors, or unwinds.
+            let claimed_wait_tokens =
+                claim_boot_deferred_in_flight_wait_tokens_locked(&mut inner, &deferred_ordinary);
+            let mut continuation_sessions = Vec::new();
+            let mut suppressed_continuations = Vec::new();
+            for record in &inner.sessions {
+                if !inner.boot_queue_predecessors_ready_for_session(&record.session.id) {
+                    continue;
+                }
+                let had_post_naming = deferred_post_naming.contains(&record.session.id);
+                let wants_continuation = !ordinary_queue_dispatch_is_held(&inner, record, false)
+                    && (engram_has_ready_named_root_continuation_for_boot(record)
+                        || (!record.queued_prompts.is_empty() && had_post_naming));
+                if !wants_continuation {
+                    continue;
+                }
+                let human_send_owns_human_head = deferred_ordinary
+                    .get(&record.session.id)
+                    .is_some_and(|wakes| {
+                        wakes.iter().any(|wake| {
+                            boot_deferred_human_send_can_reach_human_head_locked(
+                                &inner, record, wake,
+                            )
+                        })
+                    });
+                if human_send_owns_human_head {
+                    suppressed_continuations.push((record.session.id.clone(), had_post_naming));
+                } else {
+                    continuation_sessions.push(record.session.id.clone());
+                }
+            }
+            for (session_id, had_post_naming_wake) in suppressed_continuations {
+                let entries = deferred_ordinary.entry(session_id).or_default();
+                if let Some(BootDeferredOrdinaryWake::PostNamingContinuation {
+                    had_post_naming_wake: existing,
+                }) = entries.iter_mut().find(|entry| {
+                    matches!(
+                        entry,
+                        BootDeferredOrdinaryWake::PostNamingContinuation { .. }
+                    )
+                }) {
+                    *existing |= had_post_naming_wake;
+                } else {
+                    entries.push(BootDeferredOrdinaryWake::PostNamingContinuation {
+                        had_post_naming_wake,
+                    });
+                }
+            }
+            (
+                continuation_sessions,
+                deferred_ordinary,
+                claimed_wait_tokens,
+            )
         };
+        self.finish_boot_predecessor_release(
+            continuation_sessions,
+            deferred_ordinary,
+            claimed_wait_tokens,
+        )
+    }
+
+    /// Atomically clears one session's failed-boot-mailbox hold after its
+    /// `AllUnreadAfterBoot` retry succeeds and transfers only that session's
+    /// deferred wakes and continuation activations, without repeating global
+    /// boot or touching unaffected sessions.
+    pub(crate) fn release_boot_queue_predecessors_for_session(
+        &self,
+        session_id: &str,
+    ) -> BTreeMap<String, Vec<BootDeferredOrdinaryWake>> {
+        let (continuation_sessions, deferred_ordinary, claimed_wait_tokens) = {
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
+            inner
+                .boot_mailbox_recovery_failed_sessions
+                .remove(session_id);
+            if !inner.boot_queue_predecessors_ready {
+                return BTreeMap::new();
+            }
+            let had_post_naming = inner.engram_post_naming_boot_wakes.remove(session_id);
+            let mut deferred_ordinary = BTreeMap::new();
+            if let Some(wakes) = inner.boot_deferred_ordinary_wakes.remove(session_id) {
+                deferred_ordinary.insert(session_id.to_owned(), wakes);
+            }
+            let claimed_wait_tokens =
+                claim_boot_deferred_in_flight_wait_tokens_locked(&mut inner, &deferred_ordinary);
+            let mut continuation_sessions = Vec::new();
+            let mut suppressed_continuations = Vec::new();
+            if let Some(index) = inner.indexed_session(session_id) {
+                let record = &inner.sessions[index];
+                let wants_continuation = !ordinary_queue_dispatch_is_held(&inner, record, false)
+                    && (engram_has_ready_named_root_continuation_for_boot(record)
+                        || (!record.queued_prompts.is_empty() && had_post_naming));
+                if wants_continuation {
+                    let human_send_owns_human_head = deferred_ordinary
+                        .get(&record.session.id)
+                        .is_some_and(|wakes| {
+                            wakes.iter().any(|wake| {
+                                boot_deferred_human_send_can_reach_human_head_locked(
+                                    &inner, record, wake,
+                                )
+                            })
+                        });
+                    if human_send_owns_human_head {
+                        suppressed_continuations.push((record.session.id.clone(), had_post_naming));
+                    } else {
+                        continuation_sessions.push(record.session.id.clone());
+                    }
+                }
+            }
+            for (sid, had_post_naming_wake) in suppressed_continuations {
+                let entries = deferred_ordinary.entry(sid).or_default();
+                if let Some(BootDeferredOrdinaryWake::PostNamingContinuation {
+                    had_post_naming_wake: existing,
+                }) = entries.iter_mut().find(|entry| {
+                    matches!(
+                        entry,
+                        BootDeferredOrdinaryWake::PostNamingContinuation { .. }
+                    )
+                }) {
+                    *existing |= had_post_naming_wake;
+                } else {
+                    entries.push(BootDeferredOrdinaryWake::PostNamingContinuation {
+                        had_post_naming_wake,
+                    });
+                }
+            }
+            (
+                continuation_sessions,
+                deferred_ordinary,
+                claimed_wait_tokens,
+            )
+        };
+        self.finish_boot_predecessor_release(
+            continuation_sessions,
+            deferred_ordinary,
+            claimed_wait_tokens,
+        )
+    }
+
+    fn finish_boot_predecessor_release(
+        &self,
+        continuation_sessions: Vec<String>,
+        mut deferred_ordinary: BTreeMap<String, Vec<BootDeferredOrdinaryWake>>,
+        claimed_wait_tokens: Vec<(String, usize, String, u64)>,
+    ) -> BTreeMap<String, Vec<BootDeferredOrdinaryWake>> {
+        attach_boot_deferred_in_flight_wait_guards(
+            self,
+            &mut deferred_ordinary,
+            claimed_wait_tokens,
+        );
+        let mut spawned_continuations = HashSet::new();
         for session in continuation_sessions {
-            let state = self.clone();
-            if let Err(error) = self.capture_lifetime.spawn_observer(
-                "termal-named-root-continuation-boot",
-                move || {
-                    state.dispatch_after_named_predecessor_settlement(&session);
-                },
-            ) {
-                eprintln!("engram> named-root continuation boot wake failed: {error}");
+            if self.spawn_named_root_continuation_boot_wake(&session) {
+                spawned_continuations.insert(session);
             }
         }
+        // Only suppress unowned Automatic entries for sessions whose
+        // continuation wake actually spawned; keep owner-bound entries (such as
+        // explicit HumanSend, Owned waits, MailboxRelay, FederationWake) and
+        // any session where observer spawning failed so they safely replay
+        // (and become no-ops if a continuation already started a turn).
+        deferred_ordinary
+            .into_iter()
+            .filter_map(|(session_id, wakes)| {
+                let retained: Vec<_> = if spawned_continuations.contains(&session_id) {
+                    wakes
+                        .into_iter()
+                        .filter(|wake| !matches!(wake, BootDeferredOrdinaryWake::Automatic { .. }))
+                        .collect()
+                } else {
+                    wakes
+                };
+                (!retained.is_empty()).then_some((session_id, retained))
+            })
+            .collect()
     }
 }
 

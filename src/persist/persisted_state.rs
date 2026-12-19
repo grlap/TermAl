@@ -956,8 +956,27 @@ impl PersistedState {
             test_run_record_pending: HashMap::new(),
             test_run_look_sequence: 0,
             boot_queue_predecessors_ready: false,
+            boot_initial_recovery_phase_complete: false,
+            boot_mailbox_recovery_failed_sessions: BTreeMap::new(),
+            boot_mailbox_recovery_retry_in_flight: HashSet::new(),
+            next_boot_all_unread_proof_attempt_id: 0,
+            boot_all_unread_row_proofs: BTreeMap::new(),
+            persist_tick_signal: Arc::new((Mutex::new(0), std::sync::Condvar::new())),
             engram_naming_in_flight: HashMap::new(),
             engram_post_naming_boot_wakes: BTreeSet::new(),
+            boot_deferred_ordinary_wakes: BTreeMap::new(),
+            wait_behind_predecessor_wakes: HashMap::new(),
+            next_in_flight_wait_behind_predecessor_token: 0,
+            in_flight_wait_behind_predecessor_wakes: HashMap::new(),
+            next_pending_wait_withdrawal_barrier_token: 0,
+            pending_wait_withdrawal_barriers: HashMap::new(),
+            failed_wait_withdrawal_predecessors: HashMap::new(),
+            deferred_failed_withdrawal_prunes: HashMap::new(),
+            wait_predecessor_dependencies: HashMap::new(),
+            #[cfg(test)]
+            test_boot_workflow_retry_settled_tx: None,
+            #[cfg(test)]
+            test_codex_model_discovery_wait_without_timeout: false,
             test_run_scan_generation: 0,
             test_run_record_final_at_scan: HashMap::new(),
             test_run_record_bodies_built: HashSet::new(),
@@ -1814,6 +1833,16 @@ impl PersistedSessionRecord {
             operator_stop_generation: 0,
             engram_mcp_revocation_pending: false,
             deferred_stop_callbacks: Vec::new(),
+            in_flight_boot_workflow_retries: HashMap::new(),
+            boot_leading_mailbox_retry: crate::turn::BootLeadingMailboxRetryState::Unused,
+            orphan_error_recovery_eligible: matches!(
+                session.status,
+                SessionStatus::Error
+                    | SessionStatus::Active
+                    | SessionStatus::Approval
+                    | SessionStatus::Stopping
+            ),
+            active_wait_carrier_dedicated_reset: None,
             hidden: false,
             // Start unstamped. `into_inner` stamps one-time durable load
             // repairs after it has constructed the shared stamp owner.

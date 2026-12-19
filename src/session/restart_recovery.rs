@@ -9,7 +9,6 @@ use crate::state::{AppState, SessionRecord};
 use crate::turns::stamp_now;
 use crate::wire::{PendingPrompt, SessionStatus};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -40,22 +39,48 @@ pub(crate) fn restart_recovery_is_suppressed(record: &SessionRecord) -> bool {
 
 impl AppState {
     pub(crate) fn resume_interrupted_root_sessions_after_boot(&self) {
+        self.resume_interrupted_root_sessions_matching(None);
+    }
+
+    pub(crate) fn resume_interrupted_root_session_after_boot_for_session(&self, session_id: &str) {
+        self.resume_interrupted_root_sessions_matching(Some(session_id));
+    }
+
+    fn resume_interrupted_root_sessions_matching(&self, only_session: Option<&str>) {
         let queued = {
             let mut inner = self.inner.lock().expect("state mutex poisoned");
-            let children = inner
-                .delegations
-                .iter()
-                .map(|delegation| delegation.child_session_id.clone())
-                .collect::<HashSet<_>>();
+            let indices: Vec<usize> = if let Some(target_id) = only_session {
+                let Some(index) = inner.indexed_session(target_id) else {
+                    return;
+                };
+                if inner.sessions[index].restart_recovery.is_none() {
+                    return;
+                }
+                vec![index]
+            } else {
+                (0..inner.sessions.len()).collect()
+            };
             let mut queued = Vec::new();
-            for index in 0..inner.sessions.len() {
+            for index in indices {
                 let record = &inner.sessions[index];
+                if only_session.is_none()
+                    && inner
+                        .boot_mailbox_recovery_failed_sessions
+                        .contains_key(&record.session.id)
+                {
+                    // Defer restart-recovery insertion for sessions whose
+                    // `AllUnreadAfterBoot` query failed so `R` cannot become a
+                    // durability-protected head ahead of unrecovered mail `M`.
+                    continue;
+                }
                 let Some(recovery) = &record.restart_recovery else {
                     continue;
                 };
                 if !record.is_local_session()
                     || record.session.parent_delegation_id.is_some()
-                    || children.contains(&record.session.id)
+                    || inner
+                        .indexed_delegation_for_child(&record.session.id)
+                        .is_some()
                     || restart_recovery_is_suppressed(record)
                 {
                     continue;

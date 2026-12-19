@@ -985,6 +985,10 @@ fn push_remote_proxy_session_record(
         operator_stop_generation: 0,
         engram_mcp_revocation_pending: false,
         deferred_stop_callbacks: Vec::new(),
+        in_flight_boot_workflow_retries: HashMap::new(),
+        boot_leading_mailbox_retry: crate::turn::BootLeadingMailboxRetryState::Unused,
+        orphan_error_recovery_eligible: false,
+        active_wait_carrier_dedicated_reset: None,
         engram: EngramSessionState::default(),
         hidden: false,
         // Freshly created records start unstamped; subsequent edits

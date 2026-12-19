@@ -13,6 +13,7 @@ use crate::prompt_queue::queued_turn_owner::QueuedTurnOwner;
 use crate::prompt_queue::selection::{ordinary_queue_entry_is_runnable, ordinary_queue_position};
 use crate::session::{QueuedPromptRecord, QueuedPromptSource, projected_pending_prompts};
 use crate::state::{AppState, SessionRecord, StateInner};
+use crate::turn::BOOT_QUEUE_RECOVERY_RESUME_REFUSAL;
 use crate::wire::{
     ApiError, ExplicitPromptOrigin, HumanPromptSelection, ResumeQueueRequest, StateResponse,
 };
@@ -232,6 +233,9 @@ impl AppState {
                     return Err(ApiError::conflict(
                         "the selected queued prompt changed; refresh before resuming",
                     ));
+                }
+                if !inner.boot_queue_predecessors_ready_for_session(&record.session.id) {
+                    return Err(ApiError::conflict(BOOT_QUEUE_RECOVERY_RESUME_REFUSAL));
                 }
                 let owner = QueuedTurnOwner::capture(record).ok_or_else(|| ApiError::conflict(
                 "the selected prompt has no proven unsent delivery; no replacement was resumed",

@@ -356,8 +356,12 @@ impl AppState {
     }
 
     pub(crate) fn provider_capacity_retry_tick(&self, now: chrono::DateTime<chrono::Utc>) {
+        self.retry_failed_boot_mailbox_recovery_tick();
         let ids = {
             let inner = self.inner.lock().expect("state mutex poisoned");
+            if !inner.boot_queue_predecessors_ready {
+                return;
+            }
             inner
                 .sessions
                 .iter()
@@ -374,7 +378,9 @@ impl AppState {
                 let Some(index) = inner.find_session_index(&session_id) else {
                     continue;
                 };
-                if session_resource_reset_in_progress(&inner, &inner.sessions[index]) {
+                if !inner.boot_queue_predecessors_ready_for_session(&session_id)
+                    || session_resource_reset_in_progress(&inner, &inner.sessions[index])
+                {
                     continue;
                 }
                 let record = &mut inner.sessions[index];

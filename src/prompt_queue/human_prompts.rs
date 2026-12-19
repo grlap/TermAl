@@ -49,7 +49,10 @@ use crate::session::{
     queue_prompt_on_record_with_source, record_has_archived_codex_thread,
 };
 use crate::state::{AppState, PersistRequest, QueuePromotionSnapshot, SessionRecord, StateInner};
-use crate::turn::{QueuedResumeIntent, StartedQueuedTurn, claude_reset_needs_off_lock_cleanup};
+use crate::turn::{
+    QueuedResumeIntent, StartedQueuedTurn, claude_reset_needs_off_lock_cleanup,
+    record_boot_deferred_automatic_human_wake_locked, record_boot_deferred_owned_wake_locked,
+};
 use crate::turns::{parse_prompt_image_attachments, stamp_now};
 use crate::wire::{
     Agent, ApiError, DelegationRecord, ExplicitPromptOrigin, PendingPrompt, SendMessageRequest,
@@ -67,6 +70,41 @@ thread_local! {
     pub(crate) static TEST_HUMAN_BEFORE_RUNTIME_RESET: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
     pub(crate) static TEST_HUMAN_BEFORE_PROMOTION: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
     pub(crate) static TEST_HUMAN_BEFORE_FIFO_CAPTURE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BootHumanSendCarrier<'a> {
+    pub(crate) prompt_id: &'a str,
+    pub(crate) intent: &'a str,
+    pub(crate) active_turn_generation: u64,
+    pub(crate) stop_generation: u64,
+    pub(crate) operator_stop_generation: u64,
+    pub(crate) pause_epoch: u64,
+}
+
+impl BootHumanSendCarrier<'_> {
+    fn carrier_is_runnable(&self, record: &SessionRecord) -> bool {
+        record.queued_prompts.iter().any(|queued| {
+            queued.pending_prompt.id == self.prompt_id
+                && receipted_prompt_intent(queued) == self.intent
+                && ordinary_queue_entry_is_runnable(record, queued)
+        })
+    }
+
+    fn matches_before_reset(&self, record: &SessionRecord) -> bool {
+        record.active_turn_generation == self.active_turn_generation
+            && record.runtime_stop_generation == self.stop_generation
+            && record.operator_stop_generation == self.operator_stop_generation
+            && record.auto_dispatch_pause_epoch == self.pause_epoch
+            && self.carrier_is_runnable(record)
+    }
+
+    fn matches_at_promotion(&self, record: &SessionRecord) -> bool {
+        record.active_turn_generation == self.active_turn_generation
+            && record.operator_stop_generation == self.operator_stop_generation
+            && record.auto_dispatch_pause_epoch == self.pause_epoch
+            && self.carrier_is_runnable(record)
+    }
 }
 
 #[derive(Debug)]
@@ -167,7 +205,8 @@ pub(crate) enum HumanPromptDrain {
     Started(StartedQueuedTurn),
 }
 
-const HUMAN_PROMPT_PERSISTENCE_BUDGET: std::time::Duration = std::time::Duration::from_secs(20);
+pub(crate) const HUMAN_PROMPT_PERSISTENCE_BUDGET: std::time::Duration =
+    std::time::Duration::from_secs(20);
 // Writer stalls can outlast the interactive deadline. Keep one recovery
 // wake pending while the writer catches up without blocking a reader.
 const HUMAN_PROMPT_RECOVERY_BUDGET: std::time::Duration = std::time::Duration::from_secs(120);
@@ -231,7 +270,7 @@ impl UnsentHumanPromotion {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct HumanIntakeGenerations {
     pause: u64,
     stop: u64,
@@ -249,7 +288,7 @@ impl HumanIntakeGenerations {
         }
     }
 
-    fn matches_operator_stop(self, record: &SessionRecord) -> bool {
+    pub(crate) fn matches_operator_stop(self, record: &SessionRecord) -> bool {
         self.operator_stop == record.operator_stop_generation
     }
 }
@@ -270,6 +309,8 @@ pub(crate) struct HumanResetTarget<'a> {
     pub(crate) intent: &'a str,
     pub(crate) explicit: bool,
     pub(crate) intake: Option<HumanIntakeGenerations>,
+    pub(crate) immediate_boot_prompt_id: Option<&'a str>,
+    pub(crate) boot_send_carrier: Option<BootHumanSendCarrier<'a>>,
 }
 
 pub(crate) fn require_human_runtime_reset_owner(
@@ -288,6 +329,12 @@ pub(crate) fn require_human_runtime_reset_owner(
     {
         return Err(anyhow!(HumanPromptOwnerChanged));
     }
+    if target
+        .boot_send_carrier
+        .is_some_and(|carrier| !carrier.matches_before_reset(record))
+    {
+        return Err(anyhow!(HumanPromptOwnerChanged));
+    }
     let Some(position) = record
         .queued_prompts
         .iter()
@@ -301,6 +348,7 @@ pub(crate) fn require_human_runtime_reset_owner(
             index,
             &record.queued_prompts[position],
             target.explicit,
+            target.immediate_boot_prompt_id,
         )
         || !record.queued_prompts.iter().any(|queued| {
             queued.pending_prompt.id == target.prompt_id
@@ -375,7 +423,7 @@ pub(crate) fn transfer_human_reset_resume(
     true
 }
 
-fn human_position_may_start(
+pub(crate) fn human_position_may_start(
     _inner: &StateInner,
     record: &SessionRecord,
     position: usize,
@@ -401,7 +449,7 @@ fn human_position_may_start(
         })
 }
 
-fn human_start_is_held(
+fn human_start_is_held_without_boot(
     inner: &StateInner,
     index: usize,
     queued: &QueuedPromptRecord,
@@ -432,6 +480,25 @@ fn human_start_is_held(
             })
         || (record.orchestrator_auto_dispatch_blocked && !explicit)
         || queued_prompt_held_for_durability(record, queued)
+}
+
+fn human_start_is_held(
+    inner: &StateInner,
+    index: usize,
+    queued: &QueuedPromptRecord,
+    explicit: bool,
+    immediate_boot_prompt_id: Option<&str>,
+) -> bool {
+    // Only a newly accepted direct Human send into an empty queue may start
+    // before post-listen boot finishes materializing older unread mailbox wakes.
+    // Automatic Human queue promotion and any older queued Human head wait for
+    // boot readiness first.
+    let allow_pre_boot_start = explicit
+        && immediate_boot_prompt_id
+            .is_some_and(|allowed_id| queued.pending_prompt.id == allowed_id);
+    (!inner.boot_queue_predecessors_ready_for_session(&inner.sessions[index].session.id)
+        && !allow_pre_boot_start)
+        || human_start_is_held_without_boot(inner, index, queued, explicit)
 }
 
 impl AppState {
@@ -545,7 +612,7 @@ impl AppState {
         let review_recut = self.capture_followup_review_recut(followup)?;
         self.prepare_codex_child_followup(session_id)?;
         self.refresh_followup_review_custody(review_recut.as_ref())?;
-        let (accepted_id, fence, intake_generations, wait_carrier) = {
+        let (accepted_id, fence, intake_generations, wait_carrier, queued_into_empty_queue) = {
             let mut inner = self.inner.lock().expect("state mutex poisoned");
             let index = inner
                 .find_visible_session_index(session_id)
@@ -599,6 +666,7 @@ impl AppState {
             let intake_before = inner.sessions[index].clone();
             let id = inner.next_message_id();
             let record = &mut inner.sessions[index];
+            let queued_into_empty_queue = record.queued_prompts.is_empty();
             clear_provider_capacity_retry(record);
             queue_prompt_on_record_with_source(
                 record,
@@ -674,6 +742,7 @@ impl AppState {
                 human_prompt_persistence_fence(&inner, session_id),
                 HumanIntakeGenerations::capture(record),
                 wait_carrier,
+                queued_into_empty_queue,
             )
         };
         let confirmation = fence
@@ -728,11 +797,14 @@ impl AppState {
                 }
             }
         }
-        let started = match self.start_human_queued_turn_owned(
+        let started = match self.start_human_queued_turn_owned_with_boot_target(
             session_id,
             true,
             None,
             Some(intake_generations),
+            queued_into_empty_queue.then_some(accepted_id.as_str()),
+            Some(accepted_id.as_str()),
+            None,
         ) {
             Ok(started) => started,
             Err(error) => {
@@ -835,7 +907,7 @@ impl AppState {
         )
     }
 
-    fn retain_accepted_human_start_failure_if_current(
+    pub(crate) fn retain_accepted_human_start_failure_if_current(
         &self,
         session_id: &str,
         prompt_id: &str,
@@ -1001,16 +1073,41 @@ impl AppState {
         &self,
         session_id: &str,
         explicit_resume: bool,
-        mut selection: Option<&mut HumanResumeOwner>,
+        selection: Option<&mut HumanResumeOwner>,
         intake: Option<HumanIntakeGenerations>,
     ) -> Result<HumanPromptDrain> {
+        self.start_human_queued_turn_owned_with_boot_target(
+            session_id,
+            explicit_resume,
+            selection,
+            intake,
+            None,
+            None,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn start_human_queued_turn_owned_with_boot_target(
+        &self,
+        session_id: &str,
+        explicit_resume: bool,
+        mut selection: Option<&mut HumanResumeOwner>,
+        intake: Option<HumanIntakeGenerations>,
+        immediate_boot_prompt_id: Option<&str>,
+        accepted_send_id: Option<&str>,
+        boot_send_carrier: Option<BootHumanSendCarrier<'_>>,
+    ) -> Result<HumanPromptDrain> {
         let selected = {
-            let inner = self.inner.lock().expect("state mutex poisoned");
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
             let Some(index) = inner.find_visible_session_index(session_id) else {
                 return Ok(HumanPromptDrain::Absent);
             };
             let record = &inner.sessions[index];
             if intake.is_some_and(|owner| !owner.matches_operator_stop(record)) {
+                return Ok(HumanPromptDrain::Held);
+            }
+            if boot_send_carrier.is_some_and(|carrier| !carrier.matches_before_reset(record)) {
                 return Ok(HumanPromptDrain::Held);
             }
             if selection
@@ -1037,8 +1134,45 @@ impl AppState {
                 return Ok(HumanPromptDrain::Absent);
             }
             if self.host_is_shutting_down()
-                || human_start_is_held(&inner, index, queued, explicit_resume)
+                || human_start_is_held(
+                    &inner,
+                    index,
+                    queued,
+                    explicit_resume,
+                    immediate_boot_prompt_id,
+                )
             {
+                let allow_pre_boot_start = explicit_resume
+                    && immediate_boot_prompt_id
+                        .is_some_and(|allowed_id| queued.pending_prompt.id == allowed_id);
+                if !self.host_is_shutting_down()
+                    && !inner.boot_queue_predecessors_ready_for_session(
+                        &inner.sessions[index].session.id,
+                    )
+                    && !allow_pre_boot_start
+                    && !human_start_is_held_without_boot(&inner, index, queued, explicit_resume)
+                {
+                    if explicit_resume {
+                        if let Some(send_id) = accepted_send_id {
+                            let allow_pause_override =
+                                inner.sessions[index].orchestrator_auto_dispatch_blocked;
+                            record_boot_deferred_owned_wake_locked(
+                                &mut inner,
+                                index,
+                                send_id,
+                                None,
+                                allow_pause_override,
+                                intake.map(QueuedResumeIntent::HumanSend),
+                                false,
+                            );
+                        }
+                    } else {
+                        let queued_id = queued.pending_prompt.id.clone();
+                        record_boot_deferred_automatic_human_wake_locked(
+                            &mut inner, index, &queued_id,
+                        );
+                    }
+                }
                 return Ok(HumanPromptDrain::Held);
             }
             (
@@ -1050,7 +1184,8 @@ impl AppState {
         if let Some(hook) = TEST_HUMAN_BEFORE_RUNTIME_RESET.with(|slot| slot.borrow_mut().take()) {
             hook();
         }
-        let explicit_claude = explicit_resume && {
+        let explicit_launch = explicit_resume || intake.is_some();
+        let explicit_claude = explicit_launch && {
             let inner = self.inner.lock().expect("state mutex poisoned");
             inner
                 .find_visible_session_index(session_id)
@@ -1077,6 +1212,8 @@ impl AppState {
                     intent: &selected.1,
                     explicit: explicit_resume,
                     intake,
+                    immediate_boot_prompt_id,
+                    boot_send_carrier,
                 },
                 selection.as_deref_mut(),
             ) {
@@ -1085,7 +1222,7 @@ impl AppState {
                 }
                 return Err(error);
             }
-            let engram_declaration = if explicit_resume {
+            let engram_declaration = if explicit_launch {
                 self.prepare_engram_declaration_for_claude_launch_off_lock(session_id)
             } else {
                 None
@@ -1101,6 +1238,9 @@ impl AppState {
             };
             let record = &inner.sessions[index];
             if intake.is_some_and(|owner| !owner.matches_operator_stop(record)) {
+                return Ok(HumanPromptDrain::Held);
+            }
+            if boot_send_carrier.is_some_and(|carrier| !carrier.matches_at_promotion(record)) {
                 return Ok(HumanPromptDrain::Held);
             }
             if selection
@@ -1131,12 +1271,49 @@ impl AppState {
             }
             let queued = record.queued_prompts[position].clone();
             if self.host_is_shutting_down()
-                || human_start_is_held(&inner, index, &queued, explicit_resume)
+                || human_start_is_held(
+                    &inner,
+                    index,
+                    &queued,
+                    explicit_resume,
+                    immediate_boot_prompt_id,
+                )
                 || !ordinary_queue_entry_is_runnable(record, &queued)
             {
+                let allow_pre_boot_start = explicit_resume
+                    && immediate_boot_prompt_id
+                        .is_some_and(|allowed_id| queued.pending_prompt.id == allowed_id);
+                if !self.host_is_shutting_down()
+                    && !inner.boot_queue_predecessors_ready_for_session(&record.session.id)
+                    && !allow_pre_boot_start
+                    && ordinary_queue_entry_is_runnable(record, &queued)
+                    && !human_start_is_held_without_boot(&inner, index, &queued, explicit_resume)
+                {
+                    if explicit_resume {
+                        if let Some(send_id) = accepted_send_id {
+                            let allow_pause_override =
+                                inner.sessions[index].orchestrator_auto_dispatch_blocked;
+                            record_boot_deferred_owned_wake_locked(
+                                &mut inner,
+                                index,
+                                send_id,
+                                None,
+                                allow_pause_override,
+                                intake.map(QueuedResumeIntent::HumanSend),
+                                false,
+                            );
+                        }
+                    } else {
+                        record_boot_deferred_automatic_human_wake_locked(
+                            &mut inner,
+                            index,
+                            &queued.pending_prompt.id,
+                        );
+                    }
+                }
                 return Ok(HumanPromptDrain::Held);
             }
-            let mcp = if explicit_resume
+            let mcp = if explicit_launch
                 && is_local_root_claude_locked(&inner, index)
                 && claude_runtime_needs_launch(record)
             {

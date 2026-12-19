@@ -30,6 +30,7 @@ use crate::wire::{
 };
 use anyhow::Result;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use uuid::Uuid;
 
 mod attempt_state;
@@ -125,9 +126,10 @@ pub(crate) use self::review_results::{
     delegation_review_result_key_bounds, reserved_delegation_review_message,
 };
 pub(crate) use self::waits::{
-    DelegationWaitParentEligibility, consume_delegation_waits_for_stopped_parent_locked,
-    delegation_wait_parent_eligibility_locked, queue_native_wait_resume_locked,
-    refresh_delegation_waits_for_delegation_locked, refresh_delegation_waits_locked,
+    DelegationWaitParentEligibility, WaitRefreshBatchState,
+    consume_delegation_waits_for_stopped_parent_locked, delegation_wait_parent_eligibility_locked,
+    queue_native_wait_resume_in_batch_locked, refresh_delegation_waits_for_delegation_locked,
+    refresh_delegation_waits_locked,
 };
 pub(crate) use self::worker_handoff::worker_queued_followup_expanded_text;
 
@@ -283,10 +285,10 @@ impl DelegationWaitRefresh {
         !self.consumed_waits.is_empty()
     }
 
-    fn queue_result_for_wait(&self, wait_id: &str) -> DelegationWaitQueueResult {
+    pub(crate) fn queue_result_for_wait(&self, wait_id: &str) -> DelegationWaitQueueResult {
         self.queue_results_by_wait_id
             .get(wait_id)
-            .copied()
+            .cloned()
             .unwrap_or_default()
     }
 
@@ -296,10 +298,141 @@ impl DelegationWaitRefresh {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+/// Shareable ordered list of predecessor wait prompt IDs.
+/// Holds an optional immutable shared slice with an exclusive prefix boundary
+/// (`O(1)` clone, zero per-wait copying) plus optional owned entries for
+/// standalone or external dependency sets.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct WaitPredecessorList {
+    shared: Option<(Arc<[String]>, usize)>,
+    extra: Vec<String>,
+}
+
+impl PartialEq for WaitPredecessorList {
+    fn eq(&self, other: &Self) -> bool {
+        self.iter().eq(other.iter())
+    }
+}
+
+impl Eq for WaitPredecessorList {}
+
+impl WaitPredecessorList {
+    pub(crate) fn from_shared_prefix(shared: Arc<[String]>, prefix_len: usize) -> Self {
+        let clamped = prefix_len.min(shared.len());
+        if clamped == 0 {
+            Self::default()
+        } else {
+            Self {
+                shared: Some((shared, clamped)),
+                extra: Vec::new(),
+            }
+        }
+    }
+
+    pub(crate) fn from_owned(extra: Vec<String>) -> Self {
+        Self {
+            shared: None,
+            extra,
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.shared_slice().len() + self.extra.len()
+    }
+
+    fn shared_slice(&self) -> &[String] {
+        self.shared
+            .as_ref()
+            .map_or(&[], |(arc, len)| &arc[..(*len).min(arc.len())])
+    }
+
+    pub(crate) fn iter(
+        &self,
+    ) -> std::iter::Chain<std::slice::Iter<'_, String>, std::slice::Iter<'_, String>> {
+        self.shared_slice().iter().chain(self.extra.iter())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn contains(&self, prompt_id: &str) -> bool {
+        self.iter().any(|pred| pred == prompt_id)
+    }
+
+    pub(crate) fn to_vec(&self) -> Vec<String> {
+        self.iter().cloned().collect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn shares_backing_with(&self, other: &Self) -> bool {
+        matches!(
+            (&self.shared, &other.shared),
+            (Some((left, _)), Some((right, _))) if Arc::ptr_eq(left, right)
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn shared_backing_len(&self) -> usize {
+        self.shared.as_ref().map_or(0, |(arc, _)| arc.len())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn owned_len(&self) -> usize {
+        self.extra.len()
+    }
+}
+
+impl From<Vec<String>> for WaitPredecessorList {
+    fn from(extra: Vec<String>) -> Self {
+        Self::from_owned(extra)
+    }
+}
+
+/// Exact queued wait-resume carrier that authorized an immediate post-boot
+/// queue drain. The drain checks that this exact prompt is still queued and
+/// epochs still match before starting any leading FIFO mailbox wake.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct WaitResumeDispatchTarget {
+    pub(crate) session_id: String,
+    pub(crate) prompt_id: String,
+    pub(crate) required_intent: String,
+    pub(crate) active_turn_generation: u64,
+    pub(crate) stop_generation: u64,
+    pub(crate) operator_stop_generation: u64,
+    pub(crate) pause_epoch: u64,
+    /// Earlier eligible wait-resume prompt IDs queued in the same locked
+    /// refresh batch ahead of this wait. Shares an immutable FIFO prefix with
+    /// an exclusive boundary so out-of-order durability ACKs retain exact
+    /// predecessor fences without quadratic copying.
+    pub(crate) same_batch_predecessors: WaitPredecessorList,
+    /// Shared `(prompt_id, intent)` snapshot of runnable leading mailbox wakes
+    /// already queued ahead of this wait when queued during boot recovery.
+    /// Empty for non-boot waits so ordinary dispatches never inherit boot retry.
+    pub(crate) boot_recovery_leading_mailboxes: Arc<[(String, String)]>,
+    /// Optional runtime configuration snapshot pinned when a predecessor's
+    /// completed dedicated reset advanced this waiting sibling's `stop_generation`
+    /// while it still awaited its durability ACK. Any subsequent configuration
+    /// change blocks dispatch when the late ACK arrives.
+    pub(crate) expected_runtime_config:
+        Option<crate::runtime::process_tree::DedicatedResetRuntimeConfig>,
+    /// Set to `true` when this sibling was discovered while a predecessor's
+    /// exact active `DedicatedReset` was already in flight (so its
+    /// `stop_generation` already equals `active_reset.reset_stop_generation`).
+    /// Prevents premature or multi-sibling dispatch before retirement atomically
+    /// promotes the single first eligible FIFO sibling and clears this flag.
+    pub(crate) awaiting_predecessor_reset_retirement: bool,
+}
+
+#[derive(Clone, Debug, Default)]
 pub(crate) struct DelegationWaitQueueResult {
     pub(crate) prompt_queued: bool,
     pub(crate) dispatch_requested: bool,
+    /// Prompt ID queued when the session was eligible without non-mailbox
+    /// barriers (whether post-boot or boot-deferred), exposed to unit tests.
+    #[cfg(test)]
+    pub(crate) eligible_prompt_id: Option<String>,
 }
 
 #[derive(Clone, Debug)]

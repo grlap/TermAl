@@ -35,7 +35,147 @@ use crate::wire::{
 };
 use anyhow::{Result, anyhow};
 
+#[cfg(test)]
+type WakeQueueCommitFaultHook =
+    Box<dyn FnMut(&str, MailboxWakeupRecovery) -> Option<anyhow::Error>>;
+#[cfg(test)]
+type WakeQueueMarkFaultHook =
+    Box<dyn FnMut(&str, &str, MailboxWakeupRecovery) -> Option<anyhow::Error> + Send>;
+#[cfg(test)]
+pub(crate) type SharedWakeQueueMarkFaultHook =
+    std::sync::Arc<std::sync::Mutex<WakeQueueMarkFaultHook>>;
+#[cfg(test)]
+pub(crate) type BootAllUnreadRowProofResultHook = std::sync::Arc<
+    dyn Fn(&str, u64, crate::persist::PersistFenceResult) -> crate::persist::PersistFenceResult
+        + Send
+        + Sync,
+>;
+
+pub(crate) struct PendingBootAllUnreadFence {
+    pub(crate) session_id: String,
+    pub(crate) waiter: crate::persist::PersistFenceWaiter,
+    pub(crate) settled: std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+}
+
+impl PendingBootAllUnreadFence {
+    pub(crate) fn tick_settled(&self) -> bool {
+        let resolved = self
+            .waiter
+            .completion
+            .result
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some();
+        if resolved {
+            return true;
+        }
+        let progress = self.waiter.progress();
+        matches!(
+            progress.phase,
+            crate::persist::PersistFencePhase::WrittenUnmatched
+        ) || progress.last_tick.is_some()
+    }
+
+    pub(crate) fn resolved_ok(&self) -> bool {
+        matches!(
+            *self
+                .waiter
+                .completion
+                .result
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            Some(Ok(()))
+        )
+    }
+
+    pub(crate) fn wait_settled(&self) {
+        let mut done = self
+            .settled
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        while !*done {
+            done = self
+                .settled
+                .1
+                .wait(done)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+    }
+}
+
+struct BootAllUnreadSettledSignal(std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>);
+
+impl Drop for BootAllUnreadSettledSignal {
+    fn drop(&mut self) {
+        let mut done = self
+            .0
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *done = true;
+        self.0.1.notify_all();
+    }
+}
+
+pub(crate) enum BootAllUnreadWakeOutcome {
+    Completed,
+    PendingRowProof(Option<PendingBootAllUnreadFence>),
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static TEST_WAKE_QUEUE_COMMIT_FAULT_HOOK: std::cell::RefCell<
+        Option<WakeQueueCommitFaultHook>,
+    > = const { std::cell::RefCell::new(None) };
+    static TEST_WAKE_QUEUE_MARK_FAULT_HOOK: std::cell::RefCell<
+        Option<SharedWakeQueueMarkFaultHook>,
+    > = const { std::cell::RefCell::new(None) };
+    static TEST_BOOT_ALL_UNREAD_ROW_PROOF_RESULT_HOOK: std::cell::RefCell<
+        Option<BootAllUnreadRowProofResultHook>,
+    > = const { std::cell::RefCell::new(None) };
+}
+
 impl AppState {
+    #[cfg(test)]
+    pub(crate) fn set_test_wake_queue_commit_fault_hook(hook: Option<WakeQueueCommitFaultHook>) {
+        TEST_WAKE_QUEUE_COMMIT_FAULT_HOOK.with(|slot| {
+            *slot.borrow_mut() = hook;
+        });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_boot_all_unread_row_proof_result_hook(
+        hook: Option<BootAllUnreadRowProofResultHook>,
+    ) {
+        TEST_BOOT_ALL_UNREAD_ROW_PROOF_RESULT_HOOK.with(|slot| {
+            *slot.borrow_mut() = hook;
+        });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_wake_queue_mark_fault_hook(hook: Option<WakeQueueMarkFaultHook>) {
+        TEST_WAKE_QUEUE_MARK_FAULT_HOOK.with(|slot| {
+            *slot.borrow_mut() = hook.map(|h| std::sync::Arc::new(std::sync::Mutex::new(h)));
+        });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn clone_test_wake_queue_mark_fault_hook() -> Option<SharedWakeQueueMarkFaultHook> {
+        TEST_WAKE_QUEUE_MARK_FAULT_HOOK.with(|slot| slot.borrow().clone())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_boot_all_unread_fence_tick_settled(
+        waiter: &crate::persist::PersistFenceWaiter,
+    ) -> bool {
+        PendingBootAllUnreadFence {
+            session_id: String::new(),
+            waiter: waiter.clone(),
+            settled: std::sync::Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new())),
+        }
+        .tick_settled()
+    }
     /// A held wake may name an existing provider-capacity recovery, but it
     /// remains unwoken. Other holds keep the ordinary durable-but-not-woken
     /// disposition; stored control history never supplies a retry owner.
@@ -240,6 +380,28 @@ impl AppState {
         )
     }
 
+    pub(crate) fn queue_boot_all_unread_mailbox_wakeups_for_session(
+        &self,
+        session_id: &str,
+        wakeups: Vec<MailboxUnreadWakeup>,
+    ) -> Result<BootAllUnreadWakeOutcome> {
+        let mut pending_row_proof: Option<Option<PendingBootAllUnreadFence>> = None;
+        let _outcome = self.queue_mailbox_wakeups_for_native_outcome_inner(
+            session_id,
+            wakeups,
+            MailboxWakeupRecovery::AllUnreadAfterBoot,
+            false,
+            None,
+            None,
+            Some(&mut pending_row_proof),
+        )?;
+        if let Some(pending) = pending_row_proof {
+            Ok(BootAllUnreadWakeOutcome::PendingRowProof(pending))
+        } else {
+            Ok(BootAllUnreadWakeOutcome::Completed)
+        }
+    }
+
     pub(crate) fn queue_mailbox_wakeups_for_native_outcome(
         &self,
         session_id: &str,
@@ -252,6 +414,32 @@ impl AppState {
             Option<&FederationLinkLease>,
             &FederationPeerSnapshot,
         )>,
+    ) -> Result<MailboxWakeQueueOutcome> {
+        self.queue_mailbox_wakeups_for_native_outcome_inner(
+            session_id,
+            wakeups,
+            recovery,
+            promote_existing_to_front,
+            expected_binding,
+            expected_relay,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn queue_mailbox_wakeups_for_native_outcome_inner(
+        &self,
+        session_id: &str,
+        wakeups: Vec<MailboxUnreadWakeup>,
+        recovery: MailboxWakeupRecovery,
+        promote_existing_to_front: bool,
+        expected_binding: Option<&FederationMailboxBinding>,
+        expected_relay: Option<(
+            &MailboxRelayPrincipal,
+            Option<&FederationLinkLease>,
+            &FederationPeerSnapshot,
+        )>,
+        pending_row_proof_out: Option<&mut Option<Option<PendingBootAllUnreadFence>>>,
     ) -> Result<MailboxWakeQueueOutcome> {
         let mut owned_wakeups = Vec::with_capacity(wakeups.len());
         for wakeup in wakeups {
@@ -296,10 +484,16 @@ impl AppState {
         }
         let wakeups = owned_wakeups;
         if wakeups.is_empty() {
+            if recovery == MailboxWakeupRecovery::AllUnreadAfterBoot {
+                let mut inner = self.inner.lock().expect("state mutex poisoned");
+                inner.boot_all_unread_row_proofs.remove(session_id);
+            }
             return Ok(MailboxWakeQueueOutcome::default());
         }
 
         let mut prefix_refreshes = 0;
+        let budget_clock = (recovery == MailboxWakeupRecovery::AllUnreadAfterBoot)
+            .then(|| self.engram_budget_clock());
         loop {
             // Queue eligibility includes relay authority, unlike the generic
             // delivery-state predicate. Observe it off-lock through the dispatch
@@ -457,9 +651,13 @@ impl AppState {
                 })
                 .collect::<Vec<_>>();
             let mut changed = false;
+            let original_record = (recovery == MailboxWakeupRecovery::AllUnreadAfterBoot
+                && !wakeups.is_empty())
+            .then(|| inner.sessions[index].clone());
             let mut recovered_through = Vec::with_capacity(wakeups.len());
             for (wakeup, storage_key, segment) in wakeups {
-                let typed = wakeup.typed_test_request
+                let stored_typed = wakeup.typed_test_request;
+                let runtime_typed = stored_typed
                     && (expected_relay.is_some()
                         || inner.sessions[index].session.agent == Agent::Codex);
                 if inner.sessions[index]
@@ -470,9 +668,11 @@ impl AppState {
                 }
                 recovered_through.push((
                     wakeup.mailbox_id.clone(),
+                    wakeup.message_id.clone(),
                     wakeup.sequence,
                     storage_key,
-                    typed,
+                    stored_typed,
+                    runtime_typed,
                     segment,
                 ));
                 if inner.sessions[index]
@@ -480,12 +680,11 @@ impl AppState {
                     .as_ref()
                     .is_some_and(|active| {
                         active.mailbox_id == wakeup.mailbox_id
-                            && if typed {
-                                active.typed_test_request
-                                    && active.through_sequence == wakeup.sequence
+                            && active.typed_test_request == runtime_typed
+                            && if stored_typed {
+                                active.through_sequence == wakeup.sequence
                             } else {
-                                !active.typed_test_request
-                                    && active.through_sequence >= wakeup.sequence
+                                active.through_sequence >= wakeup.sequence
                                     && segment.contains(active.through_sequence)
                             }
                     })
@@ -521,12 +720,13 @@ impl AppState {
                         unread_count: wakeup.unread_count,
                     },
                 );
-                let record = inner
-                    .session_mut_by_index(index)
-                    .expect("session index should be valid");
-                if typed
+                // Inspect the session read-only before mutating so an identical
+                // deduplicated or unchanged coalesced carrier does not advance
+                // `mutation_stamp` and invalidate a reusable own-row proof.
+                let record = &inner.sessions[index];
+                if stored_typed
                     && record.queued_prompts.iter().any(|queued| {
-                        queued.source == QueuedPromptSource::TypedMailbox
+                        (queued.source == QueuedPromptSource::TypedMailbox) == runtime_typed
                             && queued
                                 .pending_prompt
                                 .source
@@ -534,7 +734,9 @@ impl AppState {
                                 .and_then(|source| source.mailbox.as_ref())
                                 .zip(source.mailbox.as_ref())
                                 .is_some_and(|(saved, incoming)| {
-                                    saved.message_id == incoming.message_id
+                                    saved.mailbox_id == incoming.mailbox_id
+                                        && saved.message_id == incoming.message_id
+                                        && saved.sequence == incoming.sequence
                                 })
                     })
                 {
@@ -542,36 +744,37 @@ impl AppState {
                 }
                 // A retained request is immutable, but it still covers its original
                 // boundary. Recovery of that same wake must not append a duplicate.
-                if record.queued_prompts.iter().any(|queued| {
-                    !typed
-                        && queued.has_stored_history()
-                        && queued
-                            .pending_prompt
-                            .source
-                            .as_ref()
-                            .and_then(|source| source.mailbox.as_ref())
-                            .is_some_and(|mailbox| {
-                                mailbox.mailbox_id == wakeup.mailbox_id
-                                    && segment.contains(mailbox.sequence)
-                                    && relay_wake_covers_boundary(
-                                        queued,
-                                        mailbox.sequence,
-                                        wakeup.sequence,
-                                        typed,
-                                    )
-                            })
-                }) {
+                if !stored_typed
+                    && record.queued_prompts.iter().any(|queued| {
+                        queued.has_stored_history()
+                            && queued
+                                .pending_prompt
+                                .source
+                                .as_ref()
+                                .and_then(|source| source.mailbox.as_ref())
+                                .is_some_and(|mailbox| {
+                                    mailbox.mailbox_id == wakeup.mailbox_id
+                                        && segment.contains(mailbox.sequence)
+                                        && relay_wake_covers_boundary(
+                                            queued,
+                                            mailbox.sequence,
+                                            wakeup.sequence,
+                                            false,
+                                        )
+                                })
+                    })
+                {
                     continue;
                 }
                 // An entry enqueued with a durability prerequisite keeps the
                 // content proven durable; it is never rewritten as a wake.
-                let durability_holds = &record.queued_prompt_durability_holds;
-                let following = record
-                    .queued_prompts
-                    .iter()
-                    .position(|queued| {
-                        queued.source == QueuedPromptSource::TypedMailbox
-                            && queued
+                if !stored_typed {
+                    let durability_holds = &record.queued_prompt_durability_holds;
+                    let following = record
+                        .queued_prompts
+                        .iter()
+                        .position(|queued| {
+                            queued
                                 .pending_prompt
                                 .source
                                 .as_ref()
@@ -579,74 +782,94 @@ impl AppState {
                                 .is_some_and(|source| {
                                     source.mailbox_id == wakeup.mailbox_id
                                         && source.sequence > wakeup.sequence
+                                        && (queued.source == QueuedPromptSource::TypedMailbox
+                                            || !segment.contains(source.sequence))
                                 })
-                    })
-                    .unwrap_or(record.queued_prompts.len());
-                let coalescing_floor = record
-                    .queued_prompts
-                    .iter()
-                    .take(following)
-                    .rposition(|queued| queued.source == QueuedPromptSource::TypedMailbox)
-                    .map_or(0, |position| position + 1);
-                if let Some((existing_index, _)) = record
-                    .queued_prompts
-                    .iter()
-                    .enumerate()
-                    .take(following)
-                    .skip(coalescing_floor)
-                    .find(|(_, queued)| {
-                        !typed
-                            && !queued.has_stored_history()
-                            && !durability_holds.contains_key(&queued.pending_prompt.id)
-                            && queued
-                                .pending_prompt
-                                .source
-                                .as_ref()
-                                .and_then(|candidate| candidate.mailbox.as_ref())
-                                .is_some_and(|mailbox| {
-                                    mailbox.mailbox_id == wakeup.mailbox_id
-                                        && segment.contains(mailbox.sequence)
-                                })
-                    })
-                {
-                    let mut existing = record
+                        })
+                        .unwrap_or(record.queued_prompts.len());
+                    let coalescing_floor = record
                         .queued_prompts
-                        .remove(existing_index)
-                        .expect("queued mailbox index should remain valid");
-                    let existing_sequence = existing
-                        .pending_prompt
-                        .source
-                        .as_ref()
-                        .and_then(|candidate| candidate.mailbox.as_ref())
-                        .map_or(0, |mailbox| mailbox.sequence);
-                    if existing_sequence > wakeup.sequence {
+                        .iter()
+                        .take(following)
+                        .rposition(|queued| {
+                            queued.source == QueuedPromptSource::TypedMailbox
+                                || queued
+                                    .pending_prompt
+                                    .source
+                                    .as_ref()
+                                    .and_then(|source| source.mailbox.as_ref())
+                                    .is_some_and(|mailbox| {
+                                        mailbox.mailbox_id == wakeup.mailbox_id
+                                            && !segment.contains(mailbox.sequence)
+                                    })
+                        })
+                        .map_or(0, |position| position + 1);
+                    if let Some((existing_index, existing)) = record
+                        .queued_prompts
+                        .iter()
+                        .enumerate()
+                        .take(following)
+                        .skip(coalescing_floor)
+                        .find(|(_, queued)| {
+                            !queued.has_stored_history()
+                                && !durability_holds.contains_key(&queued.pending_prompt.id)
+                                && queued
+                                    .pending_prompt
+                                    .source
+                                    .as_ref()
+                                    .and_then(|candidate| candidate.mailbox.as_ref())
+                                    .is_some_and(|mailbox| {
+                                        mailbox.mailbox_id == wakeup.mailbox_id
+                                            && segment.contains(mailbox.sequence)
+                                    })
+                        })
+                    {
+                        let existing_sequence = existing
+                            .pending_prompt
+                            .source
+                            .as_ref()
+                            .and_then(|candidate| candidate.mailbox.as_ref())
+                            .map_or(0, |mailbox| mailbox.sequence);
                         // A narrower recovery query can legitimately find an older
                         // never-woken row while a newer wake is already queued.
                         // The existing wake covers that row; never regress the
                         // prompt's receipt metadata to the older sequence.
-                    } else if existing.pending_prompt.text != text
-                        || existing.pending_prompt.source.as_ref() != Some(&source)
-                    {
-                        existing.pending_prompt.timestamp = stamp_now();
-                        existing.pending_prompt.text = text;
-                        existing.pending_prompt.source = Some(source);
-                        changed = true;
-                    }
-                    // Like an Engram-retained head, a head held for its
-                    // durability acknowledgement is never overtaken.
-                    if promote_existing_to_front
-                        && !record
+                        let needs_content_update = existing_sequence <= wakeup.sequence
+                            && (existing.pending_prompt.text != text
+                                || existing.pending_prompt.source.as_ref() != Some(&source));
+                        // Like an Engram-retained head, a head held for its
+                        // durability acknowledgement is never overtaken.
+                        let can_promote = promote_existing_to_front
+                            && existing_index != 0
+                            && !record
+                                .queued_prompts
+                                .front()
+                                .is_some_and(QueuedPromptRecord::has_stored_history)
+                            && !queued_head_held_for_durability(record);
+                        if !needs_content_update && !can_promote {
+                            continue;
+                        }
+                        let record = inner
+                            .session_mut_by_index(index)
+                            .expect("session index should be valid");
+                        let mut existing = record
                             .queued_prompts
-                            .front()
-                            .is_some_and(QueuedPromptRecord::has_stored_history)
-                        && !queued_head_held_for_durability(record)
-                    {
-                        record.queued_prompts.push_front(existing);
-                        changed |= existing_index != 0;
-                    } else {
-                        record.queued_prompts.insert(existing_index, existing);
+                            .remove(existing_index)
+                            .expect("queued mailbox index should remain valid");
+                        if needs_content_update {
+                            existing.pending_prompt.timestamp = stamp_now();
+                            existing.pending_prompt.text = text;
+                            existing.pending_prompt.source = Some(source);
+                            changed = true;
+                        }
+                        if can_promote {
+                            record.queued_prompts.push_front(existing);
+                            changed = true;
+                        } else {
+                            record.queued_prompts.insert(existing_index, existing);
+                        }
+                        continue;
                     }
-                    continue;
                 }
 
                 let prompt_id = inner.next_message_id();
@@ -669,7 +892,7 @@ impl AppState {
                                 .is_some_and(|mailbox| {
                                     (mailbox.mailbox_id == wakeup.mailbox_id
                                         && mailbox.sequence > wakeup.sequence
-                                        && (typed
+                                        && (stored_typed
                                             || queued.source == QueuedPromptSource::TypedMailbox
                                             || !segment.contains(mailbox.sequence)))
                                         || fenced_relays.iter().any(|(id, name, sequence)| {
@@ -692,7 +915,7 @@ impl AppState {
                         engram_bind: None,
                         engram_evaluate: None,
                         engram_interrupted: false,
-                        source: if typed {
+                        source: if runtime_typed {
                             QueuedPromptSource::TypedMailbox
                         } else {
                             QueuedPromptSource::Mailbox
@@ -715,7 +938,9 @@ impl AppState {
             let mut relay_owner = None;
             let mut local_head_owner = None;
             if let Some((principal, _, _)) = expected_relay {
-                for (mailbox, sequence, _, typed, segment) in &recovered_through {
+                for (mailbox, _, sequence, _, _stored_typed, runtime_typed, segment) in
+                    &recovered_through
+                {
                     let Some(locator) = MailboxRelayLocator::decode(mailbox, false)
                         .map_err(|error| anyhow!(error.message))?
                     else {
@@ -735,7 +960,7 @@ impl AppState {
                                         queued,
                                         source.sequence,
                                         *sequence,
-                                        *typed,
+                                        *runtime_typed,
                                     )
                             })
                     });
@@ -753,7 +978,7 @@ impl AppState {
                                 &locator.home,
                                 &locator.id,
                                 *sequence,
-                                *typed,
+                                *runtime_typed,
                                 *segment,
                                 self.federation_executor_wake_signal.clone(),
                             )
@@ -766,30 +991,364 @@ impl AppState {
                                 &locator.home,
                                 &locator.id,
                                 *sequence,
-                                *typed,
+                                *runtime_typed,
                                 *segment,
                             );
                         }
                     }
                 }
             }
-            if changed {
+            let mut async_boot_row_proof: Option<(
+                u64,
+                crate::persist::PersistSessionWriteStamp,
+                std::time::Instant,
+                crate::engram::host_adapter::EngramBudgetClock,
+                std::sync::Arc<(std::sync::Mutex<u64>, std::sync::Condvar)>,
+            )> = None;
+            let mut boot_row_proof_already_in_flight = false;
+            if recovery == MailboxWakeupRecovery::AllUnreadAfterBoot {
+                let local_boundaries: Vec<crate::turn::BootAllUnreadRecoveredBoundary> =
+                    if expected_relay.is_none() {
+                        recovered_through
+                            .iter()
+                            .filter_map(
+                                |(
+                                    mailbox_id,
+                                    message_id,
+                                    sequence,
+                                    storage_key,
+                                    stored_typed,
+                                    runtime_typed,
+                                    segment,
+                                )| {
+                                    storage_key.as_ref().map(|storage_key| {
+                                        crate::turn::BootAllUnreadRecoveredBoundary {
+                                            mailbox_id: mailbox_id.clone(),
+                                            message_id: message_id.clone(),
+                                            sequence: *sequence,
+                                            storage_key: storage_key.clone(),
+                                            stored_typed: *stored_typed,
+                                            runtime_typed: *runtime_typed,
+                                            segment: *segment,
+                                        }
+                                    })
+                                },
+                            )
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                if local_boundaries.is_empty() {
+                    inner.boot_all_unread_row_proofs.remove(session_id);
+                    if changed {
+                        let record = inner
+                            .session_mut_by_index(index)
+                            .expect("session index should be valid");
+                        record.sync_queue_layout();
+                        #[cfg(test)]
+                        let injected_commit_error =
+                            TEST_WAKE_QUEUE_COMMIT_FAULT_HOOK.with(|slot| {
+                                slot.borrow_mut()
+                                    .as_mut()
+                                    .and_then(|hook| hook(session_id, recovery))
+                            });
+                        #[cfg(not(test))]
+                        let injected_commit_error: Option<anyhow::Error> = None;
+                        let commit_result = match injected_commit_error {
+                            Some(err) => Err(err),
+                            None => {
+                                self.commit_session_locked_with_dispatch(&mut inner, session_id)
+                            }
+                        };
+                        if let Err(err) = commit_result {
+                            if let Some(original) = original_record {
+                                inner.sessions[index] = original;
+                                inner.stamp_session_at_index(index);
+                            }
+                            return Err(err);
+                        }
+                    }
+                } else {
+                    let clock = budget_clock
+                        .clone()
+                        .unwrap_or_else(|| inner.engram_budget_clock_snapshot());
+                    let now = clock.now();
+                    let current_stamp =
+                        crate::persist::PersistSessionWriteStamp::capture(&inner.sessions[index]);
+                    let current_bound_carriers: Vec<crate::turn::BootAllUnreadProvedBoundary> =
+                        local_boundaries
+                            .iter()
+                            .filter_map(|boundary| {
+                                capture_boot_all_unread_carrier_locked(
+                                    &inner.sessions[index],
+                                    boundary,
+                                )
+                            })
+                            .collect();
+                    let all_local_boundaries_bound =
+                        current_bound_carriers.len() == local_boundaries.len();
+                    // Reuse an earlier own-row proof across `mark` failures ONLY
+                    // when no queue change occurred, the current session write
+                    // stamp is still covered by `proven_minimum`, AND every
+                    // boundary in this batch is backed by the exact same proved
+                    // carrier (session, storage_key, segment, typed, prompt/active
+                    // identity, and range).
+                    let already_proven = !changed
+                        && all_local_boundaries_bound
+                        && inner
+                            .boot_all_unread_row_proofs
+                            .get(session_id)
+                            .is_some_and(|proof| {
+                                proof.in_flight.is_none()
+                                    && proof.proven_minimum.as_ref().is_some_and(|proven| {
+                                        proven.covers(&proof.required_minimum)
+                                            && proven.covers(&current_stamp)
+                                    })
+                                    && current_bound_carriers
+                                        .iter()
+                                        .all(|b| proof.proven_boundaries.contains(b))
+                            });
+                    // Keep an active in-flight proof untouched (without shifting
+                    // its target on unrelated stamp changes) ONLY when every
+                    // current boundary/carrier is already bound in that attempt.
+                    // Any new or changed carrier starts a fresh attempt.
+                    let active_in_flight = !changed
+                        && all_local_boundaries_bound
+                        && inner
+                            .boot_all_unread_row_proofs
+                            .get(session_id)
+                            .and_then(|proof| proof.in_flight.as_ref())
+                            .is_some_and(|attempt| {
+                                now < attempt.deadline
+                                    && current_bound_carriers
+                                        .iter()
+                                        .all(|b| attempt.bound_carriers.contains(b))
+                            });
+                    if active_in_flight {
+                        // One active proof per session: keep the existing
+                        // `AllUnreadMailbox` hold without spawning duplicates.
+                        inner
+                            .boot_mailbox_recovery_failed_sessions
+                            .entry(session_id.to_owned())
+                            .or_insert_with(|| crate::turn::BootSessionRecoveryHold {
+                                phase: crate::turn::BootSessionRecoveryPhase::AllUnreadMailbox,
+                                reason: "awaiting own-row persistence proof".to_owned(),
+                                proof_ready_for_release: false,
+                            });
+                        boot_row_proof_already_in_flight = true;
+                    } else if !already_proven {
+                        let record = inner
+                            .session_mut_by_index(index)
+                            .expect("session index should be valid");
+                        if changed {
+                            // Recovery may move a live wake or insert one before history.
+                            record.sync_queue_layout();
+                        } else {
+                            // Deduplicated carrier with no proven own-row cut
+                            // still needs a session stamp so the writer
+                            // validates and commits this row before recovery
+                            // marks `recoveredWake`.
+                            inner.stamp_session_at_index(index);
+                        }
+                        #[cfg(test)]
+                        let injected_commit_error =
+                            TEST_WAKE_QUEUE_COMMIT_FAULT_HOOK.with(|slot| {
+                                slot.borrow_mut()
+                                    .as_mut()
+                                    .and_then(|hook| hook(session_id, recovery))
+                            });
+                        #[cfg(not(test))]
+                        let injected_commit_error: Option<anyhow::Error> = None;
+                        let commit_result = match injected_commit_error {
+                            Some(err) => Err(err),
+                            None => {
+                                self.commit_session_locked_with_dispatch(&mut inner, session_id)
+                            }
+                        };
+                        match commit_result {
+                            Err(err) => {
+                                if changed && let Some(original) = original_record {
+                                    inner.sessions[index] = original;
+                                    inner.stamp_session_at_index(index);
+                                }
+                                return Err(err);
+                            }
+                            Ok((_, crate::state::sse_broadcast::PersistDispatch::Synchronous)) => {
+                                // Synchronous own-row commit already proved
+                                // this session's row saved on SQLite; no extra
+                                // fence. Retain the proven stamp and exact
+                                // bound carriers in case marking `recoveredWake`
+                                // fails and retries.
+                                let proven = crate::persist::PersistSessionWriteStamp::capture(
+                                    &inner.sessions[index],
+                                );
+                                let post_commit_bound_carriers: Vec<
+                                    crate::turn::BootAllUnreadProvedBoundary,
+                                > = local_boundaries
+                                    .iter()
+                                    .filter_map(|boundary| {
+                                        capture_boot_all_unread_carrier_locked(
+                                            &inner.sessions[index],
+                                            boundary,
+                                        )
+                                    })
+                                    .collect();
+                                let all_bound =
+                                    post_commit_bound_carriers.len() == local_boundaries.len();
+                                inner.boot_all_unread_row_proofs.insert(
+                                    session_id.to_owned(),
+                                    crate::turn::BootAllUnreadRowProofState {
+                                        required_minimum: proven.clone(),
+                                        proven_minimum: all_bound.then_some(proven),
+                                        proven_boundaries: post_commit_bound_carriers,
+                                        last_settled_attempt_id: None,
+                                        in_flight: None,
+                                    },
+                                );
+                            }
+                            Ok((
+                                _,
+                                crate::state::sse_broadcast::PersistDispatch::BackgroundQueued,
+                            )) => {
+                                let minimum = crate::persist::PersistSessionWriteStamp::capture(
+                                    &inner.sessions[index],
+                                );
+                                let post_commit_bound_carriers = local_boundaries
+                                    .iter()
+                                    .filter_map(|boundary| {
+                                        capture_boot_all_unread_carrier_locked(
+                                            &inner.sessions[index],
+                                            boundary,
+                                        )
+                                    })
+                                    .collect();
+                                inner.next_boot_all_unread_proof_attempt_id = inner
+                                    .next_boot_all_unread_proof_attempt_id
+                                    .saturating_add(1);
+                                let attempt_id = inner.next_boot_all_unread_proof_attempt_id;
+                                let deadline =
+                                    now + crate::prompt_queue::HUMAN_PROMPT_PERSISTENCE_BUDGET;
+                                // Install both the `AllUnreadMailbox` hold and
+                                // attempt identity under `StateInner` BEFORE
+                                // dropping the lock or sending the fence so no
+                                // early callback can race ahead of registration.
+                                inner.boot_all_unread_row_proofs.insert(
+                                    session_id.to_owned(),
+                                    crate::turn::BootAllUnreadRowProofState {
+                                        required_minimum: minimum.clone(),
+                                        proven_minimum: None,
+                                        proven_boundaries: Vec::new(),
+                                        last_settled_attempt_id: None,
+                                        in_flight: Some(crate::turn::BootAllUnreadProofAttempt {
+                                            attempt_id,
+                                            minimum: minimum.clone(),
+                                            deadline,
+                                            recovered_through: local_boundaries,
+                                            bound_carriers: post_commit_bound_carriers,
+                                        }),
+                                    },
+                                );
+                                inner.boot_mailbox_recovery_failed_sessions.insert(
+                                    session_id.to_owned(),
+                                    crate::turn::BootSessionRecoveryHold {
+                                        phase:
+                                            crate::turn::BootSessionRecoveryPhase::AllUnreadMailbox,
+                                        reason: "awaiting own-row persistence proof".to_owned(),
+                                        proof_ready_for_release: false,
+                                    },
+                                );
+                                async_boot_row_proof = Some((
+                                    attempt_id,
+                                    minimum,
+                                    deadline,
+                                    clock,
+                                    inner.persist_tick_signal.clone(),
+                                ));
+                            }
+                        }
+                    }
+                }
+            } else if changed {
                 let record = inner
                     .session_mut_by_index(index)
                     .expect("session index should be valid");
                 // Recovery may move a live wake or insert one before history.
                 record.sync_queue_layout();
-                self.commit_locked(&mut inner)?;
+                #[cfg(test)]
+                let injected_commit_error = TEST_WAKE_QUEUE_COMMIT_FAULT_HOOK.with(|slot| {
+                    slot.borrow_mut()
+                        .as_mut()
+                        .and_then(|hook| hook(session_id, recovery))
+                });
+                #[cfg(not(test))]
+                let injected_commit_error: Option<anyhow::Error> = None;
+                let commit_result = match injected_commit_error {
+                    Some(err) => Err(err),
+                    None => self.commit_locked(&mut inner).map(|_| ()),
+                };
+                if let Err(err) = commit_result {
+                    if let Some(original) = original_record {
+                        inner.sessions[index] = original;
+                        inner.stamp_session_at_index(index);
+                    }
+                    return Err(err);
+                }
             }
             drop(inner);
             drop(relay_link);
-            for (mailbox_id, sequence, storage_key, _, _) in recovered_through {
+            if let Some((attempt_id, minimum, deadline, clock, persist_tick_signal)) =
+                async_boot_row_proof
+            {
+                let pending_fence = self.dispatch_boot_all_unread_row_proof_fence(
+                    session_id,
+                    attempt_id,
+                    minimum,
+                    deadline,
+                    clock,
+                    persist_tick_signal,
+                );
+                if let Some(pending) = pending_row_proof_out {
+                    *pending = Some(Some(pending_fence));
+                }
+                return Ok(MailboxWakeQueueOutcome {
+                    accepted: true,
+                    changed,
+                    relay_owner,
+                    local_head_owner,
+                });
+            }
+            if boot_row_proof_already_in_flight {
+                if let Some(pending) = pending_row_proof_out {
+                    *pending = Some(None);
+                }
+                return Ok(MailboxWakeQueueOutcome {
+                    accepted: true,
+                    changed,
+                    relay_owner,
+                    local_head_owner,
+                });
+            }
+            for (mailbox_id, _, sequence, storage_key, _, _, _) in recovered_through {
                 if expected_relay.is_some() {
                     continue;
                 }
                 let Some(storage_key) = storage_key else {
                     continue;
                 };
+                #[cfg(test)]
+                {
+                    let mark_hook = Self::clone_test_wake_queue_mark_fault_hook();
+                    let injected_mark_error = mark_hook.and_then(|hook| {
+                        hook.lock().expect("mark fault hook mutex poisoned")(
+                            session_id,
+                            &mailbox_id,
+                            recovery,
+                        )
+                    });
+                    if let Some(err) = injected_mark_error {
+                        return Err(err);
+                    }
+                }
                 self.mailbox_store.mark_notifications_recovered_through(
                     &storage_key,
                     &mailbox_id,
@@ -803,6 +1362,124 @@ impl AppState {
                 relay_owner,
                 local_head_owner,
             });
+        }
+    }
+
+    fn dispatch_boot_all_unread_row_proof_fence(
+        &self,
+        session_id: &str,
+        attempt_id: u64,
+        minimum: crate::persist::PersistSessionWriteStamp,
+        deadline: std::time::Instant,
+        clock: crate::engram::host_adapter::EngramBudgetClock,
+        persist_tick_signal: std::sync::Arc<(std::sync::Mutex<u64>, std::sync::Condvar)>,
+    ) -> PendingBootAllUnreadFence {
+        let (fence, waiter) = crate::persist::PersistFence::new_with_clock(
+            crate::persist::PersistFenceTarget::HumanPromptRow {
+                session_id: session_id.to_owned(),
+                minimum,
+            },
+            deadline,
+            clock,
+        );
+        let settled =
+            std::sync::Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+        let settled_signal = BootAllUnreadSettledSignal(settled.clone());
+        let state = self.clone();
+        let sid = session_id.to_owned();
+        #[cfg(test)]
+        let mark_hook = Self::clone_test_wake_queue_mark_fault_hook();
+        #[cfg(test)]
+        let result_hook =
+            TEST_BOOT_ALL_UNREAD_ROW_PROOF_RESULT_HOOK.with(|slot| slot.borrow().clone());
+        #[cfg(test)]
+        let durability_result_hook =
+            crate::TEST_QUEUED_PROMPT_DURABILITY_RESULT_HOOK.with(|slot| slot.borrow().clone());
+        #[cfg(test)]
+        let durability_after_settle_hook =
+            crate::TEST_QUEUED_PROMPT_DURABILITY_AFTER_SETTLE.with(|slot| slot.borrow().clone());
+        let fence = fence.on_resolved(move |result| {
+            {
+                let mut tick = persist_tick_signal
+                    .0
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                *tick = tick.wrapping_add(1);
+                persist_tick_signal.1.notify_all();
+            }
+            let settlement_lifetime = state.persist_settlement_lifetime.clone();
+            let log_sid = sid.clone();
+            #[cfg(test)]
+            let mark_hook = mark_hook;
+            #[cfg(test)]
+            let result_hook = result_hook;
+            #[cfg(test)]
+            let durability_result_hook = durability_result_hook;
+            #[cfg(test)]
+            let durability_after_settle_hook = durability_after_settle_hook;
+            match settlement_lifetime.spawn("boot-all-unread-row-proof", move || {
+                let _settled = settled_signal;
+                #[cfg(test)]
+                {
+                    crate::TEST_QUEUED_PROMPT_DURABILITY_RESULT_HOOK
+                        .with(|slot| *slot.borrow_mut() = durability_result_hook);
+                    crate::TEST_QUEUED_PROMPT_DURABILITY_AFTER_SETTLE
+                        .with(|slot| *slot.borrow_mut() = durability_after_settle_hook);
+                }
+                #[cfg(test)]
+                let result = if let Some(hook) = result_hook {
+                    hook(&sid, attempt_id, result)
+                } else {
+                    result
+                };
+                #[cfg(test)]
+                state.settle_boot_all_unread_row_proof(&sid, attempt_id, result, mark_hook);
+                #[cfg(not(test))]
+                state.settle_boot_all_unread_row_proof(&sid, attempt_id, result);
+                #[cfg(test)]
+                {
+                    crate::TEST_QUEUED_PROMPT_DURABILITY_RESULT_HOOK
+                        .with(|slot| *slot.borrow_mut() = None);
+                    crate::TEST_QUEUED_PROMPT_DURABILITY_AFTER_SETTLE
+                        .with(|slot| *slot.borrow_mut() = None);
+                }
+            }) {
+                Ok(true) => {}
+                Ok(false) => eprintln!(
+                    "mailbox> suppressed boot own-row durability settlement for `{log_sid}` during persist shutdown; session stays held"
+                ),
+                Err(error) => eprintln!(
+                    "mailbox> could not start boot own-row durability settlement thread for `{log_sid}`; session stays held: {error}"
+                ),
+            }
+        });
+        if self
+            .persist_tx
+            .send(crate::PersistRequest::Fence(Box::new(fence)))
+            .is_err()
+        {
+            // Dropping the unsent fence already invoked `on_resolved` with
+            // `WorkerStopped` when settlement spawning is open; when spawning
+            // has closed or failed, settle synchronously off-lock so `in_flight`
+            // clears for the synchronous retry fallback.
+            #[cfg(test)]
+            self.settle_boot_all_unread_row_proof(
+                session_id,
+                attempt_id,
+                Err(crate::persist::PersistFenceError::WorkerStopped),
+                Self::clone_test_wake_queue_mark_fault_hook(),
+            );
+            #[cfg(not(test))]
+            self.settle_boot_all_unread_row_proof(
+                session_id,
+                attempt_id,
+                Err(crate::persist::PersistFenceError::WorkerStopped),
+            );
+        }
+        PendingBootAllUnreadFence {
+            session_id: session_id.to_owned(),
+            waiter,
+            settled,
         }
     }
 
@@ -839,6 +1516,139 @@ impl AppState {
                 notification.through_sequence, notification.session_id
             );
         }
+    }
+}
+
+pub(crate) fn capture_boot_all_unread_carrier_locked(
+    record: &crate::state::SessionRecord,
+    boundary: &crate::turn::BootAllUnreadRecoveredBoundary,
+) -> Option<crate::turn::BootAllUnreadProvedBoundary> {
+    if boundary.stored_typed
+        && record
+            .cancelled_typed_mailbox_messages
+            .contains(&boundary.message_id)
+    {
+        return None;
+    }
+    if let Some(active) = record
+        .active_turn_mailbox_notification
+        .as_ref()
+        .filter(|active| {
+            active.mailbox_id == boundary.mailbox_id
+                && active.typed_test_request == boundary.runtime_typed
+                && if boundary.stored_typed {
+                    active.through_sequence == boundary.sequence
+                } else {
+                    active.through_sequence >= boundary.sequence
+                        && boundary.segment.contains(active.through_sequence)
+                }
+        })
+    {
+        return Some(crate::turn::BootAllUnreadProvedBoundary {
+            session_id: record.session.id.clone(),
+            storage_key: boundary.storage_key.clone(),
+            mailbox_id: boundary.mailbox_id.clone(),
+            message_id: boundary.message_id.clone(),
+            sequence: boundary.sequence,
+            stored_typed: boundary.stored_typed,
+            runtime_typed: boundary.runtime_typed,
+            segment: boundary.segment,
+            carrier: crate::turn::BootAllUnreadCarrierIdentity::ActiveTurn {
+                sequence: active.through_sequence,
+            },
+        });
+    }
+    for queued in &record.queued_prompts {
+        let Some(mailbox) = queued
+            .pending_prompt
+            .source
+            .as_ref()
+            .and_then(|source| source.mailbox.as_ref())
+        else {
+            continue;
+        };
+        let matches = (queued.source == QueuedPromptSource::TypedMailbox) == boundary.runtime_typed
+            && mailbox.mailbox_id == boundary.mailbox_id
+            && if boundary.stored_typed {
+                mailbox.message_id == boundary.message_id && mailbox.sequence == boundary.sequence
+            } else {
+                mailbox.sequence >= boundary.sequence && boundary.segment.contains(mailbox.sequence)
+            };
+        if matches {
+            return Some(crate::turn::BootAllUnreadProvedBoundary {
+                session_id: record.session.id.clone(),
+                storage_key: boundary.storage_key.clone(),
+                mailbox_id: boundary.mailbox_id.clone(),
+                message_id: boundary.message_id.clone(),
+                sequence: boundary.sequence,
+                stored_typed: boundary.stored_typed,
+                runtime_typed: boundary.runtime_typed,
+                segment: boundary.segment,
+                carrier: crate::turn::BootAllUnreadCarrierIdentity::Queued {
+                    prompt_id: queued.pending_prompt.id.clone(),
+                    message_id: mailbox.message_id.clone(),
+                    sequence: mailbox.sequence,
+                },
+            });
+        }
+    }
+    None
+}
+
+pub(crate) fn proved_boundary_still_matches_locked(
+    record: &crate::state::SessionRecord,
+    proved: &crate::turn::BootAllUnreadProvedBoundary,
+) -> bool {
+    if record.session.id != proved.session_id {
+        return false;
+    }
+    if proved.stored_typed
+        && record
+            .cancelled_typed_mailbox_messages
+            .contains(&proved.message_id)
+    {
+        return false;
+    }
+    match &proved.carrier {
+        crate::turn::BootAllUnreadCarrierIdentity::ActiveTurn { sequence } => record
+            .active_turn_mailbox_notification
+            .as_ref()
+            .is_some_and(|active| {
+                active.mailbox_id == proved.mailbox_id
+                    && active.typed_test_request == proved.runtime_typed
+                    && active.through_sequence == *sequence
+                    && if proved.stored_typed {
+                        active.through_sequence == proved.sequence
+                    } else {
+                        active.through_sequence >= proved.sequence
+                            && proved.segment.contains(active.through_sequence)
+                    }
+            }),
+        crate::turn::BootAllUnreadCarrierIdentity::Queued {
+            prompt_id,
+            message_id,
+            sequence,
+        } => record.queued_prompts.iter().any(|queued| {
+            queued.pending_prompt.id == *prompt_id
+                && (queued.source == QueuedPromptSource::TypedMailbox) == proved.runtime_typed
+                && queued
+                    .pending_prompt
+                    .source
+                    .as_ref()
+                    .and_then(|source| source.mailbox.as_ref())
+                    .is_some_and(|mailbox| {
+                        mailbox.mailbox_id == proved.mailbox_id
+                            && mailbox.message_id == *message_id
+                            && mailbox.sequence == *sequence
+                            && if proved.stored_typed {
+                                mailbox.message_id == proved.message_id
+                                    && mailbox.sequence == proved.sequence
+                            } else {
+                                mailbox.sequence >= proved.sequence
+                                    && proved.segment.contains(mailbox.sequence)
+                            }
+                    })
+        }),
     }
 }
 

@@ -739,6 +739,7 @@ impl AppState {
         // Real boot keeps named-root continuations fenced until post-listen
         // boot has materialized unread mailbox wakes and restart-recovery prompts.
         inner.boot_queue_predecessors_ready = false;
+        inner.boot_initial_recovery_phase_complete = false;
         if inner
             .metadata_predecessor
             .load(std::sync::atomic::Ordering::Acquire)
@@ -915,6 +916,11 @@ impl AppState {
         // checks.
         let boot_persist_cache_seed =
             boot_persistence_connection.map(|connection| (persistence_path.clone(), connection));
+        let persist_tick_signal_for_persist = inner_for_persist
+            .lock()
+            .expect("state mutex poisoned")
+            .persist_tick_signal
+            .clone();
         #[cfg(test)]
         let mut test_persist_write_hook =
             TEST_BOOT_PERSIST_WRITE_HOOK.with(|slot| slot.borrow_mut().take());
@@ -1023,6 +1029,14 @@ impl AppState {
                             &mut fences,
                             &mut timings,
                         );
+                        {
+                            let mut tick = persist_tick_signal_for_persist
+                                .0
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            *tick = tick.wrapping_add(1);
+                            persist_tick_signal_for_persist.1.notify_all();
+                        }
                         persist_observe_phase("bookkeeping");
                         bookkeeping_started = Some(std::time::Instant::now());
                         let persisted_session_ids = match persisted {
@@ -1337,6 +1351,12 @@ impl AppState {
                     Ok(())
                 })();
                 if let Err(error) = result {
+                    // Fail closed: delegation_inventory_http_guard keeps
+                    // session/state/mailbox routes returning 503 while
+                    // delegation inventory readiness remains false, and
+                    // boot_queue_predecessors_ready stays false so background
+                    // drains never bypass unrecovered mailbox or restart
+                    // predecessors.
                     eprintln!("startup> post-listen recovery unavailable: {error:#}");
                 }
             })
@@ -1361,18 +1381,40 @@ impl AppState {
         // the workflow activation drains the recovered mailbox wake first.
         self.reconcile_unread_mailbox_wakeups_after_boot();
         self.resume_interrupted_root_sessions_after_boot();
+        // Place recovered rejected waits in FIFO order behind protected stored
+        // history, recovered leading mailbox wakes, and any restart-recovery
+        // prompt while the boot predecessor barrier is still active. Any
+        // session whose row-bound commit fails stays held behind its
+        // per-session barrier while healthy sessions proceed through release.
+        let boot_rejected = self.requeue_boot_rejected_wait_rows();
         // Activate persisted or newly settled named-root continuations only
-        // after boot has materialized unread mailbox wakes and restart-recovery
-        // prompts ahead of them in FIFO order.
-        self.resume_ready_named_root_continuations_after_boot();
-        self.request_recovered_wait_rows();
+        // after boot has materialized unread mailbox wakes, restart-recovery
+        // prompts, and recovered rejected waits ahead of them in FIFO order.
+        let deferred_ordinary = self.release_boot_queue_predecessors_and_wake_continuations();
+        for (session_id, prompt_id) in boot_rejected.durability_requests {
+            self.request_queued_prompt_durability(&session_id, &prompt_id);
+        }
+        self.request_recovered_wait_rows_after_boot_placement();
         if let Err(err) = self.reconcile_delegation_waits_after_boot() {
             eprintln!("delegation wait> failed reconciling pending waits after boot: {err:#}");
         }
         if let Err(err) = self.resume_pending_orchestrator_transitions() {
             eprintln!("orchestrator> failed resuming pending transitions: {err:#}");
         }
-        self.dispatch_orphaned_workflow_prompts();
+        let attempted_workflows = self.dispatch_orphaned_workflow_prompts_returning_attempted();
+        self.dispatch_boot_deferred_ordinary_wakes(deferred_ordinary, &attempted_workflows);
+        let ready_after_boot = {
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
+            inner.boot_initial_recovery_phase_complete = true;
+            if self.host_is_shutting_down() {
+                Vec::new()
+            } else {
+                Self::claim_boot_proof_ready_sessions_locked(&mut inner)
+            }
+        };
+        for session_id in ready_after_boot {
+            self.finish_boot_session_recovery_with_in_flight_guard(&session_id);
+        }
         // The handoff watchdog starts only after the boot reconcile above, so
         // its first pass cannot race it; that first pass is the ledger's own
         // boot reconcile (a changed claim, a lost offer prompt).

@@ -130,7 +130,7 @@ impl AppState {
             }
         };
 
-        let (snapshot, proof) =
+        let (snapshot, stop_withdrawal) =
             match self.commit_session_locked_with_dispatch(&mut inner, session_id) {
                 Ok((revision, dispatch)) => {
                     self.publish_test_run_waits_consumed(
@@ -145,9 +145,11 @@ impl AppState {
                         revision,
                         &stopped_delegation_waits.consumed_waits,
                     );
+                    let stop_withdrawal = withdrawal
+                        .map(|w| w.finish_committed_stop_locked(&mut inner, index, dispatch));
                     (
                         self.immutable_state_snapshot_locked(&inner),
-                        withdrawal.and_then(|w| w.committed(&inner.sessions[index], dispatch)),
+                        stop_withdrawal,
                     )
                 }
                 Err(error) => {
@@ -161,7 +163,8 @@ impl AppState {
                 }
             };
         drop(inner);
-        self.confirm_wait_withdrawal(proof)?;
+        let stop_withdrawal_guard = stop_withdrawal.map(|w| w.into_guard(self));
+        self.confirm_stop_withdrawal(session_id, stop_withdrawal_guard, None)?;
         Ok(Some(snapshot.materialize()))
     }
 }

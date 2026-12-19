@@ -308,6 +308,10 @@ impl StateInner {
             operator_stop_generation: 0,
             engram_mcp_revocation_pending: false,
             deferred_stop_callbacks: Vec::new(),
+            in_flight_boot_workflow_retries: HashMap::new(),
+            boot_leading_mailbox_retry: crate::turn::BootLeadingMailboxRetryState::Unused,
+            orphan_error_recovery_eligible: false,
+            active_wait_carrier_dedicated_reset: None,
             engram: EngramSessionState::default(),
             hidden: false,
             // Freshly created records start unstamped; the call path
@@ -878,6 +882,18 @@ impl StateInner {
             return None;
         }
         let record = self.sessions.remove(index);
+        self.wait_behind_predecessor_wakes
+            .retain(|_, target| target.session_id != record.session.id);
+        self.pending_wait_withdrawal_barriers
+            .remove(&record.session.id);
+        self.failed_wait_withdrawal_predecessors
+            .remove(&record.session.id);
+        self.deferred_failed_withdrawal_prunes.retain(|_, entries| {
+            entries.retain(|(sid, _)| sid != &record.session.id);
+            !entries.is_empty()
+        });
+        self.wait_predecessor_dependencies
+            .retain(|(sid, _), _| sid != &record.session.id);
         for id in record.wait_prompt_ids.iter() {
             if let Some(resume) = record
                 .prompt_deliveries

@@ -1279,6 +1279,7 @@ async fn shutdown_at(f: &Fixture, writer: &DeliveryWriter, id: &str, phase: Shut
                 .unwrap();
         crate::prompt_queue::wait_delivery::recover(&mut inner);
         *state.inner.lock().unwrap() = inner;
+        state.resume_ready_named_root_continuations_after_boot();
         state.request_recovered_wait_rows();
         state.dispatch_orphaned_workflow_prompts();
         let (token, runtime_input, prompts) =

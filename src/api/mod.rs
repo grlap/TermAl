@@ -349,6 +349,7 @@ fn deliver_turn_dispatch_holding(
                 PromptDeliveryOutcome::Rejected(detail.clone()),
                 federation.as_ref(),
             );
+            state.settle_in_flight_boot_workflow_retry(&session_id, generation, rejected);
             return if rejected {
                 TurnDispatchDeliveryOutcome::Rejected(ApiError::internal(detail))
             } else {
@@ -372,6 +373,11 @@ pub(crate) fn deliver_turn_dispatch_now(
 ) -> TurnDispatchDeliveryOutcome {
     if state.host_is_shutting_down() {
         state.hold_unsent_dispatch_for_shutdown(&dispatch);
+        state.settle_in_flight_boot_workflow_retry(
+            dispatch.session_id(),
+            dispatch.active_turn_generation(),
+            false,
+        );
         return TurnDispatchDeliveryOutcome::Held { error: None };
     }
     let session_id = dispatch.session_id().to_owned();
@@ -383,23 +389,30 @@ pub(crate) fn deliver_turn_dispatch_now(
     // other outcome leaves it handing off until the runtime acknowledges it
     // (prompt_delivery.rs).
     match &outcome {
-        TurnDispatchDeliveryOutcome::Rejected(error) => state.note_prompt_handoff_outcome(
-            &session_id,
-            Some(active_turn_generation),
-            PromptDeliveryOutcome::Rejected(error.message.clone()),
-            federation.as_ref(),
-        ),
-        TurnDispatchDeliveryOutcome::Superseded => state.note_prompt_handoff_outcome(
-            &session_id,
-            Some(active_turn_generation),
-            PromptDeliveryOutcome::Rejected(
-                "the dispatch was superseded before it reached the runtime".to_owned(),
-            ),
-            federation.as_ref(),
-        ),
-        TurnDispatchDeliveryOutcome::Delivered
-        | TurnDispatchDeliveryOutcome::Scheduled
-        | TurnDispatchDeliveryOutcome::Held { .. } => {}
+        TurnDispatchDeliveryOutcome::Rejected(error) => {
+            state.note_prompt_handoff_outcome(
+                &session_id,
+                Some(active_turn_generation),
+                PromptDeliveryOutcome::Rejected(error.message.clone()),
+                federation.as_ref(),
+            );
+            state.settle_in_flight_boot_workflow_retry(&session_id, active_turn_generation, true);
+        }
+        TurnDispatchDeliveryOutcome::Superseded => {
+            state.note_prompt_handoff_outcome(
+                &session_id,
+                Some(active_turn_generation),
+                PromptDeliveryOutcome::Rejected(
+                    "the dispatch was superseded before it reached the runtime".to_owned(),
+                ),
+                federation.as_ref(),
+            );
+            state.settle_in_flight_boot_workflow_retry(&session_id, active_turn_generation, false);
+        }
+        TurnDispatchDeliveryOutcome::Delivered | TurnDispatchDeliveryOutcome::Held { .. } => {
+            state.settle_in_flight_boot_workflow_retry(&session_id, active_turn_generation, false);
+        }
+        TurnDispatchDeliveryOutcome::Scheduled => {}
     }
     state.sync_delegation_attempt_for_child_session(&session_id);
     outcome
@@ -425,6 +438,7 @@ pub(crate) fn note_held_before_hand_off(
         ),
         federation,
     );
+    state.settle_in_flight_boot_workflow_retry(session_id, active_turn_generation, false);
 }
 
 fn deliver_prepared_turn_dispatch_now(

@@ -30,6 +30,9 @@ thread_local! {
     pub(crate) static TEST_WAIT_ACK_OWNER_CAPTURED: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
     pub(crate) static TEST_REPORT_VISITS: std::cell::RefCell<BTreeMap<String, usize>> = const { std::cell::RefCell::new(BTreeMap::new()) };
     pub(crate) static TEST_WITHDRAWAL_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static TEST_CONFIRM_WAIT_WITHDRAWAL_HOOK: std::cell::RefCell<
+        Option<Arc<dyn Fn() -> Option<ApiError> + Send + Sync>>,
+    > = const { std::cell::RefCell::new(None) };
 }
 
 fn count_withdrawal_visit() {
@@ -192,6 +195,67 @@ impl<T> std::ops::Deref for StoredWait<T> {
     }
 }
 
+#[derive(Clone)]
+pub(crate) struct BootWithdrawalProofAttempt {
+    pub(crate) attempt_id: u64,
+    /// Shared target across all boot-tracked prompt IDs withdrawn by the same
+    /// Cancel/Stop/Workflow operation (no full-set copy per `W`).
+    pub(crate) withdrawal: Arc<Withdrawal>,
+    /// True when the triggering commit failed or has not yet proved this
+    /// session's row saved, so retry must persist the current state before
+    /// running the `WaitWithdrawal` fence.
+    pub(crate) needs_commit_before_fence: bool,
+    /// Optional `HumanPromptRow` stamp also required by Cancel's second
+    /// confirmation when a cancelled typed/carrier row was recorded.
+    pub(crate) require_human_row: Option<PersistSessionWriteStamp>,
+    /// True while staged under `StateInner` by `clear_stopped_orchestrator_queued_prompts`
+    /// so `orchestrators/lifecycle.rs` can claim it right after its single
+    /// batch commit, while locked-only callers leave it for the retry tick.
+    pub(crate) staged_workflow: bool,
+}
+
+impl std::fmt::Debug for BootWithdrawalProofAttempt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BootWithdrawalProofAttempt")
+            .field("attempt_id", &self.attempt_id)
+            .field("session_id", &self.withdrawal.session_id)
+            .field("needs_commit_before_fence", &self.needs_commit_before_fence)
+            .field("staged_workflow", &self.staged_workflow)
+            .finish()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BootWithdrawalRetryPhase {
+    WaitWithdrawal,
+    HumanPromptRow,
+}
+
+#[derive(Clone)]
+struct InFlightBootWithdrawalRetry {
+    /// Monotonic per-dispatch run identity, distinct from `group_attempt_id`
+    /// so a post-timeout retry of the same group never collides with a late
+    /// callback from an earlier dispatch.
+    run_id: u64,
+    group_attempt_id: u64,
+    prompt_ids: Vec<String>,
+    phase: BootWithdrawalRetryPhase,
+    deadline: std::time::Instant,
+    require_human_row: Option<PersistSessionWriteStamp>,
+}
+
+impl std::fmt::Debug for InFlightBootWithdrawalRetry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("InFlightBootWithdrawalRetry")
+            .field("run_id", &self.run_id)
+            .field("group_attempt_id", &self.group_attempt_id)
+            .field("prompt_ids", &self.prompt_ids)
+            .field("phase", &self.phase)
+            .field("has_human_row", &self.require_human_row.is_some())
+            .finish()
+    }
+}
+
 #[derive(Default, Clone, Debug)]
 pub(crate) struct WaitRows {
     pub(super) stopping: BTreeMap<String, super::workflow_waits::MemberStop>,
@@ -199,14 +263,32 @@ pub(crate) struct WaitRows {
     // those exact IDs through a failed shared commit or writer fence.
     child_cancels: BTreeMap<String, Arc<BTreeSet<String>>>,
     // Populated only during row load. A crash can separate a durable
-    // refusal from the replacement prompt's commit.
-    rejected: Vec<(String, String)>,
+    // refusal from the replacement prompt's commit. Keyed by `session_id`
+    // (O(log S) lookup/removal) with original ascending sequence order inside
+    // each session bucket.
+    rejected: BTreeMap<String, Vec<String>>,
+    // Boot-placed rejected wait IDs whose `commit_session_locked_with_dispatch`
+    // returned `PersistDispatch::BackgroundQueued` and whose exact durability
+    // proofs are still pending before the session's `RejectedWaitPlacement`
+    // barrier may open.
+    pub(crate) pending_boot_rejected_proofs: BTreeMap<String, Vec<String>>,
+    next_boot_withdrawal_attempt_id: u64,
+    next_boot_withdrawal_retry_run_id: u64,
+    // Shared retryable withdrawal proof targets keyed by `(session_id ->
+    // prompt_id)`. Multiple IDs from one Stop/Workflow share one `Arc<Withdrawal>`
+    // and one `attempt_id`.
+    boot_withdrawal_proof_retries: BTreeMap<String, BTreeMap<String, BootWithdrawalProofAttempt>>,
+    // At most one active non-blocking boot-withdrawal proof retry per session.
+    in_flight_boot_withdrawal_retries: BTreeMap<String, InFlightBootWithdrawalRetry>,
     // The terminal delegation may reach disk before its child's queue.
     loaded_children: BTreeSet<String>,
     // Only rows rebuilt from a marker lack a saved queue position. Keep
     // their prompt IDs and owners until boot requests their first proofs.
     recovered: BTreeMap<String, String>,
     pub(crate) deferred_test_refresh: bool,
+    // Sessions whose deferred test-run wait refresh stayed held behind a
+    // failed `AllUnreadAfterBoot` recovery while healthy sessions progressed.
+    pub(crate) deferred_test_refresh_sessions: BTreeSet<String>,
     // Rows retained on producer commit failure, pending that commit.
     pub(crate) uncommitted: Vec<(String, String)>,
     pub(crate) delegations: BTreeMap<String, StoredWait<DelegationWaitRecord>>,
@@ -664,6 +746,162 @@ impl WaitRows {
             .is_some_and(|id| id == session)
     }
 
+    #[cfg(test)]
+    pub(crate) fn insert_recovered_for_test(&mut self, prompt_id: &str, session: &str) {
+        self.recovered
+            .insert(prompt_id.to_owned(), session.to_owned());
+    }
+
+    #[cfg(test)]
+    pub(crate) fn insert_rejected_for_test(&mut self, session: &str, prompt_id: &str) {
+        self.rejected
+            .entry(session.to_owned())
+            .or_default()
+            .push(prompt_id.to_owned());
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_recovered_for_session_for_test(&self, session: &str) -> bool {
+        self.recovered.values().any(|s| s == session)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_rejected_for_session_for_test(&self, session: &str) -> bool {
+        self.rejected
+            .get(session)
+            .is_some_and(|ids| !ids.is_empty())
+    }
+
+    pub(crate) fn purge_session_ephemeral_boot_entries(&mut self, session_id: &str) -> Vec<String> {
+        self.recovered.retain(|_, session| session != session_id);
+        self.rejected.remove(session_id);
+        let purged_boot_proofs = self
+            .pending_boot_rejected_proofs
+            .remove(session_id)
+            .unwrap_or_default();
+        self.boot_withdrawal_proof_retries.remove(session_id);
+        self.in_flight_boot_withdrawal_retries.remove(session_id);
+        self.deferred_test_refresh_sessions.remove(session_id);
+        purged_boot_proofs
+    }
+
+    fn alloc_boot_withdrawal_attempt_id(&mut self) -> u64 {
+        self.next_boot_withdrawal_attempt_id =
+            self.next_boot_withdrawal_attempt_id.wrapping_add(1).max(1);
+        self.next_boot_withdrawal_attempt_id
+    }
+
+    fn alloc_boot_withdrawal_retry_run_id(&mut self) -> u64 {
+        self.next_boot_withdrawal_retry_run_id = self
+            .next_boot_withdrawal_retry_run_id
+            .wrapping_add(1)
+            .max(1);
+        self.next_boot_withdrawal_retry_run_id
+    }
+
+    /// Registers one shared `Arc<Withdrawal>` proof attempt across the exact
+    /// boot-tracked prompt IDs that are still in `pending_boot_rejected_proofs`
+    /// for `session_id`. No-ops when none of `prompt_ids` are boot-tracked.
+    pub(crate) fn register_boot_withdrawal_proof_retry(
+        &mut self,
+        session_id: &str,
+        prompt_ids: &[String],
+        withdrawal: Arc<Withdrawal>,
+        needs_commit_before_fence: bool,
+        require_human_row: Option<PersistSessionWriteStamp>,
+        staged_workflow: bool,
+    ) -> Option<u64> {
+        let tracked = self.pending_boot_rejected_proofs.get(session_id)?;
+        let matching: Vec<String> = prompt_ids
+            .iter()
+            .filter(|id| tracked.iter().any(|existing| existing == *id))
+            .cloned()
+            .collect();
+        if matching.is_empty() {
+            return None;
+        }
+        let attempt_id = self.alloc_boot_withdrawal_attempt_id();
+        let entry_map = self
+            .boot_withdrawal_proof_retries
+            .entry(session_id.to_owned())
+            .or_default();
+        for id in matching {
+            entry_map.insert(
+                id,
+                BootWithdrawalProofAttempt {
+                    attempt_id,
+                    withdrawal: Arc::clone(&withdrawal),
+                    needs_commit_before_fence,
+                    require_human_row: require_human_row.clone(),
+                    staged_workflow,
+                },
+            );
+        }
+        Some(attempt_id)
+    }
+
+    pub(crate) fn remove_boot_withdrawal_proof_retry_for_id(
+        &mut self,
+        session_id: &str,
+        prompt_id: &str,
+    ) {
+        let remove_session = self
+            .boot_withdrawal_proof_retries
+            .get_mut(session_id)
+            .is_some_and(|map| {
+                map.remove(prompt_id);
+                map.is_empty()
+            });
+        if remove_session {
+            self.boot_withdrawal_proof_retries.remove(session_id);
+        }
+    }
+
+    /// Stages a locked `Withdrawal::clear_workflow` ONLY when it withdrew at
+    /// least one currently boot-tracked prompt ID. Preserves a single shared
+    /// `Arc<Withdrawal>` across all affected boot IDs in that session so
+    /// locked-only callers (the stopped-orchestrator clear helper in
+    /// `orchestrators/mod.rs` and the deadlock-stop loop in
+    /// `orchestrators/transitions.rs`) are confirmed on retry while
+    /// `orchestrators/lifecycle.rs` claims and confirms them immediately after
+    /// its single batch commit.
+    pub(crate) fn register_pending_workflow_boot_withdrawal(&mut self, withdrawal: Withdrawal) {
+        let session_id = withdrawal.session_id.clone();
+        let Some(tracked) = self.pending_boot_rejected_proofs.get(&session_id) else {
+            return;
+        };
+        let matching: Vec<String> = withdrawal
+            .prompts
+            .iter()
+            .filter(|id| tracked.iter().any(|existing| existing == *id))
+            .cloned()
+            .collect();
+        if matching.is_empty() {
+            return;
+        }
+        let shared = Arc::new(withdrawal);
+        let _ = self.register_boot_withdrawal_proof_retry(
+            &session_id,
+            &matching,
+            shared,
+            false,
+            None,
+            true,
+        );
+    }
+
+    pub(crate) fn has_rejected_for_session(&self, session: &str) -> bool {
+        self.rejected
+            .get(session)
+            .is_some_and(|ids| !ids.is_empty())
+    }
+
+    pub(crate) fn has_pending_boot_rejected_proofs_for_session(&self, session: &str) -> bool {
+        self.pending_boot_rejected_proofs
+            .get(session)
+            .is_some_and(|ids| !ids.is_empty())
+    }
+
     pub(crate) fn remember_loaded_waits(&mut self, record: &SessionRecord) {
         if record.hidden
             || !record.is_local_session()
@@ -671,7 +909,9 @@ impl WaitRows {
         {
             return;
         }
-        // Recovery inserts at the front, so restore the newest first.
+        // Restore in original ascending sequence order so host-startup recovery
+        // places multiple rejected waits FIFO behind protected stored history,
+        // recovered leading mailbox wakes, and any restart-recovery prompt.
         let mut rejected: Vec<_> = retained_refusals(record).collect();
         // An inventory repair may supply the parent link after row load.
         if !rejected.is_empty()
@@ -682,12 +922,13 @@ impl WaitRows {
         {
             self.loaded_children.insert(record.session.id.clone());
         }
-        rejected.sort_by_key(|(_, d)| std::cmp::Reverse(d.sequence));
-        self.rejected.extend(
-            rejected
-                .into_iter()
-                .map(|(id, _)| (record.session.id.clone(), id.clone())),
-        );
+        rejected.sort_by_key(|(_, d)| d.sequence);
+        if !rejected.is_empty() {
+            self.rejected
+                .entry(record.session.id.clone())
+                .or_default()
+                .extend(rejected.into_iter().map(|(id, _)| id.clone()));
+        }
     }
 
     pub(crate) fn restore<T>(
@@ -809,35 +1050,1569 @@ pub(crate) fn reconcile_loaded_children(inner: &mut StateInner) {
         }
         Withdrawal::stop_child(inner, index).is_some()
     });
-    inner
+    for child in &children {
+        inner.wait_rows.rejected.remove(child);
+    }
+}
+
+pub(crate) struct BootRejectedWaitRequeueOutcome {
+    /// Background-queued `(session_id, new_prompt_id)` pairs that need exact
+    /// durability ACK requests from the live persistence worker.
+    pub(crate) durability_requests: Vec<(String, String)>,
+    /// Sessions whose row-bound commit failed; they were rolled back, their
+    /// still-eligible original IDs restored in order, and their
+    /// `RejectedWaitPlacement` hold recorded under the same `StateInner` lock.
+    pub(crate) failed_sessions: BTreeSet<String>,
+    /// Sessions whose row-bound commit returned `PersistDispatch::BackgroundQueued`
+    /// and must stay behind their `RejectedWaitPlacement` hold until the exact
+    /// proofs for the newly placed waits settle (or are confirmed withdrawn).
+    pub(crate) awaiting_proof_sessions: BTreeSet<String>,
+}
+
+pub(crate) enum BootRejectedProofRetryOutcome {
+    /// All pending boot-placed waits for this session are now proven durable
+    /// (or confirmed withdrawn) and the session is ready for release.
+    ReadyToRelease,
+    /// Retried only the previously failed boot-placed waits via the live
+    /// persistence worker; caller must request durability proofs off-lock.
+    AwaitingProofs(Vec<String>),
+    /// Either proofs are still in flight, a withdrawal barrier is pending or
+    /// failed, or the retry commit failed; keep the session held.
+    StillPendingOrFailed,
+}
+
+pub(crate) enum BootRejectedProofSettlement<'a> {
+    Acknowledged,
+    Orphaned,
+    WithdrawalConfirmed,
+    Failed(&'a str),
+    Changed,
+}
+
+fn settle_synchronous_boot_rejected_wait_locked(
+    inner: &mut StateInner,
+    index: usize,
+    prompt_id: &str,
+    expected_nonce: &str,
+    expected_content: &serde_json::Value,
+) -> bool {
+    let record = &mut inner.sessions[index];
+    let current = record
+        .queued_prompts
+        .iter()
+        .find(|queued| queued.pending_prompt.id == prompt_id)
+        .map(super::queued_prompt_durability::queued_prompt_durability_content);
+    if current.as_ref() != Some(expected_content) {
+        return false;
+    }
+    let Some(hold) = record.queued_prompt_durability_holds.get_mut(prompt_id) else {
+        return false;
+    };
+    if hold.nonce != expected_nonce || hold.acknowledged || &hold.content != expected_content {
+        return false;
+    }
+    hold.acknowledged = true;
+    hold.failure = None;
+    let tagged = hold.wait_key.is_some();
+    if tagged {
+        record.wait_prompt_ids.touch_projection();
+    }
+    if let Some(resume) = record
+        .prompt_deliveries
+        .get_mut(prompt_id)
+        .and_then(|d| d.wait_resume.as_mut())
+    {
+        resume.awaiting_row = false;
+        let key = resume.key.clone();
+        let _ = take_row_activation(record, prompt_id);
+        release_marker(inner, &key, prompt_id);
+    }
+    true
+}
+
+fn boot_rejected_wait_blocked_by_withdrawal(
+    inner: &StateInner,
+    session_id: &str,
+    prompt_id: &str,
+) -> bool {
+    inner.wait_withdrawal_predecessor_blocked(session_id, prompt_id)
+        || inner.prompt_blocked_by_wait_withdrawal(session_id, prompt_id)
+}
+
+fn prune_pending_boot_rejected_proofs_locked(inner: &mut StateInner, session_id: &str) {
+    let Some(ids) = inner
         .wait_rows
-        .rejected
-        .retain(|(session, _)| !children.contains(session));
+        .pending_boot_rejected_proofs
+        .remove(session_id)
+    else {
+        return;
+    };
+    let Some(index) = inner.indexed_session(session_id) else {
+        for id in &ids {
+            inner.try_prune_failed_wait_withdrawal_predecessor_for_boot_proof(session_id, id);
+        }
+        return;
+    };
+    let mut kept = Vec::with_capacity(ids.len());
+    let mut pruned = Vec::new();
+    for id in ids {
+        let record = &inner.sessions[index];
+        let in_queue = record
+            .queued_prompts
+            .iter()
+            .any(|queued| queued.pending_prompt.id == id);
+        if in_queue {
+            let still_unacked = record
+                .queued_prompt_durability_holds
+                .get(&id)
+                .is_some_and(|hold| !hold.acknowledged);
+            if still_unacked || boot_rejected_wait_blocked_by_withdrawal(inner, session_id, &id) {
+                kept.push(id);
+            } else {
+                pruned.push(id);
+            }
+        } else {
+            // Absence from `queued_prompts` alone (e.g. after Cancel/Stop
+            // removal before SQLite confirmation or an Orphaned durability ACK)
+            // never proves withdrawal. Keep tracked until an explicit
+            // `WithdrawalConfirmed` settlement with no remaining barrier or
+            // failure removes it, or the session becomes ineligible and purges.
+            kept.push(id);
+        }
+    }
+    if !kept.is_empty() {
+        inner
+            .wait_rows
+            .pending_boot_rejected_proofs
+            .insert(session_id.to_owned(), kept);
+    }
+    for id in &pruned {
+        inner
+            .wait_rows
+            .remove_boot_withdrawal_proof_retry_for_id(session_id, id);
+        inner.try_prune_failed_wait_withdrawal_predecessor_for_boot_proof(session_id, id);
+    }
+    // Also discard any retry entry whose prompt returned to `queued_prompts`
+    // (rollback) or is no longer tracked in `pending_boot_rejected_proofs`.
+    let active_tracked: BTreeSet<String> = inner
+        .wait_rows
+        .pending_boot_rejected_proofs
+        .get(session_id)
+        .map(|ids| ids.iter().cloned().collect())
+        .unwrap_or_default();
+    let queued_ids: BTreeSet<String> = inner.sessions[index]
+        .queued_prompts
+        .iter()
+        .map(|q| q.pending_prompt.id.clone())
+        .collect();
+    let remove_retry_session = inner
+        .wait_rows
+        .boot_withdrawal_proof_retries
+        .get_mut(session_id)
+        .is_some_and(|map| {
+            map.retain(|id, _| active_tracked.contains(id) && !queued_ids.contains(id));
+            map.is_empty()
+        });
+    if remove_retry_session {
+        inner
+            .wait_rows
+            .boot_withdrawal_proof_retries
+            .remove(session_id);
+    }
+}
+
+fn session_is_terminal_child_locked(inner: &StateInner, record: &SessionRecord) -> bool {
+    record.session.parent_delegation_id.is_some()
+        && inner
+            .indexed_delegation_for_child(&record.session.id)
+            .is_some_and(|i| {
+                let d = &inner.delegations[i];
+                record.session.parent_delegation_id.as_ref() == Some(&d.id)
+                    && crate::delegations::delegation_is_terminal(d.status)
+            })
+}
+
+fn boot_rejected_wait_insert_index(inner: &StateInner, index: usize) -> usize {
+    let mut insert_at = crate::mailbox_relay::mailbox_fifo_protected_floor(inner, index);
+    let record = &inner.sessions[index];
+    while insert_at < record.queued_prompts.len()
+        && record.queued_prompts[insert_at].has_stored_history()
+    {
+        insert_at += 1;
+    }
+    while insert_at < record.queued_prompts.len()
+        && crate::mailbox_relay::mailbox_fifo_entry_is_runnable(
+            record,
+            &record.queued_prompts[insert_at],
+        )
+    {
+        insert_at += 1;
+    }
+    if let Some(recovery_prompt_id) = record
+        .restart_recovery
+        .as_ref()
+        .and_then(|recovery| recovery.prompt_id.as_deref())
+        && record
+            .queued_prompts
+            .get(insert_at)
+            .is_some_and(|queued| queued.pending_prompt.id == recovery_prompt_id)
+    {
+        insert_at += 1;
+    }
+    insert_at
 }
 
 impl AppState {
-    pub(crate) fn request_recovered_wait_rows(&self) {
-        let (rows, rejected, refresh_tests) = {
+    /// Places host-startup recovered rejected wait rows in ascending sequence
+    /// order behind protected stored history, recovered leading mailbox wakes,
+    /// and any restart-recovery prompt while the boot predecessor barrier is
+    /// still active. Uses row-bound `commit_session_locked` and explicitly
+    /// separates committed durability requests from row commit failures.
+    pub(crate) fn requeue_boot_rejected_wait_rows(&self) -> BootRejectedWaitRequeueOutcome {
+        self.requeue_boot_rejected_wait_rows_matching(None)
+    }
+
+    pub(crate) fn requeue_boot_rejected_wait_rows_for_session(
+        &self,
+        session_id: &str,
+    ) -> BootRejectedWaitRequeueOutcome {
+        self.requeue_boot_rejected_wait_rows_matching(Some(session_id))
+    }
+
+    fn requeue_boot_rejected_wait_rows_matching(
+        &self,
+        only_session: Option<&str>,
+    ) -> BootRejectedWaitRequeueOutcome {
+        let grouped: Vec<(String, Vec<String>)> = {
             let mut inner = self.inner.lock().expect("state mutex poisoned");
-            // A producer may already have run since the predecessor phase
-            // ended. It requests its own proof, even if still unacknowledged.
-            let waits = &mut inner.wait_rows;
-            (
-                std::mem::take(&mut waits.recovered),
-                std::mem::take(&mut waits.rejected),
-                std::mem::take(&mut waits.deferred_test_refresh),
-            )
+            if inner.wait_rows.rejected.is_empty() {
+                return BootRejectedWaitRequeueOutcome {
+                    durability_requests: Vec::new(),
+                    failed_sessions: BTreeSet::new(),
+                    awaiting_proof_sessions: BTreeSet::new(),
+                };
+            }
+            if let Some(target) = only_session {
+                let Some(ids) = inner.wait_rows.rejected.remove(target) else {
+                    return BootRejectedWaitRequeueOutcome {
+                        durability_requests: Vec::new(),
+                        failed_sessions: BTreeSet::new(),
+                        awaiting_proof_sessions: BTreeSet::new(),
+                    };
+                };
+                if ids.is_empty() {
+                    return BootRejectedWaitRequeueOutcome {
+                        durability_requests: Vec::new(),
+                        failed_sessions: BTreeSet::new(),
+                        awaiting_proof_sessions: BTreeSet::new(),
+                    };
+                }
+                vec![(target.to_owned(), ids)]
+            } else {
+                let mut taken = Vec::new();
+                let mut retained = BTreeMap::new();
+                for (session, ids) in std::mem::take(&mut inner.wait_rows.rejected) {
+                    if ids.is_empty() {
+                        continue;
+                    }
+                    if !inner
+                        .boot_mailbox_recovery_failed_sessions
+                        .contains_key(&session)
+                    {
+                        taken.push((session, ids));
+                    } else {
+                        retained.insert(session, ids);
+                    }
+                }
+                inner.wait_rows.rejected = retained;
+                taken
+            }
         };
-        for (session, id) in rejected {
-            if let Err(error) = self.requeue_rejected_prompt_delivery_at(&session, &id, true) {
-                eprintln!("wait delivery> cannot recover rejected prompt {id}: {error:#}");
+
+        let mut durability_requests = Vec::new();
+        let mut failed_sessions = BTreeSet::new();
+        let mut awaiting_proof_sessions = BTreeSet::new();
+        for (session_id, prompt_ids) in grouped {
+            let commit_failure_log: Option<String> = {
+                let mut inner = self.inner.lock().expect("state mutex poisoned");
+                let Some(index) = inner.indexed_session(&session_id) else {
+                    continue;
+                };
+                {
+                    let record = &inner.sessions[index];
+                    if record.hidden
+                        || !record.is_local_session()
+                        || session_is_terminal_child_locked(&inner, record)
+                    {
+                        continue;
+                    }
+                }
+                let mut insert_at = boot_rejected_wait_insert_index(&inner, index);
+                let before = inner.sessions[index].clone();
+                let mut placed: Vec<(String, String, Option<(String, serde_json::Value)>)> =
+                    Vec::new();
+                for prompt_id in &prompt_ids {
+                    let valid_reason = {
+                        let record = &inner.sessions[index];
+                        if record
+                            .engram
+                            .non_requeueable_named_root_receipts
+                            .contains(prompt_id)
+                        {
+                            Err(anyhow::anyhow!(
+                                "named-root continuation `{prompt_id}` is one-shot and cannot be re-queued"
+                            ))
+                        } else if let Some(delivery) = record
+                            .prompt_deliveries
+                            .get(prompt_id)
+                            .filter(|d| d.disposition == Disposition::Rejected)
+                        {
+                            if delivery.remote_prompt.is_some()
+                                || delivery.federation_operation.is_some()
+                            {
+                                Err(anyhow::anyhow!(
+                                    "remote operation `{prompt_id}` retains its original queue identity"
+                                ))
+                            } else if delivery.wait_resume.is_some() && !retryable_refusal(delivery)
+                            {
+                                Err(anyhow::anyhow!(
+                                    "wait prompt `{prompt_id}` was withdrawn before requeue"
+                                ))
+                            } else {
+                                Ok(())
+                            }
+                        } else {
+                            Err(anyhow::anyhow!(
+                                "prompt `{prompt_id}` has no rejected delivery"
+                            ))
+                        }
+                    };
+                    if let Err(error) = valid_reason {
+                        eprintln!(
+                            "wait delivery> cannot recover rejected prompt {prompt_id}: {error:#}"
+                        );
+                        continue;
+                    }
+                    let new_prompt_id = inner.next_message_id();
+                    let record = inner
+                        .session_mut_by_index(index)
+                        .expect("session index should be valid");
+                    match Self::move_rejected_prompt_at_index(
+                        record,
+                        prompt_id,
+                        &new_prompt_id,
+                        Some(insert_at),
+                    ) {
+                        Ok(()) => {
+                            insert_at += 1;
+                            let hold_proof = record
+                                .queued_prompt_durability_holds
+                                .get(&new_prompt_id)
+                                .map(|hold| (hold.nonce.clone(), hold.content.clone()));
+                            placed.push((prompt_id.clone(), new_prompt_id, hold_proof));
+                        }
+                        Err(error) => {
+                            eprintln!(
+                                "wait delivery> cannot recover rejected prompt {prompt_id}: {error:#}"
+                            );
+                        }
+                    }
+                }
+                if placed.is_empty() {
+                    // Empty success: all entries were already withdrawn or
+                    // requeued; never retain a boot barrier hold.
+                    None
+                } else {
+                    match self.commit_session_locked_with_dispatch(&mut inner, &session_id) {
+                        Err(error) => {
+                            // Under the same StateInner lock: roll back the session,
+                            // restore only still-eligible original IDs in original
+                            // order, and set/keep the per-session RejectedWaitPlacement
+                            // hold so the barrier stays closed until placement commits.
+                            inner.sessions[index] = before;
+                            let mut restored: Vec<String> =
+                                placed.into_iter().map(|(old_id, _, _)| old_id).collect();
+                            let bucket = inner
+                                .wait_rows
+                                .rejected
+                                .entry(session_id.clone())
+                                .or_default();
+                            restored.append(bucket);
+                            *bucket = restored;
+
+                            let reason = format!("{error:#}");
+                            let phase =
+                                crate::turn::BootSessionRecoveryPhase::RejectedWaitPlacement;
+                            let should_log = match inner
+                                .boot_mailbox_recovery_failed_sessions
+                                .get_mut(&session_id)
+                            {
+                                Some(existing) => {
+                                    let changed =
+                                        existing.phase != phase || existing.reason != reason;
+                                    existing.phase = phase;
+                                    existing.reason = reason.clone();
+                                    existing.proof_ready_for_release = false;
+                                    changed
+                                }
+                                None => {
+                                    inner.boot_mailbox_recovery_failed_sessions.insert(
+                                        session_id.clone(),
+                                        crate::turn::BootSessionRecoveryHold {
+                                            phase,
+                                            reason: reason.clone(),
+                                            proof_ready_for_release: false,
+                                        },
+                                    );
+                                    true
+                                }
+                            };
+                            failed_sessions.insert(session_id.clone());
+                            should_log.then_some(reason)
+                        }
+                        Ok((_, PersistDispatch::Synchronous)) => {
+                            // Synchronous own-row save already proved this session's
+                            // placed rows durable on SQLite. Settle each exact
+                            // matching hold under the same lock with full passive ACK
+                            // semantics (no send to dead `persist_tx`, no new grant).
+                            let mut settled_any = false;
+                            for (_, new_prompt_id, hold_proof) in placed {
+                                if let Some((nonce, content)) = hold_proof {
+                                    settled_any |= settle_synchronous_boot_rejected_wait_locked(
+                                        &mut inner,
+                                        index,
+                                        &new_prompt_id,
+                                        &nonce,
+                                        &content,
+                                    );
+                                }
+                            }
+                            if settled_any {
+                                self.publish_state_locked(&inner);
+                            }
+                            None
+                        }
+                        Ok((_, PersistDispatch::BackgroundQueued)) => {
+                            // Live persistence worker queued the delta asynchronously:
+                            // keep this session held behind `RejectedWaitPlacement`
+                            // until exact durability proofs for these placed rows
+                            // settle (or are confirmed withdrawn).
+                            let pending_ids: Vec<String> = placed
+                                .into_iter()
+                                .filter_map(|(_, new_prompt_id, hold_proof)| {
+                                    hold_proof.map(|_| new_prompt_id)
+                                })
+                                .collect();
+                            if !pending_ids.is_empty() {
+                                inner
+                                    .wait_rows
+                                    .pending_boot_rejected_proofs
+                                    .entry(session_id.clone())
+                                    .or_default()
+                                    .extend(pending_ids.iter().cloned());
+                                inner.boot_mailbox_recovery_failed_sessions.insert(
+                                    session_id.clone(),
+                                    crate::turn::BootSessionRecoveryHold {
+                                        phase: crate::turn::BootSessionRecoveryPhase::RejectedWaitPlacement,
+                                        reason: "awaiting durable persistence proof for recovered rejected wait rows".to_owned(),
+                                        proof_ready_for_release: false,
+                                    },
+                                );
+                                awaiting_proof_sessions.insert(session_id.clone());
+                                for new_prompt_id in pending_ids {
+                                    durability_requests.push((session_id.clone(), new_prompt_id));
+                                }
+                            }
+                            None
+                        }
+                    }
+                }
+            };
+            if let Some(reason) = commit_failure_log {
+                eprintln!(
+                    "wait delivery> failed persisting recovered rejected prompts for `{session_id}`: {reason}"
+                );
             }
         }
+        BootRejectedWaitRequeueOutcome {
+            durability_requests,
+            failed_sessions,
+            awaiting_proof_sessions,
+        }
+    }
+
+    /// Retries persistence & durability proof ONLY for currently failed
+    /// boot-placed rejected waits in `pending_boot_rejected_proofs[session_id]`
+    /// at their existing IDs and FIFO positions, with a fresh nonce and cleared
+    /// failure. Never touches already-acknowledged or still-in-flight waits,
+    /// never restores a full snapshot, and never repeats mailbox/restart recovery.
+    pub(crate) fn retry_failed_boot_rejected_wait_proofs_for_session(
+        &self,
+        session_id: &str,
+    ) -> BootRejectedProofRetryOutcome {
+        let (outcome, failure_log): (BootRejectedProofRetryOutcome, Option<String>) = {
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
+            prune_pending_boot_rejected_proofs_locked(&mut inner, session_id);
+            let Some(pending_ids) = inner
+                .wait_rows
+                .pending_boot_rejected_proofs
+                .get(session_id)
+                .cloned()
+            else {
+                let ready = !inner.wait_rows.has_rejected_for_session(session_id);
+                return if ready {
+                    BootRejectedProofRetryOutcome::ReadyToRelease
+                } else {
+                    BootRejectedProofRetryOutcome::StillPendingOrFailed
+                };
+            };
+            let Some(index) = inner.indexed_session(session_id) else {
+                inner
+                    .wait_rows
+                    .pending_boot_rejected_proofs
+                    .remove(session_id);
+                return BootRejectedProofRetryOutcome::StillPendingOrFailed;
+            };
+
+            let mut failed_targets: Vec<(String, serde_json::Value)> = Vec::new();
+            {
+                let record = &inner.sessions[index];
+                for prompt_id in &pending_ids {
+                    let Some(queued) = record
+                        .queued_prompts
+                        .iter()
+                        .find(|q| q.pending_prompt.id == *prompt_id)
+                    else {
+                        continue;
+                    };
+                    let valid_delivery = record.prompt_deliveries.get(prompt_id).is_some_and(|d| {
+                        d.disposition == Disposition::Pending
+                            && d.turn_generation.is_none()
+                            && d.wait_resume.is_some()
+                    });
+                    let failed_hold = record
+                        .queued_prompt_durability_holds
+                        .get(prompt_id)
+                        .is_some_and(|hold| !hold.acknowledged && hold.failure.is_some());
+                    if valid_delivery && failed_hold {
+                        failed_targets.push((
+                            prompt_id.clone(),
+                            super::queued_prompt_durability::queued_prompt_durability_content(
+                                queued,
+                            ),
+                        ));
+                    }
+                }
+            }
+
+            if failed_targets.is_empty() {
+                drop(inner);
+                return self.retry_pending_boot_withdrawal_proof_for_session(session_id);
+            }
+
+            let mut saved_holds: Vec<(String, String, serde_json::Value, Option<String>)> =
+                Vec::with_capacity(failed_targets.len());
+            let mut refreshed_holds: Vec<(String, String, serde_json::Value)> =
+                Vec::with_capacity(failed_targets.len());
+            {
+                let record = inner
+                    .session_mut_by_index(index)
+                    .expect("session index should be valid");
+                for (prompt_id, content) in failed_targets {
+                    if let Some(hold) = record.queued_prompt_durability_holds.get_mut(&prompt_id) {
+                        let old_nonce = hold.nonce.clone();
+                        let old_content = hold.content.clone();
+                        let old_failure = hold.failure.clone();
+                        let new_nonce = uuid::Uuid::new_v4().to_string();
+                        hold.nonce = new_nonce.clone();
+                        hold.content = content.clone();
+                        hold.failure = None;
+                        saved_holds.push((prompt_id.clone(), old_nonce, old_content, old_failure));
+                        refreshed_holds.push((prompt_id, new_nonce, content));
+                    }
+                }
+            }
+
+            if refreshed_holds.is_empty() {
+                return BootRejectedProofRetryOutcome::StillPendingOrFailed;
+            }
+
+            match self.commit_session_locked_with_dispatch(&mut inner, session_id) {
+                Err(error) => {
+                    let record = inner
+                        .session_mut_by_index(index)
+                        .expect("session index should be valid");
+                    for (prompt_id, old_nonce, old_content, old_failure) in saved_holds {
+                        if let Some(hold) =
+                            record.queued_prompt_durability_holds.get_mut(&prompt_id)
+                        {
+                            hold.nonce = old_nonce;
+                            hold.content = old_content;
+                            hold.failure = old_failure;
+                        }
+                    }
+                    let reason = format!("{error:#}");
+                    let should_log = match inner
+                        .boot_mailbox_recovery_failed_sessions
+                        .get_mut(session_id)
+                    {
+                        Some(existing) => {
+                            let changed = existing.reason != reason;
+                            existing.reason = reason.clone();
+                            existing.proof_ready_for_release = false;
+                            changed
+                        }
+                        None => false,
+                    };
+                    (
+                        BootRejectedProofRetryOutcome::StillPendingOrFailed,
+                        should_log.then_some(reason),
+                    )
+                }
+                Ok((_, PersistDispatch::Synchronous)) => {
+                    let mut settled_any = false;
+                    for (prompt_id, new_nonce, new_content) in refreshed_holds {
+                        settled_any |= settle_synchronous_boot_rejected_wait_locked(
+                            &mut inner,
+                            index,
+                            &prompt_id,
+                            &new_nonce,
+                            &new_content,
+                        );
+                    }
+                    if settled_any {
+                        self.publish_state_locked(&inner);
+                    }
+                    prune_pending_boot_rejected_proofs_locked(&mut inner, session_id);
+                    let ready = !inner
+                        .wait_rows
+                        .has_pending_boot_rejected_proofs_for_session(session_id)
+                        && !inner.wait_rows.has_rejected_for_session(session_id);
+                    let outcome = if ready {
+                        BootRejectedProofRetryOutcome::ReadyToRelease
+                    } else {
+                        BootRejectedProofRetryOutcome::StillPendingOrFailed
+                    };
+                    (outcome, None)
+                }
+                Ok((_, PersistDispatch::BackgroundQueued)) => {
+                    if let Some(existing) = inner
+                        .boot_mailbox_recovery_failed_sessions
+                        .get_mut(session_id)
+                    {
+                        existing.proof_ready_for_release = false;
+                    }
+                    let ids = refreshed_holds.into_iter().map(|(id, _, _)| id).collect();
+                    (BootRejectedProofRetryOutcome::AwaitingProofs(ids), None)
+                }
+            }
+        };
+        if let Some(reason) = failure_log {
+            eprintln!(
+                "wait delivery> failed retrying durability proof for boot-recovered waits in `{session_id}`: {reason}"
+            );
+        }
+        outcome
+    }
+
+    /// Starts at most ONE non-blocking boot-withdrawal proof attempt group per
+    /// session per tick off-lock (`WaitWithdrawal` -> optional `HumanPromptRow`
+    /// via `on_resolved` on `persist_settlement_lifetime`). Never waits on a
+    /// fence in the shared runtime retry tick or under `StateInner`. Active
+    /// attempts holding a pending barrier token always take priority. Re-persists
+    /// the current session state only when needed (never re-running Stop/Cancel),
+    /// skips re-fencing while an attempt is still within its injected-clock
+    /// budget, distinguishes retries after timeout via a fresh `run_id`, and
+    /// routes confirmed completion through the single shared in-flight handoff.
+    fn retry_pending_boot_withdrawal_proof_for_session(
+        &self,
+        session_id: &str,
+    ) -> BootRejectedProofRetryOutcome {
+        let clock = self.engram_budget_clock();
+        let now = clock.now();
+        let selected = {
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
+            prune_pending_boot_rejected_proofs_locked(&mut inner, session_id);
+            let Some(index) = inner.indexed_session(session_id) else {
+                inner
+                    .wait_rows
+                    .in_flight_boot_withdrawal_retries
+                    .remove(session_id);
+                return BootRejectedProofRetryOutcome::StillPendingOrFailed;
+            };
+            let tracked: BTreeSet<String> = inner
+                .wait_rows
+                .pending_boot_rejected_proofs
+                .get(session_id)
+                .map(|ids| ids.iter().cloned().collect())
+                .unwrap_or_default();
+            if tracked.is_empty() {
+                inner
+                    .wait_rows
+                    .in_flight_boot_withdrawal_retries
+                    .remove(session_id);
+                return if !inner.wait_rows.has_rejected_for_session(session_id) {
+                    BootRejectedProofRetryOutcome::ReadyToRelease
+                } else {
+                    BootRejectedProofRetryOutcome::StillPendingOrFailed
+                };
+            }
+            if let Some(active) = inner
+                .wait_rows
+                .in_flight_boot_withdrawal_retries
+                .get(session_id)
+                .cloned()
+            {
+                let still_has_eligible_member = active.prompt_ids.iter().any(|id| {
+                    tracked.contains(id)
+                        && inner
+                            .wait_rows
+                            .boot_withdrawal_proof_retries
+                            .get(session_id)
+                            .and_then(|map| map.get(id))
+                            .is_some_and(|entry| entry.attempt_id == active.group_attempt_id)
+                        && !inner.sessions[index]
+                            .queued_prompts
+                            .iter()
+                            .any(|q| q.pending_prompt.id == *id)
+                        && !inner.has_pending_wait_withdrawal_barrier(session_id, id)
+                        && !inner.prompt_blocked_by_wait_withdrawal(session_id, id)
+                });
+                if now < active.deadline && still_has_eligible_member {
+                    // One active non-blocking withdrawal retry per session
+                    // within its injected-clock budget: never spawn duplicates
+                    // or block unrelated sessions on the shared retry tick.
+                    return BootRejectedProofRetryOutcome::StillPendingOrFailed;
+                }
+                inner
+                    .wait_rows
+                    .in_flight_boot_withdrawal_retries
+                    .remove(session_id);
+                if active.phase == BootWithdrawalRetryPhase::WaitWithdrawal
+                    && now >= active.deadline
+                    && let Some(map) = inner
+                        .wait_rows
+                        .boot_withdrawal_proof_retries
+                        .get_mut(session_id)
+                {
+                    for id in &active.prompt_ids {
+                        if let Some(entry) = map.get_mut(id)
+                            && entry.attempt_id == active.group_attempt_id
+                            && entry.staged_workflow
+                        {
+                            entry.needs_commit_before_fence = true;
+                        }
+                    }
+                }
+            }
+            let eligible_attempt_id = inner
+                .wait_rows
+                .boot_withdrawal_proof_retries
+                .get(session_id)
+                .and_then(|map| {
+                    map.iter()
+                        .filter(|(id, _)| {
+                            tracked.contains(*id)
+                                && !inner.sessions[index]
+                                    .queued_prompts
+                                    .iter()
+                                    .any(|q| q.pending_prompt.id == **id)
+                                && !inner.has_pending_wait_withdrawal_barrier(session_id, id)
+                                && !inner.prompt_blocked_by_wait_withdrawal(session_id, id)
+                        })
+                        .map(|(_, attempt)| attempt.attempt_id)
+                        .min()
+                });
+            let Some(attempt_id) = eligible_attempt_id else {
+                return BootRejectedProofRetryOutcome::StillPendingOrFailed;
+            };
+            let (prompt_ids, mut withdrawal, needs_commit, require_human_row) = {
+                let map = inner
+                    .wait_rows
+                    .boot_withdrawal_proof_retries
+                    .get(session_id)
+                    .expect("eligible retry map exists");
+                let mut ids = Vec::new();
+                let mut sample: Option<&BootWithdrawalProofAttempt> = None;
+                for (id, entry) in map {
+                    if entry.attempt_id == attempt_id {
+                        ids.push(id.clone());
+                        if sample.is_none() {
+                            sample = Some(entry);
+                        }
+                    }
+                }
+                let sample = sample.expect("eligible attempt entry exists");
+                (
+                    ids,
+                    (*sample.withdrawal).clone(),
+                    sample.needs_commit_before_fence,
+                    sample.require_human_row.clone(),
+                )
+            };
+
+            let (withdrawal, final_human_row) = if needs_commit {
+                match self.commit_session_locked_with_dispatch(&mut inner, session_id) {
+                    Err(_) => {
+                        return BootRejectedProofRetryOutcome::StillPendingOrFailed;
+                    }
+                    Ok((_, PersistDispatch::Synchronous)) => {
+                        // Synchronous row-bound save persisted both the session
+                        // row and dirty wait metadata in one SQLite transaction.
+                        let (settled_ready, claimed_guard) = self
+                            .settle_confirmed_boot_withdrawal_retry_locked(
+                                &mut inner,
+                                session_id,
+                                attempt_id,
+                                &prompt_ids,
+                            );
+                        debug_assert!(
+                            !claimed_guard,
+                            "synchronous boot withdrawal retry runs under the retry tick's in-flight guard"
+                        );
+                        return if settled_ready {
+                            BootRejectedProofRetryOutcome::ReadyToRelease
+                        } else {
+                            BootRejectedProofRetryOutcome::StillPendingOrFailed
+                        };
+                    }
+                    Ok((_, PersistDispatch::BackgroundQueued)) => {
+                        withdrawal.refresh_minimum(&inner.sessions[index]);
+                        let updated_human_row = require_human_row
+                            .as_ref()
+                            .map(|_| PersistSessionWriteStamp::capture(&inner.sessions[index]));
+                        let refreshed = Arc::new(withdrawal.clone());
+                        if let Some(map) = inner
+                            .wait_rows
+                            .boot_withdrawal_proof_retries
+                            .get_mut(session_id)
+                        {
+                            for id in &prompt_ids {
+                                if let Some(entry) = map.get_mut(id)
+                                    && entry.attempt_id == attempt_id
+                                {
+                                    entry.withdrawal = Arc::clone(&refreshed);
+                                    entry.needs_commit_before_fence = false;
+                                    entry.staged_workflow = false;
+                                    entry.require_human_row = updated_human_row.clone();
+                                }
+                            }
+                        }
+                        (withdrawal, updated_human_row)
+                    }
+                }
+            } else {
+                (withdrawal, require_human_row)
+            };
+
+            let run_id = inner.wait_rows.alloc_boot_withdrawal_retry_run_id();
+            let deadline = now + super::QUEUED_PROMPT_DURABILITY_BUDGET;
+            // Register in-flight phase under `StateInner` BEFORE dropping the
+            // lock or sending the fence so an immediate callback can never
+            // race ahead of registration.
+            inner.wait_rows.in_flight_boot_withdrawal_retries.insert(
+                session_id.to_owned(),
+                InFlightBootWithdrawalRetry {
+                    run_id,
+                    group_attempt_id: attempt_id,
+                    prompt_ids,
+                    phase: BootWithdrawalRetryPhase::WaitWithdrawal,
+                    deadline,
+                    require_human_row: final_human_row,
+                },
+            );
+            (run_id, attempt_id, withdrawal, deadline)
+        };
+
+        let (run_id, attempt_id, withdrawal, deadline) = selected;
+        self.dispatch_boot_withdrawal_retry_fence(
+            session_id,
+            run_id,
+            attempt_id,
+            BootWithdrawalRetryPhase::WaitWithdrawal,
+            PersistFenceTarget::WaitWithdrawal(Box::new(withdrawal)),
+            deadline,
+            clock,
+        );
+        BootRejectedProofRetryOutcome::StillPendingOrFailed
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn dispatch_boot_withdrawal_retry_fence(
+        &self,
+        session_id: &str,
+        run_id: u64,
+        group_attempt_id: u64,
+        phase: BootWithdrawalRetryPhase,
+        target: PersistFenceTarget,
+        deadline: std::time::Instant,
+        clock: crate::engram::host_adapter::EngramBudgetClock,
+    ) {
+        #[cfg(test)]
+        if phase == BootWithdrawalRetryPhase::WaitWithdrawal
+            && let Some(hook) =
+                TEST_CONFIRM_WAIT_WITHDRAWAL_HOOK.with(|slot| slot.borrow_mut().take())
+            && let Some(err) = hook()
+        {
+            self.settle_boot_withdrawal_retry_phase(
+                session_id,
+                run_id,
+                group_attempt_id,
+                phase,
+                Err(PersistFenceError::WriteFailed(err.message)),
+            );
+            return;
+        }
+        let (fence, _unwaited) = PersistFence::new_with_clock(target, deadline, clock);
+        let state = self.clone();
+        let sid = session_id.to_owned();
+        #[cfg(test)]
+        let durability_result_hook =
+            crate::TEST_QUEUED_PROMPT_DURABILITY_RESULT_HOOK.with(|slot| slot.borrow().clone());
+        #[cfg(test)]
+        let durability_after_settle_hook =
+            crate::TEST_QUEUED_PROMPT_DURABILITY_AFTER_SETTLE.with(|slot| slot.borrow().clone());
+        let fence = fence.on_resolved(move |result| {
+            let settlement_lifetime = state.persist_settlement_lifetime.clone();
+            let log_sid = sid.clone();
+            #[cfg(test)]
+            let durability_result_hook = durability_result_hook;
+            #[cfg(test)]
+            let durability_after_settle_hook = durability_after_settle_hook;
+            match settlement_lifetime.spawn("boot-withdrawal-proof-retry", move || {
+                #[cfg(test)]
+                {
+                    crate::TEST_QUEUED_PROMPT_DURABILITY_RESULT_HOOK
+                        .with(|slot| *slot.borrow_mut() = durability_result_hook);
+                    crate::TEST_QUEUED_PROMPT_DURABILITY_AFTER_SETTLE
+                        .with(|slot| *slot.borrow_mut() = durability_after_settle_hook);
+                }
+                state.settle_boot_withdrawal_retry_phase(
+                    &sid,
+                    run_id,
+                    group_attempt_id,
+                    phase,
+                    result,
+                );
+                #[cfg(test)]
+                {
+                    crate::TEST_QUEUED_PROMPT_DURABILITY_RESULT_HOOK
+                        .with(|slot| *slot.borrow_mut() = None);
+                    crate::TEST_QUEUED_PROMPT_DURABILITY_AFTER_SETTLE
+                        .with(|slot| *slot.borrow_mut() = None);
+                }
+            }) {
+                Ok(true) => {}
+                Ok(false) => eprintln!(
+                    "wait delivery> suppressed boot withdrawal proof retry settlement for `{log_sid}` during persist shutdown; session stays held"
+                ),
+                Err(error) => eprintln!(
+                    "wait delivery> could not start boot withdrawal proof retry settlement thread for `{log_sid}`; session stays held: {error}"
+                ),
+            }
+        });
+        if self
+            .persist_tx
+            .send(PersistRequest::Fence(Box::new(fence)))
+            .is_err()
+        {
+            // Dropping the unsent fence invoked `on_resolved(WorkerStopped)`
+            // when spawning is open; settle synchronously off-lock when
+            // spawning has closed or failed (idempotent via `run_id` + `phase`).
+            self.settle_boot_withdrawal_retry_phase(
+                session_id,
+                run_id,
+                group_attempt_id,
+                phase,
+                Err(PersistFenceError::WorkerStopped),
+            );
+        }
+    }
+
+    fn settle_boot_withdrawal_retry_phase(
+        &self,
+        session_id: &str,
+        run_id: u64,
+        group_attempt_id: u64,
+        phase: BootWithdrawalRetryPhase,
+        result: crate::persist::PersistFenceResult,
+    ) {
+        if self.host_is_shutting_down() {
+            return;
+        }
+        let clock = self.engram_budget_clock();
+        enum NextAction {
+            Done,
+            DispatchHumanRow {
+                next_run_id: u64,
+                minimum: PersistSessionWriteStamp,
+                deadline: std::time::Instant,
+            },
+            ReleaseNow,
+        }
+        let mut failure_log: Option<String> = None;
+        let next = {
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
+            if self.host_is_shutting_down() {
+                return;
+            }
+            if !Self::session_eligible_for_boot_rejected_wait_placement_locked(&inner, session_id) {
+                Self::purge_ineligible_session_boot_recovery_state_for_session_locked(
+                    &mut inner, session_id,
+                );
+                return;
+            }
+            let matches_active = inner
+                .wait_rows
+                .in_flight_boot_withdrawal_retries
+                .get(session_id)
+                .is_some_and(|active| {
+                    active.run_id == run_id
+                        && active.group_attempt_id == group_attempt_id
+                        && active.phase == phase
+                });
+            if !matches_active {
+                return;
+            }
+            let active = inner
+                .wait_rows
+                .in_flight_boot_withdrawal_retries
+                .remove(session_id)
+                .expect("matched active boot withdrawal retry");
+            match result {
+                Err(err) => {
+                    let require_recommit = matches!(err, PersistFenceError::WorkerStopped);
+                    if let Some(map) = inner
+                        .wait_rows
+                        .boot_withdrawal_proof_retries
+                        .get_mut(session_id)
+                    {
+                        for id in &active.prompt_ids {
+                            if let Some(entry) = map.get_mut(id)
+                                && entry.attempt_id == group_attempt_id
+                                && (require_recommit
+                                    || (phase == BootWithdrawalRetryPhase::WaitWithdrawal
+                                        && entry.staged_workflow))
+                            {
+                                // If a locked-only caller's commit had not
+                                // reached SQLite yet (or writer stopped), allow
+                                // the next tick to commit before fencing again.
+                                entry.needs_commit_before_fence = true;
+                            }
+                        }
+                    }
+                    let reason = format!("boot withdrawal persistence unconfirmed: {err:?}");
+                    if let Some(hold) = inner
+                        .boot_mailbox_recovery_failed_sessions
+                        .get_mut(session_id)
+                        && hold.phase
+                            == crate::turn::BootSessionRecoveryPhase::RejectedWaitPlacement
+                    {
+                        let changed = hold.reason != reason;
+                        hold.reason = reason.clone();
+                        hold.proof_ready_for_release = false;
+                        if changed {
+                            failure_log = Some(reason);
+                        }
+                    }
+                    NextAction::Done
+                }
+                Ok(()) => {
+                    let Some(index) = inner.indexed_session(session_id) else {
+                        Self::purge_ineligible_session_boot_recovery_state_for_session_locked(
+                            &mut inner, session_id,
+                        );
+                        return;
+                    };
+                    let still_rejected_phase = inner
+                        .boot_mailbox_recovery_failed_sessions
+                        .get(session_id)
+                        .is_some_and(|hold| {
+                            hold.phase
+                                == crate::turn::BootSessionRecoveryPhase::RejectedWaitPlacement
+                        });
+                    if phase == BootWithdrawalRetryPhase::WaitWithdrawal
+                        && let Some(min_stamp) = active.require_human_row.clone()
+                    {
+                        if !still_rejected_phase {
+                            // Never settle a two-phase withdrawal proof on the
+                            // first ACK alone after the hold phase changed.
+                            NextAction::Done
+                        } else {
+                            let still_eligible_ids: Vec<String> = active
+                                .prompt_ids
+                                .iter()
+                                .filter(|id| {
+                                    inner
+                                        .wait_rows
+                                        .boot_withdrawal_proof_retries
+                                        .get(session_id)
+                                        .and_then(|map| map.get(*id))
+                                        .is_some_and(|entry| entry.attempt_id == group_attempt_id)
+                                        && inner
+                                            .wait_rows
+                                            .pending_boot_rejected_proofs
+                                            .get(session_id)
+                                            .is_some_and(|ids| {
+                                                ids.iter().any(|existing| existing == *id)
+                                            })
+                                        && !inner.sessions[index]
+                                            .queued_prompts
+                                            .iter()
+                                            .any(|q| q.pending_prompt.id == **id)
+                                        && !inner
+                                            .has_pending_wait_withdrawal_barrier(session_id, id)
+                                        && !inner.prompt_blocked_by_wait_withdrawal(session_id, id)
+                                })
+                                .cloned()
+                                .collect();
+                            if !still_eligible_ids.is_empty() {
+                                let next_run_id =
+                                    inner.wait_rows.alloc_boot_withdrawal_retry_run_id();
+                                let next_deadline =
+                                    clock.now() + super::HUMAN_PROMPT_PERSISTENCE_BUDGET;
+                                inner.wait_rows.in_flight_boot_withdrawal_retries.insert(
+                                    session_id.to_owned(),
+                                    InFlightBootWithdrawalRetry {
+                                        run_id: next_run_id,
+                                        group_attempt_id,
+                                        prompt_ids: still_eligible_ids,
+                                        phase: BootWithdrawalRetryPhase::HumanPromptRow,
+                                        deadline: next_deadline,
+                                        require_human_row: None,
+                                    },
+                                );
+                                NextAction::DispatchHumanRow {
+                                    next_run_id,
+                                    minimum: min_stamp,
+                                    deadline: next_deadline,
+                                }
+                            } else {
+                                // Revalidate and clean up any non-eligible members
+                                // through the existing settle path.
+                                let (ready, claimed_guard) = self
+                                    .settle_confirmed_boot_withdrawal_retry_locked(
+                                        &mut inner,
+                                        session_id,
+                                        group_attempt_id,
+                                        &active.prompt_ids,
+                                    );
+                                if claimed_guard {
+                                    NextAction::ReleaseNow
+                                } else if ready
+                                    && let Some(hold) = inner
+                                        .boot_mailbox_recovery_failed_sessions
+                                        .get_mut(session_id)
+                                    && hold.phase
+                                        == crate::turn::BootSessionRecoveryPhase::RejectedWaitPlacement
+                                {
+                                    hold.proof_ready_for_release = true;
+                                    if inner.boot_initial_recovery_phase_complete
+                                        && inner.boot_queue_predecessors_ready
+                                        && !inner
+                                            .boot_mailbox_recovery_retry_in_flight
+                                            .contains(session_id)
+                                    {
+                                        inner
+                                            .boot_mailbox_recovery_retry_in_flight
+                                            .insert(session_id.to_owned());
+                                        NextAction::ReleaseNow
+                                    } else {
+                                        NextAction::Done
+                                    }
+                                } else {
+                                    NextAction::Done
+                                }
+                            }
+                        }
+                    } else {
+                        let (ready, claimed_guard) = self
+                            .settle_confirmed_boot_withdrawal_retry_locked(
+                                &mut inner,
+                                session_id,
+                                group_attempt_id,
+                                &active.prompt_ids,
+                            );
+                        if claimed_guard {
+                            NextAction::ReleaseNow
+                        } else if ready
+                            && let Some(hold) = inner
+                                .boot_mailbox_recovery_failed_sessions
+                                .get_mut(session_id)
+                            && hold.phase
+                                == crate::turn::BootSessionRecoveryPhase::RejectedWaitPlacement
+                        {
+                            hold.proof_ready_for_release = true;
+                            if inner.boot_initial_recovery_phase_complete
+                                && inner.boot_queue_predecessors_ready
+                                && !inner
+                                    .boot_mailbox_recovery_retry_in_flight
+                                    .contains(session_id)
+                            {
+                                inner
+                                    .boot_mailbox_recovery_retry_in_flight
+                                    .insert(session_id.to_owned());
+                                NextAction::ReleaseNow
+                            } else {
+                                NextAction::Done
+                            }
+                        } else {
+                            NextAction::Done
+                        }
+                    }
+                }
+            }
+        };
+        if let Some(reason) = failure_log {
+            eprintln!(
+                "wait delivery> boot withdrawal proof retry failed for `{session_id}`: {reason}"
+            );
+        }
+        match next {
+            NextAction::Done => {}
+            NextAction::DispatchHumanRow {
+                next_run_id,
+                minimum,
+                deadline,
+            } => {
+                self.dispatch_boot_withdrawal_retry_fence(
+                    session_id,
+                    next_run_id,
+                    group_attempt_id,
+                    BootWithdrawalRetryPhase::HumanPromptRow,
+                    PersistFenceTarget::HumanPromptRow {
+                        session_id: session_id.to_owned(),
+                        minimum,
+                    },
+                    deadline,
+                    clock,
+                );
+            }
+            NextAction::ReleaseNow => {
+                self.finish_boot_session_recovery_with_in_flight_guard(session_id);
+            }
+        }
+    }
+
+    fn settle_confirmed_boot_withdrawal_retry_locked(
+        &self,
+        inner: &mut StateInner,
+        session_id: &str,
+        attempt_id: u64,
+        prompt_ids: &[String],
+    ) -> (bool, bool) {
+        let Some(index) = inner.indexed_session(session_id) else {
+            return (false, false);
+        };
+        let mut claimed_release_guard = false;
+        for id in prompt_ids {
+            let matches_attempt = inner
+                .wait_rows
+                .boot_withdrawal_proof_retries
+                .get(session_id)
+                .and_then(|map| map.get(id))
+                .is_some_and(|entry| entry.attempt_id == attempt_id);
+            if !matches_attempt {
+                continue;
+            }
+            let still_tracked = inner
+                .wait_rows
+                .pending_boot_rejected_proofs
+                .get(session_id)
+                .is_some_and(|ids| ids.iter().any(|existing| existing == id));
+            let in_queue = inner.sessions[index]
+                .queued_prompts
+                .iter()
+                .any(|q| q.pending_prompt.id == *id);
+            if !still_tracked || in_queue {
+                inner
+                    .wait_rows
+                    .remove_boot_withdrawal_proof_retry_for_id(session_id, id);
+                continue;
+            }
+            // Active overlapping barrier tokens or predecessor blocks must
+            // remain authoritative: never clear foreign locks!
+            if inner.has_pending_wait_withdrawal_barrier(session_id, id)
+                || inner.prompt_blocked_by_wait_withdrawal(session_id, id)
+            {
+                continue;
+            }
+            inner
+                .wait_rows
+                .remove_boot_withdrawal_proof_retry_for_id(session_id, id);
+            inner.clear_failed_wait_withdrawal_predecessor_for_confirmed_boot_proof(session_id, id);
+            let (claimed, _) = self.reconcile_boot_rejected_wait_proof_locked(
+                inner,
+                session_id,
+                Some(id),
+                BootRejectedProofSettlement::WithdrawalConfirmed,
+            );
+            claimed_release_guard |= claimed;
+        }
+        prune_pending_boot_rejected_proofs_locked(inner, session_id);
+        let ready = !inner
+            .wait_rows
+            .has_pending_boot_rejected_proofs_for_session(session_id)
+            && !inner.wait_rows.has_rejected_for_session(session_id);
+        (ready, claimed_release_guard)
+    }
+
+    /// Reconciles one boot-placed rejected-wait durability settlement or
+    /// confirmed withdrawal under `StateInner`. Returns `(should_release,
+    /// deduped_failure_log)` so the caller performs off-lock logging and runs
+    /// the single shared session release path with an in-flight guard.
+    pub(crate) fn reconcile_boot_rejected_wait_proof_locked(
+        &self,
+        inner: &mut StateInner,
+        session_id: &str,
+        prompt_id: Option<&str>,
+        outcome: BootRejectedProofSettlement<'_>,
+    ) -> (bool, Option<String>) {
+        let tracked = inner
+            .wait_rows
+            .pending_boot_rejected_proofs
+            .get(session_id)
+            .is_some_and(|ids| match (&outcome, prompt_id) {
+                (BootRejectedProofSettlement::WithdrawalConfirmed, Some(_)) => !ids.is_empty(),
+                (_, Some(id)) => ids.iter().any(|existing| existing == id),
+                (_, None) => !ids.is_empty(),
+            });
+        if !tracked {
+            return (false, None);
+        }
+        match outcome {
+            BootRejectedProofSettlement::Failed(reason) => {
+                let should_log = match inner
+                    .boot_mailbox_recovery_failed_sessions
+                    .get_mut(session_id)
+                {
+                    Some(existing)
+                        if existing.phase
+                            == crate::turn::BootSessionRecoveryPhase::RejectedWaitPlacement =>
+                    {
+                        let changed = existing.reason != reason;
+                        existing.reason = reason.to_owned();
+                        existing.proof_ready_for_release = false;
+                        changed
+                    }
+                    _ => false,
+                };
+                (false, should_log.then(|| reason.to_owned()))
+            }
+            BootRejectedProofSettlement::Changed => {
+                if let Some(existing) = inner
+                    .boot_mailbox_recovery_failed_sessions
+                    .get_mut(session_id)
+                    && existing.phase
+                        == crate::turn::BootSessionRecoveryPhase::RejectedWaitPlacement
+                {
+                    existing.proof_ready_for_release = false;
+                }
+                (false, None)
+            }
+            BootRejectedProofSettlement::Orphaned => {
+                // An Orphaned durability ACK only shows the prompt left memory;
+                // it never confirms a Cancel/Stop withdrawal reached SQLite.
+                prune_pending_boot_rejected_proofs_locked(inner, session_id);
+                (false, None)
+            }
+            BootRejectedProofSettlement::Acknowledged
+            | BootRejectedProofSettlement::WithdrawalConfirmed => {
+                if let Some(id) = prompt_id {
+                    let blocked_by_withdrawal =
+                        boot_rejected_wait_blocked_by_withdrawal(inner, session_id, id);
+                    if !blocked_by_withdrawal {
+                        let mut removed = false;
+                        if let Some(ids) = inner
+                            .wait_rows
+                            .pending_boot_rejected_proofs
+                            .get_mut(session_id)
+                        {
+                            let before_len = ids.len();
+                            ids.retain(|existing| existing != id);
+                            removed = ids.len() != before_len;
+                            if ids.is_empty() {
+                                inner
+                                    .wait_rows
+                                    .pending_boot_rejected_proofs
+                                    .remove(session_id);
+                            }
+                        }
+                        if removed {
+                            inner
+                                .wait_rows
+                                .remove_boot_withdrawal_proof_retry_for_id(session_id, id);
+                            inner.try_prune_failed_wait_withdrawal_predecessor_for_boot_proof(
+                                session_id, id,
+                            );
+                        }
+                    }
+                }
+                prune_pending_boot_rejected_proofs_locked(inner, session_id);
+                if inner
+                    .wait_rows
+                    .has_pending_boot_rejected_proofs_for_session(session_id)
+                    || inner.wait_rows.has_rejected_for_session(session_id)
+                {
+                    return (false, None);
+                }
+                let is_rejected_phase = inner
+                    .boot_mailbox_recovery_failed_sessions
+                    .get(session_id)
+                    .is_some_and(|hold| {
+                        hold.phase == crate::turn::BootSessionRecoveryPhase::RejectedWaitPlacement
+                    });
+                if !is_rejected_phase {
+                    return (false, None);
+                }
+                let can_release_now = !self.host_is_shutting_down()
+                    && inner.boot_initial_recovery_phase_complete
+                    && inner.boot_queue_predecessors_ready
+                    && !inner
+                        .boot_mailbox_recovery_retry_in_flight
+                        .contains(session_id);
+                if can_release_now {
+                    inner
+                        .boot_mailbox_recovery_retry_in_flight
+                        .insert(session_id.to_owned());
+                    if let Some(hold) = inner
+                        .boot_mailbox_recovery_failed_sessions
+                        .get_mut(session_id)
+                    {
+                        hold.proof_ready_for_release = true;
+                    }
+                    (true, None)
+                } else {
+                    if let Some(hold) = inner
+                        .boot_mailbox_recovery_failed_sessions
+                        .get_mut(session_id)
+                    {
+                        hold.proof_ready_for_release = true;
+                    }
+                    (false, None)
+                }
+            }
+        }
+    }
+
+    /// Called ONLY AFTER withdrawal persistence confirmation succeeds so a
+    /// confirmed Cancel or Stop withdrawal of the last pending boot-placed wait
+    /// triggers the exact same shared session release path without ever
+    /// bypassing a pending or failed withdrawal barrier.
+    pub(crate) fn reconcile_boot_rejected_wait_proof_after_withdrawal(
+        &self,
+        session_id: &str,
+        withdrawn_prompt_id: Option<&str>,
+    ) {
+        let should_release = {
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
+            self.reconcile_boot_rejected_wait_proof_locked(
+                &mut inner,
+                session_id,
+                withdrawn_prompt_id,
+                BootRejectedProofSettlement::WithdrawalConfirmed,
+            )
+            .0
+        };
+        if should_release {
+            self.finish_boot_session_recovery_with_in_flight_guard(session_id);
+        }
+    }
+
+    /// Standalone recovery entry point preserved for unit tests that call
+    /// recovery directly without running the full post-listen boot sequence.
+    #[cfg(test)]
+    pub(crate) fn request_recovered_wait_rows(&self) {
+        let rejected = self.requeue_boot_rejected_wait_rows();
+        for (session, id) in rejected.durability_requests {
+            self.request_queued_prompt_durability(&session, &id);
+        }
+        self.request_recovered_wait_rows_after_boot_placement();
+    }
+
+    /// Requests durability proofs for rebuilt wait rows and runs deferred
+    /// test-run wait refresh after boot has already placed rejected waits
+    /// behind the per-session barrier. Never re-runs rejected-wait placement
+    /// after the barrier has opened.
+    pub(crate) fn request_recovered_wait_rows_after_boot_placement(&self) {
+        let (rows, refresh_tests) = {
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
+            // Partition recovered rows by per-session boot predecessor
+            // readiness so sessions whose boot recovery failed keep
+            // `reconstructed_for` and recovered markers intact until their
+            // retry succeeds, while unaffected sessions proceed normally.
+            let mut rows = BTreeMap::new();
+            let mut retained_recovered = BTreeMap::new();
+            for (id, session) in std::mem::take(&mut inner.wait_rows.recovered) {
+                if !inner
+                    .boot_mailbox_recovery_failed_sessions
+                    .contains_key(&session)
+                {
+                    rows.insert(id, session);
+                } else {
+                    retained_recovered.insert(id, session);
+                }
+            }
+            inner.wait_rows.recovered = retained_recovered;
+
+            let refresh_tests = std::mem::take(&mut inner.wait_rows.deferred_test_refresh);
+            if refresh_tests {
+                let held_sessions: Vec<String> = inner
+                    .boot_mailbox_recovery_failed_sessions
+                    .keys()
+                    .cloned()
+                    .collect();
+                inner
+                    .wait_rows
+                    .deferred_test_refresh_sessions
+                    .extend(held_sessions);
+            }
+            (rows, refresh_tests)
+        };
         for (id, session) in rows {
             self.request_queued_prompt_durability(&session, &id);
         }
         if refresh_tests {
-            self.refresh_test_run_waits();
+            self.refresh_test_run_waits_for_boot_recovery();
+        }
+    }
+
+    /// Requests durability proofs for one session's rebuilt wait rows and runs
+    /// its deferred test-run wait refresh after per-session retry has already
+    /// placed rejected waits behind the barrier and released it. Never re-runs
+    /// rejected-wait placement after the barrier has opened.
+    pub(crate) fn request_recovered_wait_rows_for_session_after_boot_placement(
+        &self,
+        session_id: &str,
+    ) {
+        let (rows, refresh_tests) = {
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
+            let mut rows = BTreeMap::new();
+            let mut retained_recovered = BTreeMap::new();
+            for (id, session) in std::mem::take(&mut inner.wait_rows.recovered) {
+                if session == session_id {
+                    rows.insert(id, session);
+                } else {
+                    retained_recovered.insert(id, session);
+                }
+            }
+            inner.wait_rows.recovered = retained_recovered;
+
+            let refresh_tests = inner
+                .wait_rows
+                .deferred_test_refresh_sessions
+                .remove(session_id)
+                || inner
+                    .test_run_waits
+                    .iter()
+                    .any(|wait| wait.session_id == session_id);
+            (rows, refresh_tests)
+        };
+        for (id, session) in rows {
+            self.request_queued_prompt_durability(&session, &id);
+        }
+        if refresh_tests {
+            self.refresh_test_run_waits_for_boot_recovery_session(session_id);
         }
     }
 
@@ -875,7 +2650,7 @@ impl AppState {
 
 // Capture before dispatch. A confirmed rejection can move the milestone
 // to a new prompt id before the caller publishes the failure.
-pub(super) fn queued_kind(record: &SessionRecord, id: &str) -> Option<Kind> {
+pub(crate) fn queued_kind(record: &SessionRecord, id: &str) -> Option<Kind> {
     record
         .prompt_deliveries
         .get(id)?
@@ -1024,7 +2799,7 @@ impl Withdrawal {
         Some(withdrawal)
     }
 
-    pub(crate) fn clear_workflow(inner: &mut StateInner, index: usize) -> bool {
+    pub(crate) fn clear_workflow(inner: &mut StateInner, index: usize) -> Option<Self> {
         let prompts = withdrawable_prompts(&inner.sessions[index]);
         Self::withdraw(
             inner,
@@ -1033,7 +2808,10 @@ impl Withdrawal {
             prompts,
             "Workflow stopped before dispatch",
         )
-        .is_some()
+    }
+
+    pub(crate) fn refresh_minimum(&mut self, record: &SessionRecord) {
+        self.minimum = PersistSessionWriteStamp::capture(record);
     }
 
     pub(crate) fn cancel(inner: &mut StateInner, index: usize, id: &str) -> Option<Self> {
@@ -1110,6 +2888,19 @@ impl Withdrawal {
         })
     }
 
+    pub(crate) fn retire_behind_predecessor_wakes_locked(&self, inner: &mut StateInner) {
+        for prompt_id in &self.prompts {
+            if inner
+                .wait_behind_predecessor_wakes
+                .get(prompt_id)
+                .is_some_and(|target| target.session_id == self.session_id)
+            {
+                inner.wait_behind_predecessor_wakes.remove(prompt_id);
+            }
+            inner.retire_wait_predecessor_dependency(&self.session_id, prompt_id);
+        }
+    }
+
     pub(crate) fn committed(
         mut self,
         record: &SessionRecord,
@@ -1118,6 +2909,396 @@ impl Withdrawal {
         // The synchronous row-bound commit has already checked this session.
         self.minimum = PersistSessionWriteStamp::capture(record);
         (dispatch == PersistDispatch::BackgroundQueued).then_some(self)
+    }
+
+    /// Captures exact boot-tracked prompt IDs BEFORE `.committed(...)` drops
+    /// `self` for `PersistDispatch::Synchronous`, retires predecessor wake
+    /// targets, and claims per-ID withdrawal barrier tokens under `StateInner`
+    /// whenever off-lock confirmation is required. Shared by idle Stop, active
+    /// Stop, and runtime revocation Stop.
+    pub(crate) fn finish_committed_stop_locked(
+        mut self,
+        inner: &mut StateInner,
+        index: usize,
+        dispatch: PersistDispatch,
+    ) -> CommittedStopWaitWithdrawal {
+        self.retire_behind_predecessor_wakes_locked(inner);
+        let session_id = self.session_id.clone();
+        let withdrawn_boot_ids: Vec<String> = inner
+            .wait_rows
+            .pending_boot_rejected_proofs
+            .get(&session_id)
+            .map(|tracked| {
+                self.prompts
+                    .iter()
+                    .filter(|id| tracked.iter().any(|existing| existing == *id))
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.minimum = PersistSessionWriteStamp::capture(&inner.sessions[index]);
+        let shared_withdrawal = (!withdrawn_boot_ids.is_empty()).then(|| Arc::new(self.clone()));
+        let proof = self.committed(&inner.sessions[index], dispatch);
+        let barrier_tokens = if proof.is_some() {
+            withdrawn_boot_ids
+                .iter()
+                .map(|id| {
+                    let token = inner.claim_pending_wait_withdrawal_barrier(&session_id, id);
+                    (id.clone(), token)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        CommittedStopWaitWithdrawal {
+            session_id,
+            proof,
+            shared_withdrawal,
+            withdrawn_boot_ids,
+            barrier_tokens,
+        }
+    }
+
+    /// Records failed withdrawal marks AND retains ONE shared retryable proof
+    /// target for any boot-tracked prompts that remain removed from memory
+    /// after an active/revocation Stop commit fails.
+    pub(crate) fn note_failed_boot_withdrawals_locked(&self, inner: &mut StateInner) {
+        let withdrawn_boot_ids: Vec<String> = inner
+            .wait_rows
+            .pending_boot_rejected_proofs
+            .get(&self.session_id)
+            .map(|tracked| {
+                self.prompts
+                    .iter()
+                    .filter(|id| tracked.iter().any(|existing| existing == *id))
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        if withdrawn_boot_ids.is_empty() {
+            return;
+        }
+        // Retire ONLY own predecessor dependencies for withdrawn prompts that
+        // are actually absent from the live queue after the failed Stop commit,
+        // via existing dependency cleanup; never remove other successors'
+        // barriers or these prompts' own withdrawal proof obligations.
+        let absent_ids: Vec<String> = inner
+            .indexed_session(&self.session_id)
+            .map(|index| {
+                let record = &inner.sessions[index];
+                withdrawn_boot_ids
+                    .iter()
+                    .filter(|id| {
+                        !record
+                            .queued_prompts
+                            .iter()
+                            .any(|q| q.pending_prompt.id == **id)
+                    })
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_else(|| withdrawn_boot_ids.clone());
+        for id in &absent_ids {
+            if inner
+                .wait_behind_predecessor_wakes
+                .get(id)
+                .is_some_and(|target| target.session_id == self.session_id)
+            {
+                inner.wait_behind_predecessor_wakes.remove(id);
+            }
+            inner.retire_wait_predecessor_dependency(&self.session_id, id);
+        }
+        let shared = Arc::new(self.clone());
+        let _ = inner.wait_rows.register_boot_withdrawal_proof_retry(
+            &self.session_id,
+            &withdrawn_boot_ids,
+            shared,
+            true,
+            None,
+            false,
+        );
+        for id in withdrawn_boot_ids {
+            inner.note_failed_wait_withdrawal_predecessor(&self.session_id, &id);
+        }
+    }
+}
+
+/// Converts staged Workflow-stop boot withdrawals for `session_ids` after a
+/// single batch commit (`commit_locked_with_persist_outcome` or
+/// `commit_persisted_delta_locked_with_outcome`) into shared
+/// `CommittedStopWaitWithdrawal` handles. On `PersistDispatch::Synchronous`,
+/// checks `outcome.require_session_saved(sid)` per member so one rejected row
+/// never drops settlement for healthy siblings.
+pub(crate) fn finish_committed_workflow_boot_withdrawals_locked(
+    inner: &mut StateInner,
+    session_ids: &[String],
+    outcome: &crate::state::sse_broadcast::PersistDispatchOutcome,
+) -> Vec<CommittedStopWaitWithdrawal> {
+    let mut result = Vec::new();
+    let mut seen = BTreeSet::new();
+    for session_id in session_ids {
+        if !seen.insert(session_id.as_str()) {
+            continue;
+        }
+        let Some(index) = inner.indexed_session(session_id) else {
+            continue;
+        };
+        let staged: Vec<(String, BootWithdrawalProofAttempt)> = inner
+            .wait_rows
+            .boot_withdrawal_proof_retries
+            .get_mut(session_id)
+            .map(|map| {
+                let ids: Vec<String> = map
+                    .iter()
+                    .filter(|(_, entry)| entry.staged_workflow)
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                ids.into_iter()
+                    .filter_map(|id| map.remove(&id).map(|entry| (id, entry)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if inner
+            .wait_rows
+            .boot_withdrawal_proof_retries
+            .get(session_id)
+            .is_some_and(BTreeMap::is_empty)
+        {
+            inner
+                .wait_rows
+                .boot_withdrawal_proof_retries
+                .remove(session_id);
+        }
+        if staged.is_empty() {
+            continue;
+        }
+        let withdrawn_boot_ids: Vec<String> = staged.iter().map(|(id, _)| id.clone()).collect();
+        if matches!(outcome.dispatch, PersistDispatch::Synchronous)
+            && outcome.require_session_saved(session_id).is_ok()
+        {
+            result.push(CommittedStopWaitWithdrawal {
+                session_id: session_id.clone(),
+                proof: None,
+                shared_withdrawal: None,
+                withdrawn_boot_ids,
+                barrier_tokens: Vec::new(),
+            });
+            continue;
+        }
+        let mut seen_attempts = BTreeSet::new();
+        let mut combined: Option<Withdrawal> = None;
+        for (_, entry) in &staged {
+            if !seen_attempts.insert(entry.attempt_id) {
+                continue;
+            }
+            match &mut combined {
+                None => combined = Some((*entry.withdrawal).clone()),
+                Some(target) => {
+                    target
+                        .prompts
+                        .extend(entry.withdrawal.prompts.iter().cloned());
+                    target
+                        .pending
+                        .extend(entry.withdrawal.pending.iter().cloned());
+                }
+            }
+        }
+        let mut combined = combined.expect("non-empty staged withdrawals");
+        combined.refresh_minimum(&inner.sessions[index]);
+        match outcome.dispatch {
+            PersistDispatch::Synchronous => {
+                let shared = Arc::new(combined);
+                let _ = inner.wait_rows.register_boot_withdrawal_proof_retry(
+                    session_id,
+                    &withdrawn_boot_ids,
+                    shared,
+                    true,
+                    None,
+                    false,
+                );
+                for id in &withdrawn_boot_ids {
+                    inner.note_failed_wait_withdrawal_predecessor(session_id, id);
+                }
+            }
+            PersistDispatch::BackgroundQueued => {
+                let shared = Arc::new(combined.clone());
+                let barrier_tokens = withdrawn_boot_ids
+                    .iter()
+                    .map(|id| {
+                        let token = inner.claim_pending_wait_withdrawal_barrier(session_id, id);
+                        (id.clone(), token)
+                    })
+                    .collect();
+                result.push(CommittedStopWaitWithdrawal {
+                    session_id: session_id.clone(),
+                    proof: Some(combined),
+                    shared_withdrawal: Some(shared),
+                    withdrawn_boot_ids,
+                    barrier_tokens,
+                });
+            }
+        }
+    }
+    result
+}
+
+/// Marks staged Workflow-stop boot withdrawals failed with
+/// `needs_commit_before_fence = true` when the batch commit itself failed so
+/// the existing retry tick can persist and confirm them.
+pub(crate) fn mark_staged_workflow_boot_withdrawals_failed_locked(
+    inner: &mut StateInner,
+    session_ids: &[String],
+) {
+    for session_id in session_ids {
+        let affected_ids: Vec<String> = inner
+            .wait_rows
+            .boot_withdrawal_proof_retries
+            .get_mut(session_id)
+            .map(|map| {
+                let mut ids = Vec::new();
+                for (id, entry) in map.iter_mut() {
+                    if entry.staged_workflow {
+                        entry.staged_workflow = false;
+                        entry.needs_commit_before_fence = true;
+                        ids.push(id.clone());
+                    }
+                }
+                ids
+            })
+            .unwrap_or_default();
+        for id in affected_ids {
+            inner.note_failed_wait_withdrawal_predecessor(session_id, &id);
+        }
+    }
+}
+
+/// Lock-claimed Stop withdrawal state carried off-lock across
+/// `confirm_stop_withdrawal`. Preserves exact boot-tracked IDs for both
+/// `BackgroundQueued` fences and `Synchronous` own-row saves.
+pub(crate) struct CommittedStopWaitWithdrawal {
+    session_id: String,
+    proof: Option<Withdrawal>,
+    shared_withdrawal: Option<Arc<Withdrawal>>,
+    withdrawn_boot_ids: Vec<String>,
+    barrier_tokens: Vec<(String, u64)>,
+}
+
+impl CommittedStopWaitWithdrawal {
+    pub(crate) fn has_pending_proof(&self) -> bool {
+        self.proof.is_some()
+    }
+
+    pub(crate) fn into_guard(self, state: &AppState) -> StopWaitWithdrawalBarrierGuard<'_> {
+        StopWaitWithdrawalBarrierGuard {
+            state,
+            session_id: self.session_id,
+            proof: self.proof,
+            shared_withdrawal: self.shared_withdrawal,
+            withdrawn_boot_ids: self.withdrawn_boot_ids,
+            barrier_tokens: self.barrier_tokens,
+            confirmed: false,
+        }
+    }
+}
+
+/// Off-lock RAII guard for Stop withdrawal barriers. Never carries Cancel's
+/// automatic start grant or drops inherited targets. On error or unwind before
+/// confirmation, records each failed withdrawal mark and registers ONE shared
+/// retryable proof target BEFORE releasing its barrier tokens so there is zero
+/// unblocked window.
+pub(crate) struct StopWaitWithdrawalBarrierGuard<'a> {
+    state: &'a AppState,
+    session_id: String,
+    proof: Option<Withdrawal>,
+    shared_withdrawal: Option<Arc<Withdrawal>>,
+    withdrawn_boot_ids: Vec<String>,
+    barrier_tokens: Vec<(String, u64)>,
+    confirmed: bool,
+}
+
+impl StopWaitWithdrawalBarrierGuard<'_> {
+    pub(crate) fn session_id(&self) -> &str {
+        &self.session_id
+    }
+
+    pub(crate) fn take_proof(&mut self) -> Option<Withdrawal> {
+        self.proof.take()
+    }
+
+    pub(crate) fn confirm_and_reconcile_boot_rejected_wait_proofs(mut self) {
+        self.confirmed = true;
+        if self.barrier_tokens.is_empty() && self.withdrawn_boot_ids.is_empty() {
+            return;
+        }
+        let should_release = {
+            let mut inner = self.state.inner.lock().expect("state mutex poisoned");
+            for (id, token) in &self.barrier_tokens {
+                inner.release_pending_wait_withdrawal_barrier(&self.session_id, id, *token);
+            }
+            let mut release = false;
+            for id in &self.withdrawn_boot_ids {
+                release |= self
+                    .state
+                    .reconcile_boot_rejected_wait_proof_locked(
+                        &mut inner,
+                        &self.session_id,
+                        Some(id),
+                        BootRejectedProofSettlement::WithdrawalConfirmed,
+                    )
+                    .0;
+            }
+            release
+        };
+        if should_release {
+            self.state
+                .finish_boot_session_recovery_with_in_flight_guard(&self.session_id);
+        }
+    }
+}
+
+impl Drop for StopWaitWithdrawalBarrierGuard<'_> {
+    fn drop(&mut self) {
+        if self.confirmed || self.barrier_tokens.is_empty() {
+            return;
+        }
+        if let Ok(mut inner) = self.state.inner.lock() {
+            if let Some(shared) = self.shared_withdrawal.as_ref() {
+                let ids: Vec<String> = self
+                    .barrier_tokens
+                    .iter()
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                let still_removed: Vec<String> = inner
+                    .indexed_session(&self.session_id)
+                    .map(|idx| {
+                        ids.into_iter()
+                            .filter(|id| {
+                                !inner.sessions[idx]
+                                    .queued_prompts
+                                    .iter()
+                                    .any(|q| q.pending_prompt.id == *id)
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if !still_removed.is_empty() {
+                    let _ = inner.wait_rows.register_boot_withdrawal_proof_retry(
+                        &self.session_id,
+                        &still_removed,
+                        Arc::clone(shared),
+                        false,
+                        None,
+                        false,
+                    );
+                }
+            }
+            for (id, token) in &self.barrier_tokens {
+                // Record failure BEFORE releasing this barrier token so no
+                // concurrent ACK or retry observes an unblocked gap.
+                inner.note_failed_wait_withdrawal_predecessor(&self.session_id, id);
+                inner.release_pending_wait_withdrawal_barrier(&self.session_id, id, *token);
+            }
+        }
     }
 }
 
@@ -1194,6 +3375,13 @@ impl AppState {
         target: Option<Withdrawal>,
     ) -> Result<(), ApiError> {
         let Some(target) = target else { return Ok(()) };
+        #[cfg(test)]
+        if let Some(hook) = TEST_CONFIRM_WAIT_WITHDRAWAL_HOOK.with(|slot| slot.borrow_mut().take())
+        {
+            if let Some(err) = hook() {
+                return Err(err);
+            }
+        }
         let clock = self.engram_budget_clock();
         let deadline = clock.now() + super::QUEUED_PROMPT_DURABILITY_BUDGET;
         let (fence, waiter) = PersistFence::new_with_clock(
@@ -1739,6 +3927,318 @@ pub(crate) fn transfer_refusing_turn(record: &mut SessionRecord, generation: u64
     {
         transfer_row_generation(wait, generation);
     }
+}
+
+impl WaitResume {
+    pub(super) fn close_row_release(&self) {
+        if let Some(release) = self.row_release.upgrade() {
+            release.close();
+        }
+    }
+}
+
+pub(crate) fn has_row_activation(record: &SessionRecord, id: &str) -> bool {
+    record
+        .prompt_deliveries
+        .get(id)
+        .and_then(|delivery| delivery.wait_resume.as_ref())
+        .is_some_and(|wait| wait.row_activation.is_some())
+}
+
+/// Returns `false` when `prompt_id` is a native wait whose explicit-wake
+/// revocation flag is set or whose live carrier-bound activation no longer has
+/// a matching confirmed carrier in `record.queued_prompts` (or whose release
+/// handle is already closed). Cold-boot orphan recovery must never treat such
+/// a revoked wait as authority to start a leading dormant mailbox wake.
+pub(crate) fn native_wait_allows_orphan_workflow_recovery(
+    record: &SessionRecord,
+    prompt_id: &str,
+) -> bool {
+    let Some(wait) = record
+        .prompt_deliveries
+        .get(prompt_id)
+        .and_then(|delivery| delivery.wait_resume.as_ref())
+    else {
+        return true;
+    };
+    if wait.requires_explicit_wake {
+        return false;
+    }
+    if wait
+        .row_release
+        .upgrade()
+        .is_some_and(|release| !release.open())
+    {
+        return false;
+    }
+    let live_grant = wait
+        .attempt_activation
+        .as_deref()
+        .or_else(|| wait.row_activation.as_deref().map(|(_, grant)| grant));
+    if let Some(grant) = live_grant
+        && !grant.required_carriers.is_empty()
+        && !record.queued_prompts.iter().any(|row| {
+            grant
+                .required_carriers
+                .get(&row.pending_prompt.id)
+                .is_some_and(|intent| *intent == super::receipted_prompt_intent(row))
+        })
+    {
+        return false;
+    }
+    true
+}
+
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DedicatedResetAttemptPosition {
+    DirectHead,
+    /// Displaced receipted wait promoted to FIFO head solely because its
+    /// leading mailbox wake was deleted during dedicated reset cleanup.
+    /// Excludes `requires_explicit_wake` and `receipt_resume` without loosening
+    /// ordinary `DirectHead`.
+    DirectHeadAfterMailRemoval,
+    DisplacedByMailbox,
+}
+
+/// Locally transfers `attempt_activation.stop_generation` onto `generation`
+/// ONLY within a proven completed Windows `DedicatedReset` after verifying the
+/// exact open attempt release, origin, row & write-ahead nonces, durability
+/// ACK, grant, FIFO position (direct head OR displaced solely by non-held
+/// mailbox wakes), intent, epochs, confirmed carriers, and pre-retirement
+/// runtime configuration. Returns `Some(previous_stop_generation)` when mutated
+/// so the caller can roll back cleanly on any subsequent validation failure.
+#[cfg(any(windows, test))]
+pub(crate) fn transfer_dedicated_reset_attempt_activation(
+    record: &mut SessionRecord,
+    owner: &QueuedTurnOwner,
+    generation: u64,
+    position: DedicatedResetAttemptPosition,
+) -> Option<u64> {
+    let release = owner.wait_release.as_ref()?;
+    if !release.open()
+        || owner.stop_generation.wrapping_add(1).max(1) != generation
+        || record.runtime_stop_generation != generation
+        || record.runtime_stop_in_progress
+        || record.orchestrator_auto_dispatch_blocked
+        || record.active_turn_generation != owner.active_turn_generation
+        || owner
+            .operator_stop_generation
+            .is_some_and(|expected| record.operator_stop_generation != expected)
+        || record.auto_dispatch_pause_epoch != owner.pause_epoch
+        || owner
+            .required_status
+            .is_some_and(|status| record.session.status != status)
+        || owner
+            .expected_runtime_config
+            .as_ref()
+            .is_some_and(|expected| {
+                *expected
+                    != crate::runtime::process_tree::dedicated_reset_runtime_config_snapshot(record)
+            })
+    {
+        return None;
+    }
+    let head_pos = ordinary_queue_position(record)?;
+    match position {
+        DedicatedResetAttemptPosition::DirectHead => {
+            let head = record.queued_prompts.get(head_pos)?;
+            if head.pending_prompt.id != owner.prompt_id
+                || head.promoted_message_index != owner.promoted_message_index
+                || super::receipted_prompt_intent(head) != owner.intent
+            {
+                return None;
+            }
+        }
+        DedicatedResetAttemptPosition::DirectHeadAfterMailRemoval => {
+            if owner.receipt_resume.is_some() {
+                return None;
+            }
+            let head = record.queued_prompts.get(head_pos)?;
+            if head.pending_prompt.id != owner.prompt_id
+                || head.promoted_message_index != owner.promoted_message_index
+                || super::receipted_prompt_intent(head) != owner.intent
+            {
+                return None;
+            }
+        }
+        DedicatedResetAttemptPosition::DisplacedByMailbox => {
+            if owner.receipt_resume.is_some() {
+                return None;
+            }
+            let carrier_pos = record.queued_prompts.iter().position(|queued| {
+                queued.pending_prompt.id == owner.prompt_id
+                    && queued.promoted_message_index == owner.promoted_message_index
+                    && super::receipted_prompt_intent(queued) == owner.intent
+                    && super::ordinary_queue_entry_is_runnable(record, queued)
+            })?;
+            if carrier_pos <= head_pos {
+                return None;
+            }
+            if !record
+                .queued_prompts
+                .iter()
+                .skip(head_pos)
+                .take(carrier_pos - head_pos)
+                .filter(|queued| super::ordinary_queue_entry_is_runnable(record, queued))
+                .all(|queued| {
+                    queued.source.is_mailbox()
+                        && !super::queued_prompt_held_for_durability(record, queued)
+                })
+            {
+                return None;
+            }
+        }
+    }
+    let delivery = record.prompt_deliveries.get(&owner.prompt_id)?;
+    let wait = delivery.wait_resume.as_ref()?;
+    if matches!(
+        position,
+        DedicatedResetAttemptPosition::DisplacedByMailbox
+            | DedicatedResetAttemptPosition::DirectHeadAfterMailRemoval
+    ) && wait.requires_explicit_wake
+    {
+        return None;
+    }
+    let origin = &release.origin;
+    let current = match delivery.disposition {
+        Disposition::Pending => delivery.write_ahead == origin.pending_nonce,
+        Disposition::HandingOff => delivery.write_ahead_acknowledged,
+        _ => false,
+    };
+    let live = wait.attempt_activation.as_deref()?;
+    let row_ok = record
+        .queued_prompt_durability_holds
+        .get(&owner.prompt_id)
+        .is_some_and(|row| {
+            row.acknowledged
+                && row.failure.is_none()
+                && row.nonce == origin.row_nonce
+                && row.wait_key.as_ref() == Some(&wait.key)
+        });
+    let carriers_ok = live.required_carriers.is_empty()
+        || record.queued_prompts.iter().any(|row| {
+            live.required_carriers
+                .get(&row.pending_prompt.id)
+                .is_some_and(|intent| *intent == super::receipted_prompt_intent(row))
+        });
+    if !current
+        || !row_ok
+        || !carriers_ok
+        || delivery.turn_generation.is_some()
+        || wait.stop_generation != generation
+        || wait.attempt_origin.as_deref() != Some(origin)
+        || owner.write_ahead.as_deref() != Some(delivery.write_ahead.as_str())
+        || live.stop_generation != owner.stop_generation
+        || live.prompt_id != owner.prompt_id
+        || live.intent != owner.intent
+        || live.write_ahead != owner.write_ahead
+        || live.promoted_message_index != owner.promoted_message_index
+        || live.active_turn_generation != owner.active_turn_generation
+        || live.operator_stop_generation != owner.operator_stop_generation
+        || live.pause_epoch != owner.pause_epoch
+        || live.required_carriers.is_empty() != owner.required_carriers.is_empty()
+        || !super::selection::restored_wait_allows_dispatch(record, &owner.prompt_id)
+    {
+        return None;
+    }
+    let previous = live.stop_generation;
+    record
+        .prompt_deliveries
+        .get_mut(&owner.prompt_id)
+        .and_then(|d| d.wait_resume.as_mut())
+        .and_then(|w| w.attempt_activation.as_mut())
+        .expect("verified live attempt_activation")
+        .stop_generation = generation;
+    Some(previous)
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn restore_dedicated_reset_attempt_activation(
+    record: &mut SessionRecord,
+    prompt_id: &str,
+    previous_stop_generation: u64,
+) {
+    if let Some(live) = record
+        .prompt_deliveries
+        .get_mut(prompt_id)
+        .and_then(|d| d.wait_resume.as_mut())
+        .and_then(|w| w.attempt_activation.as_mut())
+    {
+        live.stop_generation = previous_stop_generation;
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn test_wait_attempt_state(
+    record: &SessionRecord,
+    prompt_id: &str,
+) -> Option<(Option<(usize, bool)>, Vec<String>, u64, bool)> {
+    let wait = record
+        .prompt_deliveries
+        .get(prompt_id)?
+        .wait_resume
+        .as_ref()?;
+    let release = wait
+        .row_release
+        .upgrade()
+        .map(|release| (std::sync::Arc::as_ptr(&release) as usize, release.open()));
+    let live = wait.attempt_activation.as_deref()?;
+    let mut carriers: Vec<String> = live.required_carriers.keys().cloned().collect();
+    carriers.sort();
+    Some((
+        release,
+        carriers,
+        live.stop_generation,
+        wait.requires_explicit_wake,
+    ))
+}
+
+/// Returns `true` only when `id` has a live, proven-unsent native wait-resume
+/// `HandingOff` write-ahead attempt with matching owner, receipt, durability
+/// row nonce, epochs, and intent. Never treats an already-sent or ambiguous
+/// `HandingOff` receipt as a live predecessor.
+pub(crate) fn has_live_unsent_attempt_activation(record: &SessionRecord, id: &str) -> bool {
+    let Some(delivery) = record.prompt_deliveries.get(id) else {
+        return false;
+    };
+    let Some(wait) = delivery.wait_resume.as_ref() else {
+        return false;
+    };
+    let Some(grant) = wait.attempt_activation.as_deref() else {
+        return false;
+    };
+    let Some(origin) = wait.attempt_origin.as_deref() else {
+        return false;
+    };
+    let Some(queued) = record
+        .queued_prompts
+        .iter()
+        .find(|q| q.pending_prompt.id == id)
+    else {
+        return false;
+    };
+    delivery.disposition == Disposition::HandingOff
+        && delivery.turn_generation.is_none()
+        && delivery.federation_operation.is_none()
+        && !delivery.federation_handoff_started
+        && delivery.runtime_write == super::prompt_delivery::PromptRuntimeWrite::Untracked
+        && wait.stop_generation == record.runtime_stop_generation
+        && grant.prompt_id == id
+        && grant.intent == super::receipted_prompt_intent(queued)
+        && grant.write_ahead.as_deref() == Some(delivery.write_ahead.as_str())
+        && grant.matches(record)
+        && super::selection::restored_wait_allows_dispatch(record, id)
+        && record
+            .queued_prompt_durability_holds
+            .get(id)
+            .is_some_and(|hold| {
+                hold.acknowledged
+                    && hold.failure.is_none()
+                    && hold.nonce == origin.row_nonce
+                    && hold.wait_key.as_ref() == Some(&wait.key)
+                    && hold.content == super::queued_prompt_durability_content(queued)
+            })
 }
 
 // Row confirmation and turn cleanup can arrive in either order. Only the

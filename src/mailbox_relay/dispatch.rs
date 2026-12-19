@@ -47,7 +47,7 @@ pub(crate) fn mailbox_fifo_protected_floor(inner: &StateInner, index: usize) -> 
     };
     // A rebuilt marker has no saved position ahead of unread mail.
     // Its durability hold still gates dispatch.
-    let rebuilding = !inner.boot_queue_predecessors_ready
+    let rebuilding = !inner.boot_queue_predecessors_ready_for_session(&record.session.id)
         && inner
             .wait_rows
             .reconstructed_for(&head.pending_prompt.id, &record.session.id);

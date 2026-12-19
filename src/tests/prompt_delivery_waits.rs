@@ -809,6 +809,7 @@ fn boot_refusal_has_one_replacement_even_when_the_original_receipt_is_evicted() 
     let mut saved = image(&f).into_inner().unwrap();
     crate::prompt_queue::wait_delivery::recover(&mut saved);
     *f.state.inner.lock().unwrap() = saved;
+    f.state.resume_ready_named_root_continuations_after_boot();
 
     // A separate activation starts the write. Split the acknowledgement
     // from its drain so the post-listen Workflow pass can win promotion.
@@ -897,6 +898,7 @@ fn shutdown_before_native_handoff_keeps_the_boot_attempt_ahead_of_its_successor(
             PromptDeliveryDisposition::Pending
         );
         *state.inner.lock().unwrap() = restored;
+        state.resume_ready_named_root_continuations_after_boot();
         state.request_recovered_wait_rows();
         state.dispatch_orphaned_workflow_prompts();
         let proof = boot_writer.take(HeldFence::WriteAhead);

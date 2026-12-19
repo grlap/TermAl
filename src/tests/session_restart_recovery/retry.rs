@@ -41,8 +41,10 @@ fn a_recovery_rejected_after_its_real_durability_ack_survives_the_next_boot() {
             _ => {}
         }));
     });
-    // Use the boot producer and real persist worker's content fence, with no
-    // orphan-dispatch pass that could mask the initial ACK drain's rejection.
+    // Boot predecessors are ready; exercise the boot producer and real persist
+    // worker's content fence with no orphan-dispatch pass that could mask the
+    // initial ACK drain's rejection.
+    first.0.inner.lock().unwrap().boot_queue_predecessors_ready = true;
     first.0.resume_interrupted_root_sessions_after_boot();
     let (rejected_id, original_text) =
         phase_sync::receive(&ack_rx, "the real recovery fence acknowledges");

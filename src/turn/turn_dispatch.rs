@@ -22,7 +22,8 @@
 // and direct locked callers must settle that error after releasing state.
 // from `turn_lifecycle.rs`. Persisted mailbox and user queues without an
 // interrupted turn remain dormant after process restart: the next user prompt,
-// explicit resume, or new inbound wake activates their drain. An interrupted
+// explicit resume, new inbound wake, or settled delegation/test-run wait
+// behind dormant leading mail activates their drain. An interrupted
 // eligible root instead gets one durable restart recovery opening, behind
 // runnable mailbox wakes and ahead of ordinary saved work. Workflow-owned
 // queue heads are different: delegation waits and orchestrator transitions
@@ -73,13 +74,14 @@ use crate::engram::named_root::mark_stale_other_claim_holders_unheld_locked;
 use crate::engram::source::finish_engram_named_root_selection_locked;
 use crate::engram::turn_checks::EngramHost;
 use crate::engram::unadmitted::engram_opening_waits_for_predecessor;
-use crate::federation::executor::FederationExecutorLiveOwner;
+use crate::federation::executor::{FederationExecutorLiveOwner, federation_executor_target_locked};
+use crate::federation::link::FederationLinkState;
 use crate::file_event_attribution::FileChangeTrackingLifetime;
 #[cfg(test)]
 use crate::mailbox_relay::TEST_MAILBOX_RELAY_AFTER_SEND_REVALIDATION;
 use crate::mailbox_relay::{
-    MailboxRelayDrainOwner, MailboxRelayWakeSegment, consume_mailbox_relay_hold,
-    mailbox_relay_admission_held,
+    MailboxRelayDispatchAuthority, MailboxRelayDrainOwner, MailboxRelayWakeSegment,
+    consume_mailbox_relay_hold, mailbox_relay_admission_held,
 };
 use crate::mailboxes::{mailbox_api_error, note_mailbox_continuation_boundary};
 use crate::messages::{
@@ -100,10 +102,11 @@ use crate::prompt_queue::{HumanIntakeGenerations, HumanPromptDrain, HumanPromptO
 use crate::prompt_queue::{HumanResumeOwner, ordinary_known_unpromoted_head};
 use crate::prompt_queue::{
     PromptDeliveryDisposition, ProviderHandoffPrompt, mark_prompt_delivery_promoted,
+    receipted_prompt_intent,
 };
 use crate::prompt_queue::{
     dispatch_queue_position, ordinary_queue_entry_is_runnable, ordinary_queue_position,
-    queue_has_orphaned_workflow, session_resource_reset_in_progress,
+    session_resource_reset_in_progress,
 };
 use crate::prompt_queue::{queued_head_held_for_durability, queued_prompt_held_for_durability};
 use crate::runtime::process_tree::RuntimeResetPreparation;
@@ -120,6 +123,18 @@ use crate::session::{
     record_has_archived_codex_thread, sync_queue_metadata,
 };
 use crate::state::{AppState, SessionRecord, StateInner};
+use crate::turn::boot_deferral::{
+    CompletedDedicatedResetProof, collect_reachable_boot_workflows_locked,
+    decide_ordinary_reset_held_locked, displaced_mailbox_relay_matches,
+    ordinary_queue_dispatch_is_held, rebind_captured_boot_workflow_on_ready_locked,
+    record_boot_deferred_for_drain_locked, record_boot_deferred_owned_wake_locked,
+    record_captured_boot_workflows_if_valid_locked, register_in_flight_boot_workflow_retry_locked,
+};
+#[cfg(test)]
+use crate::turn::boot_deferral::{
+    TEST_BEFORE_FRONT_RELAY_VALIDATION, TEST_BEFORE_ORDINARY_RUNTIME_RESET,
+    TEST_BOOT_RESET_HELD_BOUNDARY,
+};
 use crate::turns::{
     default_claude_approval_mode, default_claude_effort, parse_prompt_image_attachments,
     prompt_preview_text, stamp_now,
@@ -171,22 +186,6 @@ pub(crate) struct StartedQueuedTurn {
 enum InnerQueuedTurnStep {
     Done(Option<StartedQueuedTurn>),
     ReenterHumanDrain(Option<QueuedDrainOwner>),
-}
-
-pub(crate) fn ordinary_queue_dispatch_is_held(
-    inner: &StateInner,
-    record: &SessionRecord,
-    allow_blocked_dispatch: bool,
-) -> bool {
-    engram_opening_waits_for_predecessor(record)
-        || session_resource_reset_in_progress(inner, record)
-        || record.engram.observation_delete_requested
-        || record.runtime_stop_in_progress
-        || matches!(
-            record.session.status,
-            SessionStatus::Active | SessionStatus::Approval | SessionStatus::Stopping
-        )
-        || (record.orchestrator_auto_dispatch_blocked && !allow_blocked_dispatch)
 }
 
 /// Dedicated Windows jobs need confirmed off-lock cleanup before reset.
@@ -241,8 +240,14 @@ impl AppState {
             return Ok(CodexServiceTierPreparation::Ready(tier.clone()));
         }
         let (response_tx, response_rx) = mpsc::channel();
+        #[cfg(test)]
+        let wait_without_timeout;
         {
             let inner = self.inner.lock().expect("state mutex poisoned");
+            #[cfg(test)]
+            {
+                wait_without_timeout = inner.test_codex_model_discovery_wait_without_timeout;
+            }
             let Some(record) = inner.sessions.iter().find(|record| {
                 record.session.id == session_id
                     && record.runtime.matches_runtime_token(runtime_token)
@@ -260,8 +265,17 @@ impl AppState {
                 .send(CodexRuntimeCommand::RefreshModelList { response_tx })
                 .context("failed to queue Codex model discovery; Fast remains enabled")?;
         }
-        let refreshed = response_rx
-            .recv_timeout(CODEX_MODEL_DISCOVERY_TIMEOUT)
+        #[cfg(test)]
+        let discovery_result = if wait_without_timeout {
+            response_rx
+                .recv()
+                .map_err(|_| mpsc::RecvTimeoutError::Disconnected)
+        } else {
+            response_rx.recv_timeout(CODEX_MODEL_DISCOVERY_TIMEOUT)
+        };
+        #[cfg(not(test))]
+        let discovery_result = response_rx.recv_timeout(CODEX_MODEL_DISCOVERY_TIMEOUT);
+        let refreshed = discovery_result
             .context("Codex model discovery did not return a result; Fast remains enabled")
             .and_then(|result| {
                 result.map_err(|detail| {
@@ -422,16 +436,24 @@ impl AppState {
         validated_named_root_continuation: Option<(&str, &EngramControlWorkBinding)>,
     ) -> Result<Option<StartedTurn>> {
         let record = &inner.sessions[index];
-        if engram_opening_waits_for_predecessor(record)
-            || session_resource_reset_in_progress(inner, record)
-            || record.engram.observation_delete_requested
-            || record.runtime_stop_in_progress
-            || matches!(
-                record.session.status,
-                SessionStatus::Active | SessionStatus::Approval | SessionStatus::Stopping
-            )
-            || (record.orchestrator_auto_dispatch_blocked && !allow_blocked_dispatch)
-        {
+        if ordinary_queue_dispatch_is_held(inner, record, allow_blocked_dispatch) {
+            if !inner.boot_queue_predecessors_ready_for_session(&record.session.id)
+                && !allow_blocked_dispatch
+                && let Some(head) = ordinary_queue_position(record)
+                    .and_then(|position| record.queued_prompts.get(position))
+                && head.source != QueuedPromptSource::Human
+                && !record
+                    .engram
+                    .named_root_continuations
+                    .contains_key(&head.pending_prompt.id)
+                && !queued_prompt_held_for_durability(record, head)
+            {
+                let head_id = head.pending_prompt.id.clone();
+                let requeue = crate::turn::queue_has_orphaned_workflow_locked(inner, record);
+                record_boot_deferred_owned_wake_locked(
+                    inner, index, &head_id, None, false, None, requeue,
+                );
+            }
             return Ok(None);
         }
         let Some(position) = ordinary_queue_position(record) else {
@@ -467,7 +489,7 @@ impl AppState {
                 (None, _) => None,
             };
         if let (Some(cont), Some(binding)) = (&continuation, validated_continuation_binding) {
-            if !inner.boot_queue_predecessors_ready
+            if !inner.boot_queue_predecessors_ready_for_session(&inner.sessions[index].session.id)
                 || !engram_named_root_continuation_matches_local_locked(
                     inner,
                     &inner.sessions[index].session.id,
@@ -705,6 +727,7 @@ impl AppState {
             .map(|attachment| attachment.metadata.clone())
             .collect::<Vec<_>>();
         record.active_turn_generation = record.active_turn_generation.wrapping_add(1).max(1);
+        record.orphan_error_recovery_eligible = false;
         // A failure kind belongs to the turn that reported it.
         record.turn_failure_kind = None;
         // A later ordinary turn is a new interruption owner. Keep the marker
@@ -1248,82 +1271,51 @@ impl AppState {
         })
     }
 
+    /// Test wrapper around [`Self::dispatch_orphaned_workflow_prompts_returning_attempted`].
+    #[cfg(test)]
+    pub(crate) fn dispatch_orphaned_workflow_prompts(&self) {
+        let _ = self.dispatch_orphaned_workflow_prompts_returning_attempted();
+    }
+
     /// Re-kicks committed workflow prompts whose owning session landed back at
     /// [`SessionStatus::Idle`] before delivery, or retained
-    /// [`SessionStatus::Error`] after a previous boot handoff was rejected.
+    /// [`SessionStatus::Error`] after a previous boot handoff was rejected, and
+    /// returns the session IDs attempted.
     ///
     /// Delegation-wait resumes and orchestrator transitions both queue prompts
     /// with [`QueuedPromptSource::Orchestrator`] after consuming their durable
     /// trigger. A crash between that commit and runtime delivery would otherwise
     /// strand the workflow permanently. Ordinary user prompts remain a strict
-    /// barrier because restart is not their activation event. Boot-recovered
+    /// FIFO barrier because restart is not their activation event. Boot-recovered
     /// mailbox wakes may precede the workflow prompt because recovery inserts
     /// them at the queue front; in that mixed case the already-committed workflow
-    /// activation drains the mailbox wake first without overtaking it.
-    /// A user prompt before the workflow entry remains a strict FIFO barrier,
-    /// so that queue stays dormant until a genuine activation. An eligible
-    /// interrupted root has a separate durable restart recovery opening ahead
-    /// of ordinary saved work; its ACK may activate the preceding mailbox wakes.
-    pub(crate) fn dispatch_orphaned_workflow_prompts(&self) {
+    /// activation drains the mailbox wake first without overtaking it. An eligible
+    /// interrupted root has a separate durable restart recovery opening ahead of
+    /// ordinary saved work; its ACK may activate the preceding mailbox wakes.
+    pub(crate) fn dispatch_orphaned_workflow_prompts_returning_attempted(
+        &self,
+    ) -> std::collections::HashSet<String> {
         let session_ids: Vec<String> = {
             let inner = self.inner.lock().expect("state mutex poisoned");
             inner
                 .sessions
                 .iter()
                 .filter(|record| {
-                    record.is_local_session()
-                        && matches!(
-                            record.session.status,
-                            SessionStatus::Idle | SessionStatus::Error
-                        )
-                        && queue_has_orphaned_workflow(record)
-                        && !record.orchestrator_auto_dispatch_blocked
-                        && matches!(record.runtime, SessionRuntime::None)
+                    inner.boot_queue_predecessors_ready_for_session(&record.session.id)
+                        && crate::turn::session_can_cold_orphan_recover_workflow(record)
+                        && crate::turn::queue_has_orphaned_workflow_locked(&inner, record)
                 })
                 .map(|record| record.session.id.clone())
                 .collect()
         };
 
+        let mut attempted = std::collections::HashSet::new();
         for session_id in session_ids {
             match self.start_orphaned_workflow_turn(&session_id) {
-                Ok(Some(started)) => match deliver_turn_dispatch(self, started.dispatch) {
-                    TurnDispatchDeliveryOutcome::Rejected(err) => {
-                        eprintln!(
-                            "startup> failed dispatching orphaned workflow prompt for `{session_id}`: {}",
-                            err.message
-                        );
-                        match started.queued.source {
-                            QueuedPromptSource::Mailbox | QueuedPromptSource::TypedMailbox => {
-                                self.retry_orphaned_workflow_after_rejected_mailbox_wake(
-                                    &session_id,
-                                );
-                            }
-                            QueuedPromptSource::Orchestrator => {
-                                if !started.is_named_root_continuation
-                                    && !started.is_native_wait
-                                    && let Err(requeue_err) = self
-                                        .requeue_rejected_orphaned_workflow_prompt(
-                                            &session_id,
-                                            started.queued,
-                                        )
-                                {
-                                    eprintln!(
-                                        "startup> failed restoring rejected orphaned workflow prompt for `{session_id}`: {requeue_err:#}"
-                                    );
-                                }
-                            }
-                            QueuedPromptSource::User | QueuedPromptSource::Human => {}
-                        }
-                    }
-                    TurnDispatchDeliveryOutcome::Held { error: Some(error) } => eprintln!(
-                        "startup> retained orphaned workflow prompt for `{session_id}` after uncertain persistence: {}",
-                        error.message
-                    ),
-                    TurnDispatchDeliveryOutcome::Delivered
-                    | TurnDispatchDeliveryOutcome::Scheduled
-                    | TurnDispatchDeliveryOutcome::Held { error: None }
-                    | TurnDispatchDeliveryOutcome::Superseded => {}
-                },
+                Ok(Some(started)) => {
+                    attempted.insert(session_id.clone());
+                    self.deliver_boot_workflow_turn_dispatch(&session_id, started);
+                }
                 Ok(None) => {}
                 Err(err) => {
                     eprintln!(
@@ -1332,12 +1324,51 @@ impl AppState {
                 }
             }
         }
+        attempted
+    }
+
+    /// Re-kicks a committed orphaned workflow prompt for one specific session
+    /// after its per-session `AllUnreadAfterBoot` retry succeeds, reusing the
+    /// exact validation and attempt-tracking semantics of
+    /// [`Self::dispatch_orphaned_workflow_prompts_returning_attempted`] without
+    /// scanning unrelated sessions.
+    pub(crate) fn dispatch_orphaned_workflow_prompt_for_session(
+        &self,
+        session_id: &str,
+    ) -> std::collections::HashSet<String> {
+        let eligible = {
+            let inner = self.inner.lock().expect("state mutex poisoned");
+            inner.find_session_index(session_id).is_some_and(|index| {
+                let record = &inner.sessions[index];
+                inner.boot_queue_predecessors_ready_for_session(&record.session.id)
+                    && crate::turn::session_can_cold_orphan_recover_workflow(record)
+                    && crate::turn::queue_has_orphaned_workflow_locked(&inner, record)
+            })
+        };
+        let mut attempted = std::collections::HashSet::new();
+        if !eligible {
+            return attempted;
+        }
+        match self.start_orphaned_workflow_turn(session_id) {
+            Ok(Some(started)) => {
+                attempted.insert(session_id.to_owned());
+                self.deliver_boot_workflow_turn_dispatch(session_id, started);
+            }
+            Ok(None) => {}
+            Err(err) => {
+                eprintln!(
+                    "startup> failed dispatching orphaned workflow prompt for `{session_id}`: {err:#}"
+                );
+            }
+        }
+        attempted
     }
 
     /// Atomically revalidates and promotes one queue head that is owned by a
     /// committed workflow activation.
     ///
-    /// The preliminary scan in [`Self::dispatch_orphaned_workflow_prompts`] is
+    /// The preliminary scan in
+    /// [`Self::dispatch_orphaned_workflow_prompts_returning_attempted`] is
     /// only an optimization. Queue shape, status, runtime ownership, and prompt
     /// promotion are checked together under the state lock here so a concurrent
     /// activation cannot turn the startup pass into a second live dispatch.
@@ -1361,6 +1392,7 @@ impl AppState {
     /// handoff. The new message id prevents the eventual retry from duplicating
     /// the failed turn's transcript id, while `push_front` preserves the
     /// workflow's original ordering ahead of prompts queued concurrently.
+    #[cfg(test)]
     pub(crate) fn requeue_rejected_orphaned_workflow_prompt(
         &self,
         session_id: &str,
@@ -1428,36 +1460,74 @@ impl AppState {
     /// mixed Mailbox -> Orchestrator shape and only once; another rejection
     /// remains visible for a user or later restart instead of recursively
     /// respawning a broken runtime.
-    fn retry_orphaned_workflow_after_rejected_mailbox_wake(&self, session_id: &str) {
-        match self.start_orphaned_workflow_turn(session_id) {
-            Ok(Some(started)) => match deliver_turn_dispatch(self, started.dispatch) {
-                TurnDispatchDeliveryOutcome::Rejected(err) => {
-                    eprintln!(
-                        "startup> failed retrying recovered mailbox wake before orphaned workflow for `{session_id}`: {}",
-                        err.message
-                    );
-                    if started.queued.source == QueuedPromptSource::Orchestrator
-                        && !started.is_named_root_continuation
-                        && !started.is_native_wait
-                    {
-                        if let Err(requeue_err) = self
-                            .requeue_rejected_orphaned_workflow_prompt(session_id, started.queued)
-                        {
-                            eprintln!(
-                                "startup> failed restoring workflow prompt rejected during mailbox recovery retry for `{session_id}`: {requeue_err:#}"
-                            );
-                        }
+    pub(super) fn retry_orphaned_workflow_after_rejected_mailbox_wake(
+        &self,
+        guard: crate::turn::BootLeadingMailboxRetryGuard,
+    ) {
+        let session_id = guard.session_id.as_str();
+        {
+            let inner = self.inner.lock().expect("state mutex poisoned");
+            if !guard.matches_locked(&inner) {
+                return;
+            }
+        }
+        if let Err(err) = self.reconcile_never_woken_mailbox_notifications_for_session(session_id) {
+            eprintln!(
+                "mailbox> failed reconciling notifications before guarded boot mailbox retry for `{session_id}`: {err:#}"
+            );
+        }
+        if let Err(error) = self.revalidate_queued_mailbox_wakeups_before_dispatch(session_id) {
+            if let Err(err) = consume_mailbox_relay_hold::<()>(Err(error)) {
+                eprintln!(
+                    "startup> failed revalidating mailbox wakeups before guarded boot mailbox retry for `{session_id}`: {err:#}"
+                );
+            }
+            return;
+        }
+        let owner = {
+            let inner = self.inner.lock().expect("state mutex poisoned");
+            guard.capture_owner_locked(&inner)
+        };
+        let Some(owner) = owner else {
+            return;
+        };
+        match self.start_next_queued_turn_off_lock_for_owner(
+            session_id,
+            false,
+            true,
+            Some(QueuedDrainOwner::Activation(owner)),
+        ) {
+            Ok(Some(started)) => {
+                {
+                    let mut inner = self.inner.lock().expect("state mutex poisoned");
+                    if !started.is_native_wait {
+                        register_in_flight_boot_workflow_retry_locked(
+                            &mut inner,
+                            session_id,
+                            &started.queued,
+                            started.is_named_root_continuation,
+                            started.dispatch.active_turn_generation(),
+                            false,
+                        );
                     }
                 }
-                TurnDispatchDeliveryOutcome::Held { error: Some(error) } => eprintln!(
-                    "startup> retained recovered mailbox/workflow prompt for `{session_id}` after uncertain persistence: {}",
-                    error.message
-                ),
-                TurnDispatchDeliveryOutcome::Delivered
-                | TurnDispatchDeliveryOutcome::Scheduled
-                | TurnDispatchDeliveryOutcome::Held { error: None }
-                | TurnDispatchDeliveryOutcome::Superseded => {}
-            },
+                match deliver_turn_dispatch(self, started.dispatch) {
+                    TurnDispatchDeliveryOutcome::Rejected(err) => {
+                        eprintln!(
+                            "startup> failed retrying recovered mailbox wake before orphaned workflow for `{session_id}`: {}",
+                            err.message
+                        );
+                    }
+                    TurnDispatchDeliveryOutcome::Held { error: Some(error) } => eprintln!(
+                        "startup> retained recovered mailbox/workflow prompt for `{session_id}` after uncertain persistence: {}",
+                        error.message
+                    ),
+                    TurnDispatchDeliveryOutcome::Delivered
+                    | TurnDispatchDeliveryOutcome::Scheduled
+                    | TurnDispatchDeliveryOutcome::Held { error: None }
+                    | TurnDispatchDeliveryOutcome::Superseded => {}
+                }
+            }
             Ok(None) => {}
             Err(err) => {
                 eprintln!(
@@ -1550,10 +1620,11 @@ impl AppState {
             .map(|started| started.dispatch))
     }
 
-    pub(crate) fn dispatch_next_queued_turn_for_activation(
+    pub(crate) fn dispatch_next_queued_turn_for_displaced_mailbox_relay(
         &self,
         session_id: &str,
-        owner: QueuedTurnOwner,
+        head: QueuedTurnOwner,
+        carrier: MailboxRelayDrainOwner,
     ) -> Result<Option<TurnDispatch>> {
         self.revalidate_queued_mailbox_wakeups_before_dispatch(session_id)?;
         Ok(self
@@ -1561,9 +1632,49 @@ impl AppState {
                 session_id,
                 false,
                 false,
-                Some(QueuedDrainOwner::Activation(owner)),
+                Some(QueuedDrainOwner::DisplacedMailboxRelay { head, carrier }),
             )?
             .map(|started| started.dispatch))
+    }
+
+    pub(crate) fn dispatch_next_queued_turn_for_federation_wake(
+        &self,
+        session_id: &str,
+        owner: FederationExecutorLiveOwner,
+    ) -> Result<Option<TurnDispatch>> {
+        self.revalidate_queued_mailbox_wakeups_before_dispatch(session_id)?;
+        Ok(self
+            .start_next_queued_turn_off_lock_for_owner(
+                session_id,
+                false,
+                false,
+                Some(QueuedDrainOwner::FederationWake(owner)),
+            )?
+            .map(|started| started.dispatch))
+    }
+
+    pub(crate) fn dispatch_next_queued_turn_for_activation(
+        &self,
+        session_id: &str,
+        owner: QueuedTurnOwner,
+    ) -> Result<Option<TurnDispatch>> {
+        Ok(self
+            .dispatch_next_queued_turn_for_activation_with_prompt(session_id, owner)?
+            .map(|started| started.dispatch))
+    }
+
+    pub(crate) fn dispatch_next_queued_turn_for_activation_with_prompt(
+        &self,
+        session_id: &str,
+        owner: QueuedTurnOwner,
+    ) -> Result<Option<StartedQueuedTurn>> {
+        self.revalidate_queued_mailbox_wakeups_before_dispatch(session_id)?;
+        self.start_next_queued_turn_off_lock_for_owner(
+            session_id,
+            false,
+            false,
+            Some(QueuedDrainOwner::Activation(owner)),
+        )
     }
 
     pub(crate) fn resume_codex_account_workflow(&self, session_id: &str, owner: QueuedDrainOwner) {
@@ -1647,7 +1758,48 @@ impl AppState {
         session_id: &str,
         allow_blocked_dispatch: bool,
         orphaned_workflow_only: bool,
+        owner: Option<QueuedDrainOwner>,
+    ) -> Result<Option<StartedQueuedTurn>> {
+        self.start_next_queued_turn_off_lock_for_owner_inner(
+            session_id,
+            allow_blocked_dispatch,
+            orphaned_workflow_only,
+            owner,
+            false,
+            None,
+        )
+    }
+
+    /// Variant reserved for carrier-bound recapture loops that actually consume
+    /// `OrdinaryQueueOwnerChanged::completed_reset_stop_generation` (or a
+    /// completed-reset proof reported via `completed_reset_out`) on Windows
+    /// dedicated resets.
+    pub(crate) fn start_next_queued_turn_off_lock_for_rebindable_owner(
+        &self,
+        session_id: &str,
+        allow_blocked_dispatch: bool,
+        orphaned_workflow_only: bool,
+        owner: Option<QueuedDrainOwner>,
+        completed_reset_out: &mut Option<CompletedDedicatedResetProof>,
+    ) -> Result<Option<StartedQueuedTurn>> {
+        self.start_next_queued_turn_off_lock_for_owner_inner(
+            session_id,
+            allow_blocked_dispatch,
+            orphaned_workflow_only,
+            owner,
+            true,
+            Some(completed_reset_out),
+        )
+    }
+
+    fn start_next_queued_turn_off_lock_for_owner_inner(
+        &self,
+        session_id: &str,
+        allow_blocked_dispatch: bool,
+        orphaned_workflow_only: bool,
         mut owner: Option<QueuedDrainOwner>,
+        allow_completed_reset_rebind: bool,
+        mut completed_reset_out: Option<&mut Option<CompletedDedicatedResetProof>>,
     ) -> Result<Option<StartedQueuedTurn>> {
         if !orphaned_workflow_only && self.prepare_wait_drain(session_id, owner.as_ref())? {
             return Ok(None);
@@ -1661,10 +1813,19 @@ impl AppState {
             ) = &owner
             {
                 let inner = self.inner.lock().expect("state mutex poisoned");
-                if inner
-                    .find_session_index(session_id)
-                    .is_none_or(|index| !expected.matches(&inner.sessions[index]))
-                {
+                if inner.find_session_index(session_id).is_none_or(|index| {
+                    !expected.matches_with_withdrawal_barriers(&inner, &inner.sessions[index])
+                }) {
+                    return Ok(None);
+                }
+            }
+            if let Some(QueuedDrainOwner::FederationWake(live)) = &owner {
+                let inner = self.inner.lock().expect("state mutex poisoned");
+                if inner.find_session_index(session_id).is_none_or(|index| {
+                    !live.matches(&inner.sessions[index])
+                        || (inner.boot_queue_predecessors_ready_for_session(session_id)
+                            && federation_executor_target_locked(&inner, &live.operation).is_err())
+                }) {
                     return Ok(None);
                 }
             }
@@ -1729,6 +1890,24 @@ impl AppState {
                     HumanPromptDrain::Absent => {}
                 }
             }
+            if let Some(QueuedDrainOwner::DisplacedMailboxRelay { head, carrier }) = &owner {
+                let inner = self.inner.lock().expect("state mutex poisoned");
+                if inner.find_session_index(session_id).is_none_or(|index| {
+                    let record = &inner.sessions[index];
+                    !displaced_mailbox_relay_matches(record, head, carrier)
+                        || record.orchestrator_auto_dispatch_blocked
+                        || matches!(
+                            record.session.status,
+                            SessionStatus::Active
+                                | SessionStatus::Approval
+                                | SessionStatus::Stopping
+                        )
+                        || record.runtime_stop_in_progress
+                        || session_resource_reset_in_progress(&inner, record)
+                }) {
+                    return Ok(None);
+                }
+            }
             if let Some(QueuedDrainOwner::Activation(owner)) = &owner {
                 let inner = self.inner.lock().expect("state mutex poisoned");
                 if inner.find_session_index(session_id).is_none_or(|index| {
@@ -1755,6 +1934,8 @@ impl AppState {
                 allow_blocked_dispatch,
                 orphaned_workflow_only,
                 owner,
+                allow_completed_reset_rebind,
+                completed_reset_out.as_deref_mut(),
             ) {
                 Ok(InnerQueuedTurnStep::ReenterHumanDrain(next_owner)) => {
                     owner = next_owner;
@@ -1802,14 +1983,6 @@ impl AppState {
         followup: Option<&DelegationRecord>,
         prompt_id: &str,
     ) -> Result<Option<(u64, StartedTurn)>> {
-        // A head held for its durability acknowledgement keeps the queue,
-        // and the prompt just committed behind it, queued; the
-        // acknowledgement dispatches them (queued_prompt_durability.rs).
-        if engram_opening_waits_for_predecessor(&inner.sessions[index])
-            || queued_head_held_for_durability(&inner.sessions[index])
-        {
-            return Ok(None);
-        }
         let Some(position) = ordinary_queue_position(&inner.sessions[index]) else {
             return Ok(None);
         };
@@ -1820,6 +1993,29 @@ impl AppState {
                 .named_root_continuations
                 .contains_key(&queued.pending_prompt.id)
         {
+            return Ok(None);
+        }
+        // A head held for its durability acknowledgement keeps the queue,
+        // and the prompt just committed behind it, queued; the
+        // acknowledgement dispatches them (queued_prompt_durability.rs).
+        if !inner.boot_queue_predecessors_ready_for_session(&inner.sessions[index].session.id)
+            || engram_opening_waits_for_predecessor(&inner.sessions[index])
+            || queued_head_held_for_durability(&inner.sessions[index])
+        {
+            if !inner.boot_queue_predecessors_ready_for_session(&inner.sessions[index].session.id)
+                && !queued_head_held_for_durability(&inner.sessions[index])
+            {
+                let allow_pause_override = inner.sessions[index].orchestrator_auto_dispatch_blocked;
+                record_boot_deferred_owned_wake_locked(
+                    inner,
+                    index,
+                    prompt_id,
+                    None,
+                    allow_pause_override,
+                    None,
+                    false,
+                );
+            }
             return Ok(None);
         }
         let snapshot = inner.sessions[index].capture_queue_promotion_snapshot();
@@ -1849,6 +2045,9 @@ impl AppState {
         ) {
             Ok(revision) => {
                 finish_engram_named_root_selection_locked(inner, index);
+                inner
+                    .wait_behind_predecessor_wakes
+                    .retain(|_, target| target.session_id != session_id);
                 Ok(Some((revision, started)))
             }
             Err(error) => {
@@ -1903,6 +2102,8 @@ impl AppState {
             allow_blocked_dispatch,
             orphaned_workflow_only,
             owner,
+            false,
+            None,
         )? {
             InnerQueuedTurnStep::Done(started) => Ok(started),
             InnerQueuedTurnStep::ReenterHumanDrain(_) => Ok(None),
@@ -1915,16 +2116,38 @@ impl AppState {
         allow_blocked_dispatch: bool,
         orphaned_workflow_only: bool,
         mut owner: Option<QueuedDrainOwner>,
+        allow_completed_reset_rebind: bool,
+        mut completed_reset_out: Option<&mut Option<CompletedDedicatedResetProof>>,
     ) -> Result<InnerQueuedTurnStep> {
         // Only an automatic, non-bypassing drain treats an existing hold as
         // a successful no-op. Explicit owners keep their original errors.
         let automatic_queue = (owner.is_none() && !allow_blocked_dispatch).then_some(false);
-        let mut automatic_owner = automatic_queue.and_then(|_| {
-            let inner = self.inner.lock().expect("state mutex poisoned");
-            inner
-                .find_session_index(session_id)
-                .and_then(|index| QueuedTurnOwner::capture(&inner.sessions[index]))
-        });
+        let (mut automatic_owner, automatic_reachable_workflows) = match automatic_queue {
+            Some(_) => {
+                let inner = self.inner.lock().expect("state mutex poisoned");
+                inner
+                    .find_session_index(session_id)
+                    .map(|index| {
+                        let record = &inner.sessions[index];
+                        // Snapshot reachable workflows for pre-readiness drains
+                        // and cold-boot orphaned-workflow passes so steady-state
+                        // post-boot drains do not hash queue backlogs while
+                        // boot recovery can still rebind once if a leading
+                        // mailbox wake changes before reset or promotion.
+                        let workflows = if !inner
+                            .boot_queue_predecessors_ready_for_session(&record.session.id)
+                            || orphaned_workflow_only
+                        {
+                            collect_reachable_boot_workflows_locked(record)
+                        } else {
+                            Vec::new()
+                        };
+                        (QueuedTurnOwner::capture(record), workflows)
+                    })
+                    .unwrap_or((None, Vec::new()))
+            }
+            None => (None, Vec::new()),
+        };
         let resume_intent = match &owner {
             Some(QueuedDrainOwner::Resume { intent, .. }) => Some(*intent),
             _ => None,
@@ -1932,24 +2155,87 @@ impl AppState {
         let had_activation_owner = matches!(&owner, Some(QueuedDrainOwner::Activation(_)));
         let had_non_human_owner = matches!(
             &owner,
-            Some(QueuedDrainOwner::FederationWake(_) | QueuedDrainOwner::MailboxRelay(_))
-        );
-        let ordinary_owner = match owner.as_mut() {
             Some(
-                QueuedDrainOwner::Resume { queue: owner, .. } | QueuedDrainOwner::Activation(owner),
-            ) => Some(owner),
-            _ => automatic_owner.as_mut(),
-        };
-        if matches!(
-            self.prepare_dedicated_runtime_reset_for_ordinary_queue_off_lock(
+                QueuedDrainOwner::FederationWake(_)
+                    | QueuedDrainOwner::MailboxRelay(_)
+                    | QueuedDrainOwner::DisplacedMailboxRelay { .. }
+            )
+        );
+        let mut retried_reset_hold = false;
+        let mut used_workflow_rebind = false;
+        loop {
+            let ordinary_owner = match owner.as_mut() {
+                Some(
+                    QueuedDrainOwner::Resume { queue: owner, .. }
+                    | QueuedDrainOwner::Activation(owner)
+                    | QueuedDrainOwner::DisplacedMailboxRelay { head: owner, .. },
+                ) => Some(owner),
+                _ => automatic_owner.as_mut(),
+            };
+            let prev_stop_generation = ordinary_owner.as_ref().map(|owner| owner.stop_generation);
+            #[cfg(test)]
+            if let Some(hook) =
+                TEST_BEFORE_ORDINARY_RUNTIME_RESET.with(|slot| slot.borrow_mut().take())
+            {
+                hook();
+            }
+            let reset_prep = self.prepare_dedicated_runtime_reset_for_ordinary_queue_off_lock(
                 session_id,
                 ordinary_owner,
                 automatic_queue,
                 resume_intent,
-            )?,
-            RuntimeResetPreparation::Held
-        ) {
-            return Ok(InnerQueuedTurnStep::Done(None));
+                allow_completed_reset_rebind,
+            )?;
+            if matches!(reset_prep, RuntimeResetPreparation::Ready)
+                && let Some(prev) = prev_stop_generation
+                && let Some(updated_owner) = match owner.as_ref() {
+                    Some(
+                        QueuedDrainOwner::Resume { queue: owner, .. }
+                        | QueuedDrainOwner::Activation(owner)
+                        | QueuedDrainOwner::DisplacedMailboxRelay { head: owner, .. },
+                    ) => Some(owner),
+                    _ => automatic_owner.as_ref(),
+                }
+                && updated_owner.stop_generation > prev
+                && let Some(out) = completed_reset_out.as_deref_mut()
+            {
+                *out = Some(CompletedDedicatedResetProof {
+                    stop_generation: updated_owner.stop_generation,
+                    expected_runtime_config: updated_owner.expected_runtime_config.clone(),
+                    displaced_receipted_wait_owner: updated_owner
+                        .displaced_receipted_wait_owner
+                        .clone(),
+                });
+            }
+            if matches!(reset_prep, RuntimeResetPreparation::Held) {
+                #[cfg(test)]
+                if let Some(hook) =
+                    TEST_BOOT_RESET_HELD_BOUNDARY.with(|slot| slot.borrow_mut().take())
+                {
+                    hook();
+                }
+                let retry_reset_hold = {
+                    let mut inner = self.inner.lock().expect("state mutex poisoned");
+                    decide_ordinary_reset_held_locked(
+                        &mut inner,
+                        session_id,
+                        orphaned_workflow_only,
+                        allow_blocked_dispatch,
+                        resume_intent,
+                        owner.as_ref(),
+                        &mut automatic_owner,
+                        &automatic_reachable_workflows,
+                        retried_reset_hold,
+                        &mut used_workflow_rebind,
+                    )
+                };
+                if retry_reset_hold {
+                    retried_reset_hold = true;
+                    continue;
+                }
+                return Ok(InnerQueuedTurnStep::Done(None));
+            }
+            break;
         }
         let mut activation_owner = match &owner {
             Some(QueuedDrainOwner::Activation(owner)) => Some(owner.clone()),
@@ -1961,6 +2247,12 @@ impl AppState {
         };
         let relay_owner = match &owner {
             Some(QueuedDrainOwner::MailboxRelay(owner)) => Some(owner.clone()),
+            _ => None,
+        };
+        let displaced_relay_owner = match &owner {
+            Some(QueuedDrainOwner::DisplacedMailboxRelay { head, carrier }) => {
+                Some((head.clone(), carrier.clone()))
+            }
             _ => None,
         };
         let explicit_human = matches!(
@@ -1987,7 +2279,7 @@ impl AppState {
             let record = &inner.sessions[index];
             if !bypass_owner
                 .as_ref()
-                .is_some_and(|owner| owner.matches(record))
+                .is_some_and(|owner| owner.matches_with_withdrawal_barriers(&inner, record))
             {
                 return Ok(InnerQueuedTurnStep::Done(None));
             }
@@ -2014,25 +2306,110 @@ impl AppState {
             let relay_authority = self
                 .prepare_front_mailbox_relay_authority(session_id)
                 .map_err(|error| mailbox_relay_admission_held(error.message))?;
-            let _relay_link = relay_authority
-                .as_ref()
-                .map(|(_, authority)| authority.lock_link())
-                .transpose()
-                .map_err(mailbox_relay_admission_held)?;
+            let carrier_relay_authority = if let Some((head, carrier)) = &displaced_relay_owner {
+                let notification = {
+                    let inner = self.inner.lock().expect("state mutex poisoned");
+                    let Some(index) = inner.find_session_index(session_id) else {
+                        return Ok(InnerQueuedTurnStep::Done(None));
+                    };
+                    let record = &inner.sessions[index];
+                    if !displaced_mailbox_relay_matches(record, head, carrier) {
+                        return Ok(InnerQueuedTurnStep::Done(None));
+                    }
+                    let Some(queued) = record.queued_prompts.iter().find(|queued| {
+                        queued.pending_prompt.id == carrier.queue.prompt_id
+                            && receipted_prompt_intent(queued) == carrier.queue.intent
+                            && ordinary_queue_entry_is_runnable(record, queued)
+                    }) else {
+                        return Ok(InnerQueuedTurnStep::Done(None));
+                    };
+                    MailboxNotificationDelivery {
+                        session_id: session_id.to_owned(),
+                        mailbox_id: carrier.mailbox.clone(),
+                        through_sequence: carrier.sequence,
+                        typed_test_request: queued.source == QueuedPromptSource::TypedMailbox,
+                    }
+                };
+                Some(
+                    self.prepare_mailbox_relay_dispatch_authority(&notification)
+                        .map_err(|error| mailbox_relay_admission_held(error.message))?
+                        .ok_or_else(|| {
+                            mailbox_relay_admission_held(
+                                "native relay carrier authority missing".to_owned(),
+                            )
+                        })?,
+                )
+            } else {
+                None
+            };
+            let _relay_links = lock_relay_authority_links(
+                relay_authority.as_ref().map(|(_, authority)| authority),
+                carrier_relay_authority.as_ref(),
+            )
+            .map_err(mailbox_relay_admission_held)?;
+            #[cfg(test)]
+            if let Some(hook) =
+                TEST_BEFORE_FRONT_RELAY_VALIDATION.with(|slot| slot.borrow_mut().take())
+            {
+                hook();
+            }
             let mut inner = self.inner.lock().expect("state mutex poisoned");
             let Some(index) = inner.find_session_index(session_id) else {
                 return Ok(InnerQueuedTurnStep::Done(None));
             };
-            self.validate_front_mailbox_relay_authority_locked(
+            if let Err(error) = self.validate_front_mailbox_relay_authority_locked(
                 &inner,
                 session_id,
                 relay_authority.as_ref(),
-            )
-            .map_err(|error| mailbox_relay_admission_held(error.message))?;
-            if live_owner
-                .as_ref()
-                .is_some_and(|owner| !owner.matches(&inner.sessions[index]))
-            {
+            ) {
+                if automatic_queue.is_some()
+                    && let Some(auto_owner) = automatic_owner.as_ref()
+                    && !auto_owner.matches(&inner.sessions[index])
+                {
+                    if !inner.boot_queue_predecessors_ready_for_session(session_id) {
+                        record_captured_boot_workflows_if_valid_locked(
+                            &mut inner,
+                            index,
+                            auto_owner,
+                            &automatic_reachable_workflows,
+                            orphaned_workflow_only,
+                        );
+                        return Ok(InnerQueuedTurnStep::Done(None));
+                    }
+                    if !used_workflow_rebind
+                        && let Some(rebound) = rebind_captured_boot_workflow_on_ready_locked(
+                            &inner,
+                            index,
+                            auto_owner,
+                            &automatic_reachable_workflows,
+                            orphaned_workflow_only,
+                            allow_blocked_dispatch,
+                        )
+                    {
+                        automatic_owner = Some(rebound);
+                        used_workflow_rebind = true;
+                        drop(inner);
+                        drop(_relay_links);
+                        continue;
+                    }
+                }
+                return Err(mailbox_relay_admission_held(error.message));
+            }
+            if let Some((head, carrier)) = &displaced_relay_owner {
+                if !displaced_mailbox_relay_matches(&inner.sessions[index], head, carrier) {
+                    return Ok(InnerQueuedTurnStep::Done(None));
+                }
+                if let Some(authority) = carrier_relay_authority.as_ref() {
+                    authority
+                        .validate_locked(&inner)
+                        .map_err(|error| mailbox_relay_admission_held(error.message))?;
+                }
+            }
+            if live_owner.as_ref().is_some_and(|owner| {
+                !owner.matches(&inner.sessions[index])
+                    || (inner.boot_queue_predecessors_ready_for_session(session_id)
+                        && federation_executor_target_locked(&inner, &owner.operation).is_err())
+            }) {
                 return Ok(InnerQueuedTurnStep::Done(None));
             }
             if relay_owner
@@ -2041,37 +2418,81 @@ impl AppState {
             {
                 return Ok(InnerQueuedTurnStep::Done(None));
             }
-            if activation_owner
-                .as_ref()
-                .is_some_and(|owner| !owner.matches(&inner.sessions[index]))
-            {
+            if activation_owner.as_ref().is_some_and(|owner| {
+                !owner.matches_with_withdrawal_barriers(&inner, &inner.sessions[index])
+            }) {
                 return Ok(InnerQueuedTurnStep::Done(None));
             }
             if automatic_owner
                 .as_ref()
                 .is_some_and(|owner| !owner.matches(&inner.sessions[index]))
             {
+                if let Some(auto_owner) = automatic_owner.as_ref() {
+                    if !inner.boot_queue_predecessors_ready_for_session(session_id) {
+                        record_captured_boot_workflows_if_valid_locked(
+                            &mut inner,
+                            index,
+                            auto_owner,
+                            &automatic_reachable_workflows,
+                            orphaned_workflow_only,
+                        );
+                    } else if !used_workflow_rebind
+                        && let Some(rebound) = rebind_captured_boot_workflow_on_ready_locked(
+                            &inner,
+                            index,
+                            auto_owner,
+                            &automatic_reachable_workflows,
+                            orphaned_workflow_only,
+                            allow_blocked_dispatch,
+                        )
+                    {
+                        automatic_owner = Some(rebound);
+                        used_workflow_rebind = true;
+                        drop(inner);
+                        drop(_relay_links);
+                        continue;
+                    }
+                }
                 return Ok(InnerQueuedTurnStep::Done(None));
             }
-            if allow_blocked_dispatch
-                && !bypass_owner
-                    .as_ref()
-                    .is_some_and(|owner| owner.matches(&inner.sessions[index]))
+            if bypass_owner.as_ref().is_some_and(|owner| {
+                !owner.matches_with_withdrawal_barriers(&inner, &inner.sessions[index])
+            }) || (allow_blocked_dispatch && bypass_owner.is_none())
             {
                 return Ok(InnerQueuedTurnStep::Done(None));
             }
             let record = &inner.sessions[index];
             if ordinary_queue_dispatch_is_held(&inner, record, allow_blocked_dispatch) {
+                if !inner.boot_queue_predecessors_ready_for_session(&record.session.id) {
+                    record_boot_deferred_for_drain_locked(
+                        &mut inner,
+                        index,
+                        orphaned_workflow_only,
+                        allow_blocked_dispatch,
+                        resume_intent,
+                        bypass_owner.as_ref(),
+                        activation_owner.as_ref(),
+                        relay_owner
+                            .as_ref()
+                            .or_else(|| displaced_relay_owner.as_ref().map(|(_, c)| c)),
+                        live_owner.as_ref(),
+                        automatic_owner.as_ref(),
+                    );
+                }
                 return Ok(InnerQueuedTurnStep::Done(None));
             }
             if orphaned_workflow_only
                 && !(record.is_local_session()
-                    && matches!(
-                        record.session.status,
-                        SessionStatus::Idle | SessionStatus::Error
-                    )
+                    && (record.session.status == SessionStatus::Idle
+                        || (record.session.status == SessionStatus::Error
+                            && ((record.orphan_error_recovery_eligible
+                                && matches!(
+                                    record.boot_leading_mailbox_retry,
+                                    crate::turn::BootLeadingMailboxRetryState::Unused
+                                ))
+                                || activation_owner.is_some())))
                     && matches!(record.runtime, SessionRuntime::None)
-                    && queue_has_orphaned_workflow(record))
+                    && crate::turn::queue_has_orphaned_workflow_locked(&inner, record))
             {
                 return Ok(InnerQueuedTurnStep::Done(None));
             }
@@ -2116,13 +2537,13 @@ impl AppState {
                     }
                     NamedRootContinuationLockedGate::ReenterHumanDrain(next_owner) => {
                         drop(inner);
-                        drop(_relay_link);
+                        drop(_relay_links);
                         return Ok(InnerQueuedTurnStep::ReenterHumanDrain(next_owner));
                     }
                     NamedRootContinuationLockedGate::Retry => continue,
                     NamedRootContinuationLockedGate::CheckOffLock => {
                         drop(inner);
-                        drop(_relay_link);
+                        drop(_relay_links);
                         match self.resolve_named_root_continuation_off_lock(
                             session_id,
                             &queued.pending_prompt.id,
@@ -2162,7 +2583,13 @@ impl AppState {
                     let owner = live_owner
                         .clone()
                         .map(QueuedDrainOwner::FederationWake)
-                        .or_else(|| relay_owner.clone().map(QueuedDrainOwner::MailboxRelay));
+                        .or_else(|| relay_owner.clone().map(QueuedDrainOwner::MailboxRelay))
+                        .or_else(|| {
+                            displaced_relay_owner.clone().map(|(head, carrier)| {
+                                QueuedDrainOwner::DisplacedMailboxRelay { head, carrier }
+                            })
+                        })
+                        .or_else(|| activation_owner.clone().map(QueuedDrainOwner::Activation));
                     self.codex_account
                         .workflow_dispatch_is_held(record, &queued, owner)
                 }
@@ -2183,13 +2610,14 @@ impl AppState {
                         bail!("Claude runtime changed while preparing its launch. Resume to retry");
                     }
                     drop(inner);
-                    drop(_relay_link);
+                    drop(_relay_links);
                     if matches!(
                         self.prepare_dedicated_runtime_reset_for_ordinary_queue_off_lock(
                             session_id,
                             bypass_owner.as_mut(),
                             None,
                             resume_intent,
+                            false,
                         )?,
                         RuntimeResetPreparation::Held
                     ) {
@@ -2272,6 +2700,10 @@ impl AppState {
                 }
             };
             finish_engram_named_root_selection_locked(&mut inner, index);
+            inner
+                .wait_behind_predecessor_wakes
+                .retain(|_, target| target.session_id != session_id);
+            inner.retire_wait_predecessor_dependency(session_id, &queued.pending_prompt.id);
             if let Some((store, binding)) = promoted_continuation_hold {
                 mark_stale_other_claim_holders_unheld_locked(
                     &mut inner, &store, session_id, &binding,
@@ -2604,15 +3036,24 @@ impl AppState {
         };
         let capacity_automatic_prompt = inner.sessions[index].provider_capacity_retry.is_some()
             && (source.is_some() || request.source_mailbox.is_some());
-        // Stop leaves a persisted explicit-resume latch. Routine mailbox
-        // notifications must join the durable queue even when it was empty at
-        // the moment of Stop; only a later user prompt may lift the latch.
-        let blocked_automatic_prompt = orchestrator_auto_dispatch_blocked
-            && (matches!(
+        // Stop leaves a persisted explicit-resume latch, and an unready
+        // per-session boot barrier holds automatic mailbox wakes until older
+        // unread mail and deferred boot predecessors settle. Routine mailbox
+        // notifications must join the durable queue even when it was empty;
+        // explicit User / Human Send precedence remains unchanged.
+        let boot_deferred_automatic_prompt = !inner
+            .boot_queue_predecessors_ready_for_session(session_id)
+            && matches!(
                 queued_prompt_source,
                 QueuedPromptSource::Mailbox | QueuedPromptSource::TypedMailbox
-            ) || capacity_automatic_prompt
-                || paused_fifo_queue);
+            );
+        let blocked_automatic_prompt = boot_deferred_automatic_prompt
+            || (orchestrator_auto_dispatch_blocked
+                && (matches!(
+                    queued_prompt_source,
+                    QueuedPromptSource::Mailbox | QueuedPromptSource::TypedMailbox
+                ) || capacity_automatic_prompt
+                    || paused_fifo_queue));
 
         let mut message_id = inner.next_message_id();
         let still_refused = refused_relay_head
@@ -2754,7 +3195,18 @@ impl AppState {
                             "failed to persist mailbox notification: {err:#}"
                         ))
                     })?;
-                    if session_is_busy || orchestrator_auto_dispatch_blocked {
+                    if session_is_busy
+                        || orchestrator_auto_dispatch_blocked
+                        || boot_deferred_automatic_prompt
+                    {
+                        if boot_deferred_automatic_prompt
+                            && !session_is_busy
+                            && !orchestrator_auto_dispatch_blocked
+                        {
+                            crate::turn::record_boot_deferred_ordinary_wake_locked(
+                                &mut inner, index, false, false,
+                            );
+                        }
                         return Ok(DispatchTurnResult::Queued);
                     }
                     if blocked_queue_contains_user_prompt {
@@ -2825,7 +3277,7 @@ impl AppState {
             && (bypass_refused_carrier || !non_runnable_front);
 
         if recover_blocked_queue_with_existing_user_prompt {
-            queue_prompt_on_record_with_source(
+            let committed_prompt_id = queue_prompt_on_record_with_source(
                 inner
                     .session_mut_by_index(index)
                     .expect("session index should be valid"),
@@ -2864,7 +3316,7 @@ impl AppState {
                 &mut inner,
                 index,
                 followup,
-                &message_id,
+                &committed_prompt_id,
             ) {
                 Ok(Some(started)) => started,
                 Ok(None) => {
@@ -2920,7 +3372,7 @@ impl AppState {
         }
 
         if typed_request || session_is_busy || has_queued_prompts || blocked_automatic_prompt {
-            queue_prompt_on_record_with_source(
+            let committed_prompt_id = queue_prompt_on_record_with_source(
                 inner
                     .session_mut_by_index(index)
                     .expect("session index should be valid"),
@@ -2953,13 +3405,21 @@ impl AppState {
             // Only the explicit priority branches above may release a pause.
             // Appending new input cannot resume an unknown provider handoff.
             if session_is_busy || blocked_automatic_prompt || orchestrator_auto_dispatch_blocked {
+                if boot_deferred_automatic_prompt
+                    && !session_is_busy
+                    && !orchestrator_auto_dispatch_blocked
+                {
+                    crate::turn::record_boot_deferred_ordinary_wake_locked(
+                        &mut inner, index, false, false,
+                    );
+                }
                 return Ok(DispatchTurnResult::Queued);
             }
             let (revision, started) = match self.start_and_commit_queued_dispatch_locked(
                 &mut inner,
                 index,
                 followup,
-                &message_id,
+                &committed_prompt_id,
             ) {
                 Ok(Some(started)) => started,
                 Ok(None) => {
@@ -2970,7 +3430,8 @@ impl AppState {
                     return Err(self.finish_queued_followup_start_error(error));
                 }
             };
-            let started_original = typed_request && started.message_delta.message_id == message_id;
+            let started_original =
+                typed_request && started.message_delta.message_id == committed_prompt_id;
             self.publish_started_turn_message_delta(&inner, revision, started.message_delta);
             drop(inner);
             if started_original {
@@ -3018,6 +3479,65 @@ impl AppState {
     }
 }
 
+fn lock_relay_authority_links<'a>(
+    front: Option<&'a MailboxRelayDispatchAuthority>,
+    carrier: Option<&'a MailboxRelayDispatchAuthority>,
+) -> Result<Vec<std::sync::MutexGuard<'a, FederationLinkState>>> {
+    let mut guards = Vec::new();
+    match (front, carrier) {
+        (Some(front), Some(carrier)) => match (&front.lease, &carrier.lease) {
+            (Some(front_lease), Some(carrier_lease))
+                if Arc::ptr_eq(&front_lease.channel.state, &carrier_lease.channel.state) =>
+            {
+                if let Some(guard) = front.lock_link()? {
+                    if guard.incarnation.as_deref() != Some(&carrier_lease.incarnation)
+                        || guard.recorded_incarnation.as_deref() != Some(&carrier_lease.incarnation)
+                    {
+                        return Err(anyhow!("native relay wake link changed; obligation held"));
+                    }
+                    guards.push(guard);
+                }
+            }
+            (Some(front_lease), Some(carrier_lease)) => {
+                let front_key = (
+                    front.peer.peer.host_id.as_str(),
+                    Arc::as_ptr(&front_lease.channel.state) as usize,
+                );
+                let carrier_key = (
+                    carrier.peer.peer.host_id.as_str(),
+                    Arc::as_ptr(&carrier_lease.channel.state) as usize,
+                );
+                let (first, second) = if front_key <= carrier_key {
+                    (front, carrier)
+                } else {
+                    (carrier, front)
+                };
+                if let Some(guard) = first.lock_link()? {
+                    guards.push(guard);
+                }
+                if let Some(guard) = second.lock_link()? {
+                    guards.push(guard);
+                }
+            }
+            _ => {
+                if let Some(guard) = front.lock_link()? {
+                    guards.push(guard);
+                }
+                if let Some(guard) = carrier.lock_link()? {
+                    guards.push(guard);
+                }
+            }
+        },
+        (Some(authority), None) | (None, Some(authority)) => {
+            if let Some(guard) = authority.lock_link()? {
+                guards.push(guard);
+            }
+        }
+        (None, None) => {}
+    }
+    Ok(guards)
+}
+
 /// Whose queue head a paused-queue drain may admit, when its caller fixed it
 /// in advance.
 #[derive(Clone)]
@@ -3026,6 +3546,13 @@ pub(crate) enum QueuedDrainOwner {
     Activation(QueuedTurnOwner),
     /// A metadata wake can re-drive only its captured boundary, never a successor.
     MailboxRelay(MailboxRelayDrainOwner),
+    /// A boot-deferred native relay wake temporarily displaced behind an older
+    /// recovered local mailbox wake: promotes only `head` while requiring the
+    /// intact `carrier` relay prompt and live relay admission authority.
+    DisplacedMailboxRelay {
+        head: QueuedTurnOwner,
+        carrier: MailboxRelayDrainOwner,
+    },
     /// Same-process activation of one durable remote wake; never a pause bypass.
     FederationWake(FederationExecutorLiveOwner),
     /// An explicit Resume of the head its caller checked.
@@ -3035,7 +3562,7 @@ pub(crate) enum QueuedDrainOwner {
     },
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum QueuedResumeIntent {
     Continuation,
     HumanResume,

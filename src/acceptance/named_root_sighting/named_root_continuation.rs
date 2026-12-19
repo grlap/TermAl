@@ -547,13 +547,22 @@ impl Drop for EngramNamingWorkInFlightGuard {
                 inner.engram_post_naming_boot_wakes.extend(pending_wakes);
                 Vec::new()
             } else {
+                let mut ready_wakes = BTreeSet::new();
+                for session_id in pending_wakes {
+                    if inner.boot_queue_predecessors_ready_for_session(&session_id) {
+                        ready_wakes.insert(session_id);
+                    } else {
+                        inner.engram_post_naming_boot_wakes.insert(session_id);
+                    }
+                }
                 inner
                     .sessions
                     .iter()
                     .filter(|record| {
-                        !ordinary_queue_dispatch_is_held(&inner, record, false)
+                        inner.boot_queue_predecessors_ready_for_session(&record.session.id)
+                            && !ordinary_queue_dispatch_is_held(&inner, record, false)
                             && !record.queued_prompts.is_empty()
-                            && (pending_wakes.contains(&record.session.id)
+                            && (ready_wakes.contains(&record.session.id)
                                 || ordinary_queue_position(record)
                                     .and_then(|pos| record.queued_prompts.get(pos))
                                     .and_then(|head| {
@@ -1509,7 +1518,7 @@ impl AppState {
             ) {
                 return NamedRootContinuationDispatchCheck::DropStale;
             }
-            if !inner.boot_queue_predecessors_ready
+            if !inner.boot_queue_predecessors_ready_for_session(session_id)
                 || engram_named_root_continuation_waiting(record, &continuation)
             {
                 return NamedRootContinuationDispatchCheck::WaitingForObservation;
@@ -1827,7 +1836,7 @@ impl AppState {
                 NamedRootContinuationDropCause::Stale,
             );
         }
-        if !inner.boot_queue_predecessors_ready
+        if !inner.boot_queue_predecessors_ready_for_session(session_id)
             || engram_named_root_continuation_waiting(&inner.sessions[index], continuation)
         {
             return NamedRootContinuationLockedGate::Done;

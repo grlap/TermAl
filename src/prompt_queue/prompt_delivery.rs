@@ -220,6 +220,59 @@ impl NativeWaitSendTarget {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static TEST_REVOKE_LAST_WAIT_CARRIER_ACTIVE: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+    static TEST_REVOKE_LAST_WAIT_CARRIER_INTENT_CALLS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+    static TEST_RECEIPTED_PROMPT_INTENT_CALLS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+struct TestRevokeIntentScopeGuard(bool);
+
+#[cfg(test)]
+impl TestRevokeIntentScopeGuard {
+    fn enter() -> Self {
+        let previous = TEST_REVOKE_LAST_WAIT_CARRIER_ACTIVE.with(|active| active.replace(true));
+        Self(previous)
+    }
+}
+
+#[cfg(test)]
+impl Drop for TestRevokeIntentScopeGuard {
+    fn drop(&mut self) {
+        TEST_REVOKE_LAST_WAIT_CARRIER_ACTIVE.with(|active| active.set(self.0));
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn reset_test_revoke_last_wait_carrier_intent_calls() {
+    TEST_REVOKE_LAST_WAIT_CARRIER_INTENT_CALLS.with(|count| count.set(0));
+}
+
+#[cfg(test)]
+pub(crate) fn test_revoke_last_wait_carrier_intent_calls() -> usize {
+    TEST_REVOKE_LAST_WAIT_CARRIER_INTENT_CALLS.with(|count| count.get())
+}
+
+#[cfg(test)]
+pub(crate) fn reset_test_receipted_prompt_intent_calls() {
+    TEST_RECEIPTED_PROMPT_INTENT_CALLS.with(|count| count.set(0));
+}
+
+#[cfg(test)]
+pub(crate) fn test_receipted_prompt_intent_calls() -> usize {
+    TEST_RECEIPTED_PROMPT_INTENT_CALLS.with(|count| count.get())
+}
+
+#[inline]
+fn revoke_prompt_intent(row: &QueuedPromptRecord) -> String {
+    receipted_prompt_intent(row)
+}
+
 impl SessionRecord {
     pub(crate) fn track_promoted_prompt(&mut self, id: &str) {
         let delivery = self
@@ -357,60 +410,156 @@ impl SessionRecord {
         }
     }
 
-    // Before promotion the grant follows the durable row into its one
-    // attempt. After promotion only a live non-enqueue proof can own it.
-    fn unsent_wait_carriers(&self) -> Option<(&str, &std::collections::BTreeMap<String, String>)> {
-        let turn = self.active_turn_generation;
-        if self.native_wait_before_send(turn) {
-            let live = &self.live_prompt_attempts[&turn];
-            return Some((&live.prompt_id, &live.native_before_send.as_ref()?.carriers));
-        }
-        let id = &self.queued_prompts[ordinary_queue_position(self)?]
-            .pending_prompt
-            .id;
-        let delivery = self.prompt_deliveries.get(id)?;
-        let wait = delivery.wait_resume.as_ref()?;
-        let row = self.queued_prompt_durability_holds.get(id)?;
-        if row.wait_key.as_ref() != Some(&wait.key) || delivery.turn_generation.is_some() {
-            return None;
-        }
-        let owner = if let Some(origin) = &wait.attempt_origin {
-            wait.attempt_activation.as_deref().filter(|_| {
-                origin.row_nonce == row.nonce
-                    && (delivery.disposition == PromptDeliveryDisposition::HandingOff
-                        || origin.pending_nonce == delivery.write_ahead)
-            })?
-        } else {
-            let (nonce, grant) = wait.row_activation.as_deref()?;
-            (nonce == &row.nonce).then_some(grant)?
-        };
-        (owner.prompt_id == *id && owner.write_ahead.as_ref() == Some(&delivery.write_ahead))
-            .then_some((id, &owner.required_carriers))
-    }
-
     // Persist in the same session write as the removal, before a late ACK
     // or failed attempt can drop the live grant. Independent wakes have no
     // required carrier and cannot be revoked by a Human cancellation.
-    pub(crate) fn revoke_last_wait_carrier(&mut self, canceled: &str) -> bool {
-        let Some((id, carriers)) = self.unsent_wait_carriers() else {
-            return false;
-        };
-        if !carriers.contains_key(canceled)
-            || self.queued_prompts.iter().any(|row| {
-                carriers
-                    .get(&row.pending_prompt.id)
-                    .is_some_and(|intent| *intent == receipted_prompt_intent(row))
-            })
-        {
-            return false;
+    // Checks both any live promoted before-send native wait and every runnable
+    // queued native wait (including shutdown-restored promoted wait heads
+    // proven unsent via `selection.rs` and waits displaced behind a leading
+    // mailbox wake) in a single O(Q) pass without reactivating sent or
+    // ambiguous rows.
+    pub(crate) fn revoke_last_wait_carrier(&mut self, canceled: &str) -> Vec<String> {
+        #[cfg(test)]
+        let _intent_scope_guard = TestRevokeIntentScopeGuard::enter();
+        let turn = self.active_turn_generation;
+        let live_affected = self
+            .native_wait_before_send(turn)
+            .then(|| self.live_prompt_attempts.get(&turn))
+            .flatten()
+            .and_then(|live| {
+                let before = live.native_before_send.as_ref()?;
+                (!before.carriers.is_empty() && before.carriers.contains_key(canceled))
+                    .then_some((live.prompt_id.as_str(), &before.carriers))
+            });
+
+        let mut queued_affected: Vec<(&QueuedPromptRecord, &QueuedTurnOwner)> = Vec::new();
+        if !self.prompt_deliveries.is_empty() {
+            for queued in &self.queued_prompts {
+                let id = queued.pending_prompt.id.as_str();
+                let Some(delivery) = self.prompt_deliveries.get(id) else {
+                    continue;
+                };
+                let Some(wait) = delivery.wait_resume.as_ref() else {
+                    continue;
+                };
+                let Some(row) = self.queued_prompt_durability_holds.get(id) else {
+                    continue;
+                };
+                if row.wait_key.as_ref() != Some(&wait.key)
+                    || row.failure.is_some()
+                    || delivery.turn_generation.is_some()
+                {
+                    continue;
+                }
+                let owner = if let Some(origin) = &wait.attempt_origin {
+                    wait.attempt_activation.as_deref().filter(|_| {
+                        origin.row_nonce == row.nonce
+                            && (delivery.disposition == PromptDeliveryDisposition::HandingOff
+                                || origin.pending_nonce == delivery.write_ahead)
+                    })
+                } else {
+                    wait.row_activation
+                        .as_deref()
+                        .and_then(|(nonce, grant)| (nonce == &row.nonce).then_some(grant))
+                };
+                let Some(owner) = owner else {
+                    continue;
+                };
+                if owner.prompt_id == id
+                    && owner.promoted_message_index == queued.promoted_message_index
+                    && owner.write_ahead.as_ref() == Some(&delivery.write_ahead)
+                    && !owner.required_carriers.is_empty()
+                    && owner.required_carriers.contains_key(canceled)
+                    && super::ordinary_queue_entry_is_runnable(self, queued)
+                {
+                    queued_affected.push((queued, owner));
+                }
+            }
         }
-        let id = id.to_owned();
-        self.prompt_deliveries
-            .get_mut(&id)
-            .and_then(|receipt| receipt.wait_resume.as_mut())
-            .expect("the unsent wait owns this carrier")
-            .requires_explicit_wake = true;
-        true
+
+        if live_affected.is_none() && queued_affected.is_empty() {
+            return Vec::new();
+        }
+
+        let queued_by_id: std::collections::HashMap<&str, &QueuedPromptRecord> = self
+            .queued_prompts
+            .iter()
+            .map(|row| (row.pending_prompt.id.as_str(), row))
+            .collect();
+        let mut intent_cache: std::collections::HashMap<&str, String> =
+            std::collections::HashMap::new();
+        let mut has_matching_intent = |id: &str, expected: &str| -> bool {
+            let Some(row) = queued_by_id.get(id).copied() else {
+                return false;
+            };
+            let actual = intent_cache
+                .entry(row.pending_prompt.id.as_str())
+                .or_insert_with(|| revoke_prompt_intent(row));
+            actual.as_str() == expected
+        };
+
+        let mut revoked_ids = Vec::new();
+        let mut revoked_set: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        if let Some((live_id, carriers)) = live_affected {
+            let has_surviving = carriers.iter().any(|(cid, cintent)| {
+                cid.as_str() != canceled && has_matching_intent(cid.as_str(), cintent.as_str())
+            });
+            if !has_surviving && revoked_set.insert(live_id) {
+                revoked_ids.push(live_id.to_owned());
+            }
+        }
+        for (queued, owner) in queued_affected {
+            let id = queued.pending_prompt.id.as_str();
+            if revoked_set.contains(id) {
+                continue;
+            }
+            if !has_matching_intent(id, owner.intent.as_str()) {
+                continue;
+            }
+            let has_surviving = owner.required_carriers.iter().any(|(cid, cintent)| {
+                cid.as_str() != canceled && has_matching_intent(cid.as_str(), cintent.as_str())
+            });
+            if !has_surviving && revoked_set.insert(id) {
+                revoked_ids.push(id.to_owned());
+            }
+        }
+        drop(revoked_set);
+        drop(intent_cache);
+        drop(queued_by_id);
+        for id in &revoked_ids {
+            if let Some(wait) = self
+                .prompt_deliveries
+                .get_mut(id)
+                .and_then(|receipt| receipt.wait_resume.as_mut())
+            {
+                wait.requires_explicit_wake = true;
+            }
+        }
+        revoked_ids
+    }
+
+    /// Closes the exact live `row_release` handle for each revoked wait that is
+    /// no longer at the runnable FIFO head (e.g. displaced behind a leading
+    /// mailbox wake), called only after the cancellation session write commits
+    /// so rollback never mutates live handles and an in-flight FIFO-head row
+    /// release still allows a concurrent confirming `HumanSend` to join via
+    /// `bind_fresh_send` without spawning a competing drain.
+    pub(crate) fn close_revoked_wait_releases(&self, revoked_ids: &[String]) {
+        let head_id = ordinary_queue_position(self)
+            .and_then(|pos| self.queued_prompts.get(pos))
+            .map(|row| row.pending_prompt.id.as_str());
+        for id in revoked_ids {
+            if head_id == Some(id.as_str()) {
+                continue;
+            }
+            if let Some(wait) = self
+                .prompt_deliveries
+                .get(id)
+                .and_then(|receipt| receipt.wait_resume.as_ref())
+            {
+                wait.close_row_release();
+            }
+        }
     }
 
     // Only the failed Workflow claim can carry a prepared handoff over its
@@ -589,12 +738,18 @@ impl PromptDeliveryResume {
         QueuedTurnOwner {
             intent: self.intent.clone(),
             stop_generation: self.stop_generation,
+            operator_stop_generation: None,
             pause_epoch: self.pause_epoch,
+            required_status: None,
             write_ahead: Some(self.write_ahead.clone()),
             promoted_message_index: self.promoted_message_index,
             receipt_resume: Some(self.clone()),
             wait_release: None,
             required_carriers: Default::default(),
+            displaced_receipted_wait_owner: None,
+            required_queued_prompt: None,
+            expected_runtime_config: None,
+            required_confirmed_withdrawals: Vec::new(),
             capacity_nonce: self.capacity_nonce.clone(),
             prompt_id: prompt_id.to_owned(),
             active_turn_generation: self.active_turn_generation,
@@ -606,6 +761,15 @@ impl PromptDeliveryResume {
 /// text, expansion, attachments and source), not the Engram admission state
 /// that the release and the admission change on the same head.
 pub(crate) fn receipted_prompt_intent(head: &QueuedPromptRecord) -> String {
+    #[cfg(test)]
+    {
+        TEST_RECEIPTED_PROMPT_INTENT_CALLS.with(|count| count.set(count.get() + 1));
+        TEST_REVOKE_LAST_WAIT_CARRIER_ACTIVE.with(|active| {
+            if active.get() {
+                TEST_REVOKE_LAST_WAIT_CARRIER_INTENT_CALLS.with(|count| count.set(count.get() + 1));
+            }
+        });
+    }
     queued_prompt_intent_fingerprint(
         &head.pending_prompt.text,
         head.pending_prompt.expanded_text.as_deref(),
@@ -1438,6 +1602,19 @@ pub(crate) fn discard_deferred_stop_callbacks(record: &mut SessionRecord) -> boo
             .expect("deferred handoff mutex poisoned")
             .take();
         if taken.is_some() {
+            record
+                .in_flight_boot_workflow_retries
+                .remove(&active_turn_generation);
+            if matches!(
+                record.boot_leading_mailbox_retry,
+                crate::turn::BootLeadingMailboxRetryState::Reserved {
+                    turn_generation,
+                    ..
+                } if turn_generation == active_turn_generation
+            ) {
+                record.boot_leading_mailbox_retry =
+                    crate::turn::BootLeadingMailboxRetryState::Unused;
+            }
             settled |= apply_prompt_delivery_outcome(
                 record,
                 active_turn_generation,
@@ -2223,12 +2400,13 @@ impl AppState {
             {
                 return;
             }
+            let automatic_owner = record.prompt_deliveries[prompt_id]
+                .wait_resume
+                .as_ref()
+                .and_then(|wait| wait.attempt_release())
+                .or_else(|| QueuedTurnOwner::capture(record));
             (
-                record.prompt_deliveries[prompt_id]
-                    .wait_resume
-                    .as_ref()
-                    .and_then(|wait| wait.attempt_release())
-                    .or_else(|| QueuedTurnOwner::capture(record)),
+                automatic_owner,
                 super::wait_delivery::queued_kind(record, prompt_id),
             )
         };
@@ -2239,6 +2417,10 @@ impl AppState {
         let drained = match resume_owner {
             Some(owner) => self.dispatch_next_queued_turn_for_resume(session_id, owner),
             None => match automatic_owner {
+                Some(owner) if wait_kind.is_some() => {
+                    self.wake_receipted_owner(session_id, owner, wait_kind);
+                    return;
+                }
                 Some(owner) => self.dispatch_next_queued_turn_for_activation(session_id, owner),
                 None => return,
             },
@@ -2302,44 +2484,390 @@ impl AppState {
         self.wake_receipted_owner(session_id, owner, wait_kind);
     }
 
-    pub(super) fn wake_receipted_owner(
+    pub(crate) fn wake_receipted_owner(
         &self,
         session_id: &str,
         owner: QueuedTurnOwner,
         wait_kind: Option<crate::session_waits::SessionWaitKind>,
-    ) {
+    ) -> bool {
         let prompt_id = owner.prompt_id.clone();
-        match self.dispatch_next_queued_turn_for_activation(session_id, owner) {
-            Ok(Some(dispatch)) => {
-                if let TurnDispatchDeliveryOutcome::Rejected(error) =
-                    deliver_turn_dispatch(self, dispatch)
-                {
+        if wait_kind.is_none() {
+            match self.dispatch_next_queued_turn_for_activation(session_id, owner) {
+                Ok(Some(dispatch)) => {
+                    if let TurnDispatchDeliveryOutcome::Rejected(error) =
+                        deliver_turn_dispatch(self, dispatch)
+                    {
+                        self.wait_dispatch_failed(
+                            session_id,
+                            wait_kind,
+                            format!(
+                                "failed to dispatch queued resume for session {}: {}",
+                                session_id, error.message
+                            ),
+                        );
+                        eprintln!(
+                            "prompt delivery> the runtime rejected the dispatch after `{prompt_id}`'s wake in session `{session_id}`: {}",
+                            error.message
+                        );
+                    }
+                    return true;
+                }
+                Ok(None) => return false,
+                Err(error) => {
+                    let detail = format!(
+                        "failed to drain session `{session_id}` for `{prompt_id}`: {error:#}"
+                    );
+                    eprintln!("prompt delivery> {detail}");
                     self.wait_dispatch_failed(
                         session_id,
                         wait_kind,
                         format!(
-                            "failed to dispatch queued resume for session {}: {}",
-                            session_id, error.message
+                            "failed to inspect queued resume for session {session_id}: {error:#}"
                         ),
                     );
-                    eprintln!(
-                        "prompt delivery> the runtime rejected the dispatch after `{prompt_id}`'s wake in session `{session_id}`: {}",
-                        error.message
-                    );
+                    return false;
                 }
             }
-            Ok(None) => {}
-            Err(error) => {
-                let detail =
-                    format!("failed to drain session `{session_id}` for `{prompt_id}`: {error:#}");
+        }
+
+        let orig_turn_generation = owner.active_turn_generation;
+        let orig_operator_stop_generation = owner.operator_stop_generation;
+        let orig_pause_epoch = owner.pause_epoch;
+        let mut active_owner = owner;
+        let mut used_reset_stop_rebind = false;
+        let mut previous_head: Option<(String, String, u64)> = None;
+        let mut pending_unpaused_reset_gen: Option<u64> = None;
+
+        let try_claim_promoted_sibling_after_reset = || -> (
+            bool,
+            Option<(
+                crate::delegations::WaitResumeDispatchTarget,
+                Option<crate::session_waits::SessionWaitKind>,
+                u64,
+            )>,
+        ) {
+            let mut inner = self.inner.lock().expect("state mutex poisoned");
+            let carrier_still_present = inner.find_session_index(session_id).is_some_and(|index| {
+                inner.sessions[index]
+                    .queued_prompts
+                    .iter()
+                    .any(|queued| queued.pending_prompt.id == prompt_id)
+            });
+            if carrier_still_present {
+                return (true, None);
+            }
+            let claimed = super::take_ready_wait_behind_predecessor_target_after_removal_locked(
+                &mut inner, session_id, &prompt_id,
+            );
+            (false, claimed)
+        };
+
+        let try_recapture_after_completed_reset = |current: &QueuedTurnOwner,
+                                                   reset_gen: u64,
+                                                   expected_post_config: Option<
+            crate::runtime::process_tree::DedicatedResetRuntimeConfig,
+        >|
+         -> Option<QueuedTurnOwner> {
+            let inner = self.inner.lock().expect("state mutex poisoned");
+            let index = inner.find_session_index(session_id)?;
+            let record = &inner.sessions[index];
+            if record.runtime_stop_generation != reset_gen
+                || record.active_turn_generation != orig_turn_generation
+                || orig_operator_stop_generation
+                    .is_some_and(|expected| record.operator_stop_generation != expected)
+                || record.auto_dispatch_pause_epoch != orig_pause_epoch
+                || record.runtime_stop_in_progress
+                || record.orchestrator_auto_dispatch_blocked
+            {
+                return None;
+            }
+            // Never jump over a new head that arrived ahead of `prompt_id`.
+            if ordinary_queue_position(record).is_none_or(|position| {
+                record.queued_prompts[position].pending_prompt.id != prompt_id
+            }) {
+                return None;
+            }
+            if expected_post_config.as_ref().is_some_and(|expected| {
+                *expected
+                    != crate::runtime::process_tree::dedicated_reset_runtime_config_snapshot(record)
+            }) {
+                return None;
+            }
+            let mut rebound = current.clone();
+            rebound.stop_generation = reset_gen;
+            if let Some(resume) = rebound.receipt_resume.as_mut() {
+                resume.stop_generation = reset_gen;
+            }
+            if let Some(post_config) = expected_post_config {
+                rebound.expected_runtime_config = Some(post_config);
+            }
+            rebound
+                .matches_with_withdrawal_barriers(&inner, record)
+                .then_some(rebound)
+        };
+
+        for attempt in 0..crate::turn::MAX_CARRIER_HEAD_RECAPTURE_ATTEMPTS {
+            if let Err(error) = self.revalidate_queued_mailbox_wakeups_before_dispatch(session_id) {
+                if let Some(reset_gen) = pending_unpaused_reset_gen.take() {
+                    crate::turn::pause_after_completed_reset_if_still_owned(
+                        self,
+                        session_id,
+                        &prompt_id,
+                        reset_gen,
+                        orig_turn_generation,
+                        orig_operator_stop_generation,
+                        orig_pause_epoch,
+                    );
+                }
+                let detail = format!(
+                    "failed to revalidate mailbox wakes for session `{session_id}` before `{prompt_id}`: {error:#}"
+                );
                 eprintln!("prompt delivery> {detail}");
                 self.wait_dispatch_failed(
                     session_id,
                     wait_kind,
                     format!("failed to inspect queued resume for session {session_id}: {error:#}"),
                 );
+                return false;
+            }
+            let current_head = (
+                active_owner.prompt_id.clone(),
+                active_owner.intent.clone(),
+                active_owner.stop_generation,
+            );
+            if previous_head.as_ref() == Some(&current_head) {
+                break;
+            }
+            previous_head = Some(current_head);
+            let has_remaining_attempt =
+                attempt + 1 < crate::turn::MAX_CARRIER_HEAD_RECAPTURE_ATTEMPTS;
+            let can_rebind_completed_reset = !used_reset_stop_rebind && has_remaining_attempt;
+            let pre_reset_config = if can_rebind_completed_reset {
+                let inner = self.inner.lock().expect("state mutex poisoned");
+                inner.find_session_index(session_id).map(|index| {
+                    crate::runtime::process_tree::dedicated_reset_runtime_config_snapshot(
+                        &inner.sessions[index],
+                    )
+                })
+            } else {
+                None
+            };
+            let mut completed_reset_out = None;
+            let dispatch_result = if can_rebind_completed_reset {
+                self.start_next_queued_turn_off_lock_for_rebindable_owner(
+                    session_id,
+                    false,
+                    false,
+                    Some(crate::turn::QueuedDrainOwner::Activation(
+                        active_owner.clone(),
+                    )),
+                    &mut completed_reset_out,
+                )
+            } else {
+                self.start_next_queued_turn_off_lock_for_owner(
+                    session_id,
+                    false,
+                    false,
+                    Some(crate::turn::QueuedDrainOwner::Activation(
+                        active_owner.clone(),
+                    )),
+                )
+            };
+            match dispatch_result {
+                Ok(Some(started)) => {
+                    if let TurnDispatchDeliveryOutcome::Rejected(error) =
+                        deliver_turn_dispatch(self, started.dispatch)
+                    {
+                        self.wait_dispatch_failed(
+                            session_id,
+                            wait_kind,
+                            format!(
+                                "failed to dispatch queued resume for session {}: {}",
+                                session_id, error.message
+                            ),
+                        );
+                        eprintln!(
+                            "prompt delivery> the runtime rejected the dispatch after `{prompt_id}`'s wake in session `{session_id}`: {}",
+                            error.message
+                        );
+                    }
+                    return true;
+                }
+                Ok(None) => {
+                    if let Some(proof) = completed_reset_out.take()
+                        && proof.stop_generation > active_owner.stop_generation
+                    {
+                        let reset_gen = proof.stop_generation;
+                        let post_config = proof.expected_runtime_config;
+                        used_reset_stop_rebind = true;
+                        let (carrier_still_present, claimed) =
+                            try_claim_promoted_sibling_after_reset();
+                        if !carrier_still_present {
+                            if let Some((b_target, b_kind, b_token)) = claimed {
+                                let _guard = self.in_flight_wait_behind_predecessor_guard(
+                                    &b_target.prompt_id,
+                                    b_token,
+                                );
+                                self.dispatch_wait_behind_predecessor_target(
+                                    session_id, b_target, b_kind,
+                                );
+                                return true;
+                            }
+                            return false;
+                        }
+                        let write_ahead_started = {
+                            let inner = self.inner.lock().expect("state mutex poisoned");
+                            inner.find_session_index(session_id).is_some_and(|index| {
+                                inner.sessions[index]
+                                    .prompt_deliveries
+                                    .get(&prompt_id)
+                                    .is_some_and(|d| {
+                                        d.disposition == PromptDeliveryDisposition::HandingOff
+                                            && !d.write_ahead_acknowledged
+                                    })
+                            })
+                        };
+                        if write_ahead_started {
+                            return true;
+                        }
+                        pending_unpaused_reset_gen = Some(reset_gen);
+                        let expected_post_config = post_config.or_else(|| {
+                            pre_reset_config
+                                .as_ref()
+                                .map(|cfg| cfg.after_runtime_retirement())
+                        });
+                        if has_remaining_attempt
+                            && let Some(rebound) = try_recapture_after_completed_reset(
+                                &active_owner,
+                                reset_gen,
+                                expected_post_config,
+                            )
+                        {
+                            active_owner = rebound;
+                            continue;
+                        }
+                        break;
+                    }
+                    let write_ahead_started = {
+                        let inner = self.inner.lock().expect("state mutex poisoned");
+                        inner.find_session_index(session_id).is_some_and(|index| {
+                            inner.sessions[index]
+                                .prompt_deliveries
+                                .get(&prompt_id)
+                                .is_some_and(|d| {
+                                    d.disposition == PromptDeliveryDisposition::HandingOff
+                                        && !d.write_ahead_acknowledged
+                                })
+                        })
+                    };
+                    if write_ahead_started {
+                        return true;
+                    }
+                    break;
+                }
+                Err(error) => {
+                    let reset_gen = error
+                        .downcast_ref::<crate::runtime::process_tree::OrdinaryQueueOwnerChanged>()
+                        .and_then(|changed| changed.completed_reset_stop_generation);
+                    if can_rebind_completed_reset
+                        && let Some(reset_gen) = reset_gen
+                        && reset_gen > active_owner.stop_generation
+                    {
+                        used_reset_stop_rebind = true;
+                        let (carrier_still_present, claimed) =
+                            try_claim_promoted_sibling_after_reset();
+                        if !carrier_still_present {
+                            if let Some((b_target, b_kind, b_token)) = claimed {
+                                let _guard = self.in_flight_wait_behind_predecessor_guard(
+                                    &b_target.prompt_id,
+                                    b_token,
+                                );
+                                self.dispatch_wait_behind_predecessor_target(
+                                    session_id, b_target, b_kind,
+                                );
+                                return true;
+                            }
+                            return false;
+                        }
+                        pending_unpaused_reset_gen = Some(reset_gen);
+                        let expected_post_config = pre_reset_config
+                            .as_ref()
+                            .map(|cfg| cfg.after_runtime_retirement());
+                        if let Some(rebound) = try_recapture_after_completed_reset(
+                            &active_owner,
+                            reset_gen,
+                            expected_post_config,
+                        ) {
+                            active_owner = rebound;
+                            continue;
+                        }
+                        if let Some(rg) = pending_unpaused_reset_gen.take() {
+                            crate::turn::pause_after_completed_reset_if_still_owned(
+                                self,
+                                session_id,
+                                &prompt_id,
+                                rg,
+                                orig_turn_generation,
+                                orig_operator_stop_generation,
+                                orig_pause_epoch,
+                            );
+                        }
+                        let detail = format!(
+                            "failed to drain session `{session_id}` for `{prompt_id}`: {error:#}"
+                        );
+                        eprintln!("prompt delivery> {detail}");
+                        self.wait_dispatch_failed(
+                            session_id,
+                            wait_kind,
+                            format!(
+                                "failed to inspect queued resume for session {session_id}: {error:#}"
+                            ),
+                        );
+                        return false;
+                    }
+                    if let Some(rg) = pending_unpaused_reset_gen.take() {
+                        crate::turn::pause_after_completed_reset_if_still_owned(
+                            self,
+                            session_id,
+                            &prompt_id,
+                            rg,
+                            orig_turn_generation,
+                            orig_operator_stop_generation,
+                            orig_pause_epoch,
+                        );
+                    }
+                    let detail = format!(
+                        "failed to drain session `{session_id}` for `{prompt_id}`: {error:#}"
+                    );
+                    eprintln!("prompt delivery> {detail}");
+                    self.wait_dispatch_failed(
+                        session_id,
+                        wait_kind,
+                        format!(
+                            "failed to inspect queued resume for session {session_id}: {error:#}"
+                        ),
+                    );
+                    return false;
+                }
             }
         }
+        if let Some(reset_gen) = pending_unpaused_reset_gen.take() {
+            crate::turn::pause_after_completed_reset_if_still_owned(
+                self,
+                session_id,
+                &prompt_id,
+                reset_gen,
+                orig_turn_generation,
+                orig_operator_stop_generation,
+                orig_pause_epoch,
+            );
+            let detail = format!(
+                "completed dedicated runtime reset for session `{session_id}` could not safely rebind `{prompt_id}`; auto-dispatch paused"
+            );
+            eprintln!("prompt delivery> {detail}");
+            self.wait_dispatch_failed(session_id, wait_kind, detail);
+        }
+        false
     }
 
     /// A direct enqueue whose committed head did not start: when that head is
@@ -2355,7 +2883,7 @@ impl AppState {
         let wake = receipted_head_awaiting_write_ahead(&inner.sessions[index]);
         let wake_named_root_continuation = {
             let record = &inner.sessions[index];
-            inner.boot_queue_predecessors_ready
+            inner.boot_queue_predecessors_ready_for_session(&record.session.id)
                 && !ordinary_queue_dispatch_is_held(&inner, record, false)
                 && ordinary_queue_position(record)
                     .and_then(|position| record.queued_prompts.get(position))
@@ -2816,11 +3344,20 @@ impl AppState {
         self.request_queued_prompt_durability(session_id, &new_prompt_id);
         Ok(new_prompt_id)
     }
-    fn move_rejected_prompt(
+    pub(crate) fn move_rejected_prompt(
         record: &mut SessionRecord,
         prompt_id: &str,
         new_prompt_id: &str,
         at_front: bool,
+    ) -> Result<()> {
+        Self::move_rejected_prompt_at_index(record, prompt_id, new_prompt_id, at_front.then_some(0))
+    }
+
+    pub(crate) fn move_rejected_prompt_at_index(
+        record: &mut SessionRecord,
+        prompt_id: &str,
+        new_prompt_id: &str,
+        insert_at: Option<usize>,
     ) -> Result<()> {
         let delivery = record
             .prompt_deliveries
@@ -2850,11 +3387,13 @@ impl AppState {
             // Only this row changes. Its queue position is independent of
             // its new delivery sequence, and its first proof stays passive.
             update_delivery_view(record, prompt_id);
-            if at_front {
+            let bounded_index = insert_at.map(|pos| pos.min(record.queued_prompts.len()));
+            if let Some(pos) = bounded_index {
+                let pending_pos = pos.min(record.session.pending_prompts.len());
                 record
                     .session
                     .pending_prompts
-                    .insert(0, entry.pending_prompt.clone());
+                    .insert(pending_pos, entry.pending_prompt.clone());
             } else {
                 record
                     .session
@@ -2866,12 +3405,12 @@ impl AppState {
                 entry.pending_prompt,
                 entry.attachments,
             );
-            if at_front {
+            if let Some(pos) = bounded_index {
                 let row = record
                     .queued_prompts
                     .pop_back()
                     .expect("just appended wait replacement");
-                record.queued_prompts.push_front(row);
+                record.queued_prompts.insert(pos, row);
                 record.sync_queue_history();
             }
             insert_pending_receipt(record, new_prompt_id.to_owned());
@@ -2890,8 +3429,11 @@ impl AppState {
             entry.pending_prompt,
             entry.attachments,
         );
-        if at_front && let Some(requeued) = record.queued_prompts.pop_back() {
-            record.queued_prompts.push_front(requeued);
+        if let Some(pos) = insert_at
+            && let Some(requeued) = record.queued_prompts.pop_back()
+        {
+            let bounded = pos.min(record.queued_prompts.len());
+            record.queued_prompts.insert(bounded, requeued);
             record.sync_queue_layout();
         }
 

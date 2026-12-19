@@ -16,6 +16,7 @@ mod observations;
 mod prompt_evidence;
 mod registration;
 mod run_wait_evidence;
+mod settled_delivery;
 mod verification_records;
 
 struct WaitFixtureGitSeed {

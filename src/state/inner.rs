@@ -70,7 +70,7 @@ use anyhow::Result;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 #[cfg(test)]
 use std::path::Path as FsPath;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 #[cfg(test)]
 use std::time::Duration;
 
@@ -432,9 +432,40 @@ pub(crate) struct StateInner {
     /// (test_run/waits/wait_records.rs).
     pub(crate) test_run_look_sequence: u64,
     /// Process-local: set to `true` after post-listen boot has materialized
-    /// unread mailbox wakes and restart-recovery prompts so named-root
-    /// continuations never race ahead of older FIFO boot predecessors.
+    /// unread mailbox wakes and restart-recovery prompts so queued ordinary
+    /// dispatch, automatic Human queue promotion, and named-root continuations
+    /// never race ahead of older FIFO boot predecessors.
     pub(crate) boot_queue_predecessors_ready: bool,
+    /// Process-local: set to `true` once the entire initial post-listen boot
+    /// recovery sequence finishes (after deferred ordinary wakes have been
+    /// handed off for healthy sessions). Per-session `AllUnreadAfterBoot`
+    /// retries on the existing runtime retry signal wait until this is `true`.
+    pub(crate) boot_initial_recovery_phase_complete: bool,
+    /// Process-local ephemeral per-boot map of sessions whose per-session boot
+    /// predecessor recovery failed (`AllUnreadMailbox` read error or row-bound
+    /// `RejectedWaitPlacement` commit error), mapped to recovery phase and last
+    /// failure reason. While present here, the session's boot predecessor
+    /// barrier stays closed without delaying unaffected sessions.
+    pub(crate) boot_mailbox_recovery_failed_sessions:
+        BTreeMap<String, crate::turn::BootSessionRecoveryHold>,
+    /// Process-local single-flight guard ensuring at most one in-flight
+    /// `AllUnreadAfterBoot` retry per affected session on the runtime retry
+    /// signal.
+    pub(crate) boot_mailbox_recovery_retry_in_flight: HashSet<String>,
+    /// Process-local monotonic attempt generator for non-blocking
+    /// `AllUnreadAfterBoot` own-row `HumanPromptRow` durability proofs.
+    pub(crate) next_boot_all_unread_proof_attempt_id: u64,
+    /// Process-local per-session own-row persistence proof state for
+    /// `AllUnreadAfterBoot` local mailbox wakes (at most one active proof per
+    /// session; preserves already-confirmed proof across `mark` retries
+    /// without chasing unrelated stamp changes).
+    pub(crate) boot_all_unread_row_proofs:
+        BTreeMap<String, crate::turn::BootAllUnreadRowProofState>,
+    /// Process-local notification incremented and signaled after each persist
+    /// worker tick (and on fence resolution) without locking `StateInner`, so
+    /// initial boot unread recovery can flush healthy own-row proofs in one
+    /// tick without waiting for rejected/unmatched fences' deadlines.
+    pub(crate) persist_tick_signal: Arc<(Mutex<u64>, Condvar)>,
     /// Process-local active `name_engram_source_root` calls and pending
     /// post-pruning wakes per `(store, work_id)` so continuation drains hold
     /// while naming is in flight and wake once the last overlapping call exits.
@@ -443,6 +474,58 @@ pub(crate) struct StateInner {
     /// Process-local sessions whose post-pruning naming wake fired before
     /// `boot_queue_predecessors_ready`, drained once boot predecessors settle.
     pub(crate) engram_post_naming_boot_wakes: BTreeSet<String>,
+    /// Process-local sessions whose eligible ordinary queue activation (turn
+    /// completion, durability ACK, direct queued send, or wait resume) was
+    /// held solely because `boot_queue_predecessors_ready` was still false,
+    /// drained once boot predecessors settle while revalidating FIFO, Stop,
+    /// pause, and any initiating carrier ownership.
+    pub(crate) boot_deferred_ordinary_wakes:
+        BTreeMap<String, Vec<crate::turn::BootDeferredOrdinaryWake>>,
+    /// Process-local carrier-bound producer wakes for native wait resumes
+    /// queued behind dormant mailbox-only (or same-batch) predecessors,
+    /// consumed when the wait's durability fence acknowledges.
+    pub(crate) wait_behind_predecessor_wakes:
+        HashMap<String, crate::delegations::WaitResumeDispatchTarget>,
+    /// Monotonic token generator for in-flight carrier-bound wait activations.
+    pub(crate) next_in_flight_wait_behind_predecessor_token: u64,
+    /// Process-local active tokens for wait-resume carrier activations that
+    /// were dequeued from `wait_behind_predecessor_wakes` under `StateInner`
+    /// and are currently draining off-lock. Keeps cross-refresh successors
+    /// aware of live predecessors until promotion, cancellation, or return.
+    pub(crate) in_flight_wait_behind_predecessor_wakes: HashMap<String, HashSet<u64>>,
+    /// Monotonic token generator for `pending_wait_withdrawal_barriers`.
+    pub(crate) next_pending_wait_withdrawal_barrier_token: u64,
+    /// Process-local withdrawal-confirmation barriers keyed by
+    /// `session_id -> prompt_id -> active per-attempt tokens`. Blocks sibling
+    /// ACK, `take_ready`, rebind, and promotion from deriving dispatch
+    /// authority from a cancelled predecessor before persistence confirmations
+    /// succeed, while giving sessions with no active barriers an O(1) negative
+    /// path without scanning predecessor prefixes.
+    pub(crate) pending_wait_withdrawal_barriers: HashMap<String, HashMap<String, HashSet<u64>>>,
+    /// Process-local `session_id -> failed predecessor_prompt_id` sets whose
+    /// cancellation commit or persistence confirmation failed or unwound after
+    /// in-memory removal. Blocks any dependent automatic wake (already-extracted
+    /// boot replay copy, late ACK, rebind, or cold orphan scan) from inferring
+    /// dispatch authority from that predecessor's unconfirmed absence, while
+    /// preserving queued rows, explicit `Resume`, and an O(1) negative path for
+    /// sessions without failed withdrawals.
+    pub(crate) failed_wait_withdrawal_predecessors: HashMap<String, HashSet<String>>,
+    /// Process-local `(blocking_in_flight_prompt_id -> Vec<(session_id, pred)>)`
+    /// local retry index for failed-withdrawal tombstones whose retirement was
+    /// deferred solely because an in-flight off-lock wait wake token was still
+    /// active. Releasing that final token retries pruning for only the affected
+    /// `(session_id, pred)` entries (each prune still checks remaining
+    /// dependency references for that session).
+    pub(crate) deferred_failed_withdrawal_prunes: HashMap<String, Vec<(String, String)>>,
+    /// Process-local `(session_id, dependent_prompt_id) -> WaitPredecessorList`
+    /// map retaining each queued sibling wait's exact predecessor dependencies
+    /// across pre-boot deferral, cold orphan scanning, rebind, and promotion.
+    pub(crate) wait_predecessor_dependencies:
+        HashMap<(String, String), crate::delegations::WaitPredecessorList>,
+    #[cfg(test)]
+    pub(crate) test_boot_workflow_retry_settled_tx: Option<std::sync::mpsc::Sender<(String, u64)>>,
+    #[cfg(test)]
+    pub(crate) test_codex_model_discovery_wait_without_timeout: bool,
     /// Process-local: how many rescans have installed their index since this
     /// host started (`refresh_test_runs`).
     pub(crate) test_run_scan_generation: u64,
@@ -649,8 +732,27 @@ impl StateInner {
             test_run_record_pending: HashMap::new(),
             test_run_look_sequence: 0,
             boot_queue_predecessors_ready: true,
+            boot_initial_recovery_phase_complete: true,
+            boot_mailbox_recovery_failed_sessions: BTreeMap::new(),
+            boot_mailbox_recovery_retry_in_flight: HashSet::new(),
+            next_boot_all_unread_proof_attempt_id: 0,
+            boot_all_unread_row_proofs: BTreeMap::new(),
+            persist_tick_signal: Arc::new((Mutex::new(0), Condvar::new())),
             engram_naming_in_flight: HashMap::new(),
             engram_post_naming_boot_wakes: BTreeSet::new(),
+            boot_deferred_ordinary_wakes: BTreeMap::new(),
+            wait_behind_predecessor_wakes: HashMap::new(),
+            next_in_flight_wait_behind_predecessor_token: 0,
+            in_flight_wait_behind_predecessor_wakes: HashMap::new(),
+            next_pending_wait_withdrawal_barrier_token: 0,
+            pending_wait_withdrawal_barriers: HashMap::new(),
+            failed_wait_withdrawal_predecessors: HashMap::new(),
+            deferred_failed_withdrawal_prunes: HashMap::new(),
+            wait_predecessor_dependencies: HashMap::new(),
+            #[cfg(test)]
+            test_boot_workflow_retry_settled_tx: None,
+            #[cfg(test)]
+            test_codex_model_discovery_wait_without_timeout: false,
             test_run_scan_generation: 0,
             test_run_record_final_at_scan: HashMap::new(),
             test_run_record_bodies_built: HashSet::new(),
@@ -680,6 +782,17 @@ impl StateInner {
             claude_orphaned_work: Vec::new(),
             engram_hazard_index: EngramHazardIndexCache::default(),
         }
+    }
+
+    /// Returns whether post-listen boot queue predecessors are ready for this
+    /// specific session. Sessions whose `AllUnreadAfterBoot` mailbox recovery
+    /// failed keep their barrier closed until a retry succeeds, without
+    /// delaying unaffected sessions.
+    pub(crate) fn boot_queue_predecessors_ready_for_session(&self, session_id: &str) -> bool {
+        self.boot_queue_predecessors_ready
+            && !self
+                .boot_mailbox_recovery_failed_sessions
+                .contains_key(session_id)
     }
 
     /// Returns whether the supplied remote snapshot revision is stale for this remote.
@@ -902,5 +1015,418 @@ impl StateInner {
             self.remote_ignored_non_native_session_ids
                 .insert(remote_id.to_owned(), ignored_non_native_session_ids);
         }
+    }
+
+    /// Marks `prompt_id` as having an active off-lock `wait_behind_predecessor_wakes`
+    /// activation under `StateInner` and returns its unique cleanup token.
+    pub(crate) fn claim_in_flight_wait_behind_predecessor_wake(&mut self, prompt_id: &str) -> u64 {
+        self.next_in_flight_wait_behind_predecessor_token = self
+            .next_in_flight_wait_behind_predecessor_token
+            .wrapping_add(1)
+            .max(1);
+        let token = self.next_in_flight_wait_behind_predecessor_token;
+        self.in_flight_wait_behind_predecessor_wakes
+            .entry(prompt_id.to_owned())
+            .or_default()
+            .insert(token);
+        token
+    }
+
+    /// Removes only the exact `(prompt_id, token)` activation claimed earlier,
+    /// and if that was the final in-flight token for `prompt_id`, locally
+    /// retries any failed-withdrawal tombstone prunes that waited on it.
+    pub(crate) fn release_in_flight_wait_behind_predecessor_wake(
+        &mut self,
+        prompt_id: &str,
+        token: u64,
+    ) {
+        let should_remove = self
+            .in_flight_wait_behind_predecessor_wakes
+            .get_mut(prompt_id)
+            .is_some_and(|tokens| {
+                tokens.remove(&token);
+                tokens.is_empty()
+            });
+        if should_remove {
+            self.in_flight_wait_behind_predecessor_wakes
+                .remove(prompt_id);
+            if let Some(pending_keys) = self.deferred_failed_withdrawal_prunes.remove(prompt_id) {
+                for (session_id, pred) in pending_keys {
+                    self.try_prune_failed_wait_withdrawal_predecessor(&session_id, &pred, None);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn claim_pending_wait_withdrawal_barrier(
+        &mut self,
+        session_id: &str,
+        prompt_id: &str,
+    ) -> u64 {
+        self.next_pending_wait_withdrawal_barrier_token = self
+            .next_pending_wait_withdrawal_barrier_token
+            .wrapping_add(1)
+            .max(1);
+        let token = self.next_pending_wait_withdrawal_barrier_token;
+        self.pending_wait_withdrawal_barriers
+            .entry(session_id.to_owned())
+            .or_default()
+            .entry(prompt_id.to_owned())
+            .or_default()
+            .insert(token);
+        token
+    }
+
+    pub(crate) fn release_pending_wait_withdrawal_barrier(
+        &mut self,
+        session_id: &str,
+        prompt_id: &str,
+        token: u64,
+    ) {
+        let remove_session = self
+            .pending_wait_withdrawal_barriers
+            .get_mut(session_id)
+            .is_some_and(|prompts| {
+                let remove_prompt = prompts.get_mut(prompt_id).is_some_and(|tokens| {
+                    tokens.remove(&token);
+                    tokens.is_empty()
+                });
+                if remove_prompt {
+                    prompts.remove(prompt_id);
+                }
+                prompts.is_empty()
+            });
+        if remove_session {
+            self.pending_wait_withdrawal_barriers.remove(session_id);
+        }
+    }
+
+    pub(crate) fn has_pending_wait_withdrawal_barrier(
+        &self,
+        session_id: &str,
+        prompt_id: &str,
+    ) -> bool {
+        self.pending_wait_withdrawal_barriers
+            .get(session_id)
+            .and_then(|prompts| prompts.get(prompt_id))
+            .is_some_and(|tokens| !tokens.is_empty())
+    }
+
+    pub(crate) fn has_failed_wait_withdrawal_predecessor(
+        &self,
+        session_id: &str,
+        predecessor_prompt_id: &str,
+    ) -> bool {
+        self.failed_wait_withdrawal_predecessors
+            .get(session_id)
+            .is_some_and(|preds| preds.contains(predecessor_prompt_id))
+    }
+
+    pub(crate) fn record_wait_predecessor_dependencies(
+        &mut self,
+        session_id: &str,
+        prompt_id: &str,
+        predecessors: impl Into<crate::delegations::WaitPredecessorList>,
+    ) {
+        let predecessors = predecessors.into();
+        if predecessors.is_empty() {
+            return;
+        }
+        self.wait_predecessor_dependencies
+            .insert((session_id.to_owned(), prompt_id.to_owned()), predecessors);
+    }
+
+    pub(crate) fn retire_wait_predecessor_dependency(&mut self, session_id: &str, prompt_id: &str) {
+        let Some(removed_preds) = self
+            .wait_predecessor_dependencies
+            .remove(&(session_id.to_owned(), prompt_id.to_owned()))
+        else {
+            return;
+        };
+        if !self
+            .failed_wait_withdrawal_predecessors
+            .contains_key(session_id)
+        {
+            return;
+        }
+        for pred in removed_preds.iter() {
+            self.try_prune_failed_wait_withdrawal_predecessor(session_id, pred, Some(prompt_id));
+        }
+    }
+
+    fn try_prune_failed_wait_withdrawal_predecessor(
+        &mut self,
+        session_id: &str,
+        pred: &str,
+        retiring_prompt_id: Option<&str>,
+    ) {
+        if !self.has_failed_wait_withdrawal_predecessor(session_id, pred) {
+            return;
+        }
+        let still_referenced_in_boot_rejected_proofs = self
+            .wait_rows
+            .pending_boot_rejected_proofs
+            .get(session_id)
+            .is_some_and(|ids| ids.iter().any(|p| p == pred));
+        if still_referenced_in_boot_rejected_proofs {
+            return;
+        }
+        let still_referenced_in_deps = self
+            .wait_predecessor_dependencies
+            .iter()
+            .any(|((sid, _), preds)| sid == session_id && preds.iter().any(|p| p == pred));
+        if still_referenced_in_deps {
+            return;
+        }
+        let still_referenced_in_wait_behind =
+            self.wait_behind_predecessor_wakes.values().any(|target| {
+                target.session_id == session_id
+                    && target.same_batch_predecessors.iter().any(|p| p == pred)
+            });
+        if still_referenced_in_wait_behind {
+            return;
+        }
+        let still_referenced_in_boot_deferred = self
+            .boot_deferred_ordinary_wakes
+            .get(session_id)
+            .is_some_and(|wakes| {
+                wakes.iter().any(|wake| match wake {
+                    crate::turn::BootDeferredOrdinaryWake::Owned {
+                        required_confirmed_withdrawals,
+                        ..
+                    } => required_confirmed_withdrawals.iter().any(|p| p == pred),
+                    crate::turn::BootDeferredOrdinaryWake::ReceiptedWait { owner, .. } => owner
+                        .required_confirmed_withdrawals
+                        .iter()
+                        .any(|p| p == pred),
+                    _ => false,
+                })
+            });
+        if still_referenced_in_boot_deferred {
+            return;
+        }
+        let blocking_in_flight_prompt = retiring_prompt_id
+            .filter(|id| {
+                self.in_flight_wait_behind_predecessor_wakes
+                    .contains_key(*id)
+            })
+            .map(str::to_owned)
+            .or_else(|| {
+                self.indexed_session(session_id).and_then(|index| {
+                    self.sessions[index]
+                        .queued_prompts
+                        .iter()
+                        .find_map(|queued| {
+                            self.in_flight_wait_behind_predecessor_wakes
+                                .contains_key(&queued.pending_prompt.id)
+                                .then(|| queued.pending_prompt.id.clone())
+                        })
+                })
+            });
+        if let Some(blocking_id) = blocking_in_flight_prompt {
+            let key = (session_id.to_owned(), pred.to_owned());
+            let pending = self
+                .deferred_failed_withdrawal_prunes
+                .entry(blocking_id)
+                .or_default();
+            if !pending.contains(&key) {
+                pending.push(key);
+            }
+            return;
+        }
+        let remove_session = self
+            .failed_wait_withdrawal_predecessors
+            .get_mut(session_id)
+            .is_some_and(|preds| {
+                preds.remove(pred);
+                preds.is_empty()
+            });
+        if remove_session {
+            self.failed_wait_withdrawal_predecessors.remove(session_id);
+        }
+    }
+
+    pub(crate) fn try_prune_failed_wait_withdrawal_predecessor_for_boot_proof(
+        &mut self,
+        session_id: &str,
+        pred: &str,
+    ) {
+        self.try_prune_failed_wait_withdrawal_predecessor(session_id, pred, None);
+    }
+
+    /// Clears ONLY the failed-withdrawal mark for `(session_id, prompt_id)`
+    /// after an exact `WaitWithdrawal` fence confirmation proves the withdrawn
+    /// row and producer marker consumption durable on SQLite with zero
+    /// overlapping barrier tokens. Never clears foreign blocks or other IDs.
+    pub(crate) fn clear_failed_wait_withdrawal_predecessor_for_confirmed_boot_proof(
+        &mut self,
+        session_id: &str,
+        prompt_id: &str,
+    ) {
+        let remove_session = self
+            .failed_wait_withdrawal_predecessors
+            .get_mut(session_id)
+            .is_some_and(|preds| {
+                preds.remove(prompt_id);
+                preds.is_empty()
+            });
+        if remove_session {
+            self.failed_wait_withdrawal_predecessors.remove(session_id);
+        }
+    }
+
+    pub(crate) fn wait_withdrawal_predecessor_blocked(
+        &self,
+        session_id: &str,
+        predecessor_prompt_id: &str,
+    ) -> bool {
+        self.has_pending_wait_withdrawal_barrier(session_id, predecessor_prompt_id)
+            || self.has_failed_wait_withdrawal_predecessor(session_id, predecessor_prompt_id)
+    }
+
+    pub(crate) fn any_predecessor_has_pending_wait_withdrawal_barrier(
+        &self,
+        session_id: &str,
+        predecessors: &crate::delegations::WaitPredecessorList,
+    ) -> bool {
+        let Some(session_barriers) = self.pending_wait_withdrawal_barriers.get(session_id) else {
+            return false;
+        };
+        predecessors.iter().any(|pred| {
+            #[cfg(test)]
+            Self::record_test_wait_withdrawal_predecessor_visit();
+            session_barriers
+                .get(pred.as_str())
+                .is_some_and(|tokens| !tokens.is_empty())
+        })
+    }
+
+    pub(crate) fn any_predecessor_has_failed_wait_withdrawal(
+        &self,
+        session_id: &str,
+        predecessors: &crate::delegations::WaitPredecessorList,
+    ) -> bool {
+        let Some(session_failed) = self.failed_wait_withdrawal_predecessors.get(session_id) else {
+            return false;
+        };
+        predecessors.iter().any(|pred| {
+            #[cfg(test)]
+            Self::record_test_wait_withdrawal_predecessor_visit();
+            session_failed.contains(pred.as_str())
+        })
+    }
+
+    pub(crate) fn prompt_has_pending_wait_withdrawal_barrier(
+        &self,
+        session_id: &str,
+        prompt_id: &str,
+    ) -> bool {
+        let Some(session_barriers) = self.pending_wait_withdrawal_barriers.get(session_id) else {
+            return false;
+        };
+        self.wait_predecessor_dependencies
+            .get(&(session_id.to_owned(), prompt_id.to_owned()))
+            .is_some_and(|preds| {
+                preds.iter().any(|pred| {
+                    #[cfg(test)]
+                    Self::record_test_wait_withdrawal_predecessor_visit();
+                    session_barriers
+                        .get(pred.as_str())
+                        .is_some_and(|tokens| !tokens.is_empty())
+                })
+            })
+    }
+
+    pub(crate) fn prompt_failed_by_wait_withdrawal(
+        &self,
+        session_id: &str,
+        prompt_id: &str,
+    ) -> bool {
+        let Some(session_failed) = self.failed_wait_withdrawal_predecessors.get(session_id) else {
+            return false;
+        };
+        self.wait_predecessor_dependencies
+            .get(&(session_id.to_owned(), prompt_id.to_owned()))
+            .is_some_and(|preds| {
+                preds.iter().any(|pred| {
+                    #[cfg(test)]
+                    Self::record_test_wait_withdrawal_predecessor_visit();
+                    session_failed.contains(pred.as_str())
+                })
+            })
+    }
+
+    pub(crate) fn prompt_blocked_by_wait_withdrawal(
+        &self,
+        session_id: &str,
+        prompt_id: &str,
+    ) -> bool {
+        self.prompt_has_pending_wait_withdrawal_barrier(session_id, prompt_id)
+            || self.prompt_failed_by_wait_withdrawal(session_id, prompt_id)
+    }
+
+    pub(crate) fn note_failed_wait_withdrawal_predecessor(
+        &mut self,
+        session_id: &str,
+        predecessor_prompt_id: &str,
+    ) {
+        self.failed_wait_withdrawal_predecessors
+            .entry(session_id.to_owned())
+            .or_default()
+            .insert(predecessor_prompt_id.to_owned());
+        let wait_predecessor_dependencies = &self.wait_predecessor_dependencies;
+        self.wait_behind_predecessor_wakes
+            .retain(|prompt_id, target| {
+                if target.session_id != session_id {
+                    return true;
+                }
+                let in_same_batch = target
+                    .same_batch_predecessors
+                    .iter()
+                    .any(|pred| pred == predecessor_prompt_id);
+                let in_recorded_deps = wait_predecessor_dependencies
+                    .get(&(session_id.to_owned(), prompt_id.clone()))
+                    .is_some_and(|preds| preds.iter().any(|pred| pred == predecessor_prompt_id));
+                !(in_same_batch || in_recorded_deps)
+            });
+        if let Some(entries) = self.boot_deferred_ordinary_wakes.get_mut(session_id) {
+            entries.retain(|wake| match wake {
+                crate::turn::BootDeferredOrdinaryWake::Owned {
+                    required_confirmed_withdrawals,
+                    ..
+                } => !required_confirmed_withdrawals
+                    .iter()
+                    .any(|pred| pred == predecessor_prompt_id),
+                crate::turn::BootDeferredOrdinaryWake::ReceiptedWait { owner, .. } => !owner
+                    .required_confirmed_withdrawals
+                    .iter()
+                    .any(|pred| pred == predecessor_prompt_id),
+                _ => true,
+            });
+            if entries.is_empty() {
+                self.boot_deferred_ordinary_wakes.remove(session_id);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_WAIT_WITHDRAWAL_PREDECESSOR_VISITS: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+impl StateInner {
+    pub(crate) fn reset_test_wait_withdrawal_predecessor_visits() {
+        TEST_WAIT_WITHDRAWAL_PREDECESSOR_VISITS.with(|count| count.set(0));
+    }
+
+    pub(crate) fn test_wait_withdrawal_predecessor_visits() -> usize {
+        TEST_WAIT_WITHDRAWAL_PREDECESSOR_VISITS.with(|count| count.get())
+    }
+
+    pub(crate) fn record_test_wait_withdrawal_predecessor_visit() {
+        TEST_WAIT_WITHDRAWAL_PREDECESSOR_VISITS.with(|count| count.set(count.get() + 1));
     }
 }

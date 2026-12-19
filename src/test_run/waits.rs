@@ -19,9 +19,9 @@
 
 use crate::delegations::{
     DELEGATION_WAIT_RESUME_TRUNCATED_MARKER, DelegationWaitParentEligibility,
-    DelegationWaitQueueResult, MAX_DELEGATION_TITLE_CHARS,
-    delegation_wait_parent_eligibility_locked, non_empty_trimmed, queue_native_wait_resume_locked,
-    truncate_to_byte_limit_with_marker,
+    DelegationWaitQueueResult, MAX_DELEGATION_TITLE_CHARS, WaitRefreshBatchState,
+    delegation_wait_parent_eligibility_locked, non_empty_trimmed,
+    queue_native_wait_resume_in_batch_locked, truncate_to_byte_limit_with_marker,
 };
 use crate::engram::check::engram_unassociated_launch_remedy;
 use crate::engram::verification_record::{
@@ -55,11 +55,22 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path as FsPath, PathBuf};
+#[cfg(test)]
+use std::sync::Arc;
 #[cfg(not(test))]
 use std::sync::mpsc;
 #[cfg(not(test))]
 use std::time::Duration;
 use uuid::Uuid;
+
+#[cfg(test)]
+thread_local! {
+    /// Deterministic test hook invoked after `refresh_test_run_waits` commits
+    /// and unlocks `StateInner`, immediately before `dispatch_test_run_wait_resumes`.
+    pub(crate) static TEST_BEFORE_TEST_RUN_WAIT_DISPATCH: std::cell::RefCell<
+        Option<Arc<dyn Fn() + Send + Sync>>,
+    > = const { std::cell::RefCell::new(None) };
+}
 
 /// Most runs one wait may name.
 const MAX_TEST_RUN_WAIT_RUNS: usize = 16;
@@ -1175,7 +1186,7 @@ impl AppState {
         let queued = refresh
             .queue_results
             .get(&wait.id)
-            .copied()
+            .cloned()
             .unwrap_or_default();
         let notices = {
             let inner = self.inner.lock().expect("state mutex poisoned");
@@ -1283,6 +1294,21 @@ impl AppState {
         self.refresh_test_run_waits_pausing(&|| {})
     }
 
+    /// Boot-recovery replay of an early-boot deferred test-run wait refresh
+    /// (`request_recovered_wait_rows`). Cold sessions (`SessionRuntime::None`)
+    /// with leading recovered mailbox wakes let the immediately following
+    /// `dispatch_orphaned_workflow_prompts()` pass own their first dispatch.
+    pub(crate) fn refresh_test_run_waits_for_boot_recovery(&self) -> TestRunWaitRefresh {
+        self.refresh_test_run_waits_inner(&|| {}, &|| {}, true, None)
+    }
+
+    pub(crate) fn refresh_test_run_waits_for_boot_recovery_session(
+        &self,
+        session_id: &str,
+    ) -> TestRunWaitRefresh {
+        self.refresh_test_run_waits_inner(&|| {}, &|| {}, true, Some(session_id))
+    }
+
     /// `refresh_test_run_waits`, calling `after_pick` once the reads are
     /// picked and before they are made: the window in which a scan can
     /// change the index, which a test uses to change it deterministically.
@@ -1299,6 +1325,16 @@ impl AppState {
         &self,
         after_pick: &dyn Fn(),
         after_reads: &dyn Fn(),
+    ) -> TestRunWaitRefresh {
+        self.refresh_test_run_waits_inner(after_pick, after_reads, false, None)
+    }
+
+    fn refresh_test_run_waits_inner(
+        &self,
+        after_pick: &dyn Fn(),
+        after_reads: &dyn Fn(),
+        during_boot_recovery: bool,
+        session_filter: Option<&str>,
     ) -> TestRunWaitRefresh {
         // Plan bounded reads for every wait phase 2 could satisfy. Missing
         // summaries and pre-handoff registrations may settle off-lock, even
@@ -1319,7 +1355,15 @@ impl AppState {
             let mut checks: Vec<(String, TestRunWaitRunLabel)> = Vec::new();
             let mut reads: BTreeMap<String, PathBuf> = BTreeMap::new();
             let mut input_reads: BTreeMap<String, PathBuf> = BTreeMap::new();
+            let mut deferred_held_sessions: Vec<String> = Vec::new();
             for wait in &inner.test_run_waits {
+                if session_filter.is_some_and(|only| wait.session_id != only) {
+                    continue;
+                }
+                if !inner.boot_queue_predecessors_ready_for_session(&wait.session_id) {
+                    deferred_held_sessions.push(wait.session_id.clone());
+                    continue;
+                }
                 // A wait already resumed waits on records only, decided from
                 // the host's own record and latest look; it reads no run file.
                 if wait
@@ -1373,6 +1417,10 @@ impl AppState {
                     }
                 }
             }
+            inner
+                .wait_rows
+                .deferred_test_refresh_sessions
+                .extend(deferred_held_sessions);
             (checks, reads, input_reads)
         };
         after_pick();
@@ -1424,7 +1472,20 @@ impl AppState {
             let mut consumed: Vec<(TestRunWaitRecord, TestRunWaitConsumedReason)> = Vec::new();
             let mut progress_sessions: Vec<String> = Vec::new();
             let mut progress_changed = false;
+            let mut batch_state = WaitRefreshBatchState::new();
             for mut wait in waits {
+                if session_filter.is_some_and(|only| wait.session_id != only) {
+                    remaining.push(wait);
+                    continue;
+                }
+                if !inner.boot_queue_predecessors_ready_for_session(&wait.session_id) {
+                    inner
+                        .wait_rows
+                        .deferred_test_refresh_sessions
+                        .insert(wait.session_id.clone());
+                    remaining.push(wait);
+                    continue;
+                }
                 match delegation_wait_parent_eligibility_locked(&inner, &wait.session_id) {
                     DelegationWaitParentEligibility::Eligible => {}
                     DelegationWaitParentEligibility::Missing => {
@@ -1460,12 +1521,14 @@ impl AppState {
                         remaining.push(wait);
                         continue;
                     };
-                    let queued = queue_native_wait_resume_locked(
+                    let queued = queue_native_wait_resume_in_batch_locked(
                         &mut inner,
                         &wait.session_id,
                         prompt,
                         Source::Records(&wait, &reported),
                         &mut refresh.dispatch_sessions,
+                        &mut batch_state,
+                        during_boot_recovery,
                     );
                     refresh.queue_results.insert(wait.id.clone(), queued);
                     for label in wait
@@ -1717,12 +1780,14 @@ impl AppState {
                 let prompt = build_test_run_wait_prompt(
                     &wait, &summaries, &verdicts, &failures, &evidence, &records,
                 );
-                let queued = queue_native_wait_resume_locked(
+                let queued = queue_native_wait_resume_in_batch_locked(
                     &mut inner,
                     &wait.session_id,
                     prompt,
                     Source::Verdicts(&wait, &verdicts),
                     &mut refresh.dispatch_sessions,
+                    &mut batch_state,
+                    during_boot_recovery,
                 );
                 refresh.queue_results.insert(wait.id.clone(), queued);
                 if follow_up {
@@ -1734,6 +1799,7 @@ impl AppState {
                     consumed.push((wait, TestRunWaitConsumedReason::Completed));
                 }
             }
+            batch_state.finish(&mut inner);
             *inner.test_run_waits = remaining;
             if !consumed.is_empty() {
                 // A run no wait names any longer can become compaction-eligible.
@@ -1766,6 +1832,12 @@ impl AppState {
             }
         }
         if let Some(revision) = refresh.revision {
+            #[cfg(test)]
+            if let Some(hook) =
+                TEST_BEFORE_TEST_RUN_WAIT_DISPATCH.with(|slot| slot.borrow_mut().take())
+            {
+                hook();
+            }
             self.dispatch_delegation_wait_resumes(
                 revision,
                 std::mem::take(&mut refresh.dispatch_sessions),

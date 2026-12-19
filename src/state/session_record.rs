@@ -271,6 +271,25 @@ pub(crate) struct SessionRecord {
     /// in a stale Active state or reconstruct the wrong terminal sequence when
     /// completion/error and runtime-exit both land during the shutdown window.
     pub(crate) deferred_stop_callbacks: Vec<DeferredStopCallback>,
+    /// Process-local queued workflow records retained across an in-flight
+    /// handoff (including Codex Fast background resolution or
+    /// `DeferredStopCallback::TurnHandoff`), keyed by `active_turn_generation`.
+    /// Removed on any terminal outcome or Stop callback discard; restored once
+    /// only on a guarded, proven-unsent `Rejected` outcome.
+    pub(crate) in_flight_boot_workflow_retries:
+        HashMap<u64, crate::turn::InFlightBootWorkflowRetry>,
+    /// Process-local reservation/consumption state for this boot's single
+    /// leading-mailbox retry entitlement.
+    pub(crate) boot_leading_mailbox_retry: crate::turn::BootLeadingMailboxRetryState,
+    /// True only when `SessionStatus::Error` may be recovered by an unowned
+    /// orphan scan (persisted pre-restart `Error` or explicit boot `Workflow`
+    /// restoration). Cleared on every turn promotion so a new in-process
+    /// `Error` cannot be picked up by an orphan scan.
+    pub(crate) orphan_error_recovery_eligible: bool,
+    /// Process-local identity of an active `DedicatedReset` owned by a
+    /// rebindable wait carrier; cleared whenever stop ownership changes or clears.
+    pub(crate) active_wait_carrier_dedicated_reset:
+        Option<crate::runtime::process_tree::ActiveWaitCarrierDedicatedReset>,
     /// Host-private Engram binding and open-turn state. It is persisted in the
     /// session row but never copied onto the wire-level `Session`.
     pub(crate) engram: EngramSessionState,
@@ -715,6 +734,7 @@ impl SessionRecord {
         }
         self.runtime_stop_generation = generation;
         self.runtime_stop_in_progress = true;
+        self.active_wait_carrier_dedicated_reset = None;
         self.runtime_stop_owner = Some(RuntimeStopOwner {
             kind,
             token: Some(token),
@@ -733,6 +753,7 @@ impl SessionRecord {
         }
         self.runtime_stop_generation = generation;
         self.runtime_stop_in_progress = true;
+        self.active_wait_carrier_dedicated_reset = None;
         self.runtime_stop_owner = Some(RuntimeStopOwner {
             kind,
             token: None,
@@ -776,6 +797,7 @@ impl SessionRecord {
         }
         self.runtime_stop_in_progress = false;
         self.runtime_stop_owner = None;
+        self.active_wait_carrier_dedicated_reset = None;
         self.engram_mcp_revocation_pending = false;
     }
 

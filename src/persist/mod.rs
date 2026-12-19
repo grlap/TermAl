@@ -67,15 +67,14 @@ pub(crate) use federation_reference_publication::{
     read_federation_reference_publication,
 };
 pub(crate) use fence::{
-    PersistFence, PersistFenceBatch, PersistFenceError, PersistFenceProgress, PersistFenceResult,
-    PersistFenceTarget, PersistFenceWaiter, PersistSessionWriteStamp,
+    PersistFence, PersistFenceBatch, PersistFenceError, PersistFencePhase, PersistFenceProgress,
+    PersistFenceResult, PersistFenceTarget, PersistFenceWaiter, PersistSessionWriteStamp,
     persist_delta_with_fences_timed,
 };
 #[cfg(test)]
 pub(crate) use fence::{
-    PersistFencePhase, engram_observation_persisted_content,
-    ordinary_session_row_persisted_content, persist_delta_with_fences,
-    persist_delta_with_fences_using,
+    engram_observation_persisted_content, ordinary_session_row_persisted_content,
+    persist_delta_with_fences, persist_delta_with_fences_using,
 };
 pub(crate) use import_reconciliation::{
     ENGRAM_IMPORT_RECONCILIATION_FIELD, SQLITE_IMPORT_RECONCILIATION_SCHEMA_VERSION,
@@ -1300,7 +1299,16 @@ pub(crate) fn load_state(path: &FsPath) -> Result<Option<StateInner>> {
     if !path.exists() {
         return Ok(None);
     }
-    let (state, _connection) = load_state_from_sqlite_with_connection(path, false)?;
+    let (mut state, _connection) = load_state_from_sqlite_with_connection(path, false)?;
+    if let Some(inner) = state.as_mut() {
+        // `load_state` is a test-only post-boot reload helper (matching
+        // `defer_delegations = false`); production boot always uses
+        // `load_state_for_boot` + `AppState::new_before_listen_with_paths`,
+        // which keeps `boot_queue_predecessors_ready = false` fail-closed
+        // until post-listen boot finishes materializing predecessors.
+        inner.boot_queue_predecessors_ready = true;
+        inner.boot_initial_recovery_phase_complete = true;
+    }
     Ok(state)
 }
 

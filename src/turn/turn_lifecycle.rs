@@ -44,7 +44,7 @@
 // (invariant pins for deferred replay + stop lifecycle).
 
 use crate::acceptance::evaluator_usage_limit_slot;
-use crate::api::handoff_prepared_turn_dispatch;
+use crate::api::{HandoffPreparedTurnDispatchOutcome, handoff_prepared_turn_dispatch};
 use crate::codex::trace_shared_codex_event;
 use crate::delegations::{
     DelegationWaitRefresh, consume_delegation_waits_for_stopped_parent_locked,
@@ -403,6 +403,23 @@ impl AppState {
                             &outcome,
                             federation.as_ref(),
                         );
+                        match &outcome {
+                            Err(_) => self.settle_in_flight_boot_workflow_retry(
+                                session_id,
+                                active_turn_generation,
+                                true,
+                            ),
+                            Ok(HandoffPreparedTurnDispatchOutcome::Scheduled) => {}
+                            Ok(
+                                HandoffPreparedTurnDispatchOutcome::Delivered
+                                | HandoffPreparedTurnDispatchOutcome::HeldBeforeSend
+                                | HandoffPreparedTurnDispatchOutcome::Superseded,
+                            ) => self.settle_in_flight_boot_workflow_retry(
+                                session_id,
+                                active_turn_generation,
+                                false,
+                            ),
+                        }
                         outcome.map(|_| ()).map_err(|error| anyhow!(error.message))
                     } else {
                         Ok(())
@@ -822,9 +839,11 @@ impl AppState {
             match self.commit_session_locked_with_dispatch(&mut inner, session_id) {
                 Ok((revision, dispatch)) => (
                     {
-                        wait_proof =
-                            withdrawal.and_then(|w| w.committed(&inner.sessions[index], dispatch));
-                        if let Some(turn) = target.requested_stop_turn {
+                        wait_proof = withdrawal
+                            .map(|w| w.finish_committed_stop_locked(&mut inner, index, dispatch));
+                        if wait_proof.as_ref().is_some_and(|w| w.has_pending_proof())
+                            && let Some(turn) = target.requested_stop_turn
+                        {
                             withdrawal_owner = Some(crate::session::StopWithdrawalOwner {
                                 generation: owner_generation,
                                 turn,
@@ -872,6 +891,9 @@ impl AppState {
                     shutdown_error.map(str::to_owned),
                 ),
                 Err(error) => {
+                    if let Some(w) = withdrawal.as_ref() {
+                        w.note_failed_boot_withdrawals_locked(&mut inner);
+                    }
                     if let Some(delegation_waits_before_stop) = delegation_waits_before_stop {
                         inner.delegation_waits = delegation_waits_before_stop.into();
                     }
@@ -910,6 +932,7 @@ impl AppState {
                 }
             }
         };
+        let stop_withdrawal_guard = wait_proof.map(|w| w.into_guard(self));
 
         if let Some(id) = &replacement {
             self.request_queued_prompt_durability(session_id, id);
@@ -934,7 +957,7 @@ impl AppState {
             failures.push(format!("runtime shutdown failed: {error}"));
         }
         let persist_error = persist_error.or_else(|| {
-            self.confirm_stop_withdrawal(session_id, wait_proof, withdrawal_owner)
+            self.confirm_stop_withdrawal(session_id, stop_withdrawal_guard, withdrawal_owner)
                 .err()
                 .map(|e| e.message)
         });

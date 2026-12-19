@@ -17,11 +17,12 @@ use crate::api::TurnDispatchDeliveryOutcome;
 use crate::engram::host_adapter::EngramBudgetClock;
 use crate::persist::{PersistFence, PersistFenceResult, PersistFenceTarget};
 use crate::persist::{PersistedSessionRecord, session_flag_is_false};
+use crate::prompt_queue::prompt_delivery::receipted_prompt_intent;
 use crate::prompt_queue::queued_turn_owner::QueuedTurnOwner;
-use crate::prompt_queue::selection::ordinary_queue_position;
+use crate::prompt_queue::selection::{ordinary_queue_entry_is_runnable, ordinary_queue_position};
 use crate::runtime::PromptImageAttachment;
 use crate::session::{QueuedPromptRecord, QueuedPromptSource, sync_queue_metadata};
-use crate::state::{AppState, PersistRequest, SessionRecord};
+use crate::state::{AppState, PersistRequest, SessionRecord, StateInner};
 use crate::turn::StartedQueuedTurn;
 use crate::wire::{ApiError, PendingPrompt};
 use serde::{Deserialize, Serialize};
@@ -53,6 +54,24 @@ thread_local! {
     // on this thread so deterministic tests never race a real 30-second deadline.
     pub(crate) static TEST_QUEUED_PROMPT_FENCE_CLOCK: std::cell::RefCell<Option<EngramBudgetClock>> =
         const { std::cell::RefCell::new(None) };
+    // Optional scripted clock cloned (not consumed) into every
+    // `request_queued_prompt_durability` on this thread while installed.
+    pub(crate) static TEST_QUEUED_PROMPT_FENCE_CLOCK_SHARED: std::cell::RefCell<Option<EngramBudgetClock>> =
+        const { std::cell::RefCell::new(None) };
+    // Optional result transformer cloned into spawned durability settlement
+    // threads (never run on the persist writer thread) so tests can inject
+    // controlled per-prompt proof failures and synchronize with real live-writer
+    // fences without swapping `persist_tx` or calling `settle` manually.
+    pub(crate) static TEST_QUEUED_PROMPT_DURABILITY_RESULT_HOOK: std::cell::RefCell<
+        Option<Arc<dyn Fn(&str, &str, &str, PersistFenceResult) -> PersistFenceResult + Send + Sync>>,
+    > = const { std::cell::RefCell::new(None) };
+    // Optional post-settlement notification hook cloned into spawned durability
+    // settlement threads and invoked after `settle_queued_prompt_durability`
+    // returns so tests can wait deterministically with `phase_sync::receive`
+    // without polling.
+    pub(crate) static TEST_QUEUED_PROMPT_DURABILITY_AFTER_SETTLE: std::cell::RefCell<
+        Option<Arc<dyn Fn(&str, &str, &str) + Send + Sync>>,
+    > = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]
@@ -290,6 +309,163 @@ enum QueuedPromptDurabilitySettlement {
     Retired(String),
 }
 
+/// How an acknowledged native wait row's durability settlement releases dispatch.
+enum WaitDurabilityRelease {
+    Receipted(
+        QueuedTurnOwner,
+        Option<crate::session_waits::SessionWaitKind>,
+        u64,
+    ),
+    BehindPredecessor(
+        crate::delegations::WaitResumeDispatchTarget,
+        Option<crate::session_waits::SessionWaitKind>,
+        u64,
+    ),
+    None,
+}
+
+/// Off-lock RAII guard releasing ONLY its own `(prompt_id, token)` entry from
+/// `StateInner::in_flight_wait_behind_predecessor_wakes`. Must always be
+/// constructed strictly AFTER releasing the `StateInner` mutex so `Drop` never
+/// re-locks while the mutex is held on the same thread.
+pub(crate) struct InFlightWaitBehindPredecessorGuard {
+    state: AppState,
+    prompt_id: String,
+    token: u64,
+}
+
+impl Drop for InFlightWaitBehindPredecessorGuard {
+    fn drop(&mut self) {
+        if let Ok(mut inner) = self.state.inner.lock() {
+            inner.release_in_flight_wait_behind_predecessor_wake(&self.prompt_id, self.token);
+        }
+    }
+}
+
+impl AppState {
+    pub(crate) fn in_flight_wait_behind_predecessor_guard(
+        &self,
+        prompt_id: &str,
+        token: u64,
+    ) -> InFlightWaitBehindPredecessorGuard {
+        InFlightWaitBehindPredecessorGuard {
+            state: self.clone(),
+            prompt_id: prompt_id.to_owned(),
+            token,
+        }
+    }
+
+    pub(crate) fn pending_wait_withdrawal_barrier_guard(
+        &self,
+        session_id: &str,
+        prompt_id: &str,
+        token: u64,
+        boot_retry: Option<(
+            std::sync::Arc<crate::prompt_queue::wait_delivery::Withdrawal>,
+            bool,
+            Option<crate::persist::PersistSessionWriteStamp>,
+        )>,
+    ) -> PendingWaitWithdrawalBarrierGuard {
+        PendingWaitWithdrawalBarrierGuard {
+            state: self.clone(),
+            session_id: session_id.to_owned(),
+            prompt_id: prompt_id.to_owned(),
+            token,
+            boot_retry,
+            confirmed: false,
+        }
+    }
+}
+
+/// Off-lock RAII guard for a single `cancel_queued_prompt` confirmation attempt.
+/// Must always be constructed strictly AFTER releasing `StateInner`.
+/// - On confirmation success, `confirm_and_take_ready_target` removes ONLY this
+///   attempt's barrier token and claims the first eligible unblocked sibling
+///   under a single `StateInner` lock.
+/// - On commit/confirmation error or unwind (`Drop` while unconfirmed), retires
+///   automatic behind-predecessor wake targets referencing this unconfirmed
+///   predecessor BEFORE removing this attempt's token so neither an in-flight
+///   nor a late ACK can derive automatic dispatch authority from the
+///   predecessor's mere absence, while leaving the sibling queued for existing
+///   recovery.
+pub(crate) struct PendingWaitWithdrawalBarrierGuard {
+    state: AppState,
+    session_id: String,
+    prompt_id: String,
+    token: u64,
+    boot_retry: Option<(
+        std::sync::Arc<crate::prompt_queue::wait_delivery::Withdrawal>,
+        bool,
+        Option<crate::persist::PersistSessionWriteStamp>,
+    )>,
+    confirmed: bool,
+}
+
+impl PendingWaitWithdrawalBarrierGuard {
+    pub(crate) fn confirm_and_take_ready_target(
+        mut self,
+    ) -> Option<(
+        crate::delegations::WaitResumeDispatchTarget,
+        Option<crate::session_waits::SessionWaitKind>,
+        u64,
+    )> {
+        self.confirmed = true;
+        let mut inner = self.state.inner.lock().expect("state mutex poisoned");
+        inner.release_pending_wait_withdrawal_barrier(
+            &self.session_id,
+            &self.prompt_id,
+            self.token,
+        );
+        if !inner.boot_queue_predecessors_ready_for_session(&self.session_id) {
+            promote_ready_wait_behind_predecessor_to_boot_owned_locked(
+                &mut inner,
+                &self.session_id,
+                &self.prompt_id,
+            );
+            return None;
+        }
+        take_ready_wait_behind_predecessor_target_after_removal_locked(
+            &mut inner,
+            &self.session_id,
+            &self.prompt_id,
+        )
+    }
+}
+
+impl Drop for PendingWaitWithdrawalBarrierGuard {
+    fn drop(&mut self) {
+        if self.confirmed {
+            return;
+        }
+        if let Ok(mut inner) = self.state.inner.lock() {
+            if let Some((withdrawal, needs_commit, require_human_row)) = self.boot_retry.as_ref() {
+                let still_removed = inner.indexed_session(&self.session_id).is_some_and(|idx| {
+                    !inner.sessions[idx]
+                        .queued_prompts
+                        .iter()
+                        .any(|q| q.pending_prompt.id == self.prompt_id)
+                });
+                if still_removed {
+                    let _ = inner.wait_rows.register_boot_withdrawal_proof_retry(
+                        &self.session_id,
+                        std::slice::from_ref(&self.prompt_id),
+                        std::sync::Arc::clone(withdrawal),
+                        *needs_commit,
+                        require_human_row.clone(),
+                        false,
+                    );
+                }
+            }
+            inner.note_failed_wait_withdrawal_predecessor(&self.session_id, &self.prompt_id);
+            inner.release_pending_wait_withdrawal_barrier(
+                &self.session_id,
+                &self.prompt_id,
+                self.token,
+            );
+        }
+    }
+}
+
 #[cfg_attr(not(test), allow(dead_code))]
 impl AppState {
     /// Asks the persist writer to prove the held entry durable. Its exact
@@ -324,8 +500,9 @@ impl AppState {
             )
         };
         #[cfg(test)]
-        let (fence, _unwaited) = if let Some(clock) =
-            TEST_QUEUED_PROMPT_FENCE_CLOCK.with(|slot| slot.borrow_mut().take())
+        let (fence, _unwaited) = if let Some(clock) = TEST_QUEUED_PROMPT_FENCE_CLOCK
+            .with(|slot| slot.borrow_mut().take())
+            .or_else(|| TEST_QUEUED_PROMPT_FENCE_CLOCK_SHARED.with(|slot| slot.borrow().clone()))
         {
             let deadline = clock.now() + QUEUED_PROMPT_DURABILITY_BUDGET;
             PersistFence::new_with_clock(target, deadline, clock)
@@ -352,6 +529,12 @@ impl AppState {
         #[cfg(test)]
         let settlement_entry_hook =
             TEST_QUEUED_PROMPT_SETTLEMENT_ENTRY.with(|slot| slot.borrow_mut().take());
+        #[cfg(test)]
+        let result_hook =
+            TEST_QUEUED_PROMPT_DURABILITY_RESULT_HOOK.with(|slot| slot.borrow().clone());
+        #[cfg(test)]
+        let after_settle_hook =
+            TEST_QUEUED_PROMPT_DURABILITY_AFTER_SETTLE.with(|slot| slot.borrow().clone());
         // The writer thread only hands the outcome over: settling takes the
         // state lock and may dispatch, which never happens on the writer.
         // A thread the OS refuses must not unwind the writer: the hold then
@@ -366,7 +549,17 @@ impl AppState {
                 #[cfg(test)]
                 TEST_QUEUED_PROMPT_SETTLEMENT_ENTRY
                     .with(|slot| *slot.borrow_mut() = settlement_entry_hook);
+                #[cfg(test)]
+                let result = if let Some(hook) = result_hook {
+                    hook(&session_id, &prompt_id, &nonce, result)
+                } else {
+                    result
+                };
                 state.settle_queued_prompt_durability(&session_id, &prompt_id, &nonce, result);
+                #[cfg(test)]
+                if let Some(hook) = after_settle_hook {
+                    hook(&session_id, &prompt_id, &nonce);
+                }
             }) {
                 Ok(true) => {}
                 Ok(false) => eprintln!(
@@ -412,7 +605,8 @@ impl AppState {
             hook();
         }
         let mut wait_release = None;
-        let settlement = {
+        let mut unblocked_batch_target = None;
+        let (settlement, release_boot_session, boot_proof_failure_log) = {
             let mut inner = self.inner.lock().expect("state mutex poisoned");
             let Some(index) = inner.find_session_index(session_id) else {
                 return;
@@ -472,12 +666,25 @@ impl AppState {
                 QueuedPromptDurabilitySettlement::Stale => return,
                 QueuedPromptDurabilitySettlement::Orphaned => {
                     record.queued_prompt_durability_holds.remove(prompt_id);
+                    inner.wait_behind_predecessor_wakes.remove(prompt_id);
+                    inner.retire_wait_predecessor_dependency(session_id, prompt_id);
+                    if !inner.boot_queue_predecessors_ready_for_session(session_id) {
+                        promote_ready_wait_behind_predecessor_to_boot_owned_locked(
+                            &mut inner, session_id, prompt_id,
+                        );
+                    } else {
+                        unblocked_batch_target =
+                            take_ready_wait_behind_predecessor_target_after_removal_locked(
+                                &mut inner, session_id, prompt_id,
+                            );
+                    }
                 }
                 QueuedPromptDurabilitySettlement::Acknowledged
                 | QueuedPromptDurabilitySettlement::Changed
                 | QueuedPromptDurabilitySettlement::Failed(_)
                 | QueuedPromptDurabilitySettlement::Retired(_) => {}
             }
+            let record = &mut inner.sessions[index];
             if record
                 .queued_prompt_durability_holds
                 .get(prompt_id)
@@ -493,20 +700,232 @@ impl AppState {
             {
                 resume.awaiting_row = false;
                 let key = resume.key.clone();
+                let kind = super::wait_delivery::queued_kind(record, prompt_id);
                 // Persistence cannot create a wake. Release only a grant made
                 // by the producer or a later independent queue drain.
                 let owner = super::wait_delivery::take_row_activation(record, prompt_id);
-                wait_release = Some(
-                    owner
-                        .filter(|owner| {
-                            owner.prompt_id == prompt_id
-                                && owner.matches(record)
-                                && !record.orchestrator_auto_dispatch_blocked
-                                && !record.runtime_stop_in_progress
-                        })
-                        .map(|owner| (owner, super::wait_delivery::queued_kind(record, prompt_id))),
-                );
+                let valid_owner = owner.filter(|owner| {
+                    owner.prompt_id == prompt_id
+                        && owner.matches(record)
+                        && !record.orchestrator_auto_dispatch_blocked
+                        && !record.runtime_stop_in_progress
+                });
                 super::wait_delivery::release_marker(&mut inner, &key, prompt_id);
+                if !inner.boot_queue_predecessors_ready_for_session(session_id) {
+                    if let Some(mut owner) = valid_owner {
+                        inner.wait_behind_predecessor_wakes.remove(prompt_id);
+                        if let Some(preds) = inner
+                            .wait_predecessor_dependencies
+                            .get(&(session_id.to_owned(), prompt_id.to_owned()))
+                        {
+                            for pred in preds.iter() {
+                                if !owner.required_confirmed_withdrawals.contains(pred) {
+                                    owner.required_confirmed_withdrawals.push(pred.clone());
+                                }
+                            }
+                        }
+                        // Preserve the exact receipted-wait grant (`wait_release`,
+                        // confirmed `required_carriers`, nonce, epochs, intent,
+                        // and withdrawal constraints) across boot deferral; never
+                        // degrade it into an ordinary `Owned` or orphan wake.
+                        crate::turn::record_boot_deferred_receipted_wait_wake_locked(
+                            &mut inner, index, owner, kind,
+                        );
+                    } else if let Some(target) = inner.wait_behind_predecessor_wakes.get(prompt_id)
+                    {
+                        let record = &inner.sessions[index];
+                        let has_failed_withdrawal_predecessor = inner
+                            .prompt_failed_by_wait_withdrawal(session_id, prompt_id)
+                            || inner.any_predecessor_has_failed_wait_withdrawal(
+                                session_id,
+                                &target.same_batch_predecessors,
+                            );
+                        let has_pending_or_queued_predecessor = inner
+                            .prompt_has_pending_wait_withdrawal_barrier(session_id, prompt_id)
+                            || inner.any_predecessor_has_pending_wait_withdrawal_barrier(
+                                session_id,
+                                &target.same_batch_predecessors,
+                            )
+                            || target.same_batch_predecessors.iter().any(|pred| {
+                                record.queued_prompts.iter().any(|queued| {
+                                    queued.pending_prompt.id == *pred
+                                        && ordinary_queue_entry_is_runnable(record, queued)
+                                })
+                            });
+                        if has_failed_withdrawal_predecessor {
+                            inner.wait_behind_predecessor_wakes.remove(prompt_id);
+                        } else if !has_pending_or_queued_predecessor {
+                            let behind_target =
+                                inner.wait_behind_predecessor_wakes.remove(prompt_id);
+                            let valid_behind_target =
+                                behind_target.as_ref().is_some_and(|target| {
+                                    let record = &inner.sessions[index];
+                                    target.session_id == session_id
+                                        && !target.awaiting_predecessor_reset_retirement
+                                        && record.active_turn_generation
+                                            == target.active_turn_generation
+                                        && record.runtime_stop_generation == target.stop_generation
+                                        && record.operator_stop_generation
+                                            == target.operator_stop_generation
+                                        && record.auto_dispatch_pause_epoch == target.pause_epoch
+                                        && !record.orchestrator_auto_dispatch_blocked
+                                        && !record.runtime_stop_in_progress
+                                        && !inner.prompt_blocked_by_wait_withdrawal(
+                                            session_id, prompt_id,
+                                        )
+                                        && record.queued_prompts.iter().any(|queued| {
+                                            queued.pending_prompt.id == prompt_id
+                                                && receipted_prompt_intent(queued)
+                                                    == target.required_intent
+                                                && ordinary_queue_entry_is_runnable(record, queued)
+                                        })
+                                });
+                            if valid_behind_target {
+                                // Exact validated pre-boot behind-predecessor wait
+                                // preserves workflow mode and mailbox-only predecessor
+                                // checks on boot replay (sharing the single session
+                                // LeadingMailbox retry budget with orphan recovery).
+                                crate::turn::record_boot_deferred_owned_wake_locked(
+                                    &mut inner, index, prompt_id, None, false, None, true,
+                                );
+                            }
+                        }
+                    }
+                    wait_release = Some(WaitDurabilityRelease::None);
+                } else if let Some(owner) = valid_owner {
+                    inner.wait_behind_predecessor_wakes.remove(prompt_id);
+                    let token = inner.claim_in_flight_wait_behind_predecessor_wake(prompt_id);
+                    wait_release = Some(WaitDurabilityRelease::Receipted(owner, kind, token));
+                } else if let Some(target) = inner.wait_behind_predecessor_wakes.get(prompt_id) {
+                    let record = &inner.sessions[index];
+                    let has_failed_withdrawal_predecessor = inner
+                        .prompt_failed_by_wait_withdrawal(session_id, prompt_id)
+                        || inner.any_predecessor_has_failed_wait_withdrawal(
+                            session_id,
+                            &target.same_batch_predecessors,
+                        );
+                    if has_failed_withdrawal_predecessor {
+                        inner.wait_behind_predecessor_wakes.remove(prompt_id);
+                        wait_release = Some(WaitDurabilityRelease::None);
+                    } else {
+                        let has_pending_withdrawal_predecessor = inner
+                            .prompt_has_pending_wait_withdrawal_barrier(session_id, prompt_id)
+                            || inner.any_predecessor_has_pending_wait_withdrawal_barrier(
+                                session_id,
+                                &target.same_batch_predecessors,
+                            );
+                        let carrier_pos = record
+                            .queued_prompts
+                            .iter()
+                            .position(|queued| queued.pending_prompt.id == prompt_id);
+                        let mailbox_only_ahead = !has_pending_withdrawal_predecessor
+                            && carrier_pos.is_some_and(|pos| {
+                                record
+                                    .queued_prompts
+                                    .iter()
+                                    .take(pos)
+                                    .filter(|queued| {
+                                        ordinary_queue_entry_is_runnable(record, queued)
+                                    })
+                                    .all(|queued| {
+                                        queued.source.is_mailbox()
+                                            && !queued_prompt_held_for_durability(record, queued)
+                                    })
+                            });
+                        if mailbox_only_ahead {
+                            #[cfg(windows)]
+                            let reset_owner_matches = matches!(
+                                record.runtime_stop_owner.as_ref().map(|owner| owner.kind),
+                                Some(crate::state::RuntimeStopOwnerKind::DedicatedReset)
+                            );
+                            #[cfg(not(windows))]
+                            let reset_owner_matches = true;
+                            let parked_for_exact_predecessor_reset =
+                                record.runtime_stop_in_progress
+                                    && reset_owner_matches
+                                    && record
+                                        .active_wait_carrier_dedicated_reset
+                                        .as_ref()
+                                        .is_some_and(|active_reset| {
+                                            crate::runtime::process_tree::wait_target_matches_active_predecessor_reset_locked(
+                                                &inner,
+                                                record,
+                                                target,
+                                                active_reset,
+                                                true,
+                                            )
+                                        });
+                            if parked_for_exact_predecessor_reset {
+                                wait_release = Some(WaitDurabilityRelease::None);
+                            } else if target.awaiting_predecessor_reset_retirement {
+                                // A mid-reset sibling whose predecessor reset did
+                                // not retire cleanly for it must never dispatch
+                                // on its own.
+                                inner.wait_behind_predecessor_wakes.remove(prompt_id);
+                                wait_release = Some(WaitDurabilityRelease::None);
+                            } else {
+                                let target_still_valid = target.session_id == session_id
+                                    && !crate::turn::ordinary_queue_dispatch_is_held(
+                                        &inner, record, false,
+                                    )
+                                    && record.active_turn_generation == target.active_turn_generation
+                                    && record.runtime_stop_generation == target.stop_generation
+                                    && record.operator_stop_generation
+                                        == target.operator_stop_generation
+                                    && record.auto_dispatch_pause_epoch == target.pause_epoch
+                                    && carrier_pos
+                                        .and_then(|pos| record.queued_prompts.get(pos))
+                                        .is_some_and(|queued| {
+                                            ordinary_queue_entry_is_runnable(record, queued)
+                                                && receipted_prompt_intent(queued)
+                                                    == target.required_intent
+                                        })
+                                    && target.expected_runtime_config.as_ref().is_none_or(|cfg| {
+                                        matches!(
+                                            record.runtime,
+                                            crate::session::SessionRuntime::None
+                                        ) && record.engram_mcp_installed.is_none()
+                                            && *cfg
+                                                == crate::runtime::process_tree::dedicated_reset_runtime_config_snapshot(
+                                                    record,
+                                                )
+                                    });
+                                if target_still_valid {
+                                    let target = inner
+                                        .wait_behind_predecessor_wakes
+                                        .remove(prompt_id)
+                                        .expect("checked wait_behind_predecessor_wakes entry");
+                                    let token = inner.claim_in_flight_wait_behind_predecessor_wake(
+                                        &target.prompt_id,
+                                    );
+                                    wait_release = Some(WaitDurabilityRelease::BehindPredecessor(
+                                        target, kind, token,
+                                    ));
+                                } else {
+                                    inner.wait_behind_predecessor_wakes.remove(prompt_id);
+                                    wait_release = Some(WaitDurabilityRelease::None);
+                                }
+                            }
+                        } else {
+                            let has_live_same_batch_predecessor = has_pending_withdrawal_predecessor
+                                || carrier_pos.is_some_and(|pos| {
+                                    record.queued_prompts.iter().take(pos).any(|queued| {
+                                        ordinary_queue_entry_is_runnable(record, queued)
+                                            && target
+                                                .same_batch_predecessors
+                                                .iter()
+                                                .any(|pred| pred == &queued.pending_prompt.id)
+                                    })
+                                });
+                            if !has_live_same_batch_predecessor {
+                                inner.wait_behind_predecessor_wakes.remove(prompt_id);
+                            }
+                            wait_release = Some(WaitDurabilityRelease::None);
+                        }
+                    }
+                } else {
+                    wait_release = Some(WaitDurabilityRelease::None);
+                }
             }
             if let QueuedPromptDurabilitySettlement::Retired(reason) = &settlement {
                 let message_id = inner.next_message_id();
@@ -522,15 +941,64 @@ impl AppState {
                     "queued prompt durability> failed to persist the settlement of `{prompt_id}` in session `{session_id}`: {error:#}"
                 );
             }
-            settlement
+            let (release_boot_session, boot_proof_failure_log) = match &settlement {
+                QueuedPromptDurabilitySettlement::Acknowledged => self
+                    .reconcile_boot_rejected_wait_proof_locked(
+                        &mut inner,
+                        session_id,
+                        Some(prompt_id),
+                        super::wait_delivery::BootRejectedProofSettlement::Acknowledged,
+                    ),
+                QueuedPromptDurabilitySettlement::Orphaned => self
+                    .reconcile_boot_rejected_wait_proof_locked(
+                        &mut inner,
+                        session_id,
+                        Some(prompt_id),
+                        super::wait_delivery::BootRejectedProofSettlement::Orphaned,
+                    ),
+                QueuedPromptDurabilitySettlement::Failed(reason) => self
+                    .reconcile_boot_rejected_wait_proof_locked(
+                        &mut inner,
+                        session_id,
+                        Some(prompt_id),
+                        super::wait_delivery::BootRejectedProofSettlement::Failed(reason),
+                    ),
+                QueuedPromptDurabilitySettlement::Changed => self
+                    .reconcile_boot_rejected_wait_proof_locked(
+                        &mut inner,
+                        session_id,
+                        Some(prompt_id),
+                        super::wait_delivery::BootRejectedProofSettlement::Changed,
+                    ),
+                QueuedPromptDurabilitySettlement::Retired(_)
+                | QueuedPromptDurabilitySettlement::Stale => (false, None),
+            };
+            (settlement, release_boot_session, boot_proof_failure_log)
+        };
+        let _unblocked_guard = unblocked_batch_target.as_ref().map(|(target, _, token)| {
+            self.in_flight_wait_behind_predecessor_guard(&target.prompt_id, *token)
+        });
+        let _behind_guard = match &wait_release {
+            Some(WaitDurabilityRelease::Receipted(owner, _, token)) => {
+                Some(self.in_flight_wait_behind_predecessor_guard(&owner.prompt_id, *token))
+            }
+            Some(WaitDurabilityRelease::BehindPredecessor(target, _, token)) => {
+                Some(self.in_flight_wait_behind_predecessor_guard(&target.prompt_id, *token))
+            }
+            _ => None,
         };
         match settlement {
             QueuedPromptDurabilitySettlement::Acknowledged => {
                 #[cfg(test)]
                 test_queued_prompt_settlement_boundary("acknowledged");
                 match wait_release {
-                    Some(Some((owner, kind))) => self.wake_receipted_owner(session_id, owner, kind),
-                    Some(None) => {}
+                    Some(WaitDurabilityRelease::Receipted(owner, kind, _)) => {
+                        self.wake_receipted_owner(session_id, owner, kind);
+                    }
+                    Some(WaitDurabilityRelease::BehindPredecessor(target, kind, _)) => {
+                        self.dispatch_wait_behind_predecessor_target(session_id, target, kind);
+                    }
+                    Some(WaitDurabilityRelease::None) => {}
                     None => self.dispatch_released_queued_prompt(session_id, prompt_id),
                 }
                 #[cfg(test)]
@@ -557,8 +1025,69 @@ impl AppState {
                 #[cfg(test)]
                 test_queued_prompt_settlement_boundary("released");
             }
-            QueuedPromptDurabilitySettlement::Stale
-            | QueuedPromptDurabilitySettlement::Orphaned => {}
+            QueuedPromptDurabilitySettlement::Orphaned => {
+                if let Some((target, kind, _)) = unblocked_batch_target {
+                    self.dispatch_wait_behind_predecessor_target(session_id, target, kind);
+                }
+            }
+            QueuedPromptDurabilitySettlement::Stale => {}
+        }
+        if let Some(reason) = boot_proof_failure_log {
+            eprintln!(
+                "wait delivery> durability proof failed for boot-recovered wait `{prompt_id}` in `{session_id}`: {reason}"
+            );
+        }
+        if release_boot_session {
+            self.finish_boot_session_recovery_with_in_flight_guard(session_id);
+        }
+    }
+
+    pub(crate) fn dispatch_wait_behind_predecessor_target(
+        &self,
+        session_id: &str,
+        target: crate::delegations::WaitResumeDispatchTarget,
+        kind: Option<crate::session_waits::SessionWaitKind>,
+    ) {
+        match self.dispatch_wait_behind_predecessor_wake_with_prompt(session_id, target, kind) {
+            Ok(Some(dispatched)) => {
+                let dispatched_predecessor =
+                    dispatched.started.queued.pending_prompt.id != dispatched.effective_prompt_id;
+                let promotes_boot_leading_mailbox = dispatched_predecessor
+                    && dispatched.started.queued.source.is_mailbox()
+                    && dispatched
+                        .boot_recovery_leading_mailboxes
+                        .iter()
+                        .any(|(id, intent)| {
+                            *id == dispatched.started.queued.pending_prompt.id
+                                && *intent == receipted_prompt_intent(&dispatched.started.queued)
+                        });
+                if promotes_boot_leading_mailbox {
+                    self.deliver_boot_workflow_turn_dispatch(session_id, dispatched.started);
+                } else if let TurnDispatchDeliveryOutcome::Rejected(error) =
+                    crate::api::deliver_turn_dispatch(self, dispatched.started.dispatch)
+                {
+                    let detail = if dispatched_predecessor {
+                        format!(
+                            "failed to dispatch predecessor turn ahead of queued resume for session {session_id}: {}",
+                            error.message
+                        )
+                    } else {
+                        format!(
+                            "failed to dispatch queued resume for session {session_id}: {}",
+                            error.message
+                        )
+                    };
+                    self.wait_dispatch_failed(session_id, dispatched.effective_kind, detail);
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                self.wait_dispatch_failed(
+                    session_id,
+                    kind,
+                    format!("failed to inspect queued resume for session {session_id}: {error:#}"),
+                );
+            }
         }
     }
 
@@ -667,4 +1196,178 @@ impl AppState {
             UnstartedResumeStep::Keep
         }
     }
+}
+
+/// Pre-boot counterpart to
+/// `take_ready_wait_behind_predecessor_target_after_removal_locked`: when a
+/// predecessor withdrawal is confirmed while `!boot_queue_predecessors_ready`,
+/// atomically promotes the single first already-ACKed linked sibling wait from
+/// `wait_behind_predecessor_wakes` into `BootDeferredOrdinaryWake::Owned`
+/// (preserving workflow mode and `required_confirmed_withdrawals`).
+pub(crate) fn promote_ready_wait_behind_predecessor_to_boot_owned_locked(
+    inner: &mut StateInner,
+    session_id: &str,
+    removed_prompt_id: &str,
+) {
+    if inner.boot_queue_predecessors_ready_for_session(session_id) {
+        return;
+    }
+    let Some(index) = inner.find_session_index(session_id) else {
+        return;
+    };
+    let record = &inner.sessions[index];
+    if crate::turn::ordinary_queue_dispatch_is_held_without_boot(inner, record, false) {
+        return;
+    }
+    let candidate = record
+        .queued_prompts
+        .iter()
+        .enumerate()
+        .find_map(|(pos, queued)| {
+            if !ordinary_queue_entry_is_runnable(record, queued)
+                || queued_prompt_held_for_durability(record, queued)
+            {
+                return None;
+            }
+            let prompt_id = queued.pending_prompt.id.as_str();
+            let target = inner.wait_behind_predecessor_wakes.get(prompt_id)?;
+            let matches_removed = target
+                .same_batch_predecessors
+                .iter()
+                .any(|pred| pred == removed_prompt_id)
+                || inner
+                    .wait_predecessor_dependencies
+                    .get(&(session_id.to_owned(), prompt_id.to_owned()))
+                    .is_some_and(|preds| preds.iter().any(|pred| pred == removed_prompt_id));
+            if target.session_id != session_id
+                || target.awaiting_predecessor_reset_retirement
+                || !matches_removed
+                || record.active_turn_generation != target.active_turn_generation
+                || record.runtime_stop_generation != target.stop_generation
+                || record.operator_stop_generation != target.operator_stop_generation
+                || record.auto_dispatch_pause_epoch != target.pause_epoch
+                || receipted_prompt_intent(queued) != target.required_intent
+                || target
+                    .same_batch_predecessors
+                    .iter()
+                    .any(|pred| inner.wait_withdrawal_predecessor_blocked(session_id, pred))
+                || inner.prompt_blocked_by_wait_withdrawal(session_id, prompt_id)
+                || record
+                    .prompt_deliveries
+                    .get(prompt_id)
+                    .and_then(|d| d.wait_resume.as_ref())
+                    .is_some_and(|resume| resume.awaiting_row)
+            {
+                return None;
+            }
+            let mailbox_only_ahead = record
+                .queued_prompts
+                .iter()
+                .take(pos)
+                .filter(|pred| ordinary_queue_entry_is_runnable(record, pred))
+                .all(|pred| {
+                    pred.source.is_mailbox() && !queued_prompt_held_for_durability(record, pred)
+                });
+            mailbox_only_ahead.then(|| (prompt_id.to_owned(), target.required_intent.clone()))
+        });
+    let Some((candidate_id, required_intent)) = candidate else {
+        return;
+    };
+    inner.wait_behind_predecessor_wakes.remove(&candidate_id);
+    crate::turn::record_boot_deferred_owned_wake_locked(
+        inner,
+        index,
+        &candidate_id,
+        Some(&required_intent),
+        false,
+        None,
+        true,
+    );
+}
+
+/// Checks whether removing `removed_prompt_id` from `session_id` unblocks a
+/// parked same-batch `WaitResumeDispatchTarget` whose own durability fence has
+/// already acknowledged and whose remaining runnable predecessors are all
+/// non-durability-held mailbox wakes under unchanged turn/Stop/pause epochs.
+/// Consumes and returns the first eligible surviving target, if any.
+pub(crate) fn take_ready_wait_behind_predecessor_target_after_removal_locked(
+    inner: &mut StateInner,
+    session_id: &str,
+    removed_prompt_id: &str,
+) -> Option<(
+    crate::delegations::WaitResumeDispatchTarget,
+    Option<crate::session_waits::SessionWaitKind>,
+    u64,
+)> {
+    if !inner.boot_queue_predecessors_ready_for_session(session_id) {
+        return None;
+    }
+    let index = inner.find_session_index(session_id)?;
+    let record = &inner.sessions[index];
+    if crate::turn::ordinary_queue_dispatch_is_held(inner, record, false) {
+        return None;
+    }
+    let candidate_id = record
+        .queued_prompts
+        .iter()
+        .enumerate()
+        .find_map(|(pos, queued)| {
+            if !ordinary_queue_entry_is_runnable(record, queued)
+                || queued_prompt_held_for_durability(record, queued)
+            {
+                return None;
+            }
+            let prompt_id = queued.pending_prompt.id.as_str();
+            let target = inner.wait_behind_predecessor_wakes.get(prompt_id)?;
+            let matches_removed = target
+                .same_batch_predecessors
+                .iter()
+                .any(|pred| pred == removed_prompt_id)
+                || inner
+                    .wait_predecessor_dependencies
+                    .get(&(session_id.to_owned(), prompt_id.to_owned()))
+                    .is_some_and(|preds| preds.iter().any(|pred| pred == removed_prompt_id));
+            if target.session_id != session_id
+                || target.awaiting_predecessor_reset_retirement
+                || !matches_removed
+                || record.active_turn_generation != target.active_turn_generation
+                || record.runtime_stop_generation != target.stop_generation
+                || record.operator_stop_generation != target.operator_stop_generation
+                || record.auto_dispatch_pause_epoch != target.pause_epoch
+                || receipted_prompt_intent(queued) != target.required_intent
+                || target.expected_runtime_config.as_ref().is_some_and(|cfg| {
+                    !matches!(record.runtime, crate::session::SessionRuntime::None)
+                        || record.engram_mcp_installed.is_some()
+                        || *cfg
+                            != crate::runtime::process_tree::dedicated_reset_runtime_config_snapshot(
+                                record,
+                            )
+                })
+                || target
+                    .same_batch_predecessors
+                    .iter()
+                    .any(|pred| inner.wait_withdrawal_predecessor_blocked(session_id, pred))
+                || inner.prompt_blocked_by_wait_withdrawal(session_id, prompt_id)
+                || record
+                    .prompt_deliveries
+                    .get(prompt_id)
+                    .and_then(|d| d.wait_resume.as_ref())
+                    .is_some_and(|resume| resume.awaiting_row)
+            {
+                return None;
+            }
+            let mailbox_only_ahead = record
+                .queued_prompts
+                .iter()
+                .take(pos)
+                .filter(|pred| ordinary_queue_entry_is_runnable(record, pred))
+                .all(|pred| {
+                    pred.source.is_mailbox() && !queued_prompt_held_for_durability(record, pred)
+                });
+            mailbox_only_ahead.then(|| prompt_id.to_owned())
+        })?;
+    let kind = super::wait_delivery::queued_kind(&inner.sessions[index], &candidate_id);
+    let target = inner.wait_behind_predecessor_wakes.remove(&candidate_id)?;
+    let token = inner.claim_in_flight_wait_behind_predecessor_wake(&target.prompt_id);
+    Some((target, kind, token))
 }

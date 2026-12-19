@@ -54,9 +54,10 @@ pub(crate) mod workflow_waits;
 pub(crate) type DeliveryReceipts = rpds::RedBlackTreeMapSync<String, PromptDelivery>;
 pub(crate) use self::delivery_views::PromptDeliveryViews;
 pub(crate) use self::human_prompts::{
-    HumanIntakeGenerations, HumanPromptDrain, HumanPromptOwnerChanged, HumanPromptPersistenceImage,
-    HumanPromptTurn, HumanResetTarget, explicit_human_request, human_prompt_handoff_allowed,
-    human_prompt_turn_is_current, require_human_runtime_reset_owner,
+    BootHumanSendCarrier, HUMAN_PROMPT_PERSISTENCE_BUDGET, HumanIntakeGenerations,
+    HumanPromptDrain, HumanPromptOwnerChanged, HumanPromptPersistenceImage, HumanPromptTurn,
+    HumanResetTarget, explicit_human_request, human_position_may_start,
+    human_prompt_handoff_allowed, human_prompt_turn_is_current, require_human_runtime_reset_owner,
 };
 #[cfg(windows)]
 pub(crate) use self::human_prompts::{capture_human_reset_resume, transfer_human_reset_resume};
@@ -67,9 +68,9 @@ pub(crate) use self::human_queue_choices::{
 pub(crate) use self::prompt_delivery::PromptDeliveryView;
 pub(crate) use self::prompt_delivery::{
     CodexPromptReceipt, LivePromptAttempt, PromotedPromptReceiptOwner, PromptDelivery,
-    PromptDeliveryDisposition, PromptDeliveryOutcome, ProviderHandoffHistoryView,
-    ProviderHandoffObservations, ProviderHandoffOutcome, ProviderHandoffPrompt,
-    ProviderHandoffView, QUEUE_REMOVAL_UNSENT_REASON, ReceiptedResume,
+    PromptDeliveryDisposition, PromptDeliveryOutcome, PromptRuntimeWrite,
+    ProviderHandoffHistoryView, ProviderHandoffObservations, ProviderHandoffOutcome,
+    ProviderHandoffPrompt, ProviderHandoffView, QUEUE_REMOVAL_UNSENT_REASON, ReceiptedResume,
     apply_prompt_delivery_outcome, claude_lifecycle_receipt_uuid, discard_deferred_stop_callbacks,
     handing_off_head, keep_delivery_history_of_removed_row, mark_prompt_delivery_promoted,
     observe_provider_handoff, prune_prompt_deliveries,
@@ -92,13 +93,14 @@ pub(crate) use self::queue_pause_reason::{
 };
 pub(crate) use self::queue_resume_all::{RESUME_PAUSED_CALL_TIMEOUT, resume_paused_queues};
 pub(crate) use self::queued_prompt_durability::{
-    QUEUED_PROMPT_DURABILITY_BUDGET, QueuedPromptDurabilityHold,
+    InFlightWaitBehindPredecessorGuard, QUEUED_PROMPT_DURABILITY_BUDGET,
+    QueuedPromptDurabilityHold, promote_ready_wait_behind_predecessor_to_boot_owned_locked,
     prune_queued_prompt_durability_holds, queue_durable_orchestrator_prompt_on_record,
     queued_head_durability_resume_refusal, queued_head_held_for_durability,
     queued_prompt_durability_content, queued_prompt_durability_fence_content,
     queued_prompt_durability_persisted_content, queued_prompt_durability_resume_refusal,
     queued_prompt_has_durability_hold, queued_prompt_held_for_durability,
-    queued_prompt_kept_standalone,
+    queued_prompt_kept_standalone, take_ready_wait_behind_predecessor_target_after_removal_locked,
 };
 pub(crate) use self::queued_turn_owner::{DeferredTurnHandoff, QueuedTurnOwner};
 pub(crate) use self::selection::{
