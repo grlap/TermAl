@@ -1,0 +1,32 @@
+{
+  "id": "01a28bf7-09b1-7a71-8abc-a60fdeffc92d",
+  "external_ref": null,
+  "title": "Move shared promotion fence and deferred delegation-card state out of TestRunIndex",
+  "outcome": "Move shared human-prompt promotion fence and deferred parent delegation-card bookkeeping out of TestRunIndex.",
+  "acceptance": [
+    "Shared human-prompt promotion fence and deferred parent delegation-card bookkeeping are moved out of TestRunIndex into the prompt-promotion or transcript-repair owner, while test-run-specific deferred IDs remain in TestRunIndex.",
+    "Focused prompt-promotion, delegation parent-card repair, and test-run card tests pass deterministically."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 4,
+  "labels": [
+    "Critical",
+    "architecture",
+    "cleanup",
+    "greg-reported",
+    "memory",
+    "performance"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a27d57-0d92-7f40-a90e-d773d1a74d26",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

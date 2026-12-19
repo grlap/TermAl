@@ -1,0 +1,28 @@
+{
+  "id": "01a2882e-e285-7dd3-a011-545ab467b7da",
+  "external_ref": null,
+  "title": "Split settled_delivery.rs test module and decouple mailbox-relay locking from turn_dispatch.rs",
+  "outcome": "Split settled_delivery.rs into focused thematic test submodules and move mailbox-relay locking helpers out of turn_dispatch.rs without behavior regression.",
+  "acceptance": [
+    "src/tests/test_run_waits/settled_delivery.rs is split into focused thematic submodules under src/tests/test_run_waits/ with zero behavior or coverage regression",
+    "Direct mailbox-relay locking and helper boundaries in src/turn/turn_dispatch.rs are decomposed cleanly so queue dispatch orchestration stays modular and readable"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "cleanup",
+    "follow-up"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

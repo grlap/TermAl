@@ -1,0 +1,28 @@
+{
+  "id": "01a28662-2ab3-7ef2-a8de-8d9335cd3da3",
+  "external_ref": null,
+  "title": "Share one locked original-start matcher helper between lifecycle.rs and test_run/observations.rs",
+  "outcome": "peek_test_command_original_start_locked and observe_test_command_description share a single locked helper in src/test_run/ so their original-start matchers cannot drift.",
+  "acceptance": [
+    "A single shared locked helper in src/test_run/ replaces the duplicated unclassified-start and open-observation matchers between lifecycle.rs::peek_test_command_original_start_locked and observations.rs::observe_test_command_description",
+    "Existing Test Runs observation and reported-command-start tests pass unchanged"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "review-low",
+    "test-runs"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

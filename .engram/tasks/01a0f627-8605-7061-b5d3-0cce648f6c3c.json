@@ -29,12 +29,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Fresh receipt mailbox acknowledgement now advances the participant cursor past immediately contiguous own sends appended after the read page without skipping unread inbound mail, preserving receipt_through continuation coverage and numeric 409 semantics, with aligned full/compact MCP descriptions, CLI help, and workflow docs landed at b3b97e2a1b3be06c054a1414f2d52edf7db1ba44 and installed on Central.",
+    "completed_at": "2026-12-17T23:40:32.159015982Z",
+    "actor": {
+      "actor_id": "dev/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }

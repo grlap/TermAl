@@ -32,12 +32,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Split claim-switch queue decisions from the durable A-to-B observation test in one test module. Preserved FIFO, one settlement, no loop, exact B sighting, write refusal and crash/reload evidence. Landed and installed on Central, verified 4/4 on DL560 at the published source.",
+    "completed_at": "2026-12-18T01:20:33.855279153Z",
+    "actor": {
+      "actor_id": "dev/codex",
+      "actor_kind": "agent"
+    }
+  }
 }

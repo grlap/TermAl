@@ -1,0 +1,32 @@
+{
+  "id": "01a28bde-a5a3-7991-bf07-f05ad9d7627d",
+  "external_ref": null,
+  "title": "Split eviction-related late existing-message update tests out of engram_claude_runtime_turns.rs",
+  "outcome": "Split eviction-related late existing-message update tests out of src/tests/engram_claude_runtime_turns.rs into a dedicated test module.",
+  "acceptance": [
+    "Eviction-related late existing-message update tests are split out of src/tests/engram_claude_runtime_turns.rs into a dedicated test module so src/tests/engram_claude_runtime_turns.rs returns below the test-file size guideline.",
+    "All moved and remaining Claude runtime turn tests pass deterministically with unchanged assertions."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 4,
+  "labels": [
+    "Critical",
+    "cleanup",
+    "greg-reported",
+    "memory",
+    "performance",
+    "tests"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a27d57-0d92-7f40-a90e-d773d1a74d26",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

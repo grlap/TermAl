@@ -1,0 +1,28 @@
+{
+  "id": "01a286b1-a2c0-78b1-965b-f8c46d11ef45",
+  "external_ref": null,
+  "title": "Assert mid-flush post-rollover 201 while provisional ACP launcher guard is still live with zero candidates",
+  "outcome": "Extend the provisional ACP launcher rollover regression test in src/tests/engram_reported_command_starts.rs to submit a matching POST mid-flush immediately after advancing the turn generation while the old provisional guard is still live and exact == 0 && possible == 0, asserting 201 CREATED while retaining the pre-rollover 409 control.",
+  "acceptance": [
+    "Assert mid-flush post-rollover 201 while provisional ACP launcher guard is still live with zero candidates is done"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 3,
+  "labels": [
+    "carried-checks",
+    "review-low",
+    "testing"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

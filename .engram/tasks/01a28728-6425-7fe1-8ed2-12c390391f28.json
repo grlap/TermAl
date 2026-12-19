@@ -1,0 +1,27 @@
+{
+  "id": "01a28728-6425-7fe1-8ed2-12c390391f28",
+  "external_ref": null,
+  "title": "Share lock-held receipted workflow requeue mutation between boot_deferral and prompt_delivery",
+  "outcome": "Share lock-held receipted workflow requeue mutation between boot_deferral and prompt_delivery",
+  "acceptance": [
+    "Share lock-held receipted workflow requeue mutation between boot_deferral and prompt_delivery is done"
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "low",
+    "review-followup"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
