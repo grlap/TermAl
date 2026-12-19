@@ -1,0 +1,42 @@
+{
+  "id": "01a28d60-b652-7fb0-9b14-fdc21b40141c",
+  "external_ref": null,
+  "title": "Add the shared Engram and TermAl engineering motto to the mirrored agent instructions",
+  "outcome": "At the next convenient gap between packages, insert the shared guidance once immediately below the main heading of AGENTS.md and CLAUDE.md in TermAl. Keep this separate from ongoing Activation and Waiting work.",
+  "acceptance": [
+    "Both instruction files are identical and show the exact two paragraphs from the initial note once under the main heading.",
+    "The change is confined to the two instruction files, preserves existing authority and introduces no extra approval or acceptance step."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 2,
+  "labels": [
+    "cross-project",
+    "docs",
+    "greg-directed"
+  ],
+  "assigned_to": "session-28897",
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [
+    "01a289e4-ce00-7ec0-85ba-2a26afd950a3"
+  ],
+  "blockers": [
+    {
+      "blocker_id": "01a28d97-2ac8-7473-9558-3dd586351a2e",
+      "kind": "manual",
+      "detail": "Greg STOP after the current first Activation & Waiting package, Central 27955/message-3395665, Architect mailbox #568. Keep blocked after prerequisites close until Greg explicitly resumes TermAl.",
+      "created_by": {
+        "actor_id": "greg/codex",
+        "actor_kind": "agent"
+      },
+      "created_at": "2026-12-19T09:17:04.063390100Z"
+    }
+  ],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

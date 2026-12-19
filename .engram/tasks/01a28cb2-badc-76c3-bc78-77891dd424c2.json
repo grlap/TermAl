@@ -1,0 +1,30 @@
+{
+  "id": "01a28cb2-badc-76c3-bc78-77891dd424c2",
+  "external_ref": null,
+  "title": "Direct absolute-path test-launcher command from main-repo workdir is refused with misleading argument-escape error for a linked named worktree",
+  "outcome": "Direct absolute-path test-launcher command from main-repo workdir is refused with misleading argument-escape error for a linked named worktree",
+  "acceptance": [
+    "A direct absolute-path focused launcher command (`node \"<named-worktree>/scripts/test-launcher.mjs\" focused ...` with either backslashes or forward slashes) run from a session whose workdir is the main repo checkout earns host verification credit for the named linked worktree when all stage arguments stay within that worktree.",
+    "A direct absolute-path focused launcher command with an escaping stage argument or unsupported expansion syntax is still refused, and an unrelated worktree's launcher script is still withheld as placed outside the measured worktree.",
+    "Deterministic unit tests cover both the credited linked-worktree direct absolute launcher path and the refusal/withheld paths without timing or prose assertions."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 1,
+  "labels": [
+    "engram-host",
+    "gemini",
+    "test-credit"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,42 @@
+{
+  "id": "01a28ed7-ec29-7ae3-928c-3bf52c8b3dec",
+  "external_ref": null,
+  "title": "Upgrade the Architect role to assess the whole design and challenge the direction of work",
+  "outcome": "Extend the existing portable Architect guidance with a short planning and whole-change reassessment procedure. Detect useful local fixes accumulating into an incoherent design early. Keep operational ownership with the Architect and routine implementation with the Coder.",
+  "acceptance": [
+    "The Architect role routes to one maintained procedure for the initial plan, evidence that triggers reassessment, and the decision to continue, narrow or change direction. Routine work requires no new approval, veto, line limit or round limit.",
+    "Apply it to a recurring cross-path defect and to a strictly local fix. Show why the former prompts comparison with a simpler baseline and the latter can proceed. Preserve counterexamples, acceptance obligations and independent review. Use behavioral walkthroughs without tests pinning Markdown prose.",
+    "The guidance explicitly gives the Architect the right to challenge the direction of work on their own initiative whenever evidence shows it is moving away from the agreed goal, even if each individual correction is justified. Explain the mismatch and propose a better direction within the existing remit."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "architecture",
+    "engram-skill-roles",
+    "skills",
+    "team-roles"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [
+    {
+      "blocker_id": "01a28ed7-fe3e-7c63-bfbc-ee21901bbf9b",
+      "kind": "manual",
+      "detail": "Greg STOP outside the current first Activation & Waiting package (Central session-27955/message-3395665, rules-greg-termal-stop rev 4). Draft and planning retained. Implement after explicit resumption.",
+      "created_by": {
+        "actor_id": "greg/codex",
+        "actor_kind": "agent"
+      },
+      "created_at": "2026-12-19T15:07:29.716832600Z"
+    }
+  ],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

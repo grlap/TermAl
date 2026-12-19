@@ -1,0 +1,41 @@
+{
+  "id": "01a28d1e-93ad-7dd2-b0b4-aa5c1a73e2af",
+  "external_ref": null,
+  "title": "Reuse the activation decision for Send, Resume and automatic dispatch",
+  "outcome": "Move still-duplicated activation policy from src/turn/turn_dispatch.rs into the existing src/prompt_queue/activation.rs decision while keeping admission effects at dispatch.",
+  "acceptance": [
+    "Send, Resume and automatic heads preserve explicit authority, FIFO and applicable hold reasons and release events.",
+    "Dispatch still revalidates the effective head, ownership, cancellation, Stop and pause atomically; use existing controlled cases."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 1,
+  "labels": [
+    "activation-follow-up",
+    "refactor"
+  ],
+  "assigned_to": "session-28897",
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [
+    "01a28d1e-9328-7ee3-9c49-477629703751"
+  ],
+  "blockers": [
+    {
+      "blocker_id": "01a28d97-2aa5-77a3-b597-2b5a12c05bc5",
+      "kind": "manual",
+      "detail": "Greg STOP after the current first Activation & Waiting package, Central 27955/message-3395665, Architect mailbox #568. Keep blocked after prerequisites close until Greg explicitly resumes TermAl.",
+      "created_by": {
+        "actor_id": "greg/codex",
+        "actor_kind": "agent"
+      },
+      "created_at": "2026-12-19T09:17:04.029042700Z"
+    }
+  ],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

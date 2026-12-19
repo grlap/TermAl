@@ -18,12 +18,19 @@
   ],
   "assigned_to": "session-27955",
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Consolidated TermAl's fourth-round Medium procedure and READY manifest in landing-authority.md. Eight other instructions now link to the canonical rules. Opus, authority, portable defaults and safeguards preserved. Published at c9d79eec7.",
+    "completed_at": "2026-12-19T03:22:31.756368500Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }

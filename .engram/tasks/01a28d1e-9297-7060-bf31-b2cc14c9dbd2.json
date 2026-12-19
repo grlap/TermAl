@@ -1,0 +1,41 @@
+{
+  "id": "01a28d1e-9297-7060-bf31-b2cc14c9dbd2",
+  "external_ref": null,
+  "title": "Share per-wait settlement between targeted and general delegation refresh",
+  "outcome": "Consolidate the per-wait settlement decision in src/delegations/waits.rs while leaving selection and collection updates with each caller.",
+  "acceptance": [
+    "For the same wait, targeted and general refresh produce the same resume, hold or consumption and reason under the same inputs.",
+    "Preserve survivor ordering and unrelated waits; exercise existing controlled checks and avoid new scans or behavior changes."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 1,
+  "labels": [
+    "activation-follow-up",
+    "refactor"
+  ],
+  "assigned_to": "session-28897",
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [
+    "01a289e4-ce00-7ec0-85ba-2a26afd950a3"
+  ],
+  "blockers": [
+    {
+      "blocker_id": "01a28d97-2a54-7df3-9824-3c62df0f0411",
+      "kind": "manual",
+      "detail": "Greg STOP after the current first Activation & Waiting package, Central 27955/message-3395665, Architect mailbox #568. Keep blocked after prerequisites close until Greg explicitly resumes TermAl.",
+      "created_by": {
+        "actor_id": "greg/codex",
+        "actor_kind": "agent"
+      },
+      "created_at": "2026-12-19T09:17:03.946426300Z"
+    }
+  ],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

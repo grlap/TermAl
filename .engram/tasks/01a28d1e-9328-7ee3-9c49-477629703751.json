@@ -1,0 +1,41 @@
+{
+  "id": "01a28d1e-9328-7ee3-9c49-477629703751",
+  "external_ref": null,
+  "title": "Share mailbox recovery completion between startup and targeted retry",
+  "outcome": "Consolidate validation of session, owner and generation and the completion transition in src/mailboxes/wake_recovery.rs while keeping global orchestration distinct from targeted scheduling.",
+  "acceptance": [
+    "Both paths preserve durability and the order of protected history, recovered mail, eligible restart and reconstructed wait before eligibility is exposed.",
+    "Revalidate the same recovery owner and generation and release only once. Reuse existing controlled checks and retain Stop, pause and unrelated-session behavior."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "chore",
+  "priority": 1,
+  "labels": [
+    "activation-follow-up",
+    "refactor"
+  ],
+  "assigned_to": "session-28897",
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [
+    "01a28d1e-9297-7060-bf31-b2cc14c9dbd2"
+  ],
+  "blockers": [
+    {
+      "blocker_id": "01a28d97-2a7d-7621-90d2-5badddb947f2",
+      "kind": "manual",
+      "detail": "Greg STOP after the current first Activation & Waiting package, Central 27955/message-3395665, Architect mailbox #568. Keep blocked after prerequisites close until Greg explicitly resumes TermAl.",
+      "created_by": {
+        "actor_id": "greg/codex",
+        "actor_kind": "agent"
+      },
+      "created_at": "2026-12-19T09:17:03.989486400Z"
+    }
+  ],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "rules-greg-termal-stop",
+    "revision_id": "70fe36f2beca45f79bc81e9b91962808",
+    "previous": "d0a402b227f041cebda25a785d162654",
+    "body_sha256": "5313ee0b57e3abbd5a859cef35bfe8528552678acf617d70af1af0affd4abdc0",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.3-astra;reasoning=high",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-12-19T14:43:09.117770700Z"
+    }
+  },
+  "body": "Greg, Central TermAl Architect session-27955/message-3401557, 2026-12-19 06:41:03 PST: “STOP, Fable powien przejac ten task juz dawno”. Stop Gemini immediately. Keep its user-paused queue paused and preserve all work and evidence. Termal::Fable on Central replaces Gemini for this first Activation & Waiting package only, subject to the Coordinator's audited transfer of custody. No competing writer or resumption of other Coders. This supersedes the sole-Gemini direction and the previous plan to involve Fable only after check-in. Greg, Central TermAl Architect session-27955/message-3395665 and message-3386296. Finish and check in only the current Activation & Waiting package (first case). Then STOP TermAl work until Greg explicitly resumes it. No new package, follow-up refactor, motto, backlog pickup or reviewer change. Allow the corrections, coordination, independent reviews, focused checks on Central, required final FULL on WinB only, integration and normal post-push closure for this one package. Architect alone decides eligible Medium dispositions from R4 under the published procedure. No self-approval. Keep Coordination implementation, Dump2, Ordinary and Late wait on hold. Preserve their state and evidence without resuming, landing, deleting or making them prerequisites. Engram project unaffected."
+}

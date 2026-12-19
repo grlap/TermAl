@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "rules-greg-termal-stop",
+    "revision_id": "d0a402b227f041cebda25a785d162654",
+    "previous": "d85dd6e036824ff2ab5fb4215436cd19",
+    "body_sha256": "9a56b7ab34249888655313eb4a0045f2b7b61b28d0a2c273927a6f6571144588",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.3-astra;reasoning=high",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-12-19T09:16:29.128347500Z"
+    }
+  },
+  "body": "Greg, Central TermAl Architect session-27955/message-3395665 and message-3386296. Finish and check in only the current Activation & Waiting package (first case). Then STOP TermAl work until Greg explicitly resumes it. No new package, follow-up refactor, motto, backlog pickup or reviewer change. Termal::Gemini remains the sole Coder on Central. Allow the corrections, coordination, independent reviews, focused checks on Central, required final FULL on WinB only, integration and normal post-push closure for this one package. Architect alone decides eligible Medium dispositions from R4 under the published procedure. No self-approval. Keep Coordination implementation, Dump2, Ordinary and Late wait on hold. Preserve their state and evidence without resuming, landing, deleting or making them prerequisites. Do not reactivate former Coders. Engram project unaffected."
+}

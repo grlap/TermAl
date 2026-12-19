@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "rules-greg-termal-stop",
+    "revision_id": "b7f8350a5db74e55b9557883737f780a",
+    "previous": "70fe36f2beca45f79bc81e9b91962808",
+    "body_sha256": "57b7cc5c8e1bfe876e220c6db7796dc604b2ed340874ffe18fa2c82cf9807c3e",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.3-astra;reasoning=high",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-12-19T15:23:41.569273600Z"
+    }
+  },
+  "body": "Greg, Central session-27955/message-3402060 (2026-12-19 07:23:02 PST) in reply to message-3402058: “dokladnie, tak, to niech Termal::TestFix zacznie pracowac”. Narrow exception to the STOP: Termal::TestFix on Central starts the existing P0 split of engram_reported_command_starts.rs in parallel with Fable, in its own worktree. Test-only. Plan to Architect before edits, preserve coverage, assertions and selection. Separate check-in after Fable. No other backlog pickup or staffing change.\nGreg, Central session-27955/message-3401557: “STOP, Fable powien przejac ten task juz dawno”. Termal::Fable took over the first Activation & Waiting package on Central. Termal::Gemini remains inactive. Preserve original work and evidence. No competing writers.\nGreg, Central session-27955/message-3395665 and message-3386296 as amended above: finish these two packages only, then STOP until Greg explicitly resumes. No other package, follow-up refactor, motto, backlog pickup or reviewer change. Keep normal corrections, coordination, independent reviews, focused checks on Central, required final FULL on WinB only, integration and post-push closure. Architect alone decides eligible Medium dispositions from R4 under the published procedure. No self-approval. Keep Coordination implementation, Dump2, Ordinary and Late wait on hold. Preserve their state and evidence without resuming, landing, deleting or making them prerequisites. Engram project unaffected."
+}
