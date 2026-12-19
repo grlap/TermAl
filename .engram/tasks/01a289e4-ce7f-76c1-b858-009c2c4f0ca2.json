@@ -19,12 +19,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Known TermAl test stages now get one launch plan (program, arguments, working directory, environment, Rust fixture needs) derived from their declaration in scripts/test-stage-plan.mjs; the Windows fixture budget preflight and the stage's execution both read that plan instead of re-parsing the rendered shell command. A stage is TermAl's only when its whole record equals the host's declaration; a name alone gives no plan. Everything else, including UI categories inside a run and stand-ins that carry a gate stage name, keeps the existing command recognition, whose shell grammar is unchanged. Landed on origin/master as 8095b2771d14c001415aee5e51212fe38e72a039 (tree 31a9281c2ad29b5b5bc7874f88cc8af67c97eabc, parent 233bf818), contribution 6c59552b carried by the Merger, no install. Evidence: review round 3 clean (Codex 1 Low, Claude none); Merger's Central FULL test-f8bcc524-b63a-4a3f-8d16-90a380153933 PASS 6/6 stages and 3/3 preflight on the landed input; author's focused committed-input run test-e7de1ea7-c202-4d2d-8c8f-a3899be309d3 on the landed commit in the named root PASS 487 passed, 0 failed, 4 skipped (the four are Linux/WSL-only witnesses, not executed on this Windows host). Independent evaluation de3d046f75ee4e5796cd70cc4cbae3f0 (independent_session, gpt-6.2-sol): 3/3 pass on source 8095b277. The author ran no Rust tests, no FULL, and nothing on Linux, macOS or WSL. Two unfixed Low findings stay open as w-600e12f0ca6a (no run-level test that a gate stage receives its plan) and w-7427a7a1187e (helper plan JSON read twice).",
+    "completed_at": "2026-12-18T20:07:05.582500900Z",
+    "actor": {
+      "actor_id": "greg/claude",
+      "actor_kind": "agent"
+    }
+  }
 }

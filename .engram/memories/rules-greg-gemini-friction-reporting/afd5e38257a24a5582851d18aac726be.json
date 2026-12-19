@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "rules-greg-gemini-friction-reporting",
+    "revision_id": "afd5e38257a24a5582851d18aac726be",
+    "previous": null,
+    "body_sha256": "28342305a4e089e52af6b87392b9c9d2fd2d567809056fef42ed301d8187c211",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent",
+      "actor_context": "agent=gemini;model=gemini-4-neon;reasoning=high",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-12-19T02:21:34.968891Z"
+    }
+  },
+  "body": "Greg's direct instruction in Central Termal::Gemini (session-28897, 2026-12-18 PST): record every concrete workflow, tooling, or instruction friction point observed during TermAl work in project memory, file an independent Engram ticket labeled `gemini`, and pass it directly to the TermAl Architect (session-27955).\n\nRecorded friction points (all filed as independent `gemini`-labeled roots without interrupting active P0 work):\n- w-d51883e66b61 (P1): Duplicated authority-text and READY manifest rule checklists across ~10 skills/commands cause drift and extra review rounds; consolidate into landing-authority.md with links from secondary files.\n- w-f158c9d98e88 (P1): Unfiltered `termal_list_sessions` returns ~5,000 lines of federated JSON including dead/unroled sessions, wasting startup/routing context budget; add optional filter/compact projection parameters.\n- w-b07211ecaafc (P2): Running authority-text `(a)`/`(b)` in parallel with R1 review doubles Architect/Greg churn when R1 finds wording fixes; clarify default sequencing after R1 review while keeping parallel `(a)`/`(b)` opt-in.\n- w-95c28284179e (P2): Turn 1 mailbox startup lacks `context_generation`, causing Turn 2 (`termal_name_source_root` continuation) to request a redundant second full project-memory listing.\n- Reviewer latency observation (related to existing w-b86c8425cabe): Claude Opus (`claude-opus-5`) review fan-in takes ~2.5-3x longer than Codex (`gpt-6.2-sol`) on small Markdown diffs (~9.5 min vs ~3.5 min), creating a fan-in bottleneck even though its audit depth complements Codex well."
+}

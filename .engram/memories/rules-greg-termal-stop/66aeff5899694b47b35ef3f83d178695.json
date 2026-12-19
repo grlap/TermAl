@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "rules-greg-termal-stop",
+    "revision_id": "66aeff5899694b47b35ef3f83d178695",
+    "previous": null,
+    "body_sha256": "ca029ecbe0614702a31ea338e56e1c9883645f609e9ab6e7b18d61b560ea7403",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=medium",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-12-19T01:50:12.067262700Z"
+    }
+  },
+  "body": "Active Greg STOP for TermAl only, verbatim STOP in Central native Termal::Architect session-27955 message-3386146 on 2026-12-18 at 17:48:39 PST, scope in Architect mailbox #548 (mailbox-message-128479df-ae05-4aae-9de8-3b6c8ad218a6). Resume only on Greg's explicit instruction. Suspend all TermAl work including Dump2, Ordinary, Late wait, integration and the procedure amendment, with no new assignments, source edits, tests, reviews, retries, commits, pushes, installations, or cleanup. Preserve existing worktrees, changes, history, results and evidence. Coordinator applied native session Stop and verified session-405/406/407 on DL560 Inactive/idle and TermAl Merger Central session-27956 idle with stop_requested queue pause. Central TermAl has zero running tests in the host readback and WinB TermAl runner was idle. Engram is outside this STOP."
+}

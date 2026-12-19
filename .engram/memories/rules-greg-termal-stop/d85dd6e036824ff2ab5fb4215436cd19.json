@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "rules-greg-termal-stop",
+    "revision_id": "d85dd6e036824ff2ab5fb4215436cd19",
+    "previous": "66aeff5899694b47b35ef3f83d178695",
+    "body_sha256": "1068884c53becbb1dc7f8576196d3d3ef87ffe45b1669d67d10febbafe2fd25d",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.3-astra;reasoning=high",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-12-19T01:55:25.929694800Z"
+    }
+  },
+  "body": "Greg, Central TermAl Architect session-27955/message-3386296. TermAl partial resumption only. This supersedes the general STOP and Coder drain for two scopes only. The Coordinator assigns Termal::Gemini on Central as sole Coder for the standalone P0 review amendment followed by Activation & Waiting. Work and focused checks on Central, any required final FULL on WinB only. Permit supporting coordination, reviews, integration and acceptance only for those scopes under applicable project rules. Architect alone decides eligible Medium dispositions from R4 under the amendment. Use the published procedure for the amendment itself. No self-approval. Keep all other TermAl work on hold, including Coordination implementation and backlog pickup. Ignore Dump2, Ordinary and Late wait. Preserve their state and evidence without resuming, landing, deleting or making them prerequisites. Do not reactivate former Coders. Engram project unaffected."
+}

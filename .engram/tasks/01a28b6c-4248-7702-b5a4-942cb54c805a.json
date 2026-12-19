@@ -1,0 +1,31 @@
+{
+  "id": "01a28b6c-4248-7702-b5a4-942cb54c805a",
+  "external_ref": null,
+  "title": "Improve agent coordination over Federation while keeping operator Remote access separate",
+  "outcome": "Let agents use Federation to identify the native owner of a remote session, explain a wait and recover an available result without relying on a browser Remote proxy. Keep the operator’s Remote workflow intact. Start by tracing the existing paths and fix the first demonstrated gap in Federation. If the gap is entirely native, record that evidence and route it to the owning component.",
+  "acceptance": [
+    "Trace one real cross-host wait from the original attempt on its owning host through result publication, Federation observation and delivery to the waiting agent. Distinguish an absent native terminal result, an unavailable observation, an undelivered wake and an acknowledged delivery. Identify the responsible host and next recovery action, preserving uncertainty where evidence is missing.",
+    "Using controlled events, verify that reconnecting after a lost observation makes an available original result visible to the authorized agent without rerunning the command or delivering a second continuation. A manual Stop/Resume or a later attempt cannot supply the earlier result. Preserve existing session and host generation checks.",
+    "Demonstrate the same agent outcome with and without a configured Remote for that peer. Keep the operator’s browser view and Stop/Resume working independently. Record which facts can be shared across the two paths without merging transports or granting new authority."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "coordination",
+    "federation",
+    "greg-directed",
+    "post-drain"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

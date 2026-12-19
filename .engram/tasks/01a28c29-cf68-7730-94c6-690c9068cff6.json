@@ -1,0 +1,29 @@
+{
+  "id": "01a28c29-cf68-7730-94c6-690c9068cff6",
+  "external_ref": null,
+  "title": "Add explicit scope marker to designated-authority sentence in portable test-discipline SKILL.md",
+  "outcome": "Clarify the scope marker in portable test-discipline/SKILL.md bullet 4 so the designated-authority sentence cannot be misread as applying to the default reviewer-agreement branch.",
+  "acceptance": [
+    "Prefix the single-reviewer / no-veto sentence in .agents/skills/test-discipline/SKILL.md (bullet 4 under From the fourth review round) with an explicit scope marker such as \"Under such an assignment,\" so projects using the default reviewer-agreement branch cannot misread it as relaxing reviewer agreement.",
+    "Verify link integrity and obtain required authority-text approval and reviews without adding Markdown wording tests."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 2,
+  "labels": [
+    "authority-text",
+    "docs",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}
