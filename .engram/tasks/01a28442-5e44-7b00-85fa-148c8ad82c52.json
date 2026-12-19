@@ -9,10 +9,13 @@
   "acceptance_bindings": [],
   "evaluation_mode": null,
   "kind": "chore",
-  "priority": 4,
+  "priority": 0,
   "labels": [
     "architecture",
     "engram-host",
+    "greg-directed",
+    "post-drain",
+    "refactor",
     "review-low"
   ],
   "assigned_to": null,

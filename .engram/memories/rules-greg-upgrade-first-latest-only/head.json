@@ -1,0 +1,12 @@
+{
+  "format": "engram-project-memories-v1",
+  "project_id": "github.com/grlap/TermAl",
+  "key": "rules-greg-upgrade-first-latest-only",
+  "head": {
+    "state": "active",
+    "chain": [
+      "fff407aa133b416db9d1f6504b979d72",
+      "fd51ee1e3fa84fc7901df2a5035aea4a"
+    ]
+  }
+}

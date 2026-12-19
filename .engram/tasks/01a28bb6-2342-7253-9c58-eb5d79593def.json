@@ -1,0 +1,38 @@
+{
+  "id": "01a28bb6-2342-7253-9c58-eb5d79593def",
+  "external_ref": null,
+  "title": "Give the TermAl Architect the final Medium deferral decision from review round four",
+  "outcome": "Remove reviewer veto over eligible Medium deferrals after three completed rounds in TermAl. Retain independent review, the original findings, mandatory fixes and all other landing safeguards. Keep the Engram project unchanged.",
+  "acceptance": [
+    "R1–R3 require all in-scope Medium fixes. Starting with R4, both reviews still finish and supply independent evidence and impact. The designated TermAl Architect alone decides fix or defer for each in-scope Medium on the exact input, including split coverage. Reviewer objection or lack of a deferral recommendation does not veto a qualified deferral. Missing Architect decision blocks deferral. No new sign-off for clean reviews.",
+    "Preserve all existing nondeferrable categories including Critical, High, material regressions, security, data integrity, lost work, unmet acceptance and explicit bans. Retain severity, rationale, original reviews, linked open assigned P0, exact standalone candidate and current gate, carry, batch, test-ref and re-review restrictions. No self-approval of this amendment.",
+    "Cover TermAl instructions, review briefs, dispositions, READY and mechanical checks including roster provenance and mirrors. Manually trace R3, R4 disagreement, missing decision, nondeferrable defect and changed candidate. Record the widening source, frozen Architect wording decision, exact Greg notice and deterministic verification under existing authority before landing."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "authority-text",
+    "coordination",
+    "greg-directed",
+    "review"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Landed standalone TermAl-only md_only authority-text amendment 6900ba5eeab5b30f91e1acd7128793f7cc5620ff on origin/master (tree 601775f3fad903a59442b42a2de530107f7bb85f, pushed 2026-12-19T02:44:04.8695148Z, engram-data sync b9171692ef587e22558608d65c7d2c13c6c4ba65) giving the designated TermAl Architect sole R4+ eligible Medium deferral authority with no reviewer veto, preserving R1-R3 mandatory fixes, nondeferrable categories and hard bans, P0/standalone/carry/batch/test-ref/re-review safeguards, roster provenance & unconditionally sufficient Greg decision, mirrors, and Engram untouched. Verified via clean independent R3 reviews (a309168855d846e7a405f06e5ba24e73; 1 Low filed as independent root w-690c9068cff6), Architect (a) & Greg notice (b) (9414cd83e55c431680377c09ec9a6626), Coordinator (c) PASS (b52eb4f14669401785ac065b062625bc), Merger pre-FF comparison (101c5509436e4a0fa39fa63a5efe46d1), and passing independent post-landing acceptance evaluation 9bd047622d30435d9587115aa1617446 (3/3 pass).",
+    "completed_at": "2026-12-19T02:49:09.459695600Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
+}

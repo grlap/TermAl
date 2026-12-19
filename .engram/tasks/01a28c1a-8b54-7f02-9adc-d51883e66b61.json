@@ -1,0 +1,29 @@
+{
+  "id": "01a28c1a-8b54-7f02-9adc-d51883e66b61",
+  "external_ref": null,
+  "title": "Deduplicate authority-text and READY manifest rule enumerations across skills and commands",
+  "outcome": "Eliminate duplicated authority/manifest rule checklists across TermAl skills and commands so policy updates touch one canonical definition and secondary files link to it.",
+  "acceptance": [
+    "Define one canonical location for fourth-round deferral and authority-text manifest field rules in landing-authority.md, with secondary skills and commands linking to it instead of duplicating parallel field enumerations.",
+    "Verify zero broken links and preserve all existing landing safeguards, provenance guards, and mirrors without adding Markdown wording tests."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 1,
+  "labels": [
+    "authority-text",
+    "docs",
+    "gemini"
+  ],
+  "assigned_to": "session-27955",
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

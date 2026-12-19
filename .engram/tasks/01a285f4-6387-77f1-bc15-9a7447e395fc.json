@@ -1,0 +1,29 @@
+{
+  "id": "01a285f4-6387-77f1-bc15-9a7447e395fc",
+  "external_ref": null,
+  "title": "Explain Windows private cancellation when custody is unavailable",
+  "outcome": "A Windows Codex detached FULL owner can distinguish pending custody from an unavailable stop and knows how to obtain the original terminal result.",
+  "acceptance": [
+    "Document the launcher outcome while private custody is pending and when setup ultimately cannot confirm the original run. State how the owner receives the terminal result in either case.",
+    "Preserve private key withholding and the existing owner, worker and current-stall proof. Do not add a manual key fallback for this mode."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "docs",
+    "launcher",
+    "windows"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

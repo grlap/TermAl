@@ -15,12 +15,19 @@
   "labels": [],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Published canonical Engram ordinary sync guidance in TermAl. The exact Claude-discoverable portable skill and Central manual recovery preserve approved scope, metadata-only refusal, removal checks and recorded authority.",
+    "completed_at": "2026-12-18T00:31:21.776753600Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }

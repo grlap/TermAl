@@ -4,14 +4,15 @@
   "title": "Launcher should refuse a Windows run before compiling when the checkout is too deep for the suite's fixture directory budget",
   "outcome": "Launcher should refuse a Windows run before compiling when the checkout is too deep for the suite's fixture directory budget",
   "acceptance": [
-    "Launcher should refuse a Windows run before compiling when the checkout is too deep for the suite's fixture directory budget is done"
+    "Windows preflight refuses a Rust test launch whose canonical repository-local fixture root exceeds the suite budget before Cargo starts. The refusal reports the measured byte length, the budget and the short-checkout remedy.",
+    "A canonical repository-local fixture root at the existing budget passes this check. The existing wrapper-root check and non-Windows launch behavior are preserved.",
+    "Launcher preflight and Rust fixture validation use the same budget source."
   ],
   "acceptance_bindings": [],
   "evaluation_mode": null,
   "kind": "bug",
-  "priority": 2,
+  "priority": 0,
   "labels": [
-    "acceptance-needed",
     "test-launcher",
     "windows"
   ],

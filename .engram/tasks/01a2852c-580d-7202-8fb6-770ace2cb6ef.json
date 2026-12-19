@@ -1,0 +1,37 @@
+{
+  "id": "01a2852c-580d-7202-8fb6-770ace2cb6ef",
+  "external_ref": null,
+  "title": "Allow safely quoted literal dollar signs in Windows private stop paths",
+  "outcome": "The original Windows owner can privately stop a stalled run whose exact path contains a literal dollar sign when the observed shell preserves it as literal.",
+  "acceptance": [
+    "A directly observed private stop with a quoted literal dollar sign succeeds under explicit cmd.exe when the canonical launcher and run directory match.",
+    "Expansion or ambiguous quoting remains rejected, and existing focused-launch restrictions remain unchanged.",
+    "A directly observed private stop by the original owner admits a single-quoted literal dollar-sign directory in confirmed PowerShell, and the actual worker confirms the applied stop for both accepted dialects.",
+    "An uncertain literal, wrong directory, or foreign session is refused without publishing a cancellation request or discarding the original owner's custody."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "launcher",
+    "windows"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Shipped the native Windows owner-stop fix for literal dollar paths, including confirmed PowerShell paths with repeated spaces. The Windows FULL passed on 855f4dcc, and Central published and installed that exact source. Independent acceptance passed all four criteria.",
+    "completed_at": "2026-12-18T00:34:06.922888Z",
+    "actor": {
+      "actor_id": "dev/codex",
+      "actor_kind": "agent"
+    }
+  }
+}

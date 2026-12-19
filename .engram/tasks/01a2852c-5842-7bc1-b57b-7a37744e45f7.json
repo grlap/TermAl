@@ -1,0 +1,28 @@
+{
+  "id": "01a2852c-5842-7bc1-b57b-7a37744e45f7",
+  "external_ref": null,
+  "title": "Document the run checkout required by Windows private stalled stop",
+  "outcome": "Owners can identify the exact launcher for a private stop after starting a FULL in a linked worktree and can distinguish a wrong checkout from an unavailable original launch.",
+  "acceptance": [
+    "The private stop example describes a single direct command using the run checkout as the tool working directory or the absolute path to that checkout’s launcher.",
+    "The architecture API inventory records the internal route, its native-call scope, and the distinction between pending custody and acceptance of a stop request."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "docs",
+    "launcher"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

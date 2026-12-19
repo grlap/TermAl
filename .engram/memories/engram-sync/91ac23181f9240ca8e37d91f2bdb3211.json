@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "engram-sync",
+    "revision_id": "91ac23181f9240ca8e37d91f2bdb3211",
+    "previous": "ee1be7a50103459da30409ae67667038",
+    "body_sha256": "682928be347d99efade0944f71cd6d21508f80f706de3c92137f9c243439b523",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=medium",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-12-18T04:07:11.100109500Z"
+    }
+  },
+  "body": "Engram owns project task-data exchange. Use ordinary engram sync for the enrolled project under .agents/skills/engram-use/SKILL.md and .agents/skills/termal-integration/references/landing-authority.md and task-data-sync.md. TermAl 6802b47a publishes the current procedure. Central's assigned integration owner is its sole executor. Preserve the enrolled repository, data branch, profile and import basis, one writer per data worktree and fast-forward publication.\n\nOrdinary sync applies nonconflicting changes, including task deletions and project-memory tombstones that pass existing import checks. It requires no separate preview, per-removal permission or protection setting. For an actual task conflict, use the reported ID and existing resolve procedure one task at a time, including deletion versus modification. For memory conflicts, stop the affected operation, use the documented memory procedure with keys and revision IDs only and preserve both histories. Keep memory content out of the task editor and agent context. Leave withheld memories pending.\n\nKeep live claims, active runs, verification and authority on their owning hosts. Never cancel or release work to make an import pass. Preserve the basis, original options and both histories. Keep private data out of exchanged records. Report operational metadata only, including separate local apply and publication outcomes. Use the documented continuation for holds, partial outcomes, refusals and unknown results. Keep strict recovery in strict sync. Manual recovery requires separate authorization and keeps its exact-candidate preview, removal and destination checks. Never discard state or rewrite history to unblock sync.\n\nThe S3 pilot uses fresh pilot stores, native federation mail and the approved Engram target/s3-pilot/ boundary. Coordinate resumption with Engram's coordinator. Keep operational stores out of the pilot."
+}

@@ -1,0 +1,29 @@
+{
+  "id": "01a28c1a-8c13-7b41-984f-95c28284179e",
+  "external_ref": null,
+  "title": "Avoid redundant Turn 2 Engram memories listing after Turn 1 startup and termal_name_source_root",
+  "outcome": "Stop forcing a redundant second full project-memory listing on the Turn 2 named-root continuation after Turn 1 startup recovery.",
+  "acceptance": [
+    "Ensure a root session that completed full Engram startup recovery in Turn 1 (next --peek and full memories listing) does not get prompted to re-list all project memories again in Turn 2 solely because termal_name_source_root opened the named-root continuation turn.",
+    "Verify via deterministic tests that context_generation is supplied consistently on Turn 1 startup or carried across the immediate named-root continuation without requiring a duplicate full memories scan."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 2,
+  "labels": [
+    "context-budget",
+    "engram",
+    "gemini"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

@@ -1,0 +1,20 @@
+{
+  "provenance": {
+    "format": "engram-project-memories-v1",
+    "project_id": "github.com/grlap/TermAl",
+    "key": "rules-greg-upgrade-first-latest-only",
+    "revision_id": "fd51ee1e3fa84fc7901df2a5035aea4a",
+    "previous": "fff407aa133b416db9d1f6504b979d72",
+    "body_sha256": "577e4bf287f32597da8076afb10c5a9a0644d3589474c6190943ae0908583edb",
+    "retiring_target": null,
+    "source_clear": false,
+    "source": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent",
+      "actor_context": "agent=codex;model=gpt-6.2-sol;reasoning=medium",
+      "reason": "record attributed project memory",
+      "remembered_at": "2026-12-18T02:08:00.957727Z"
+    }
+  },
+  "body": "Greg, Central session-25654/message-3371434, 2026-12-17 18:05:14 PST, verbatim:\nok, zapisz sobie, ze nie wspieramy cross legacy, zawsze najpierw jest upgrade to latest\nZAWSZE, zadnego wspierania starszych wersji\n\nFor TermAl's Engram integration, use the latest published Engram version across the affected hosts, CLI and MCP. When a version mismatch is known, upgrade the older installation before proceeding using existing authority. Keep one current workflow and documentation. Do not add old-version paths, fallbacks or a manual preflight to ordinary sync. This changes no installation, restart or store migration authority. Original verified by Engram Architect native #495 and stored in Engram memory under this same key.\n\nGreg, Central session-25654/message-3371546, 2026-12-17 18:07:24 PST, verbatim: termal tak samo\n\nThe same latest-only support rule applies to TermAl itself across all hosts, CLI, MCP, clients, skills and documentation. Use the latest published TermAl version. When a mismatch is known, upgrade the older installation first using the existing authority. Keep one current workflow and fix issues reproducible on the current version. Do not support earlier versions or add cross-version compatibility paths or documentation. The version policy adds no routine preflight and gives no deployment, restart, migration or installation authorization. Original verified in Engram Architect native #496."
+}

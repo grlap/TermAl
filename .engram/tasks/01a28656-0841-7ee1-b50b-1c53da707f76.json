@@ -1,0 +1,32 @@
+{
+  "id": "01a28656-0841-7ee1-b50b-1c53da707f76",
+  "external_ref": null,
+  "title": "Coalesce compatible acknowledged mailbox continuations for the same receiver into one safe turn",
+  "outcome": "Design and qualify a bounded reduction in redundant host turns across mailboxes without losing any continuation. Use the current queue, original runtime handoff and per-mailbox boundary proofs. Determine the minimal safe subset and split out implementation after contract review. No new approval step for ordinary mail.",
+  "acceptance": [
+    "Trace how several mailboxes already acknowledged in one active turn can still require separate follow-up turns. Show the current and proposed count of actual handoffs for an ordered fixture of seven compatible pending continuations. Preserve every obligation explicitly and keep a single genuinely owed next action reachable.",
+    "Define the evidence required before retiring each covered boundary. Compare the simple current behavior against one ordered delivery. Cover a new message, a human prompt between entries, provider refusal before launch, Stop, restart and independent source authorities. Missing proof preserves the original wake. Keep receipt ACK and reply semantics separate.",
+    "Specify limits, producer gaps and deterministic regression cases. Identify a viable first slice or give a concrete counterexample. No change to live queues, protocol, or verification during research."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "research",
+  "priority": 0,
+  "labels": [
+    "autonomy-p0",
+    "coder-overhead",
+    "coordination",
+    "greg-directed",
+    "mailbox"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": "01a284e3-4b8f-7753-b634-29adc3f1d31b",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

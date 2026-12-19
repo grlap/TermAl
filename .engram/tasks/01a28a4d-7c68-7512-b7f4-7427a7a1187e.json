@@ -1,0 +1,28 @@
+{
+  "id": "01a28a4d-7c68-7512-b7f4-7427a7a1187e",
+  "external_ref": null,
+  "title": "The launcher reads its helper test plan file twice at startup",
+  "outcome": "One read of scripts/test-launcher-helper-plan.json per launcher process supplies the helper stage's arguments, the helper test file list used for prerequisites, and the hang guard value.",
+  "acceptance": [
+    "The helper stage arguments, helperTestFiles and HELPER_TEST_HANG_GUARD_MS come from a single read of the helper plan file in one module, and the other module takes them from it.",
+    "The exported values and the full gate's stored helper stage record are unchanged, shown by the existing launcher plan tests."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 3,
+  "labels": [
+    "launcher",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

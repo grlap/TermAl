@@ -1,0 +1,12 @@
+{
+  "format": "engram-project-memories-v1",
+  "project_id": "github.com/grlap/TermAl",
+  "key": "rules-greg-termal-stop",
+  "head": {
+    "state": "active",
+    "chain": [
+      "66aeff5899694b47b35ef3f83d178695",
+      "d85dd6e036824ff2ab5fb4215436cd19"
+    ]
+  }
+}

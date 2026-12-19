@@ -1,0 +1,28 @@
+{
+  "id": "01a28a3e-b5e1-7250-b0a4-600e12f0ca6a",
+  "external_ref": null,
+  "title": "No launcher run shows that a requested gate stage gets its declared launch plan",
+  "outcome": "A launcher run test fails when a stage that equals a declared record is run without its launch plan, so a silent return to command recognition for TermAl's own stages is caught.",
+  "acceptance": [
+    "One test that starts a run through createRun and executeRun with a declared stage record observes a result that differs when the run builds no plan for that stage.",
+    "The test uses observable run results only: no elapsed-time bound, no file hashing, no new end-to-end matrix."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 4,
+  "labels": [
+    "launcher",
+    "review-low"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

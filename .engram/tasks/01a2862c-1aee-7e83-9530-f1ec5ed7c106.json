@@ -19,12 +19,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Diagnosed same-file SQLite WAL write-lock contention between durable readback and the next writer tick. Published same-path ticket serialization for the two durable readbacks. Exact WinB FULL and Central release passed, owner focused 48/0/0 settled, and independent acceptance passed both criteria.",
+    "completed_at": "2026-12-18T06:37:44.936138400Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
 }

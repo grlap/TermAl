@@ -1,0 +1,29 @@
+{
+  "id": "01a28309-4a5d-7510-93c7-86fe3ac00b05",
+  "external_ref": null,
+  "title": "WinB registers a selected native FULL request that the launcher refuses for missing launch binding",
+  "outcome": "Explain the discrepancy between HTTP 201 registration and the launcher’s selected-launch binding readback, and make an eligible original selected request start once or return an explicit refusal with consistent registration state.",
+  "acceptance": [
+    "The original WinB failure is classified using the retained request, registration readback and launcher refusal.",
+    "The registration and launcher agree on whether a selected native request may start, with a specific refusal and no test stages when authority is unavailable."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "bug",
+  "priority": 0,
+  "labels": [
+    "federation",
+    "run-registration",
+    "test-launcher"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

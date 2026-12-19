@@ -1,0 +1,38 @@
+{
+  "id": "01a286d0-910e-74d3-a1f1-0742f10f15b9",
+  "external_ref": null,
+  "title": "Use one ordinary Git-style Engram sync path in TermAl instructions",
+  "outcome": "Correct the published TermAl procedure to use ordinary engram sync with automatic nonconflicting changes including deletions.",
+  "acceptance": [
+    "Published TermAl instructions including Central remove the protect-removals requirement and routine removal approval or preview. Document actual delete/modify conflict via existing resolve.",
+    "Respect existing enrolled destination, strict mode, manual recovery, publication authority, active holds and evidence. No runtime, live data or endpoint changes.",
+    "Land exact Markdown authority wording under existing TermAl Architect decision, Greg notice, independent reviews and final Git checks."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "coordination",
+    "docs",
+    "greg-directed",
+    "task-sync"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": "01a2864a-b30d-7042-95e1-2e355cadd978",
+  "child_requirement": "optional",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Published one ordinary Git-style Engram sync procedure for TermAl and Central, including compatible task and eligible memory removals and distinct actual conflict handling. Retained separately authorized manual recovery, strict publication, active holds and enrolled scope. Independently passed all three acceptance criteria on exact landed 6802b47a.",
+    "completed_at": "2026-12-18T04:10:21.258390200Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
+}

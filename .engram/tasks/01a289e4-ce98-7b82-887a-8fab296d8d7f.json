@@ -1,0 +1,30 @@
+{
+  "id": "01a289e4-ce98-7b82-887a-8fab296d8d7f",
+  "external_ref": null,
+  "title": "Split settled wait delivery regressions by behavior and share fixture setup",
+  "outcome": "Separate recovery and FIFO scenarios, ownership and cancellation, durability and provider handoff in the landed settled_delivery.rs suite. Keep shared setup in one place.",
+  "acceptance": [
+    "Map existing scenarios and filters to the new groups. Retain checks for premature start, lost wake, duplicate handoff and protected predecessors.",
+    "Verify the same scenarios still execute with existing selectors. Preserve observable assertions and avoid duplicate launches, sleeps and timing bounds."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "greg-directed",
+    "post-drain",
+    "refactor",
+    "test-maintenance"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

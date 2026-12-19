@@ -1,0 +1,29 @@
+{
+  "id": "01a28c1a-8bae-7bf1-bd1d-b07211ecaafc",
+  "external_ref": null,
+  "title": "Avoid duplicate authority-text (a)/(b) rounds by clarifying sequencing after R1 review",
+  "outcome": "Reduce double (a)/(b) authority-text churn by clarifying when to obtain Architect (a) and Greg notice (b) relative to R1 independent review.",
+  "acceptance": [
+    "Document the recommended sequencing between R1 independent review and authority-text (a)/(b) approval/notice so routine R1 wording fixes do not trigger duplicate Architect (a) decisions and Greg (b) notices on superseded drafts, while keeping parallel (a)/(b) available when explicitly requested.",
+    "Preserve all standing authority-text requirements ((a), (b), (c), widening source, no self-approval) and link integrity without Markdown wording tests."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 2,
+  "labels": [
+    "authority-text",
+    "gemini",
+    "review"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "open",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": null
+}

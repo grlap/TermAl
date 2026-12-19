@@ -1,0 +1,36 @@
+{
+  "id": "01a2864a-b30d-7042-95e1-2e355cadd978",
+  "external_ref": null,
+  "title": "Simplify ordinary TermAl task sync for the same repository and retire obsolete WinB transport workarounds",
+  "outcome": "Keep one ordinary engram sync workflow for the enrolled project, regardless of Git transport and local layout. Preserve the authorized repository, data branch, profile, FF publication and live data ownership. Retire WinB incident-only configuration when unused.",
+  "acceptance": [
+    "Ordinary exchange has one unambiguous instruction across current TermAl guides, including Central. No manual transport check or approval per alias, protocol or directory. Keep manual recovery separate. Verify exact authority scope, designated decision, Greg notice and exact input under the existing authority-text procedure.",
+    "WinB 261 records retirement of the incident-only alias and procedure when no longer in use, preserving working project remote, store, profile and data. Resolve active dependencies before cleanup. No alteration of live claims, global config, code or use of a second data checkout."
+  ],
+  "acceptance_bindings": [],
+  "evaluation_mode": null,
+  "kind": "task",
+  "priority": 0,
+  "labels": [
+    "coordination",
+    "greg-directed",
+    "task-sync"
+  ],
+  "assigned_to": null,
+  "deferred_until": null,
+  "lifecycle": "completed",
+  "parent_id": null,
+  "child_requirement": "required",
+  "prerequisites": [],
+  "blockers": [],
+  "superseded_by": null,
+  "disposal_reason": null,
+  "completion": {
+    "summary": "Published the single enrolled TermAl sync procedure with separately authorized manual recovery. WinB completed the original dependent exchange and retired only the incident-local alias, preserving origin, the enrolled store/profile, attached data worktree and refs. Independent acceptance passed both criteria.",
+    "completed_at": "2026-12-18T15:16:12.115458500Z",
+    "actor": {
+      "actor_id": "greg/codex",
+      "actor_kind": "agent"
+    }
+  }
+}
