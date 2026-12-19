@@ -2444,10 +2444,31 @@ pub(crate) struct EngramSessionState {
     /// or replacement does not prove the command ended either: a stated
     /// limitation (`EngramRunningCodexTest`).
     pub(crate) running_codex_tests: Vec<EngramRunningCodexTest>,
+    /// Execution IDs whose `running_codex_tests` overlap markers were locked
+    /// by an ambiguous pure-ordinary reused Codex `item.id` collision, mapping
+    /// `execution_id -> command_fingerprint`. Protected from ordinary check
+    /// completion, `forget_uncarried`, and no-locator duplicates; cleared only
+    /// by an exact terminal with a bound `RUN <dir>` locator and matching command
+    /// for that execution, or when the runtime exits/clears/replaces. In
+    /// memory only.
+    pub(crate) collision_retained_codex_executions: BTreeMap<String, String>,
+    /// Confirmed Codex native `turnId -> turn_generation` mapping scoped to a
+    /// live `RuntimeToken`, bounded in insertion order. Used to fence explicit
+    /// earlier-turn ordinary terminals to their proven generation. In memory only.
+    pub(crate) codex_turn_generations: VecDeque<(RuntimeToken, String, u64)>,
+    /// Guarded local provider `cwd` keys captured on Codex `item/started`
+    /// (`(runtime, execution_id, codex_guarded_provider_cwd_key(provider_cwd))`,
+    /// using native lexical path components that preserve literal backslashes
+    /// and case on POSIX and `engram_path_key` on Windows), bounded in
+    /// insertion order. Compared like-for-like against completion provider `cwd`
+    /// without filesystem canonicalization on the event reader. In memory only.
+    pub(crate) codex_execution_cwds: VecDeque<(RuntimeToken, String, String)>,
     /// Execution IDs whose provider-reported Codex terminal has already been
     /// consumed (kept distinct from `results.json` artifact settlement setting
-    /// `summary.ended_at`), bounded in insertion order. In memory only.
-    pub(crate) consumed_codex_terminal_executions: VecDeque<String>,
+    /// `summary.ended_at`), paired with whether the accepted consumption was a
+    /// clean confirmed `declined` abandonment, bounded in insertion order (FIFO
+    /// 256). In memory only.
+    pub(crate) consumed_codex_terminal_executions: VecDeque<(String, bool)>,
     /// The run directories carried checks of this session settled or
     /// dropped used, newest last (`engram_note_consumed_runs`). In memory.
     pub(crate) carried_consumed_runs: Vec<PathBuf>,
@@ -2687,6 +2708,9 @@ impl Default for EngramSessionState {
             declared_run_turn: None,
             carried_checks: Vec::new(),
             running_codex_tests: Vec::new(),
+            collision_retained_codex_executions: BTreeMap::new(),
+            codex_turn_generations: VecDeque::new(),
+            codex_execution_cwds: VecDeque::new(),
             consumed_codex_terminal_executions: VecDeque::new(),
             carried_consumed_runs: Vec::new(),
             carried_unmatched_launches: Vec::new(),
@@ -2787,10 +2811,24 @@ impl EngramSessionState {
     pub(crate) fn has_consumed_codex_terminal(&self, execution_id: &str) -> bool {
         self.consumed_codex_terminal_executions
             .iter()
-            .any(|existing| existing == execution_id)
+            .any(|(existing, _)| existing == execution_id)
+    }
+
+    pub(crate) fn has_declined_codex_terminal(&self, execution_id: &str) -> bool {
+        self.consumed_codex_terminal_executions
+            .iter()
+            .any(|(existing, declined)| existing == execution_id && *declined)
     }
 
     pub(crate) fn mark_codex_terminal_consumed(&mut self, execution_id: &str) {
+        self.mark_codex_terminal_consumed_with_declined(execution_id, false);
+    }
+
+    pub(crate) fn mark_codex_terminal_consumed_with_declined(
+        &mut self,
+        execution_id: &str,
+        declined: bool,
+    ) {
         if self.has_consumed_codex_terminal(execution_id) {
             return;
         }
@@ -2798,7 +2836,135 @@ impl EngramSessionState {
             self.consumed_codex_terminal_executions.pop_front();
         }
         self.consumed_codex_terminal_executions
-            .push_back(execution_id.to_owned());
+            .push_back((execution_id.to_owned(), declined));
+    }
+
+    pub(crate) fn mark_collision_retained_codex_execution(
+        &mut self,
+        execution_id: &str,
+        command_fingerprint: String,
+    ) {
+        self.collision_retained_codex_executions
+            .insert(execution_id.to_owned(), command_fingerprint);
+    }
+
+    pub(crate) fn is_collision_retained_codex_execution(&self, execution_id: &str) -> bool {
+        self.collision_retained_codex_executions
+            .contains_key(execution_id)
+    }
+
+    pub(crate) fn collision_retained_command_fingerprint(
+        &self,
+        execution_id: &str,
+    ) -> Option<&str> {
+        self.collision_retained_codex_executions
+            .get(execution_id)
+            .map(String::as_str)
+    }
+
+    pub(crate) fn clear_collision_retained_codex_execution(&mut self, execution_id: &str) -> bool {
+        self.collision_retained_codex_executions
+            .remove(execution_id)
+            .is_some()
+    }
+
+    pub(crate) fn prune_collision_retained_to_running(&mut self) {
+        let live: HashSet<&str> = self
+            .running_codex_tests
+            .iter()
+            .filter_map(|running| running.execution_id.as_deref())
+            .collect();
+        self.collision_retained_codex_executions
+            .retain(|exec_id, _| live.contains(exec_id.as_str()));
+    }
+
+    pub(crate) fn note_codex_turn_generation(
+        &mut self,
+        runtime: &RuntimeToken,
+        turn_id: &str,
+        generation: u64,
+    ) {
+        if let Some((_, _, existing_gen)) = self
+            .codex_turn_generations
+            .iter_mut()
+            .find(|(rt, tid, _)| rt == runtime && tid == turn_id)
+        {
+            *existing_gen = generation;
+            return;
+        }
+        if self.codex_turn_generations.len() >= 256 {
+            self.codex_turn_generations.pop_front();
+        }
+        self.codex_turn_generations
+            .push_back((runtime.clone(), turn_id.to_owned(), generation));
+    }
+
+    pub(crate) fn codex_turn_generation(
+        &self,
+        runtime: &RuntimeToken,
+        turn_id: &str,
+    ) -> Option<u64> {
+        self.codex_turn_generations
+            .iter()
+            .rev()
+            .find(|(rt, tid, _)| rt == runtime && tid == turn_id)
+            .map(|(_, _, generation)| *generation)
+    }
+
+    pub(crate) fn has_codex_turn_id_for_generation(
+        &self,
+        runtime: &RuntimeToken,
+        generation: u64,
+    ) -> bool {
+        self.codex_turn_generations
+            .iter()
+            .any(|(rt, _, recorded_gen)| rt == runtime && *recorded_gen == generation)
+    }
+
+    pub(crate) fn note_codex_execution_cwd(
+        &mut self,
+        runtime: &RuntimeToken,
+        execution_id: &str,
+        cwd_key: String,
+    ) {
+        if let Some((_, _, existing)) = self
+            .codex_execution_cwds
+            .iter_mut()
+            .find(|(rt, exec, _)| rt == runtime && exec == execution_id)
+        {
+            *existing = cwd_key;
+            return;
+        }
+        if self.codex_execution_cwds.len() >= 512 {
+            self.codex_execution_cwds.pop_front();
+        }
+        self.codex_execution_cwds
+            .push_back((runtime.clone(), execution_id.to_owned(), cwd_key));
+    }
+
+    pub(crate) fn codex_execution_cwd(
+        &self,
+        runtime: &RuntimeToken,
+        execution_id: &str,
+    ) -> Option<&str> {
+        self.codex_execution_cwds
+            .iter()
+            .rev()
+            .find(|(rt, exec, _)| rt == runtime && exec == execution_id)
+            .map(|(_, _, cwd_key)| cwd_key.as_str())
+    }
+
+    pub(crate) fn retain_codex_runtime_metadata(&mut self, current: Option<&RuntimeToken>) {
+        self.codex_turn_generations
+            .retain(|(rt, _, _)| Some(rt) == current);
+        self.codex_execution_cwds
+            .retain(|(rt, _, _)| Some(rt) == current);
+    }
+
+    pub(crate) fn drop_codex_runtime_metadata(&mut self, exited: &RuntimeToken) {
+        self.codex_turn_generations
+            .retain(|(rt, _, _)| rt != exited);
+        self.codex_execution_cwds.retain(|(rt, _, _)| rt != exited);
     }
 
     pub(crate) fn observed_opening(&self) -> Option<&EngramRuntimeOpeningRoot> {

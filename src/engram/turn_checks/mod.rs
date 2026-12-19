@@ -68,8 +68,9 @@ pub(crate) use self::lifecycle::{
 };
 pub(crate) use self::plain_writer_interference::engram_note_plain_worker;
 pub(crate) use self::reported_ends::{
-    CodexReportedEndOutcome, EngramRunningCodexTest, engram_carry_running_codex_checks,
-    engram_check_key_is_its_line,
+    CODEX_ORDINARY_COLLISION_CARD_OUTPUT, CodexReportedEndOutcome, EngramRunningCodexTest,
+    ReportedEndTargetFilter, engram_carry_running_codex_checks, engram_check_key_is_its_line,
+    reported_command_fingerprint, reported_command_identity,
 };
 pub(crate) use self::reported_starts::EngramReportedCommandStarts;
 pub(crate) use self::verification_bind::{EngramBindMeasurement, EngramVerificationBindTarget};

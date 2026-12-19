@@ -27,6 +27,9 @@ mod claim_deferral;
 #[path = "engram_reported_declared_waits.rs"]
 mod declared_waits;
 
+#[path = "engram_reported_ordinary_reuse.rs"]
+mod ordinary_reuse;
+
 /// The Codex item id the test's command runs under.
 const ITEM: &str = "exec-late-item";
 /// The Codex item id a second test, in the next turn, runs under.

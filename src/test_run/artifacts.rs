@@ -9,7 +9,7 @@ use crate::claude::EngramObservationProvenance;
 #[cfg(test)]
 use crate::codex::record_codex_terminal_observation_visit;
 use crate::engram::check::{
-    engram_dart_worktree_matches, engram_focused_launcher, engram_network_path,
+    EngramCheckCommand, engram_dart_worktree_matches, engram_focused_launcher, engram_network_path,
     engram_observed_focused_launch,
 };
 use crate::engram::host_adapter::sha256_hex;
@@ -44,6 +44,174 @@ thread_local! {
     pub(crate) static TEST_TEST_RUN_TERMINAL_RETENTION_ENTRIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// Replay-only artifact-association override derived from the original
+/// uncompacted Codex terminal before lossy compaction strips `RUN`/`STARTED`
+/// or duplicate/overridden `results:` lines.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum CodexArtifactReplayOverride {
+    /// Run the normal post-locator disk, ownership, interval, and snapshot
+    /// validation on the exact `(directory, run_id)` parsed from the original
+    /// uncompacted output without re-scanning compacted text.
+    Associate { directory: PathBuf, run_id: String },
+    /// Persist the exact refusal computed from the original uncompacted output
+    /// without re-scanning compacted text for a surviving `results:` locator.
+    Refuse(TestRunNativeCompletionRefusal),
+    /// Suppress artifact association from compacted text without synthesizing
+    /// a refusal (no explicit locator in original output, or fail-closed on
+    /// compaction overflow).
+    Suppress,
+}
+
+struct CodexScopedArtifactReplayContext {
+    session_id: String,
+    provenance: EngramObservationProvenance,
+    key: String,
+    command: String,
+    action: CodexArtifactReplayOverride,
+}
+
+thread_local! {
+    static CODEX_SCOPED_ARTIFACT_REPLAY_OVERRIDE: std::cell::RefCell<Option<CodexScopedArtifactReplayContext>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Synchronous, one-shot RAII guard scoping a compacted replay artifact
+/// override to a single `CurrentGeneration` recorder call on this thread.
+/// Restores any prior context unconditionally on `Drop` without holding any
+/// shared state lock.
+pub(crate) struct CodexScopedArtifactReplayGuard {
+    previous: Option<CodexScopedArtifactReplayContext>,
+}
+
+impl Drop for CodexScopedArtifactReplayGuard {
+    fn drop(&mut self) {
+        let previous = self.previous.take();
+        CODEX_SCOPED_ARTIFACT_REPLAY_OVERRIDE.with(|cell| {
+            *cell.borrow_mut() = previous;
+        });
+    }
+}
+
+pub(crate) fn scope_codex_artifact_replay_override(
+    session_id: &str,
+    provenance: &EngramObservationProvenance,
+    key: &str,
+    command: &str,
+    action: CodexArtifactReplayOverride,
+) -> CodexScopedArtifactReplayGuard {
+    let context = CodexScopedArtifactReplayContext {
+        session_id: session_id.to_owned(),
+        provenance: provenance.clone(),
+        key: key.to_owned(),
+        command: command.to_owned(),
+        action,
+    };
+    let previous =
+        CODEX_SCOPED_ARTIFACT_REPLAY_OVERRIDE.with(|cell| cell.borrow_mut().replace(context));
+    CodexScopedArtifactReplayGuard { previous }
+}
+
+fn take_scoped_codex_artifact_replay_override(
+    session_id: &str,
+    provenance: &EngramObservationProvenance,
+    key: &str,
+    command: &str,
+) -> Option<CodexArtifactReplayOverride> {
+    CODEX_SCOPED_ARTIFACT_REPLAY_OVERRIDE.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        let matches = slot.as_ref().is_some_and(|ctx| {
+            ctx.session_id == session_id
+                && ctx.provenance == *provenance
+                && ctx.key == key
+                && ctx.command == command
+        });
+        if matches {
+            slot.take().map(|ctx| ctx.action)
+        } else {
+            None
+        }
+    })
+}
+
+/// Pure locator parser shared by live `validate_test_command_artifact` and
+/// lossy deferred-terminal compaction. Preserves exact live validation order
+/// and refusal facts (`ArtifactLocatorInvalid`, `ArtifactLocatorAmbiguous`,
+/// `ArtifactRunIdInvalid`).
+pub(crate) fn classify_test_command_artifact_locator(
+    output: &str,
+) -> Result<Option<(PathBuf, String)>, TestRunNativeCompletionRefusal> {
+    use TestRunNativeCompletionFact::*;
+    use TestRunNativeCompletionRefusalCode::*;
+    let mut locators = BTreeSet::new();
+    for line in output.lines() {
+        let line = line.trim();
+        let directory = if let Some(directory) = line
+            .strip_prefix("RUN ")
+            .or_else(|| line.strip_prefix("STARTED "))
+        {
+            PathBuf::from(directory)
+        } else if let Some(results) = line.strip_prefix("results: ") {
+            let path = FsPath::new(results);
+            if path.file_name().and_then(|name| name.to_str()) != Some("results.json") {
+                continue;
+            }
+            let Some(directory) = path.parent() else {
+                continue;
+            };
+            directory.to_path_buf()
+        } else {
+            continue;
+        };
+        if !directory.is_absolute()
+            || directory.to_string_lossy().len() > TEST_RUN_PATH_MAX_BYTES
+            || engram_network_path(&directory.to_string_lossy())
+        {
+            return Err(TestRunNativeCompletionRefusal::new(
+                TestRunNativeCompletionPhase::ArtifactAssociation,
+                ArtifactLocatorInvalid,
+                &[
+                    (LocatorAbsolute, directory.is_absolute()),
+                    (
+                        LocatorWithinBound,
+                        directory.to_string_lossy().len() <= TEST_RUN_PATH_MAX_BYTES,
+                    ),
+                    (
+                        LocatorLocal,
+                        !engram_network_path(&directory.to_string_lossy()),
+                    ),
+                ],
+            ));
+        }
+        locators.insert(directory);
+        if locators.len() > 1 {
+            return Err(TestRunNativeCompletionRefusal::new(
+                TestRunNativeCompletionPhase::ArtifactAssociation,
+                ArtifactLocatorAmbiguous,
+                &[(SingleLocator, false)],
+            ));
+        }
+    }
+    let Some(directory) = locators.into_iter().next() else {
+        return Ok(None);
+    };
+    let Some(run_id) = directory.file_name().and_then(|name| name.to_str()) else {
+        return Err(TestRunNativeCompletionRefusal::new(
+            TestRunNativeCompletionPhase::ArtifactAssociation,
+            ArtifactRunIdInvalid,
+            &[(RunIdValid, false)],
+        ));
+    };
+    if !is_canonical_test_run_id(run_id) {
+        return Err(TestRunNativeCompletionRefusal::new(
+            TestRunNativeCompletionPhase::ArtifactAssociation,
+            ArtifactRunIdInvalid,
+            &[(RunIdValid, false)],
+        ));
+    }
+    let run_id = run_id.to_owned();
+    Ok(Some((directory, run_id)))
+}
+
 pub(crate) fn test_run_observation_launch_unconfirmed(row: &mut TestRunCommandObservation) {
     row.summary.state = TestRunState::Unknown;
     row.summary.unknown_reason = Some(TestRunUnknownReason::ResultsUnreadable);
@@ -73,6 +241,21 @@ impl AppState {
         code: TestRunNativeCompletionRefusalCode,
         facts: &[(TestRunNativeCompletionFact, bool)],
     ) {
+        self.retain_test_command_artifact_refusal_record(
+            expected,
+            TestRunNativeCompletionRefusal::new(
+                TestRunNativeCompletionPhase::ArtifactAssociation,
+                code,
+                facts,
+            ),
+        );
+    }
+
+    fn retain_test_command_artifact_refusal_record(
+        &self,
+        expected: &TestRunCommandObservation,
+        refusal: TestRunNativeCompletionRefusal,
+    ) {
         let mut inner = self.inner.lock().expect("state mutex poisoned");
         let Some(current) = inner.test_run_observations.get(&expected.execution_id) else {
             return;
@@ -84,11 +267,6 @@ impl AppState {
         {
             return;
         }
-        let refusal = TestRunNativeCompletionRefusal::new(
-            TestRunNativeCompletionPhase::ArtifactAssociation,
-            code,
-            facts,
-        );
         if current.native_completion_refusal.as_ref() == Some(&refusal) {
             return;
         }
@@ -362,6 +540,111 @@ impl AppState {
         }
     }
 
+    /// Explicit replay-override entry point for late-end settlement. Routes
+    /// through the single shared `validate_test_command_artifact_inner`
+    /// pipeline so `Associate`, `Refuse`, and `Suppress` preserve all normal
+    /// row-selection, `declared_native`, disk, ownership, interval, and
+    /// snapshot guards without re-parsing compacted output.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn observe_test_command_artifact_with_override(
+        &self,
+        session_id: &str,
+        provenance: &EngramObservationProvenance,
+        key: &str,
+        line: &str,
+        output: &str,
+        output_cut: bool,
+        expected_execution_id: Option<&str>,
+        replay_override: Option<&CodexArtifactReplayOverride>,
+    ) {
+        if !output_cut {
+            self.validate_test_command_artifact_inner(
+                session_id,
+                provenance,
+                key,
+                line,
+                output,
+                None,
+                expected_execution_id,
+                replay_override.cloned(),
+            );
+        }
+    }
+
+    fn select_test_command_artifact_row(
+        &self,
+        session_id: &str,
+        provenance: &EngramObservationProvenance,
+        key: &str,
+        line: &str,
+        expected_execution_id: Option<&str>,
+    ) -> Option<(
+        EngramCheckCommand,
+        TestRunCommandObservation,
+        Option<LauncherOutputOwner>,
+        bool,
+    )> {
+        let command = EngramHost::recognized_check(line)
+            .or_else(|| engram_observed_focused_launch(line, provenance))
+            .filter(|command| {
+                command.simple && EngramHost::launcher_arguments(command).is_some()
+            })?;
+        let fingerprint = EngramHost::check_fingerprint(&command);
+        let tool_identity = sha256_hex(key.as_bytes());
+        let inner = self.inner.lock().expect("state mutex poisoned");
+        let index = inner.find_session_index(session_id)?;
+        let runtime_identity = test_run_runtime_identity(&inner.sessions[index], provenance);
+        let bucket = (
+            Some(session_id.to_owned()),
+            runtime_identity.clone(),
+            tool_identity.clone(),
+        );
+        let mut rows = inner
+            .test_run_observations
+            .index()
+            .runtime_tool(&bucket)
+            .filter_map(|id| inner.test_run_observations.get(id))
+            .inspect(|_| {
+                #[cfg(test)]
+                record_codex_terminal_observation_visit();
+            })
+            .filter(|row| {
+                row.summary.owner_session_id.as_deref() == Some(session_id)
+                    && row.runtime_identity == runtime_identity
+                    && row.runtime_identity.is_some()
+                    && !matches!(
+                        provenance,
+                        EngramObservationProvenance::Runtime { turn_generation, .. }
+                            if row.turn_generation != *turn_generation
+                    )
+                    && row.tool_identity == tool_identity
+                    && row.command_fingerprint == fingerprint
+                    && (matches!(provenance, EngramObservationProvenance::Runtime { .. })
+                        || inner.sessions[index]
+                            .pending_launcher_outputs
+                            .get(&row.execution_id)
+                            .map(|output| output.owner)
+                            != Some(LauncherOutputOwner::CodexItem))
+            });
+        let row = rows.next().cloned()?;
+        if rows.next().is_some() {
+            return None;
+        }
+        if expected_execution_id.is_some_and(|expected| row.execution_id != expected) {
+            return None;
+        }
+        let owner = inner.sessions[index]
+            .pending_launcher_outputs
+            .get(&row.execution_id)
+            .map(|output| output.owner);
+        Some((
+            command,
+            row,
+            owner,
+            inner.sessions[index].session.agent == crate::wire::Agent::Gemini,
+        ))
+    }
+
     /// A complete Codex RUN can distinguish two open launches before POST.
     /// Use the same locator validation but leave durable association and any
     /// refusal to the original terminal output.
@@ -374,64 +657,45 @@ impl AppState {
         output: &str,
         provisional: Option<(&str, &mut Option<Arc<TestRunObservedArtifact>>)>,
     ) {
-        let Some(command) = EngramHost::recognized_check(line)
-            .or_else(|| engram_observed_focused_launch(line, provenance))
-            .filter(|command| command.simple && EngramHost::launcher_arguments(command).is_some())
-        else {
-            return;
+        self.validate_test_command_artifact_inner(
+            session_id,
+            provenance,
+            key,
+            line,
+            output,
+            provisional,
+            None,
+            None,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn validate_test_command_artifact_inner(
+        &self,
+        session_id: &str,
+        provenance: &EngramObservationProvenance,
+        key: &str,
+        line: &str,
+        output: &str,
+        provisional: Option<(&str, &mut Option<Arc<TestRunObservedArtifact>>)>,
+        expected_execution_id: Option<&str>,
+        explicit_override: Option<CodexArtifactReplayOverride>,
+    ) {
+        let active_override = if explicit_override.is_some() {
+            explicit_override
+        } else if provisional.is_none() {
+            take_scoped_codex_artifact_replay_override(session_id, provenance, key, line)
+        } else {
+            None
         };
-        let fingerprint = EngramHost::check_fingerprint(&command);
-        let tool_identity = sha256_hex(key.as_bytes());
-        let (row, output_owner, gemini) = {
-            let inner = self.inner.lock().expect("state mutex poisoned");
-            let Some(index) = inner.find_session_index(session_id) else {
-                return;
-            };
-            let runtime_identity = test_run_runtime_identity(&inner.sessions[index], provenance);
-            let bucket = (
-                Some(session_id.to_owned()),
-                runtime_identity.clone(),
-                tool_identity.clone(),
-            );
-            let mut rows = inner
-                .test_run_observations
-                .index()
-                .runtime_tool(&bucket)
-                .filter_map(|id| inner.test_run_observations.get(id))
-                .inspect(|_| {
-                    #[cfg(test)]
-                    record_codex_terminal_observation_visit();
-                })
-                .filter(|row| {
-                    row.summary.owner_session_id.as_deref() == Some(session_id)
-                        && row.runtime_identity == runtime_identity
-                        && row.runtime_identity.is_some()
-                        && !matches!(provenance, EngramObservationProvenance::Runtime { turn_generation, .. }
-                            if row.turn_generation != *turn_generation)
-                        && row.tool_identity == tool_identity
-                        && row.command_fingerprint == fingerprint
-                        && (matches!(provenance, EngramObservationProvenance::Runtime { .. })
-                            || inner.sessions[index]
-                                .pending_launcher_outputs
-                                .get(&row.execution_id)
-                                .map(|output| output.owner)
-                                != Some(LauncherOutputOwner::CodexItem))
-                });
-            let Some(row) = rows.next().cloned() else {
-                return;
-            };
-            if rows.next().is_some() {
-                return;
-            }
-            let owner = inner.sessions[index]
-                .pending_launcher_outputs
-                .get(&row.execution_id)
-                .map(|output| output.owner);
-            (
-                row,
-                owner,
-                inner.sessions[index].session.agent == crate::wire::Agent::Gemini,
-            )
+        let Some((command, row, output_owner, gemini)) = self.select_test_command_artifact_row(
+            session_id,
+            provenance,
+            key,
+            line,
+            expected_execution_id,
+        ) else {
+            return;
         };
         // Native runs already own their original reservation and artifact.
         // Console locators, previews and persisted-output metadata cannot
@@ -446,65 +710,33 @@ impl AppState {
                 self.retain_test_command_artifact_refusal(&row, code, facts);
             }
         };
-        let mut locators = std::collections::BTreeSet::new();
-        for line in output.lines() {
-            let line = line.trim();
-            let directory = if let Some(directory) = line
-                .strip_prefix("RUN ")
-                .or_else(|| line.strip_prefix("STARTED "))
-            {
-                PathBuf::from(directory)
-            } else if let Some(results) = line.strip_prefix("results: ") {
-                let path = FsPath::new(results);
-                if path.file_name().and_then(|name| name.to_str()) != Some("results.json") {
-                    continue;
+        let (directory, run_id) = match active_override {
+            Some(CodexArtifactReplayOverride::Associate { directory, run_id }) => {
+                (directory, run_id)
+            }
+            Some(CodexArtifactReplayOverride::Refuse(refusal)) => {
+                if provisional.is_none() {
+                    self.retain_test_command_artifact_refusal_record(&row, refusal);
                 }
-                let Some(directory) = path.parent() else {
-                    continue;
-                };
-                directory.to_path_buf()
-            } else {
-                continue;
-            };
-            if !directory.is_absolute()
-                || directory.to_string_lossy().len() > TEST_RUN_PATH_MAX_BYTES
-                || engram_network_path(&directory.to_string_lossy())
-            {
-                refuse(
-                    ArtifactLocatorInvalid,
-                    &[
-                        (LocatorAbsolute, directory.is_absolute()),
-                        (
-                            LocatorWithinBound,
-                            directory.to_string_lossy().len() <= TEST_RUN_PATH_MAX_BYTES,
-                        ),
-                        (
-                            LocatorLocal,
-                            !engram_network_path(&directory.to_string_lossy()),
-                        ),
-                    ],
-                );
                 return;
             }
-            locators.insert(directory);
-            if locators.len() > 1 {
-                refuse(ArtifactLocatorAmbiguous, &[(SingleLocator, false)]);
-                return;
-            }
-        }
-        let Some(directory) = locators.into_iter().next() else {
-            // No explicit locator was offered for association. In particular,
-            // a non-locator frame cannot rewrite an original observation.
-            return;
+            Some(CodexArtifactReplayOverride::Suppress) => return,
+            None => match classify_test_command_artifact_locator(output) {
+                Ok(Some((directory, run_id))) => (directory, run_id),
+                Ok(None) => {
+                    // No explicit locator was offered for association. In particular,
+                    // a non-locator frame cannot rewrite an original observation.
+                    return;
+                }
+                Err(refusal) => {
+                    if provisional.is_none() {
+                        self.retain_test_command_artifact_refusal_record(&row, refusal);
+                    }
+                    return;
+                }
+            },
         };
-        let Some(run_id) = directory.file_name().and_then(|name| name.to_str()) else {
-            refuse(ArtifactRunIdInvalid, &[(RunIdValid, false)]);
-            return;
-        };
-        if !is_canonical_test_run_id(run_id) {
-            refuse(ArtifactRunIdInvalid, &[(RunIdValid, false)]);
-            return;
-        }
+        let run_id = run_id.as_str();
         // All filesystem work remains off the global lock. A copied or linked
         // foreign directory cannot substitute for this worktree's exact run.
         if row.summary.worktree.is_empty() {

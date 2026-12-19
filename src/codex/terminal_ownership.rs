@@ -112,7 +112,15 @@ pub(crate) fn codex_terminal_is_owned_or_deferred(
         return Ok(false);
     }
     let event_id = shared_codex_event_turn_id(message);
-    if event_id.is_some_and(|id| codex_turn_is_retired(shared, id)) {
+    if event_id.is_some_and(|id| {
+        codex_turn_is_retired(shared, id)
+            || state.codex_turn_id_known_earlier_generation(
+                session_id,
+                runtime,
+                id,
+                shared.active_turn_generation,
+            )
+    }) {
         return Ok(false);
     }
     if !shared.turn_id_provisional && shared.turn_id.is_some() {
@@ -199,6 +207,57 @@ pub(crate) fn take_proven_codex_terminal(
         .map(|candidate| candidate.message)
 }
 
+pub(crate) fn snapshot_early_close_ordinary_launcher_cards(
+    state: &AppState,
+    session_id: &str,
+    runtime: &RuntimeToken,
+    command_messages: &std::collections::HashMap<String, String>,
+) -> Option<std::collections::HashMap<String, String>> {
+    if command_messages.is_empty() {
+        return None;
+    }
+    let inner = state.inner.lock().expect("state mutex poisoned");
+    let cards = inner
+        .find_session_index(session_id)
+        .and_then(|index| inner.session_by_index(index))
+        .map(|record| {
+            if !record.runtime.matches_runtime_token(runtime) {
+                return std::collections::HashMap::new();
+            }
+            let mut candidates: Vec<(usize, &String, &String)> = command_messages
+                .iter()
+                .filter_map(|(key, msg_id)| {
+                    let at = crate::messages::cached_message_index_on_record(record, msg_id)
+                        .or_else(|| {
+                            record
+                                .session
+                                .messages
+                                .iter()
+                                .rposition(|message| message.id() == msg_id)
+                        })?;
+                    let is_eligible_launcher = matches!(
+                        record.session.messages.get(at),
+                        Some(crate::wire::Message::Command {
+                            command,
+                            status: crate::wire::CommandStatus::Running,
+                            ..
+                        }) if super::reused_terminal::codex_command_is_test_launcher(Some(command))
+                            && !crate::test_run::is_selected_codex_launcher_command(command)
+                    );
+                    is_eligible_launcher.then_some((at, key, msg_id))
+                })
+                .collect();
+            candidates.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)));
+            candidates.truncate(crate::engram::turn_checks::ENGRAM_TURN_CHECK_LIMIT);
+            candidates
+                .into_iter()
+                .map(|(_, key, msg_id)| (key.clone(), msg_id.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+    (!cards.is_empty()).then_some(cards)
+}
+
 pub(crate) fn apply_owned_shared_codex_notification(
     method: &str,
     message: &Value,
@@ -214,9 +273,21 @@ pub(crate) fn apply_owned_shared_codex_notification(
         && shared_codex_event_turn_id(message).is_none())
     .then(|| shared.pending_turn_start_request_id.clone())
     .flatten();
+    let early_close_runtime_generation = early_close_request
+        .as_ref()
+        .and_then(|_| shared.active_turn_generation)
+        .map(|generation| (runtime.clone(), generation));
     let early_close_started_at = early_close_request
         .as_ref()
         .and_then(|_| shared.turn_started_at);
+    let early_close_command_cards = early_close_request.as_ref().and_then(|_| {
+        snapshot_early_close_ordinary_launcher_cards(
+            state,
+            session_id,
+            runtime,
+            &shared.recorder.command_messages,
+        )
+    });
     let identity = terminal
         .then(|| SharedCodexTerminalIdentity::capture(state, session_id, runtime, shared))
         .flatten();
@@ -308,9 +379,11 @@ pub(crate) fn apply_owned_shared_codex_notification(
             .lock()
             .expect("Codex launch queue poisoned");
         queue.closed_request = Some(request);
+        queue.closed_runtime_generation = early_close_runtime_generation;
         queue.closed_at = Some(std::time::Instant::now());
         queue.closed_turn_duration_ms = early_close_started_at
             .map(|started| u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX));
+        queue.closed_command_cards = early_close_command_cards.unwrap_or_default();
     }
     match (identity, effect) {
         (Some(owner), Some(outcome)) => Ok(Some(SharedCodexTerminalEffect { owner, outcome })),

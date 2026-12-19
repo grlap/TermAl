@@ -11,7 +11,9 @@ use crate::codex::failures::{
     fail_shared_codex_turn_after_start_error, fail_shared_codex_turn_without_runtime_exit,
     handle_shared_codex_startup_response_error,
 };
-use crate::codex::launcher_output::{confirm_codex_launch_calls, replay_codex_launch_frames};
+use crate::codex::launcher_output::{
+    confirm_codex_launch_calls, discard_codex_launch_queue, replay_codex_launch_frames,
+};
 use crate::codex::responses::{
     SHARED_CODEX_RESPONSE_MAX_WAIT_WHILE_ACTIVE, SHARED_CODEX_RESPONSE_POLL_SLICE,
     wait_for_shared_codex_response_while_server_active,
@@ -353,8 +355,20 @@ pub(crate) fn handle_shared_codex_start_turn_inner(
         // was reachable —
         // `stale_start_turn_handoff_leaves_the_setup_that_re_armed_the_session_alone`
         // is the test that proves it. Do not reintroduce that reasoning.
+        let same_thread = session_state.thread_id.as_deref() == Some(thread_id);
+        let runtime_token = RuntimeToken::Codex(runtime_id.to_owned());
+        let retained_closed = same_thread
+            .then(|| {
+                session_state
+                    .launch_calls
+                    .take_retained_closed_queues(thread_id, &runtime_token)
+            })
+            .unwrap_or_default();
         session_state.thread_id = Some(thread_id.to_owned());
         clear_shared_codex_turn_session_state(session_state);
+        session_state
+            .launch_calls
+            .restore_retained_closed_queues(retained_closed);
         session_state.pending_turn_start_request_id = Some(request_id.clone());
         session_state.active_turn_generation = Some(active_turn_generation);
         session_state.turn_started = false;
@@ -595,6 +609,16 @@ pub(crate) fn handle_shared_codex_start_turn_inner(
                             && wait_state.session_matches_runtime_token(&wait_session_id, &token)
                         {
                             let native = turn_result.pointer("/turn/id").and_then(Value::as_str);
+                            if let Some(native_turn_id) = native {
+                                wait_state.note_codex_turn_and_command_cwd(
+                                    &wait_session_id,
+                                    &token,
+                                    active_turn_generation,
+                                    Some(native_turn_id),
+                                    None,
+                                    None,
+                                );
+                            }
                             let closed_duration_ms = launcher_queue
                                 .lock()
                                 .expect("Codex launch queue poisoned")
@@ -626,6 +650,19 @@ pub(crate) fn handle_shared_codex_start_turn_inner(
                                 Some(active_turn_generation),
                                 true,
                             );
+                        } else if closed {
+                            let was_closed =
+                                discard_codex_launch_queue(&launcher_queue, &request_id);
+                            if Arc::ptr_eq(&launch_attachment, &session_state.attachment) {
+                                let is_current_pending = Arc::ptr_eq(
+                                    &launcher_queue,
+                                    &session_state.launch_calls.pending,
+                                );
+                                session_state.launch_calls.note_closed_request_settled(
+                                    &request_id,
+                                    was_closed && !is_current_pending,
+                                );
+                            }
                         }
                         return;
                     }
@@ -656,6 +693,16 @@ pub(crate) fn handle_shared_codex_start_turn_inner(
                     // The matching RPC proves identity independently of item routing.
                     session_state.turn_id = response_id.clone();
                     session_state.turn_id_provisional = false;
+                    if let Some(native_turn_id) = response_id.as_deref() {
+                        wait_state.note_codex_turn_and_command_cwd(
+                            &wait_session_id,
+                            &RuntimeToken::Codex(wait_runtime_id.clone()),
+                            active_turn_generation,
+                            Some(native_turn_id),
+                            None,
+                            None,
+                        );
+                    }
                     let deferred_terminal = take_proven_codex_terminal(
                         session_state,
                         &RuntimeToken::Codex(wait_runtime_id.clone()),
@@ -742,67 +789,7 @@ pub(crate) fn handle_shared_codex_start_turn_inner(
                     }
                 }
             }
-            Err(CodexResponseError::JsonRpc(detail)) => {
-                {
-                    let mut sessions = wait_sessions
-                        .lock()
-                        .expect("shared Codex session mutex poisoned");
-                    let Some(session_state) = sessions.get_mut(&wait_session_id) else {
-                        return;
-                    };
-                    if session_state.pending_turn_start_request_id.as_deref() != Some(&request_id) {
-                        return;
-                    }
-                    session_state.deferred_terminals.clear();
-                    session_state.turn_id_provisional = false;
-                    session_state.pending_turn_start_request_id = None;
-                    session_state.turn_started_before_response = false;
-                    session_state.turn_started = false;
-                }
-                if let Err(err) = fail_shared_codex_turn_after_start_error(
-                    &wait_state,
-                    &wait_session_id,
-                    &wait_runtime_id,
-                    active_turn_generation,
-                    &detail,
-                ) {
-                    eprintln!(
-                        "runtime state warning> failed to mark shared Codex turn error for session `{}`: {err:#}",
-                        wait_session_id
-                    );
-                }
-            }
-            Err(CodexResponseError::Timeout(detail)) => {
-                let should_fail_runtime = {
-                    let mut sessions = wait_sessions
-                        .lock()
-                        .expect("shared Codex session mutex poisoned");
-                    let Some(session_state) = sessions.get_mut(&wait_session_id) else {
-                        return;
-                    };
-                    if session_state.pending_turn_start_request_id.as_deref() != Some(&request_id) {
-                        false
-                    } else {
-                        session_state.deferred_terminals.clear();
-                        session_state.turn_id_provisional = false;
-                        session_state.pending_turn_start_request_id = None;
-                        session_state.turn_started_before_response = false;
-                        session_state.turn_started = false;
-                        true
-                    }
-                };
-                if should_fail_runtime {
-                    handle_shared_codex_startup_response_error(
-                        &wait_state,
-                        &wait_runtime_id,
-                        &wait_session_id,
-                        active_turn_generation,
-                        SHARED_CODEX_TURN_START_TIMEOUT,
-                        CodexResponseError::Timeout(detail),
-                    );
-                }
-            }
-            Err(CodexResponseError::Transport(detail)) => {
+            Err(error) => {
                 let should_fail = {
                     let mut sessions = wait_sessions
                         .lock()
@@ -810,7 +797,28 @@ pub(crate) fn handle_shared_codex_start_turn_inner(
                     let Some(session_state) = sessions.get_mut(&wait_session_id) else {
                         return;
                     };
-                    if session_state.pending_turn_start_request_id.as_deref() != Some(&request_id) {
+                    let token = RuntimeToken::Codex(wait_runtime_id.clone());
+                    let same_attachment =
+                        Arc::ptr_eq(&launch_attachment, &session_state.attachment);
+                    let same_thread =
+                        session_state.thread_id.as_deref() == Some(launch_thread.as_str());
+                    let is_active_pending =
+                        session_state.pending_turn_start_request_id.as_deref() == Some(&request_id);
+                    session_state.launch_calls.finish_failed_request(
+                        &wait_state,
+                        &wait_session_id,
+                        &token,
+                        &launch_thread,
+                        &launcher_queue,
+                        &request_id,
+                        Some(active_turn_generation),
+                        session_state.active_turn_generation,
+                        &session_state.retired_turn_ids,
+                        session_state.terminal_identity_unresolved,
+                        same_attachment,
+                        same_thread,
+                    );
+                    if !is_active_pending {
                         false
                     } else {
                         session_state.deferred_terminals.clear();
@@ -822,14 +830,42 @@ pub(crate) fn handle_shared_codex_start_turn_inner(
                     }
                 };
                 if should_fail {
-                    if let Err(err) = wait_state.handle_shared_codex_runtime_exit(
-                        &wait_runtime_id,
-                        Some(&shared_codex_runtime_command_error_detail(&anyhow!(detail))),
-                    ) {
-                        eprintln!(
-                            "runtime state warning> failed to tear down shared Codex runtime for session `{}`: {err:#}",
-                            wait_session_id
-                        );
+                    match error {
+                        CodexResponseError::JsonRpc(detail) => {
+                            if let Err(err) = fail_shared_codex_turn_after_start_error(
+                                &wait_state,
+                                &wait_session_id,
+                                &wait_runtime_id,
+                                active_turn_generation,
+                                &detail,
+                            ) {
+                                eprintln!(
+                                    "runtime state warning> failed to mark shared Codex turn error for session `{}`: {err:#}",
+                                    wait_session_id
+                                );
+                            }
+                        }
+                        CodexResponseError::Timeout(detail) => {
+                            handle_shared_codex_startup_response_error(
+                                &wait_state,
+                                &wait_runtime_id,
+                                &wait_session_id,
+                                active_turn_generation,
+                                SHARED_CODEX_TURN_START_TIMEOUT,
+                                CodexResponseError::Timeout(detail),
+                            );
+                        }
+                        CodexResponseError::Transport(detail) => {
+                            if let Err(err) = wait_state.handle_shared_codex_runtime_exit(
+                                &wait_runtime_id,
+                                Some(&shared_codex_runtime_command_error_detail(&anyhow!(detail))),
+                            ) {
+                                eprintln!(
+                                    "runtime state warning> failed to tear down shared Codex runtime for session `{}`: {err:#}",
+                                    wait_session_id
+                                );
+                            }
+                        }
                     }
                 }
             }

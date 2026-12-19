@@ -95,7 +95,10 @@ mod typed_launch;
 mod waits;
 pub(crate) use self::private_cancellation::private_test_run_cancellation;
 
-pub(crate) use self::artifacts::is_canonical_test_run_id;
+pub(crate) use self::artifacts::{
+    CodexArtifactReplayOverride, classify_test_command_artifact_locator, is_canonical_test_run_id,
+    scope_codex_artifact_replay_override,
+};
 pub(crate) use self::cards::{
     TestRunCardFailureRead, TestRunCardRef, TestRunCardSnapshot, TestRunFirstSight,
     TestRunPendingCardWork, test_run_card_failure, test_run_card_preview_text,

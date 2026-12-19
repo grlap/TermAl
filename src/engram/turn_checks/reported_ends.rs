@@ -43,32 +43,41 @@ use crate::engram::check::{
 };
 use crate::engram::declared_tests::{engram_declared_candidate, engram_declared_result};
 use crate::engram::host_adapter::{EngramSessionState, sha256_hex};
-use crate::engram::named_root::EngramRootCapture;
+use crate::engram::named_root::{EngramRootCapture, engram_turn_root_capture_locked};
 use crate::engram::turn_checks::carried::{
     ENGRAM_CHECK_CREDIT_LINE_PREFIX, EngramCarriedCheck, engram_carry_refusal,
     engram_launcher_words, engram_new_carried_check, engram_push_carried_check,
 };
 use crate::engram::turn_checks::claude_interference::engram_interference_tick;
-use crate::engram::turn_checks::host::EngramHost;
+use crate::engram::turn_checks::host::{EngramHost, EngramRecorderObservation};
 use crate::engram::turn_checks::lifecycle::{
     EngramBasisCapture, EngramCapture, EngramTurnCheck, EngramTurnCheckEnd, EngramVerificationKind,
     engram_publish_check_notice, engram_registered_run_advice, engram_spawn_basis_capture,
     engram_unrecorded_check_line,
 };
 use crate::engram::turn_checks::reported_starts::explicit_command_id;
+use crate::engram::unadmitted::observe_runtime_unadmitted_command;
 use crate::host_reads::capture_lifetime::CaptureLifetime;
 use crate::session::RuntimeToken;
-use crate::state::{AppState, SessionRecord};
+use crate::state::{AppState, SessionRecord, StateInner};
+use crate::test_run::CodexArtifactReplayOverride;
 use crate::test_run::{
-    LauncherOutputOwner, TestRunCommandObservation, test_run_command_execution_id,
-    test_run_path_key, test_run_runtime_identity,
+    LauncherOutputOwner, TestRunCommandObservation, TestRunState, test_run_command_execution_id,
+    test_run_path_key, test_run_runtime_identity, test_run_timestamp,
 };
 use crate::wire::Agent;
+use std::collections::BTreeMap;
+use std::path::Path as FsPath;
 use std::sync::Arc;
+
+pub(crate) const CODEX_ORDINARY_COLLISION_ERROR: &str =
+    "ambiguous reused Codex command item ID across turns without a run locator";
+pub(crate) const CODEX_ORDINARY_COLLISION_CARD_OUTPUT: &str = "Ambiguous reused Codex command item ID across turns without a run locator; outcome recorded as Unknown without credit.";
 
 /// What a command's reported end says about the check it may end, read off
 /// the state lock from its output, which can be long
 /// (`engram_read_check_end`).
+#[derive(Default)]
 pub(crate) struct EngramEndReading {
     pub(crate) build_completion: Option<(
         EngramCommandExit,
@@ -559,6 +568,8 @@ pub(crate) fn engram_close_reported_end_carries(record: &mut SessionRecord, exit
         .engram
         .running_codex_tests
         .retain(|running| &running.runtime != exited);
+    record.engram.prune_collision_retained_to_running();
+    record.engram.drop_codex_runtime_metadata(exited);
     let lines = engram_take_unended_carries(
         record,
         |carried| carried.runtime.as_ref() == Some(exited),
@@ -594,6 +605,10 @@ pub(crate) fn engram_take_stranded_reported_ends(record: &mut SessionRecord) -> 
         .engram
         .running_codex_tests
         .retain(|running| Some(&running.runtime) == current.as_ref());
+    record.engram.prune_collision_retained_to_running();
+    record
+        .engram
+        .retain_codex_runtime_metadata(current.as_ref());
     let carried = std::mem::take(&mut record.engram.carried_checks);
     let (closed, kept): (Vec<_>, Vec<_>) = carried
         .into_iter()
@@ -711,30 +726,55 @@ pub(crate) struct EngramRunningCodexTest {
 /// limit would drop a test whose process may still write, which is what it is
 /// kept against. It leaves only by its end or its runtime's going.
 fn engram_note_running_codex_test(engram: &mut EngramSessionState, test: EngramRunningCodexTest) {
+    let retained_execs = &engram.collision_retained_codex_executions;
     engram.running_codex_tests.retain(|running| {
-        running.key != test.key
-            || match (
-                running.execution_id.as_deref(),
-                test.execution_id.as_deref(),
-            ) {
-                (Some(existing), Some(incoming)) => existing != incoming,
-                _ => false,
-            }
+        if running.key != test.key {
+            return true;
+        }
+        match (
+            running.execution_id.as_deref(),
+            test.execution_id.as_deref(),
+        ) {
+            (Some(existing), Some(incoming)) => existing != incoming,
+            (Some(existing), None) => retained_execs.contains_key(existing),
+            _ => false,
+        }
     });
     engram.running_codex_tests.push(test);
 }
 
+fn engram_note_collision_retained_codex_test(
+    engram: &mut EngramSessionState,
+    test: EngramRunningCodexTest,
+    command_fingerprint: String,
+) {
+    if let Some(exec_id) = test.execution_id.as_deref() {
+        engram.mark_collision_retained_codex_execution(exec_id, command_fingerprint);
+    }
+    engram_note_running_codex_test(engram, test);
+}
+
 /// The Codex test running under the item key `key` (and, when known, exact
-/// `execution_id`) ended: it overlaps nothing that starts after. Returns
-/// whether any marker was removed.
+/// `execution_id`) ended: it overlaps nothing that starts after. Collision-
+/// retained markers are never removed here; they require an exact late
+/// terminal with a bound `RUN <dir>` locator or runtime clear/exit. Returns whether
+/// any marker was removed.
 pub(crate) fn engram_forget_running_codex_test_for_execution(
     engram: &mut EngramSessionState,
     key: &str,
     execution_id: Option<&str>,
 ) -> bool {
     let before = engram.running_codex_tests.len();
+    let retained_execs = &engram.collision_retained_codex_executions;
     engram.running_codex_tests.retain(|running| {
         if running.key != key {
+            return true;
+        }
+        if running
+            .execution_id
+            .as_deref()
+            .is_some_and(|exec_id| retained_execs.contains_key(exec_id))
+        {
             return true;
         }
         match execution_id {
@@ -743,6 +783,23 @@ pub(crate) fn engram_forget_running_codex_test_for_execution(
         }
     });
     engram.running_codex_tests.len() != before
+}
+
+/// Removes a collision-retained overlap marker for one exact proven execution
+/// when a late terminal arrives with that execution's bound `RUN <dir>` locator and
+/// matching command. Leaves `Unknown` observations, verdicts, credit, and any
+/// other markers untouched.
+pub(crate) fn engram_forget_collision_retained_codex_test_for_execution(
+    engram: &mut EngramSessionState,
+    key: &str,
+    execution_id: &str,
+) -> bool {
+    let cleared_flag = engram.clear_collision_retained_codex_execution(execution_id);
+    let before = engram.running_codex_tests.len();
+    engram.running_codex_tests.retain(|running| {
+        !(running.key == key && running.execution_id.as_deref() == Some(execution_id))
+    });
+    cleared_flag || engram.running_codex_tests.len() != before
 }
 
 /// The runtime key of a Codex test of this session still running when its
@@ -975,20 +1032,20 @@ fn engram_forget_uncarried_running_codex_tests_locked(
         .map(|row| row.execution_id.clone())
         .collect();
     let before = inner.sessions[index].engram.running_codex_tests.len();
-    inner.sessions[index]
-        .engram
-        .running_codex_tests
-        .retain(|running| {
-            if running.key != key {
-                return true;
-            }
-            let Some(exec_id) = running.execution_id.as_deref() else {
-                return false;
-            };
-            excluded_exec.as_deref() == Some(exec_id)
-                || open_carried_execs.contains(exec_id)
-                || open_obs_execs.contains(exec_id)
-        });
+    let engram = &mut inner.sessions[index].engram;
+    let retained_execs = &engram.collision_retained_codex_executions;
+    engram.running_codex_tests.retain(|running| {
+        if running.key != key {
+            return true;
+        }
+        let Some(exec_id) = running.execution_id.as_deref() else {
+            return false;
+        };
+        excluded_exec.as_deref() == Some(exec_id)
+            || open_carried_execs.contains(exec_id)
+            || open_obs_execs.contains(exec_id)
+            || retained_execs.contains_key(exec_id)
+    });
     inner.sessions[index].engram.running_codex_tests.len() != before
 }
 
@@ -1017,6 +1074,14 @@ pub(crate) fn reported_command_identity(command: &str) -> ReportedCommandIdentit
         normalized_tokens,
         normalized_fingerprint,
     }
+}
+
+pub(crate) fn reported_command_fingerprint(identity: &ReportedCommandIdentity) -> String {
+    identity
+        .recognized_fingerprint
+        .clone()
+        .or_else(|| identity.declared_fingerprint.clone())
+        .unwrap_or_else(|| identity.normalized_fingerprint.clone())
 }
 
 pub(crate) fn reported_command_matches_observation(
@@ -1127,6 +1192,35 @@ impl AppState {
         exclude_turn_generation: Option<u64>,
         target_filter: ReportedEndTargetFilter<'_>,
         allow_forget_uncarried_running: bool,
+        #[cfg(test)] after_observation_end: impl FnOnce(),
+    ) -> CodexReportedEndOutcome {
+        self.note_engram_reported_end_with_artifact_override_excluding(
+            session_id,
+            key,
+            command,
+            output,
+            exit,
+            exclude_turn_generation,
+            target_filter,
+            allow_forget_uncarried_running,
+            None,
+            #[cfg(test)]
+            after_observation_end,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn note_engram_reported_end_with_artifact_override_excluding(
+        &self,
+        session_id: &str,
+        key: &str,
+        command: &str,
+        output: &str,
+        exit: EngramCommandExit,
+        exclude_turn_generation: Option<u64>,
+        target_filter: ReportedEndTargetFilter<'_>,
+        allow_forget_uncarried_running: bool,
+        artifact_replay_override: Option<&CodexArtifactReplayOverride>,
         #[cfg(test)] after_observation_end: impl FnOnce(),
     ) -> CodexReportedEndOutcome {
         if exit == EngramCommandExit::NotFinished {
@@ -1410,16 +1504,27 @@ impl AppState {
             Vec::new()
         };
         if !use_targeted_selection {
-            self.observe_test_command_artifact(
+            self.observe_test_command_artifact_with_override(
                 session_id,
                 &EngramObservationProvenance::Ambient,
                 key,
                 command,
                 output,
                 false,
+                None,
+                artifact_replay_override,
             );
         } else if let Some(provenance) = non_excluded_provenance.as_ref() {
-            self.observe_test_command_artifact(session_id, provenance, key, command, output, false);
+            self.observe_test_command_artifact_with_override(
+                session_id,
+                provenance,
+                key,
+                command,
+                output,
+                false,
+                selected_observation_id.as_deref(),
+                artifact_replay_override,
+            );
         }
         self.finish_launcher_outputs(session_id, launcher_outputs);
         // The output is read off the lock, for a carried test only.
@@ -1630,5 +1735,323 @@ impl AppState {
             taken_carried: true,
             consumed_terminal: true,
         }
+    }
+
+    /// Atomically settles an indistinguishable pure-ordinary reused Codex
+    /// `item.id` collision inside the caller's existing `StateInner` critical
+    /// section (zero unlock between classification and settlement):
+    /// 1. Installs deduplicated collision-retained overlap markers for every
+    ///    competing execution (including any active current-turn execution
+    ///    that does not yet have a `running_codex_tests` entry) BEFORE
+    ///    transitioning any observation or check to `Unknown`.
+    /// 2. Transitions competing still-open observations to
+    ///    `TestRunState::Unknown` with `exit_code: None`, explicit collision
+    ///    error, no unbound proof, persists them, and marks their provider
+    ///    terminals consumed.
+    /// 3. Closes competing open carried checks AND (when `active_turn_generation`
+    ///    is `Some`) the active current-turn check and running command state
+    ///    with `EngramCommandExit::Unknown` and empty output so zero credit or
+    ///    exit/output is attributed.
+    /// Returns pending launcher output execution IDs to finish off-lock.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn settle_ambiguous_ordinary_codex_collision_locked(
+        &self,
+        inner: &mut StateInner,
+        index: usize,
+        session_id: &str,
+        runtime: &RuntimeToken,
+        key: &str,
+        command: &str,
+        competing_execution_ids: &[String],
+        competing_carried_identities: &[(String, usize)],
+        active_turn_generation: Option<u64>,
+        retain_collision_markers: bool,
+    ) -> Vec<String> {
+        if inner.sessions[index].runtime.runtime_token().as_ref() != Some(runtime) {
+            return Vec::new();
+        }
+        let command_identity = reported_command_identity(command);
+        let fallback_fp = reported_command_fingerprint(&command_identity);
+        let record = &inner.sessions[index];
+        let fallback_root_key = record
+            .engram
+            .observed_source_root()
+            .map(|root| engram_path_key(FsPath::new(&root.root)))
+            .unwrap_or_else(|| engram_path_key(FsPath::new(&record.session.workdir)));
+        let active_provenance =
+            active_turn_generation.map(|turn_generation| EngramObservationProvenance::Runtime {
+                token: runtime.clone(),
+                turn_generation,
+            });
+        let active_exec_id = active_provenance
+            .as_ref()
+            .map(|prov| test_run_command_execution_id(record, prov, key));
+        let active_check_root_and_fp = record
+            .engram
+            .active_turn_checks
+            .iter()
+            .find(|check| {
+                check.key == key
+                    && check.end.is_none()
+                    && !engram_check_key_is_its_line(check)
+                    && engram_check_command_like(command, &check.command).as_ref()
+                        == Some(&check.command)
+            })
+            .map(|check| {
+                (
+                    engram_path_key(&check.target.root),
+                    engram_check_fingerprint(&check.command),
+                )
+            });
+        let resolve_root_and_fp = |exec_id: &str| -> (String, String) {
+            let root_key = record
+                .engram
+                .running_codex_tests
+                .iter()
+                .find(|running| {
+                    running.key == key
+                        && running.runtime == *runtime
+                        && running.execution_id.as_deref() == Some(exec_id)
+                })
+                .map(|running| running.root_key.clone())
+                .or_else(|| {
+                    record
+                        .engram
+                        .carried_checks
+                        .iter()
+                        .find(|carried| carried.execution_id.as_deref() == Some(exec_id))
+                        .map(|carried| engram_path_key(&carried.check.target.root))
+                })
+                .or_else(|| {
+                    (active_exec_id.as_deref() == Some(exec_id))
+                        .then(|| active_check_root_and_fp.as_ref().map(|(r, _)| r.clone()))
+                        .flatten()
+                })
+                .or_else(|| {
+                    inner
+                        .test_run_observations
+                        .get(exec_id)
+                        .filter(|row| !row.summary.worktree.is_empty())
+                        .map(|row| engram_path_key(FsPath::new(&row.summary.worktree)))
+                })
+                .unwrap_or_else(|| fallback_root_key.clone());
+            let cmd_fp = inner
+                .test_run_observations
+                .get(exec_id)
+                .map(|row| row.command_fingerprint.clone())
+                .or_else(|| {
+                    record
+                        .engram
+                        .carried_checks
+                        .iter()
+                        .find(|carried| carried.execution_id.as_deref() == Some(exec_id))
+                        .map(|carried| engram_check_fingerprint(&carried.check.command))
+                })
+                .or_else(|| {
+                    (active_exec_id.as_deref() == Some(exec_id))
+                        .then(|| active_check_root_and_fp.as_ref().map(|(_, fp)| fp.clone()))
+                        .flatten()
+                })
+                .unwrap_or_else(|| fallback_fp.clone());
+            (root_key, cmd_fp)
+        };
+        let mut markers_to_install: BTreeMap<String, (String, String)> = BTreeMap::new();
+        for exec_id in competing_execution_ids {
+            markers_to_install
+                .entry(exec_id.clone())
+                .or_insert_with(|| resolve_root_and_fp(exec_id));
+        }
+        for (host_turn_ref, sequence) in competing_carried_identities {
+            if let Some(carried) = record.engram.carried_checks.iter().find(|carried| {
+                engram_carried_awaits_report(carried, key)
+                    && carried.check.host_turn_ref == *host_turn_ref
+                    && carried.check.sequence == *sequence
+            }) && let Some(exec_id) = carried.execution_id.as_deref()
+            {
+                markers_to_install
+                    .entry(exec_id.to_owned())
+                    .or_insert_with(|| {
+                        (
+                            engram_path_key(&carried.check.target.root),
+                            engram_check_fingerprint(&carried.check.command),
+                        )
+                    });
+            }
+        }
+        if let Some(exec_id) = active_exec_id.as_deref()
+            && (active_check_root_and_fp.is_some()
+                || inner.test_run_observations.contains_key(exec_id)
+                || command_identity.recognized_fingerprint.is_some()
+                || command_identity.declared_fingerprint.is_some())
+        {
+            markers_to_install
+                .entry(exec_id.to_owned())
+                .or_insert_with(|| resolve_root_and_fp(exec_id));
+        }
+
+        // 1. When concurrent/retained competitors exist, install deduplicated
+        //    collision-retained overlap markers FIRST. When settling a sole
+        //    open current execution whose own terminal carried contradictory
+        //    launcher output with no competing earlier/retained execution,
+        //    forget only that execution's ordinary running marker without
+        //    installing a collision-retained marker or disturbing any other
+        //    execution's marker.
+        if retain_collision_markers {
+            for (exec_id, (root_key, cmd_fp)) in &markers_to_install {
+                engram_note_collision_retained_codex_test(
+                    &mut inner.sessions[index].engram,
+                    EngramRunningCodexTest {
+                        key: key.to_owned(),
+                        runtime: runtime.clone(),
+                        root_key: root_key.clone(),
+                        execution_id: Some(exec_id.clone()),
+                    },
+                    cmd_fp.clone(),
+                );
+            }
+        } else {
+            for exec_id in markers_to_install.keys() {
+                engram_forget_running_codex_test_for_execution(
+                    &mut inner.sessions[index].engram,
+                    key,
+                    Some(exec_id.as_str()),
+                );
+            }
+        }
+
+        // 2. Transition competing open observations to Unknown and persist.
+        let mut outputs = Vec::new();
+        for exec_id in markers_to_install.keys() {
+            inner
+                .test_runs
+                .unclassified_commands
+                .retain(|_, pending| pending.origin.execution_id() != *exec_id);
+            let persist = inner.test_run_observations.update(exec_id, |row| {
+                if row.summary.ended_at.is_some() {
+                    return None;
+                }
+                row.summary.ended_at = Some(test_run_timestamp());
+                row.summary.state = TestRunState::Unknown;
+                row.summary.exit_code = None;
+                row.summary.error = Some(CODEX_ORDINARY_COLLISION_ERROR.to_owned());
+                row.declared_verdict_pending = false;
+                row.final_unbound_proof = None;
+                Some(row.clone())
+            });
+            if let Some(Some(observation)) = persist {
+                self.persist_test_command_observation_locked(inner, observation);
+            }
+            inner.sessions[index]
+                .engram
+                .mark_codex_terminal_consumed(exec_id);
+            if inner.sessions[index]
+                .pending_launcher_outputs
+                .contains_key(exec_id)
+            {
+                outputs.push(exec_id.clone());
+            }
+        }
+
+        // 3. End competing open carried checks AND active current-turn check
+        //    in the same StateInner critical section with Unknown + empty output.
+        let root_provenance = active_provenance
+            .as_ref()
+            .map(|_| engram_turn_root_capture_locked(inner, session_id));
+        let workers = inner.sessions[index].engram.capture_workers.clone();
+        let record = inner
+            .session_mut_by_index(index)
+            .expect("session index should be valid");
+        for (host_turn_ref, sequence) in competing_carried_identities {
+            if let Some(carried) = record.engram.carried_checks.iter_mut().find(|carried| {
+                engram_carried_awaits_report(carried, key)
+                    && carried.check.host_turn_ref == *host_turn_ref
+                    && carried.check.sequence == *sequence
+            }) {
+                let provenance = engram_carried_start_provenance(&carried.check);
+                engram_record_check_end(
+                    &mut carried.check,
+                    EngramEndReading::default(),
+                    None,
+                    #[cfg(test)]
+                    "",
+                    Some(EngramCommandExit::Unknown),
+                    false,
+                    &workers,
+                    provenance,
+                    &self.capture_lifetime,
+                    self.clone(),
+                    session_id.to_owned(),
+                );
+                carried.terminal_at = Some(engram_interference_tick());
+            }
+        }
+        if let (Some(active_prov), Some(root_prov)) = (active_provenance.as_ref(), root_provenance)
+        {
+            if let Some(check) = record.engram.active_turn_checks.iter_mut().find(|check| {
+                check.key == key
+                    && check.end.is_none()
+                    && engram_check_command_like(command, &check.command).as_ref()
+                        == Some(&check.command)
+            }) {
+                engram_record_check_end(
+                    check,
+                    EngramEndReading::default(),
+                    None,
+                    #[cfg(test)]
+                    "",
+                    Some(EngramCommandExit::Unknown),
+                    false,
+                    &workers,
+                    root_prov,
+                    &self.capture_lifetime,
+                    self.clone(),
+                    session_id.to_owned(),
+                );
+            }
+            observe_runtime_unadmitted_command(
+                record,
+                active_prov,
+                &EngramRecorderObservation::CommandFinished {
+                    key,
+                    command,
+                    reported_command: Some(command),
+                    output: "",
+                    exit: Some(EngramCommandExit::Unknown),
+                    runtime_output_cut: false,
+                },
+            );
+            record.engram.running_command_keys.remove(key);
+            record.engram.evicted_running_command_keys.remove(key);
+            record.engram.running_command_started_at.remove(key);
+            record.engram.withheld_command_keys.remove(key);
+            record.engram.uncredited_command_notice_keys.remove(key);
+            record.engram.finish_uncredited_command_notice_owner(key);
+            record.engram.pending_detached_launcher_notices.remove(key);
+            record
+                .engram
+                .running_command_worktrees
+                .retain(|(running, _)| running != key);
+        }
+        outputs
+    }
+
+    /// Clears only the exact collision-retained overlap marker proven by a late
+    /// terminal carrying that execution's literal bound `RUN <dir>` locator and
+    /// matching command, inside the caller's existing `StateInner` lock.
+    pub(crate) fn clear_collision_retained_codex_marker_locked(
+        inner: &mut StateInner,
+        index: usize,
+        runtime: &RuntimeToken,
+        key: &str,
+        execution_id: &str,
+    ) -> bool {
+        if inner.sessions[index].runtime.runtime_token().as_ref() != Some(runtime) {
+            return false;
+        }
+        engram_forget_collision_retained_codex_test_for_execution(
+            &mut inner.sessions[index].engram,
+            key,
+            execution_id,
+        )
     }
 }

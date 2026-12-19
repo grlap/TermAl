@@ -2549,6 +2549,14 @@ async fn idless_turn_started_before_response_reconciles_without_arming_watchdog(
         .find(|record| record.session.id == session_id)
         .expect("Codex session should remain");
     assert_eq!(record.session.status, SessionStatus::Active);
+    assert_eq!(
+        record.engram.codex_turn_generation(
+            &RuntimeToken::Codex(runtime.runtime_id.clone()),
+            "turn-idless-before-response",
+        ),
+        Some(record.active_turn_generation),
+        "turn/start response reconciliation must record the confirmed native turn ID"
+    );
     drop(inner);
     let _ = process.kill();
     let _ = process.wait();
