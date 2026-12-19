@@ -20,12 +20,19 @@
   ],
   "assigned_to": null,
   "deferred_until": null,
-  "lifecycle": "open",
+  "lifecycle": "completed",
   "parent_id": null,
   "child_requirement": "required",
   "prerequisites": [],
   "blockers": [],
   "superseded_by": null,
   "disposal_reason": null,
-  "completion": null
+  "completion": {
+    "summary": "Landed standalone TermAl-only md_only authority-text amendment 6900ba5eeab5b30f91e1acd7128793f7cc5620ff on origin/master (tree 601775f3fad903a59442b42a2de530107f7bb85f, pushed 2026-12-19T02:44:04.8695148Z, engram-data sync b9171692ef587e22558608d65c7d2c13c6c4ba65) giving the designated TermAl Architect sole R4+ eligible Medium deferral authority with no reviewer veto, preserving R1-R3 mandatory fixes, nondeferrable categories and hard bans, P0/standalone/carry/batch/test-ref/re-review safeguards, roster provenance & unconditionally sufficient Greg decision, mirrors, and Engram untouched. Verified via clean independent R3 reviews (a309168855d846e7a405f06e5ba24e73; 1 Low filed as independent root w-690c9068cff6), Architect (a) & Greg notice (b) (9414cd83e55c431680377c09ec9a6626), Coordinator (c) PASS (b52eb4f14669401785ac065b062625bc), Merger pre-FF comparison (101c5509436e4a0fa39fa63a5efe46d1), and passing independent post-landing acceptance evaluation 9bd047622d30435d9587115aa1617446 (3/3 pass).",
+    "completed_at": "2026-12-19T02:49:09.459695600Z",
+    "actor": {
+      "actor_id": "greg/gemini",
+      "actor_kind": "agent"
+    }
+  }
 }
